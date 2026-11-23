@@ -170,6 +170,14 @@ struct OwnIcon {
     std::string path;
 };
 
+// A Hunspell pair the spell checker offers after the user's and the bundled dictionaries.
+struct Dictionary {
+    std::string language; // the Hunspell name, such as en_US
+    std::string title;
+    std::string aff; // package paths
+    std::string dic;
+};
+
 struct Manifest {
     std::string id;
     std::string name;
@@ -197,6 +205,8 @@ struct Manifest {
     std::vector<Program> programs;
     std::vector<ContentFile> styles;
     std::vector<ContentFile> karaokePresets;
+    std::vector<Dictionary> dictionaries;
+    std::vector<ContentFile> graphs;
     std::vector<ColourTheme> themes;
     std::vector<IconTheme> iconThemes;
     std::vector<OwnIcon> icons;

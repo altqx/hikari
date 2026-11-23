@@ -351,7 +351,8 @@ TEST(PluginManifest, StyleCataloguesAndKaraokePresetsRead)
     Json json = minimal();
     json["contributes"] = *Json::parse(R"({
         "styles": [{"id": "signs", "title": "Signs", "path": "styles/signs.sty"}],
-        "karaokePresets": [{"id": "glow", "path": "presets/glow.ass"}, {"id": "pop", "path": "presets/pop.ass"}]})");
+        "karaokePresets": [{"id": "glow", "path": "presets/glow.ass"}, {"id": "pop", "path": "presets/pop.ass"}],
+        "graphs": [{"id": "sparkle", "title": "Sparkle", "path": "graphs/sparkle.json"}]})");
     const auto m = parse(json);
     ASSERT_TRUE(m) << m.error().at << ": " << m.error().detail;
     ASSERT_EQ(m->styles.size(), 1u);
@@ -361,11 +362,16 @@ TEST(PluginManifest, StyleCataloguesAndKaraokePresetsRead)
     ASSERT_EQ(m->karaokePresets.size(), 2u);
     EXPECT_EQ(m->karaokePresets[1].path, "presets/pop.ass");
     EXPECT_TRUE(m->karaokePresets[1].title.empty());
+    ASSERT_EQ(m->graphs.size(), 1u);
+    EXPECT_EQ(m->graphs[0].title, "Sparkle");
+    EXPECT_EQ(m->graphs[0].path, "graphs/sparkle.json");
 
     json["contributes"] = *Json::parse(R"({"karaokePresets": [{"id": "glow", "path": "a.ass"}, {"id": "glow", "path": "b.ass"}]})");
     const ManifestProblem repeated = problem(json);
     EXPECT_EQ(repeated.kind, Kind::DuplicateId);
     EXPECT_EQ(repeated.at, "/contributes/karaokePresets/1/id");
+    json["contributes"] = *Json::parse(R"({"graphs": [{"id": "g", "title": "A", "path": "a.json"}, {"id": "g", "title": "B", "path": "b.json"}]})");
+    EXPECT_EQ(problem(json).at, "/contributes/graphs/1/id");
     json["contributes"] = *Json::parse(R"({"styles": [{"id": "signs", "title": "Signs", "path": "signs.ass"}]})");
     EXPECT_EQ(problem(json).kind, Kind::Schema);
 }
@@ -467,6 +473,30 @@ TEST(PluginManifest, ADataOnlyPackageHoldsOnlyData)
     unrestricted["tier"] = "unrestricted";
     EXPECT_EQ(problem(unrestricted).at, "/tier");
     EXPECT_EQ(problem(unrestricted).detail, "only a plugin with a Lua main can be unrestricted");
+}
+
+TEST(PluginManifest, DictionariesReadAndALanguageRepeatsNot)
+{
+    Json json = minimal();
+    json["contributes"] = *Json::parse(R"({"dictionaries": [
+        {"language": "ca_ES-valencia", "title": "Valencian", "aff": "dict/ca.aff", "dic": "dict/ca.dic"}]})");
+    const auto m = parse(json);
+    ASSERT_TRUE(m) << m.error().at << ": " << m.error().detail;
+    ASSERT_EQ(m->dictionaries.size(), 1u);
+    EXPECT_EQ(m->dictionaries[0].language, "ca_ES-valencia");
+    EXPECT_EQ(m->dictionaries[0].title, "Valencian");
+    EXPECT_EQ(m->dictionaries[0].aff, "dict/ca.aff");
+    EXPECT_EQ(m->dictionaries[0].dic, "dict/ca.dic");
+
+    json["contributes"] = *Json::parse(R"({"dictionaries": [
+        {"language": "pl", "title": "A", "aff": "a.aff", "dic": "a.dic"},
+        {"language": "pl", "title": "B", "aff": "b.aff", "dic": "b.dic"}]})");
+    const ManifestProblem repeated = problem(json);
+    EXPECT_EQ(repeated.kind, Kind::DuplicateId);
+    EXPECT_EQ(repeated.at, "/contributes/dictionaries/1/language");
+    EXPECT_EQ(repeated.detail, "pl");
+    json["contributes"] = *Json::parse(R"({"dictionaries": [{"language": "pl", "title": "A", "aff": "a.dic", "dic": "a.aff"}]})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
 }
 
 TEST(PluginManifest, ANodeReadsItsPortsAndDefaults)

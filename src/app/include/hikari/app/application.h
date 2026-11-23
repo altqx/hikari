@@ -256,6 +256,8 @@ public:
         // HikariSub legacy's autosave folder, read only; empty: "Subs" in the first legacy
         // root that has one, or none without a settings file.
         QString legacyAutosaveDir;
+        // Where legacy settings are looked for; unset: SettingsImportStore::defaultCandidates().
+        std::optional<QStringList> legacySettingsFolders;
         // Empty: none (Open user folder does nothing).
         QString userFolder;
         UserFolder::MoveReport userFolderMove;
@@ -354,6 +356,8 @@ public:
     // and {sources}: "project" or "local" for each one a project file sets. Empty without a Project.
     Q_INVOKABLE QVariantMap openProjectSettings(int shellWindow);
     Q_INVOKABLE QStringList projectOverrides(int shellWindow) const;
+    // Projectable settings the window's Project sets that wait for trust (ADR 0030).
+    Q_INVOKABLE QStringList projectWaitsForTrust(int shellWindow) const;
     // Writes each value that differs from the window's to project.toml and removes `cleared` from it; false when a write failed.
     Q_INVOKABLE bool applyProjectSettings(int shellWindow, const QVariantMap &values, const QStringList &cleared);
     // The Project is untrusted and holds scripts (.hikari/automation/), a [plugins] table or AI keys it names.
@@ -831,6 +835,11 @@ public:
     // Writes only controls whose value differs from the stored one. resetAll: every
     // setting but the appearance, hotkeys and recent files goes back to its default first.
     Q_INVOKABLE void applySettings(const QVariantMap &values, bool resetAll = false);
+    // The controls' values as openSettingsDialog() gives them, after a change from outside the window.
+    Q_INVOKABLE QVariantMap currentSettings();
+    // Opens in the system's editor: "settings" (settings.toml), "hotkeys", "plugins" (plugins.json) or
+    // "project" (the window's .hikari/project.toml), or "local" (project.local.toml).
+    Q_INVOKABLE void openSettingsFile(int shellWindow, const QString &file);
     // Due after the first start; Finish, Skip setup, Close and Esc mark it done.
     Q_INVOKABLE bool gettingStartedDue() const;
     // As openSettingsDialog(), plus legacy: whether a HikariSub legacy installation was
@@ -1430,6 +1439,7 @@ private:
     void makeViews(WindowViews &views, int shellWindow);
     void makeTemplateEditor(WindowViews &views, int shellWindow);
     void makeNodeEffects(WindowViews &views, int shellWindow);
+    void showPluginContent();
     void makeKanjiTimer(WindowViews &views, int shellWindow);
     void commitTemplates();
     void applyScriptInfoOnSave(application::DocumentId document);
@@ -1719,6 +1729,10 @@ private:
     // By dictionary language and Project folder; windows on both the same share a checker.
     std::map<QString, SpellSlot> m_spellCheckers;
     std::vector<std::filesystem::path> m_spellingFolders;
+    std::vector<application::PluginDictionary> m_pluginDictionaries;
+    bool m_pluginDictionariesRead = false;
+    bool m_spellingWaitsForPlugins = false;
+    void readPluginDictionaries();
     SpellSlot *spellSlot(const QString &language, const QString &projectRoot = {});
     // MUST KILL: the editor keeps the toggle's value after a failed start unless the Project sets it
     bool editorSpellingOn() const;
@@ -1859,6 +1873,11 @@ private:
         bool timecodesListFrames = false;
         int scroll = 0;
         bool audioFromVideo = false;
+        QString openedAudio;
+        bool videoDropped = false;
+        bool audioDropped = false;
+        std::optional<int> fileFrame;
+        std::optional<double> fileAspect; // width / height
     };
     struct UnresolvedRestore {
         application::DocumentId document;

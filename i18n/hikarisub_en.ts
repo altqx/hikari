@@ -290,6 +290,16 @@
     </message>
 </context>
 <context>
+    <name>HikariSub.Editor</name>
+    <message numerus="yes">
+        <source>Number of characters in each line. Keep it at %1 or under, in at most %n line(s).</source>
+        <translation>
+            <numerusform>Number of characters in each line. Keep it at %1 or under, in at most %n line.</numerusform>
+            <numerusform>Number of characters in each line. Keep it at %1 or under, in at most %n lines.</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.Export</name>
     <message numerus="yes">
         <source>Exported %n line(s) to “%1”.</source>
@@ -849,10 +859,24 @@
 <context>
     <name>HikariSub.Options</name>
     <message numerus="yes">
+        <source>%n setting(s) match</source>
+        <translation>
+            <numerusform>%n setting matches</numerusform>
+            <numerusform>%n settings match</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n rules</source>
         <translation>
             <numerusform>%n rule</numerusform>
             <numerusform>%n rules</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Show all %n shortcuts</source>
+        <translation>
+            <numerusform>Show the %n shortcut</numerusform>
+            <numerusform>Show all %n shortcuts</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -1072,6 +1096,13 @@
         <translation>
             <numerusform>%n result</numerusform>
             <numerusform>%n results</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n picked</source>
+        <translation>
+            <numerusform>%n picked</numerusform>
+            <numerusform>%n picked</numerusform>
         </translation>
     </message>
 </context>

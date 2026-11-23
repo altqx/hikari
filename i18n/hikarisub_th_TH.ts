@@ -1614,8 +1614,16 @@ Output device: %2</source>
         <translation type="unfinished">โปรเจกต์</translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
+        <source>Copy to yours</source>
+        <translation>คัดลอกไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
     </message>
     <message>
         <source>Hidden by the project’s copy</source>
@@ -1654,15 +1662,7 @@ Output device: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy to mine</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Move to project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Move to mine</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3837,14 +3837,6 @@ Output device: %2</source>
         <translation>หลายค่า</translation>
     </message>
     <message>
-        <source>Number of characters in each line. Keep it at 43 or under, in at most 2 lines.</source>
-        <translation>จำนวนอักขระในแต่ละบรรทัด ควรไม่เกิน 43 อักขระ และไม่เกิน 2 บรรทัด</translation>
-    </message>
-    <message>
-        <source>Characters per second. Keep it at 15 or under.</source>
-        <translation>อักขระต่อวินาที ควรไม่เกิน 15</translation>
-    </message>
-    <message>
         <source>Show times</source>
         <translation>แสดงเวลา</translation>
     </message>
@@ -4259,6 +4251,16 @@ Output device: %2</source>
     <message>
         <source>A tag starts with a backslash, for example \blur2</source>
         <translation>แท็กขึ้นต้นด้วยแบ็กสแลช เช่น \blur2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Number of characters in each line. Keep it at %1 or under, in at most %n line(s).</source>
+        <translation>
+            <numerusform>จำนวนอักขระในแต่ละบรรทัด ควรไม่เกิน %1 อักขระ และไม่เกิน %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Characters per second. Keep it at %1 or under.</source>
+        <translation>อักขระต่อวินาที ควรไม่เกิน %1</translation>
     </message>
 </context>
 <context>
@@ -4858,6 +4860,10 @@ Output device: %2</source>
         <translation>ลบ</translation>
     </message>
     <message>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
         <source>Refresh fonts</source>
         <translation>รีเฟรชแบบอักษร</translation>
     </message>
@@ -5038,8 +5044,12 @@ Output device: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
+        <source>Copy to yours</source>
+        <translation>คัดลอกไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
     </message>
     <message>
         <source>%1, hidden by the project’s copy</source>
@@ -5126,15 +5136,7 @@ Output device: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy to mine</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Move to project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Move to mine</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -6457,6 +6459,10 @@ Failed to copy %2 fonts.</source>
         </translation>
     </message>
     <message>
+        <source>No lines match the filter</source>
+        <translation>ไม่มีบรรทัดที่ตรงกับตัวกรอง</translation>
+    </message>
+    <message>
         <source>Line group description</source>
         <translation>คำอธิบายกลุ่มบรรทัด</translation>
     </message>
@@ -6825,6 +6831,10 @@ Failed to copy %2 fonts.</source>
         <source>Snap to the scene</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Filter the Grid</source>
+        <translation>กรองตาราง</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -7164,6 +7174,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Shortcut “%1” is invalid</source>
         <translation>ปุ่มลัด “%1” ไม่ถูกต้อง</translation>
+    </message>
+    <message>
+        <source>Also on %1</source>
+        <translation>ใช้กับ %1 ด้วย</translation>
     </message>
     <message>
         <source>%1 takes it</source>
@@ -8811,6 +8825,10 @@ Failed to copy %2 fonts.</source>
         </translation>
     </message>
     <message>
+        <source>Synonym</source>
+        <translation>คำพ้องความหมาย</translation>
+    </message>
+    <message>
         <source>AI actions</source>
         <translation type="unfinished"></translation>
     </message>
@@ -8835,6 +8853,26 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fix spelling and grammar</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Suggest synonyms</source>
+        <translation>แนะนำคำพ้องความหมาย</translation>
+    </message>
+    <message>
+        <source>No synonyms for “%1”</source>
+        <translation>ไม่มีคำพ้องความหมายของ “%1”</translation>
+    </message>
+    <message>
+        <source>Couldn’t suggest synonyms: %1</source>
+        <translation>แนะนำคำพ้องความหมายไม่ได้: %1</translation>
+    </message>
+    <message>
+        <source>Today’s cost cap is reached.</source>
+        <translation>ถึงเพดานค่าใช้จ่ายของวันนี้แล้ว</translation>
+    </message>
+    <message>
+        <source>Finding synonyms…</source>
+        <translation>กำลังหาคำพ้องความหมาย…</translation>
     </message>
     <message>
         <source>Translate to %1</source>
@@ -10595,12 +10633,20 @@ Failed to copy %2 fonts.</source>
         <translation>เมทริกซ์ YCbCr ของวิดีโอ (%1) ต่างจากของคำบรรยาย (%2)</translation>
     </message>
     <message>
+        <source>If this video’s colours look the same as those of the video the subtitles were made for, set the subtitles’ matrix to the video’s. If the subtitles’ colours were matched to a %1 video, convert them so that they look the same on this one.</source>
+        <translation>หากสีของวิดีโอนี้ดูเหมือนกับสีของวิดีโอที่ใช้ทำคำบรรยาย ให้ตั้งเมทริกซ์ของคำบรรยายเป็นค่าของวิดีโอ หากสีของคำบรรยายถูกปรับให้เข้ากับวิดีโอ %1 ให้แปลงสีเพื่อให้ดูเหมือนเดิมบนวิดีโอนี้</translation>
+    </message>
+    <message>
         <source>If this video’s colours look the same as those of the video the subtitles were made for, set the subtitles’ matrix to the video’s.</source>
         <translation>หากสีของวิดีโอนี้ดูเหมือนกับสีของวิดีโอที่ใช้ทำคำบรรยาย ให้ตั้งเมทริกซ์ของคำบรรยายเป็นค่าของวิดีโอ</translation>
     </message>
     <message>
         <source>Keep %1</source>
         <translation>คง %1 ไว้</translation>
+    </message>
+    <message>
+        <source>Convert colours and set to %1</source>
+        <translation>แปลงสีแล้วตั้งเป็น %1</translation>
     </message>
     <message>
         <source>Set the layout resolution?</source>
@@ -11349,8 +11395,8 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished">โปรเจกต์</translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
     </message>
     <message>
         <source>Save</source>
@@ -11361,16 +11407,16 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>%1 in mine</source>
-        <translation type="unfinished"></translation>
+        <source>%1 in yours</source>
+        <translation>%1 ในของคุณ</translation>
     </message>
     <message>
         <source>Save to project</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Save to mine</source>
-        <translation type="unfinished"></translation>
+        <source>Save to yours</source>
+        <translation>บันทึกไปยังของคุณ</translation>
     </message>
     <message>
         <source>Where to save</source>
@@ -13473,7 +13519,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Apply</source>
-        <translation>นำไปใช้</translation>
+        <translation type="vanished">นำไปใช้</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -13485,7 +13531,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>OK</source>
-        <translation>ตกลง</translation>
+        <translation type="vanished">ตกลง</translation>
     </message>
     <message>
         <source>Font size</source>
@@ -13765,7 +13811,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Every page goes back to its defaults when you press OK or Apply; Cancel keeps your settings. Shortcuts and the appearance stay as they are: reset them on their own pages.</source>
-        <translation>ทุกหน้าจะกลับเป็นค่าเริ่มต้นเมื่อคุณกด “ตกลง” หรือ “นำไปใช้” ส่วน “ยกเลิก” จะคงการตั้งค่าของคุณไว้ ปุ่มลัดและลักษณะที่ปรากฏจะคงเดิม: รีเซ็ตได้ในหน้าของรายการนั้นเอง</translation>
+        <translation type="vanished">ทุกหน้าจะกลับเป็นค่าเริ่มต้นเมื่อคุณกด “ตกลง” หรือ “นำไปใช้” ส่วน “ยกเลิก” จะคงการตั้งค่าของคุณไว้ ปุ่มลัดและลักษณะที่ปรากฏจะคงเดิม: รีเซ็ตได้ในหน้าของรายการนั้นเอง</translation>
     </message>
     <message>
         <source>Reset all</source>
@@ -13777,19 +13823,19 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Resets the settings on this page to their defaults</source>
-        <translation>รีเซ็ตการตั้งค่าของหน้าที่แสดงอยู่กลับเป็นค่าเริ่มต้น</translation>
+        <translation type="vanished">รีเซ็ตการตั้งค่าของหน้าที่แสดงอยู่กลับเป็นค่าเริ่มต้น</translation>
     </message>
     <message>
         <source>More resets</source>
-        <translation>การรีเซ็ตเพิ่มเติม</translation>
+        <translation type="vanished">การรีเซ็ตเพิ่มเติม</translation>
     </message>
     <message>
         <source>Reset this page</source>
-        <translation>รีเซ็ตหน้านี้</translation>
+        <translation type="vanished">รีเซ็ตหน้านี้</translation>
     </message>
     <message>
         <source>Reset all settings…</source>
-        <translation>รีเซ็ตการตั้งค่าทั้งหมด…</translation>
+        <translation type="vanished">รีเซ็ตการตั้งค่าทั้งหมด…</translation>
     </message>
     <message>
         <source>Interface language</source>
@@ -13986,6 +14032,22 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>บรรทัดปัจจุบัน</translation>
     </message>
     <message>
+        <source>Export</source>
+        <translation>ส่งออก</translation>
+    </message>
+    <message>
+        <source>Keys</source>
+        <translation>คีย์</translation>
+    </message>
+    <message>
+        <source>Discord</source>
+        <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Glossary</source>
+        <translation>อภิธานศัพท์</translation>
+    </message>
+    <message>
         <source>Change the active line when adding to the selection</source>
         <translation>เปลี่ยนบรรทัดปัจจุบันเมื่อเพิ่มลงในส่วนที่เลือก</translation>
     </message>
@@ -13996,6 +14058,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Find the visible line after leaving full screen</source>
         <translation>เลื่อนไปยังบรรทัดที่มองเห็นหลังออกจากโหมดเต็มหน้าจอ</translation>
+    </message>
+    <message>
+        <source>Activities</source>
+        <translation>กิจกรรม</translation>
     </message>
     <message>
         <source>Columns</source>
@@ -14016,6 +14082,34 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Count spaces and punctuation for CPS</source>
         <translation>นับช่องว่างและเครื่องหมายวรรคตอนในการคำนวณ CPS</translation>
+    </message>
+    <message>
+        <source>CPS warning</source>
+        <translation>คำเตือน CPS</translation>
+    </message>
+    <message>
+        <source>Lines that read faster are tinted, more strongly up to the error level.</source>
+        <translation>บรรทัดที่อ่านเร็วกว่านี้จะถูกแต้มสี และสีจะเข้มขึ้นจนถึงระดับข้อผิดพลาด</translation>
+    </message>
+    <message>
+        <source>CPS</source>
+        <translation>CPS</translation>
+    </message>
+    <message>
+        <source>CPS error</source>
+        <translation>ข้อผิดพลาด CPS</translation>
+    </message>
+    <message>
+        <source>Characters per line</source>
+        <translation>อักขระต่อบรรทัด</translation>
+    </message>
+    <message>
+        <source>Lines</source>
+        <translation>จำนวนบรรทัด</translation>
+    </message>
+    <message>
+        <source>A subtitle file can set its own limits in Script properties.</source>
+        <translation>ไฟล์คำบรรยายสามารถกำหนดขีดจำกัดของตัวเองได้ในคุณสมบัติของสคริปต์</translation>
     </message>
     <message>
         <source>Splitting</source>
@@ -14186,6 +14280,96 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>ลากด้วยปุ่มกลางเพื่อเลื่อนภาพ การจีบนิ้วบนทัชแพดจะซูมรอบตัวชี้</translation>
     </message>
     <message>
+        <source>A project can’t set “%1”, so it opens on the Yours tab.</source>
+        <translation>โปรเจกต์ตั้งค่า “%1” ไม่ได้ จึงเปิดในแท็บของคุณ</translation>
+    </message>
+    <message>
+        <source>This window has no project, so the link opens the Yours tab.</source>
+        <translation>หน้าต่างนี้ไม่มีโปรเจกต์ ลิงก์จึงเปิดแท็บของคุณ</translation>
+    </message>
+    <message>
+        <source>Waits for trust</source>
+        <translation>รอการเชื่อถือ</translation>
+    </message>
+    <message>
+        <source>Reset the settings on %1 to their defaults?</source>
+        <translation>ต้องการรีเซ็ตการตั้งค่าใน %1 เป็นค่าเริ่มต้นหรือไม่?</translation>
+    </message>
+    <message>
+        <source>Shortcuts and the appearance stay as they are: reset them on their own pages.</source>
+        <translation>ปุ่มลัดและลักษณะที่ปรากฏจะคงไว้ตามเดิม รีเซ็ตได้ในหน้าของแต่ละรายการ</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>ปลั๊กอิน</translation>
+    </message>
+    <message>
+        <source>Reset all…</source>
+        <translation>รีเซ็ตทั้งหมด…</translation>
+    </message>
+    <message>
+        <source>Resets every setting but the shortcuts and the appearance</source>
+        <translation>รีเซ็ตการตั้งค่าทั้งหมด ยกเว้นปุ่มลัดและลักษณะที่ปรากฏ</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>ปิด</translation>
+    </message>
+    <message>
+        <source>Write</source>
+        <translation>เขียน</translation>
+    </message>
+    <message>
+        <source>Write %1</source>
+        <translation>เขียน %1</translation>
+    </message>
+    <message>
+        <source>Open settings file</source>
+        <translation>เปิดไฟล์การตั้งค่า</translation>
+    </message>
+    <message>
+        <source>Search settings</source>
+        <translation>ค้นหาการตั้งค่า</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>ตัวกรอง</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>แก้ไขแล้ว</translation>
+    </message>
+    <message>
+        <source>Plugin</source>
+        <translation>ปลั๊กอิน</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n setting(s) match</source>
+        <translation>
+            <numerusform>การตั้งค่าที่ตรงกัน %n รายการ</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Settings contents</source>
+        <translation>สารบัญการตั้งค่า</translation>
+    </message>
+    <message>
+        <source>Reset page…</source>
+        <translation>รีเซ็ตหน้า…</translation>
+    </message>
+    <message>
+        <source>HikariSub keeps the last values it could read, and your changes here wait until it reads again.</source>
+        <translation>HikariSub จะใช้ค่าล่าสุดที่อ่านได้ และการเปลี่ยนแปลงของคุณที่นี่จะรอจนกว่าจะอ่านไฟล์ได้อีกครั้ง</translation>
+    </message>
+    <message>
+        <source>Nothing is changed here.</source>
+        <translation>ไม่มีการเปลี่ยนแปลงที่นี่</translation>
+    </message>
+    <message>
+        <source>No settings match “%1”.</source>
+        <translation>ไม่มีการตั้งค่าที่ตรงกับ “%1”</translation>
+    </message>
+    <message>
         <source>The wheel zooms around the pointer. Zoom video shows a frame to drag.</source>
         <translation>ล้อเมาส์ซูมรอบตัวชี้ ซูมวิดีโอจะแสดงกรอบให้ลาก</translation>
     </message>
@@ -14284,6 +14468,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Keep the subtitles’</source>
         <translation>คงค่าของคำบรรยายไว้</translation>
+    </message>
+    <message>
+        <source>Convert the colours and set it to the video’s</source>
+        <translation>แปลงสีแล้วตั้งเป็นค่าของวิดีโอ</translation>
     </message>
     <message>
         <source>No layout resolution in the subtitles</source>
@@ -14507,7 +14695,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Set shortcuts</source>
-        <translation>ตั้งค่าปุ่มลัด</translation>
+        <translation type="vanished">ตั้งค่าปุ่มลัด</translation>
     </message>
     <message>
         <source>Global shortcuts</source>
@@ -14594,6 +14782,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>กด “นำไปใช้” หรือ “ยกเลิก” ก่อน: การนำเข้าจะเพิ่มทันที</translation>
     </message>
     <message>
+        <source>Macro</source>
+        <translation>แมโคร</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>แหล่งที่มา</translation>
+    </message>
+    <message>
+        <source>Conflicts</source>
+        <translation>ความขัดแย้ง</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>ส่วนกลาง</translation>
     </message>
@@ -14632,6 +14832,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Checking</source>
         <translation>การตรวจหา</translation>
+    </message>
+    <message>
+        <source>Translator model</source>
+        <translation>โมเดลผู้แปล</translation>
+    </message>
+    <message>
+        <source>Reviewer model</source>
+        <translation>โมเดลผู้ตรวจทาน</translation>
+    </message>
+    <message>
+        <source>Never send to AI</source>
+        <translation>ไม่ส่งให้ AI เด็ดขาด</translation>
     </message>
     <message>
         <source>Check for updates automatically</source>
@@ -14874,6 +15086,32 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>นำเข้าปุ่มลัดจากรุ่นเดิม</translation>
     </message>
     <message>
+        <source>No plugin has settings.</source>
+        <translation>ไม่มีปลั๊กอินที่มีการตั้งค่า</translation>
+    </message>
+    <message>
+        <source>Plugins…</source>
+        <translation>ปลั๊กอิน…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Show all %n shortcuts</source>
+        <translation>
+            <numerusform>แสดงปุ่มลัดทั้งหมด %n รายการ</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Manage plugin…</source>
+        <translation>จัดการปลั๊กอิน…</translation>
+    </message>
+    <message>
+        <source>%1 is turned off. Its settings apply when it’s on.</source>
+        <translation>%1 ปิดอยู่ การตั้งค่าจะมีผลเมื่อเปิดใช้</translation>
+    </message>
+    <message>
+        <source>Enter a number.</source>
+        <translation>ป้อนตัวเลข</translation>
+    </message>
+    <message>
         <source>The file could not be read.</source>
         <translation>ไม่สามารถอ่านไฟล์ได้</translation>
     </message>
@@ -14938,6 +15176,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>A built-in theme could not be read, so Dark is shown.</source>
         <translation>อ่านธีมในตัวไม่ได้ จึงแสดงธีมมืดแทน</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <extracomment>A plugin&apos;s spelling dictionary: %1 is its title, %2 the plugin&apos;s name.</extracomment>
+        <translation>%1 (%2)</translation>
     </message>
     <message>
         <source>Put .dic and .aff files in the “Dictionary” folder</source>
@@ -15377,10 +15620,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Project</source>
         <translation type="unfinished">โปรเจกต์</translation>
-    </message>
-    <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Built in</source>
@@ -16311,6 +16550,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
         <source>Add an MCP server</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16485,6 +16728,42 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Downloading the AI component · %1 of %2 MB</source>
         <translation>กำลังดาวน์โหลดคอมโพเนนต์ AI · %1 จาก %2 MB</translation>
+    </message>
+    <message>
+        <source>Changed</source>
+        <translation>เปลี่ยนแล้ว</translation>
+    </message>
+    <message>
+        <source>Reset %1</source>
+        <translation>รีเซ็ต %1</translation>
+    </message>
+    <message>
+        <source>Use yours</source>
+        <translation>ใช้ของคุณ</translation>
+    </message>
+    <message>
+        <source>Reset to the default</source>
+        <translation>รีเซ็ตเป็นค่าเริ่มต้น</translation>
+    </message>
+    <message>
+        <source>%1 options</source>
+        <translation>ตัวเลือกของ %1</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>รีเซ็ต</translation>
+    </message>
+    <message>
+        <source>Copy setting id</source>
+        <translation>คัดลอกรหัสการตั้งค่า</translation>
+    </message>
+    <message>
+        <source>Copy link</source>
+        <translation>คัดลอกลิงก์</translation>
+    </message>
+    <message>
+        <source>settings.toml has an error on line %1.</source>
+        <translation>settings.toml มีข้อผิดพลาดที่บรรทัด %1</translation>
     </message>
 </context>
 <context>
@@ -17135,6 +17414,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>การตั้งค่า</translation>
     </message>
     <message>
+        <source>Open in Settings…</source>
+        <translation>เปิดในการตั้งค่า…</translation>
+    </message>
+    <message>
         <source>Update from file…</source>
         <translation>อัปเดตจากไฟล์…</translation>
     </message>
@@ -17148,7 +17431,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Setting not kept</source>
-        <translation>ไม่ได้เก็บการตั้งค่า</translation>
+        <translation type="vanished">ไม่ได้เก็บการตั้งค่า</translation>
     </message>
     <message>
         <source>Install from file…</source>
@@ -17175,6 +17458,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Close</source>
         <translation>ปิด</translation>
+    </message>
+    <message>
+        <source>Also in Settings › Updates and privacy</source>
+        <translation>อยู่ใน การตั้งค่า › การอัปเดตและความเป็นส่วนตัว ด้วย</translation>
     </message>
     <message>
         <source>Choose a plugin package</source>
@@ -17498,6 +17785,66 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>ทำงานได้เฉพาะนอกโหมดการแปล</translation>
     </message>
     <message>
+        <source>The package lacks its program for this computer, %1.</source>
+        <translation>แพ็กเกจไม่มีโปรแกรมสำหรับคอมพิวเตอร์เครื่องนี้ %1</translation>
+    </message>
+    <message>
+        <source>Downloads %1 from %2 (%3)</source>
+        <translation>ดาวน์โหลด %1 จาก %2 (%3)</translation>
+    </message>
+    <message>
+        <source>Not available for this computer</source>
+        <translation>ไม่พร้อมใช้งานบนคอมพิวเตอร์เครื่องนี้</translation>
+    </message>
+    <message>
+        <source>Programs</source>
+        <translation>โปรแกรม</translation>
+    </message>
+    <message>
+        <source>%1 isn’t available for this computer</source>
+        <translation>%1 ไม่พร้อมใช้งานบนคอมพิวเตอร์เครื่องนี้</translation>
+    </message>
+    <message>
+        <source>%1 isn’t downloaded</source>
+        <translation>ยังไม่ได้ดาวน์โหลด %1</translation>
+    </message>
+    <message>
+        <source>Downloading %1…</source>
+        <translation>กำลังดาวน์โหลด %1…</translation>
+    </message>
+    <message>
+        <source>Download now</source>
+        <translation>ดาวน์โหลดเลย</translation>
+    </message>
+    <message>
+        <source>Downloads the programs %1 needs</source>
+        <translation>ดาวน์โหลดโปรแกรมที่ %1 ต้องใช้</translation>
+    </message>
+    <message>
+        <source>Its programs aren’t downloaded: “Let plugins connect to the internet” is off.</source>
+        <translation>ยังไม่ได้ดาวน์โหลดโปรแกรมของปลั๊กอิน: “อนุญาตให้ปลั๊กอินเชื่อมต่ออินเทอร์เน็ต” ปิดอยู่</translation>
+    </message>
+    <message>
+        <source>%1 couldn’t be downloaded: %2</source>
+        <translation>ดาวน์โหลด %1 ไม่ได้: %2</translation>
+    </message>
+    <message>
+        <source>it isn’t the file the plugin names.</source>
+        <translation>ไฟล์ที่ดาวน์โหลดไม่ใช่ไฟล์ที่ปลั๊กอินระบุไว้</translation>
+    </message>
+    <message>
+        <source>it couldn’t be unpacked (%1).</source>
+        <translation>แตกไฟล์ไม่ได้ (%1)</translation>
+    </message>
+    <message>
+        <source>it doesn’t hold %1.</source>
+        <translation>ไฟล์ไม่มี %1 อยู่ข้างใน</translation>
+    </message>
+    <message>
+        <source>it couldn’t be kept.</source>
+        <translation>บันทึกไฟล์ไว้ไม่ได้</translation>
+    </message>
+    <message>
         <source>Colour theme: %1</source>
         <translation>ธีมสี: %1</translation>
     </message>
@@ -17697,7 +18044,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Project</source>
-        <translation>โปรเจกต์</translation>
+        <translation type="vanished">โปรเจกต์</translation>
     </message>
     <message>
         <source>Uses yours</source>
@@ -17710,6 +18057,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Set in project.local.toml</source>
         <translation>ตั้งไว้ใน project.local.toml</translation>
+    </message>
+    <message>
+        <source>Project: %1</source>
+        <translation>โปรเจกต์: %1</translation>
     </message>
     <message>
         <source>Not set</source>
@@ -17745,7 +18096,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>project.toml could not be written, so some Project settings were not saved.</source>
-        <translation>เขียน project.toml ไม่ได้ การตั้งค่าโปรเจกต์บางรายการจึงไม่ได้บันทึก</translation>
+        <translation type="vanished">เขียน project.toml ไม่ได้ การตั้งค่าโปรเจกต์บางรายการจึงไม่ได้บันทึก</translation>
     </message>
     <message>
         <source>Saving a file writes the switched-on fields into its Script Info.</source>
@@ -17868,23 +18219,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Discord</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>In this project</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show name</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Details (first line)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>State (second line)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -18208,6 +18547,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Back</source>
+        <translation>ย้อนกลับ</translation>
+    </message>
+    <message>
+        <source>Back (Alt+Left)</source>
+        <translation>ย้อนกลับ (Alt+Left)</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n picked</source>
+        <translation>
+            <numerusform>เลือก %n</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>ตกลง</translation>
+    </message>
+    <message>
         <source>unavailable: %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18376,6 +18733,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>ซ่อน</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>แสดง</translation>
     </message>
 </context>
 <context>
@@ -19176,6 +19541,30 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Rendering</source>
         <translation>การเรนเดอร์</translation>
+    </message>
+    <message>
+        <source>Reading limits</source>
+        <translation>ขีดจำกัดการอ่าน</translation>
+    </message>
+    <message>
+        <source>Use my settings</source>
+        <translation>ใช้การตั้งค่าของฉัน</translation>
+    </message>
+    <message>
+        <source>CPS warning</source>
+        <translation>คำเตือน CPS</translation>
+    </message>
+    <message>
+        <source>CPS error</source>
+        <translation>ข้อผิดพลาด CPS</translation>
+    </message>
+    <message>
+        <source>Characters per line</source>
+        <translation>อักขระต่อบรรทัด</translation>
+    </message>
+    <message>
+        <source>Lines</source>
+        <translation>จำนวนบรรทัด</translation>
     </message>
     <message>
         <source>Save</source>
@@ -21467,10 +21856,6 @@ because it was edited.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>From plugins</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21479,15 +21864,7 @@ because it was edited.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy to mine</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Move to project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Move to mine</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -21659,8 +22036,20 @@ because it was edited.</source>
         <translation>นำไปใช้</translation>
     </message>
     <message>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
         <source>New catalogue</source>
         <translation>แคตตาล็อกใหม่</translation>
+    </message>
+    <message>
+        <source>Copy to yours</source>
+        <translation>คัดลอกไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
     </message>
     <message>
         <source>Colours and transparency</source>
@@ -24305,8 +24694,8 @@ Styles deleted:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
     </message>
     <message>
         <source>Save as preset…</source>
@@ -24317,6 +24706,14 @@ Styles deleted:
         <translation>เปลี่ยนชื่อพรีเซ็ต…</translation>
     </message>
     <message>
+        <source>Copy to yours</source>
+        <translation>คัดลอกไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
+    </message>
+    <message>
         <source>Delete preset…</source>
         <translation>ลบพรีเซ็ต…</translation>
     </message>
@@ -24325,15 +24722,7 @@ Styles deleted:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy to mine</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Move to project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Move to mine</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -26792,8 +27181,16 @@ or codecs or a splitter may be missing</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
+        <source>Copy to yours</source>
+        <translation>คัดลอกไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
     </message>
     <message>
         <source>yours</source>
@@ -26893,15 +27290,7 @@ or codecs or a splitter may be missing</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy to mine</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Move to project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Move to mine</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -28310,8 +28699,8 @@ do not work on comments</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mine</source>
-        <translation type="unfinished"></translation>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
     </message>
     <message>
         <source>Where to save</source>
@@ -28370,15 +28759,15 @@ do not work on comments</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy to mine</source>
-        <translation type="unfinished"></translation>
+        <source>Copy to yours</source>
+        <translation>คัดลอกไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
     </message>
     <message>
         <source>Move to project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Move to mine</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
