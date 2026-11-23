@@ -84,7 +84,7 @@ public:
     }
 
     std::vector<PluginIconTheme> themes;
-    QHash<QString, QByteArray> own; // by pluginIconRole
+    QHash<QString, QByteArray> own;
     QPointer<SettingsStore> settings;
     int generation = 0;
 
