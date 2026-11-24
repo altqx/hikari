@@ -12653,6 +12653,13 @@ private slots:
                                     QStringLiteral("fontCollectorRowFamily"));
             QVERIFY2(!family->property("truncated").toBool(), qPrintable(family->property("text").toString()));
         }
+        auto *foundRow = dialogItem("fontCollectorDialog", "fontCollectorRow0");
+        QVERIFY(!findItem(foundRow, QStringLiteral("fontCollectorRowGlyph"))->isVisible());
+        auto *missingGlyph = findItem(missingRow, QStringLiteral("fontCollectorRowGlyph"));
+        QVERIFY(missingGlyph->isVisible());
+        QCOMPARE(missingGlyph->property("iconRole").toString(), QStringLiteral("notice-error"));
+        QCOMPARE(findItem(foundRow, QStringLiteral("fontCollectorRowFamily"))->x(),
+                 findItem(missingRow, QStringLiteral("fontCollectorRowFamily"))->x());
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorRow1"), "clicked"));
         QTRY_COMPARE(session->selection().active, std::optional(lines[1]->id));
         QVERIFY(QMetaObject::invokeMethod(missingRow, "clicked"));

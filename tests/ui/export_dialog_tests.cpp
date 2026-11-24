@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
 
 using namespace hikari;
@@ -580,6 +581,12 @@ private slots:
         QVERIFY(!open("plain.ass", kPlain).isEmpty());
         openDialog();
         choose("srt", dir.filePath(QStringLiteral("plain.srt")));
+        const auto footerGap = [&] {
+            const QRectF exportRect = part("exportRun")->mapRectToScene(part("exportRun")->boundingRect());
+            const QRectF cancelRect = part("exportCancel")->mapRectToScene(part("exportCancel")->boundingRect());
+            return std::max(cancelRect.left() - exportRect.right(), exportRect.left() - cancelRect.right());
+        };
+        QTRY_VERIFY2(footerGap() > 0 && footerGap() <= 12, qPrintable(QString::number(footerGap())));
         run();
         QTRY_VERIFY(dialog()->property("reported").toBool());
         QVERIFY(part("exportNothingLost")->isVisible());

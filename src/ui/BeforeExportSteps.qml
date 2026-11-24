@@ -508,10 +508,10 @@ ColumnLayout {
                                 text: block.chipText(stepRow.modelData)
                                 color: Theme.muted
                                 font: block.host.fontAt(11)
-                                leftPadding: 6
-                                rightPadding: 6
-                                topPadding: 1
-                                bottomPadding: 1
+                                leftPadding: 8
+                                rightPadding: 8
+                                implicitHeight: Theme.controlHeight
+                                verticalAlignment: Text.AlignVCenter
                                 background: Rectangle { color: "transparent"; border.color: Theme.line; radius: height / 2 }
                             }
                             IconToolButton {

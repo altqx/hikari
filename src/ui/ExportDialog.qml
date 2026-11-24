@@ -487,16 +487,21 @@ DialogWindow {
                                             contentItem: Item {}
                                             background: Rectangle {
                                                 color: swatch.colour.length > 0 ? swatch.colour : Theme.field
-                                                border.color: swatch.activeFocus ? Theme.focus : swatch.enabled ? Theme.control : Theme.disabled
-                                                radius: 3
-                                                clip: true
-                                                Rectangle {
+                                                border.color: swatch.enabled ? Theme.control : Theme.disabled
+                                                radius: Theme.radius
+                                                FocusRing { control: swatch; radius: Theme.radius + 1 }
+                                                Item {
+                                                    anchors.fill: parent
+                                                    anchors.margins: parent.border.width
                                                     visible: swatch.colour.length === 0
-                                                    anchors.centerIn: parent
-                                                    width: parent.width * 1.2
-                                                    height: 1
-                                                    rotation: -35
-                                                    color: Theme.danger
+                                                    clip: true
+                                                    Rectangle {
+                                                        anchors.centerIn: parent
+                                                        width: parent.width * 1.2
+                                                        height: 1
+                                                        rotation: -35
+                                                        color: Theme.danger
+                                                    }
                                                 }
                                             }
                                         }
@@ -795,7 +800,7 @@ DialogWindow {
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             onClicked: dialog.run(false)
         },
-        Button {
+        FooterButton {
             objectName: "exportShowFile"
             visible: dialog.reported
             flat: true

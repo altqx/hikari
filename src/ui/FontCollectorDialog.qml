@@ -372,13 +372,18 @@ DialogWindow {
                             Layout.preferredWidth: fontList.familyWidth + 16 + 8
                             Layout.maximumWidth: Layout.preferredWidth
                             Layout.alignment: Qt.AlignVCenter
-                            Icon {
-                                objectName: "fontCollectorRowGlyph"
+                            Item {
+                                width: 16
+                                height: 16
                                 anchors.verticalCenter: parent.verticalCenter
-                                iconRole: fontRow.found ? "karaoke-check" : "notice-warning"
-                                size: 16
-                                color: fontRow.statusColour
-                                accentColor: fontRow.statusColour
+                                Icon {
+                                    objectName: "fontCollectorRowGlyph"
+                                    visible: !fontRow.found
+                                    iconRole: fontRow.status === "simulated" ? "notice-warning" : "notice-error"
+                                    size: 16
+                                    color: fontRow.statusColour
+                                    accentColor: fontRow.statusColour
+                                }
                             }
                             Label {
                                 objectName: "fontCollectorRowFamily"
@@ -563,7 +568,7 @@ DialogWindow {
                 Accessible.name: qsTr("More ways to start")
                 contentItem: Icon {
                     iconRole: "chevron-down"
-                    size: 12
+                    size: 16
                     color: startButton.enabled ? Theme.onAccent : Theme.disabled
                     accentColor: color
                 }
