@@ -5,57 +5,130 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Hikari.Ui
 
-Rectangle {
+HomeCard {
     id: card
-    objectName: "whatsNewCard"
-    required property var whatsNew
-    property font smallFont: Qt.font({})
-    color: Theme.panel
-    border.color: Theme.line
-    Accessible.role: Accessible.Grouping
-    Accessible.name: title.text
+    required property HomePage home
+    required property WhatsNewContent news
+    property bool showsPicture: true
+    property int itemCount: news ? news.items.length : 0
+    readonly property var shownItems: news.items.slice(0, itemCount)
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 1
-        spacing: 0
-        RowLayout {
+    objectName: "homeWhatsNew"
+    Accessible.name: heading.text
+    spacing: 10
+
+    RowLayout {
+        spacing: 8
+        Layout.fillWidth: true
+        Icon { iconRole: "whats-new"; size: 16 }
+        Label {
+            id: heading
+            objectName: "whatsNewHeading"
+            text: qsTr("New in %1").arg(card.home.version)
+            font: card.home.titleFont
+            elide: Text.ElideRight
             Layout.fillWidth: true
-            Layout.minimumHeight: 40
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            spacing: 12
-            Label {
-                id: title
-                text: qsTranslate("HikariSub.MainWindow", "What’s new")
-                font.bold: true
+        }
+        IconToolButton {
+            objectName: "whatsNewClose"
+            iconRole: "tab-close"
+            text: qsTr("Close until the next version")
+            onClicked: card.home.closeWhatsNew()
+        }
+    }
+
+    Item {
+        objectName: "whatsNewPicture"
+        visible: card.showsPicture && card.news.picture.toString().length > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: 108
+        Accessible.role: Accessible.Graphic
+        Accessible.name: card.news.caption
+        Accessible.description: card.news.credit
+        Image {
+            anchors.fill: parent
+            source: card.news.picture
+            fillMode: Image.PreserveAspectCrop
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -Theme.radius
+            radius: 2 * Theme.radius
+            border.width: Theme.radius
+            border.color: Theme.panel
+            color: "transparent"
+        }
+        Label {
+            id: caption
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 6
+            width: Math.min(implicitWidth, parent.width - 16)
+            elide: Text.ElideRight
+            text: card.news.caption
+            font: card.home.smallFont
+            color: "white"
+            style: Text.Outline
+            styleColor: "#cc000000"
+        }
+        HoverHandler { id: pictureHover }
+        ToolTip.visible: pictureHover.hovered && card.news.credit.length > 0
+        ToolTip.text: card.news.credit
+    }
+
+    Repeater {
+        model: card.shownItems
+        delegate: ColumnLayout {
+            id: entry
+            required property var modelData
+            required property int index
+            objectName: "whatsNewItem" + index
+            spacing: 8
+            Layout.fillWidth: true
+            Rectangle {
+                visible: entry.index > 0
+                color: Theme.line
+                implicitHeight: 1
                 Layout.fillWidth: true
             }
-            Label {
-                objectName: "whatsNewSince"
-                visible: card.whatsNew.since.length > 0
-                text: qsTr("Since %1").arg(card.whatsNew.since)
-                color: Theme.muted
-                font: card.smallFont
+            RowLayout {
+                spacing: 8
+                Layout.fillWidth: true
+                Icon {
+                    iconRole: entry.modelData.icon
+                    size: 16
+                    color: Theme.accent
+                    accentColor: Theme.accent
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 1
+                }
+                ColumnLayout {
+                    spacing: 2
+                    Layout.fillWidth: true
+                    Label {
+                        text: entry.modelData.name
+                        font: card.home.nameFont
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        text: entry.modelData.text
+                        font: card.home.bodyFont
+                        color: Theme.muted
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
-        ReleaseNotesView {
-            objectName: "whatsNewNotes"
-            whatsNew: card.whatsNew
-            smallFont: card.smallFont
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Accessible.name: title.text
-        }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
-        LinkButton {
-            objectName: "whatsNewAll"
-            Layout.margins: 8
-            Layout.leftMargin: 14
-            iconRole: "open-link"
-            text: qsTranslate("HikariSub.MainWindow", "All release notes")
-            onClicked: card.whatsNew.openAllReleaseNotes()
-        }
+    }
+
+    Button {
+        objectName: "whatsNewAll"
+        flat: true
+        Layout.leftMargin: -leftPadding
+        text: qsTr("All that’s new")
+        font: card.home.bodyFont
+        onClicked: card.home.allNewsRequested()
     }
 }

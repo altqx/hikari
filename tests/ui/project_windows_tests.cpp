@@ -406,12 +406,11 @@ private slots:
         QCOMPARE(application->projectRoot(0), canonical(show));
         QCOMPARE(application->projectOf(0), canonical(show));
         QTRY_COMPARE(window->title(), QStringLiteral("Show S01 - HikariSub"));
-        QTRY_COMPARE(named("homeProjectName")->property("text").toString(), QStringLiteral("Show S01"));
         QVERIFY(named("closeProjectMenuItem")->property("enabled").toBool());
         const QVariantList recent = application->homeRecentProjects();
         QCOMPARE(recent.size(), 1);
         QCOMPARE(recent.first().toMap().value(QStringLiteral("path")).toString(), canonical(show));
-        QTRY_VERIFY(qobject_cast<QQuickItem *>(named("homeProjectsRecent"))->isVisible());
+        QTRY_VERIFY(qobject_cast<QQuickItem *>(named("homeRecentTab"))->isVisible());
 
         QVERIFY(application->openFile(writeAss(show + QStringLiteral("/ep01.ass"), "one")));
         QTRY_COMPARE(window->title(), QStringLiteral("ep01.ass - Show S01 - HikariSub"));

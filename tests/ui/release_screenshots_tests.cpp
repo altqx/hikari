@@ -25,6 +25,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QPainter>
@@ -562,12 +563,14 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
         QVERIFY(v.value(QStringLiteral("hasVideo")).toBool());
         const int width = v.value(QStringLiteral("videoWidth")).toInt();
         const int height = v.value(QStringLiteral("videoHeight")).toInt();
+        if (v.value(QStringLiteral("subsWidth")).toInt() == width && v.value(QStringLiteral("subsHeight")).toInt() == height)
+            return;
         QVERIFY(application->resample(v.value(QStringLiteral("subsWidth")).toInt(),
                                       v.value(QStringLiteral("subsHeight")).toInt(), width, height, false));
         QCOMPARE(application->resampleValues().value(QStringLiteral("subsHeight")).toInt(), height);
     }
 
-    void giveDefaultAFilmSubtitleLook()
+    void giveDefaultAFilmSubtitleLook(const char *size = "48", const char *outline = "2.5")
     {
         auto &styles = application->styleManager();
         QVariantMap values = styles.beginEdit(false, 0);
@@ -576,13 +579,13 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
             return QVariantMap{{QStringLiteral("r"), r}, {QStringLiteral("g"), g}, {QStringLiteral("b"), b}, {QStringLiteral("a"), a}};
         };
         values.insert(QStringLiteral("fontname"), QStringLiteral("Noto Sans Medium"));
-        values.insert(QStringLiteral("fontsize"), QStringLiteral("48"));
+        values.insert(QStringLiteral("fontsize"), QString::fromLatin1(size));
         values.insert(QStringLiteral("bold"), false);
         values.insert(QStringLiteral("primary"), colour(246, 244, 238, 0));
         values.insert(QStringLiteral("outline"), colour(18, 18, 22, 0));
         values.insert(QStringLiteral("back"), colour(0, 0, 0, 140));
         values.insert(QStringLiteral("borderStyle"), 1);
-        values.insert(QStringLiteral("outlineWidth"), QStringLiteral("2.5"));
+        values.insert(QStringLiteral("outlineWidth"), QString::fromLatin1(outline));
         values.insert(QStringLiteral("shadow"), QStringLiteral("1.5"));
         values.insert(QStringLiteral("alignment"), QStringLiteral("2"));
         values.insert(QStringLiteral("marginLeft"), QStringLiteral("120"));
@@ -669,6 +672,26 @@ private slots:
         applyLayout("Typesetting");
         showVideoAt(kSignFrame);
         shoot(QStringLiteral("get-started"), QStringLiteral("typesetting"));
+    }
+
+    void whatsNewPicture()
+    {
+        openCommonsDialogue(kEditingFrame);
+        giveDefaultAFilmSubtitleLook("120", "3");
+        QTest::mouseMove(window, QPoint(1, 1));
+        setTheme(QStringLiteral("dark"));
+        const QImage whole = window->grabWindow();
+        save(whole, QStringLiteral("whats-new"), QStringLiteral("window-dark"));
+
+        const qreal dpr = window->effectiveDevicePixelRatio();
+        const QRect region(QRectF(QPointF(0, 0) * dpr, QSizeF(1200, 432) * dpr).toAlignedRect());
+        const QImage picture = whole.copy(region).scaled(600, 216, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const QString path = out + QStringLiteral("/whats-new/0.1.0-beta.6.jpg");
+        int quality = 92;
+        while (quality > 40 && (!picture.save(path, "JPG", quality) || QFileInfo(path).size() > 150 * 1024))
+            quality -= 4;
+        QVERIFY(QFileInfo(path).size() <= 150 * 1024);
+        QCOMPARE(QImage(path).size(), QSize(600, 216));
     }
 
     void basicsLineEditor()

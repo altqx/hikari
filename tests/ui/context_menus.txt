@@ -382,13 +382,12 @@ Home row > Copy path
 Home row > -
 Home row > Remove from list
 Home row > Remove missing files
-Home project row
-Home project row > Open
-Home project row > Show in folder
-Home project row > Copy path
-Home project row > -
-Home project row > Remove from list
-Home project row > Remove missing folders
+Home More
+Home More > Import text… [GLOBAL_IMPORT_TEXT]
+Home More > Import settings… [GLOBAL_IMPORT_LEGACY_SETTINGS]
+Home More > Load session from file… [GLOBAL_LOAD_EXTERNAL_SESSION]
+Home More > -
+Home More > New files use no catalogue…
 Reference tray
 Reference tray > Copy
 Reference tray > -

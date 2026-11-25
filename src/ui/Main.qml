@@ -5794,7 +5794,7 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
-        spaceAbove: documentTabBar.height
+        version: root.updates.version
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -5803,17 +5803,23 @@ ApplicationWindow {
         onRestoreRequested: sessionWindows.load()
         offer: sessionWindows.offer
         onAutosavesRequested: autosaves.show()
-        whatsNew: root.whatsNew.releases.length > 0 ? whatsNewCard : null
         onRecentChosen: path => { if (!root.app.revealRecent(path)) root.openSubtitles(path) }
+        onQuickOpenRequested: typed => quickOpen.open(typed)
+        onCommandRequested: command => root.globalHotkey(command)
+        onSettingRequested: setting => root.openSettingLink(setting, false)
+        onPluginsRequested: (view, plugin) => {
+            if (view === "market") {
+                pluginManagerDialog.show()
+                pluginManagerDialog.showView("market")
+            } else {
+                pluginManagerDialog.showPlugin(plugin)
+            }
+        }
+        onAllNewsRequested: root.whatsNew.releases.length > 0 ? root.lazy(whatsNewDialogLoader).open()
+                                                               : root.whatsNew.openAllReleaseNotes()
+        onAiTurnOnRequested: root.app.settings.setValue("ai.off", false)
         onVisibleChanged: visible ? Qt.callLater(takeFocus) : Qt.callLater(root.focusAfterHome)
         Component.onCompleted: if (visible) Qt.callLater(takeFocus)
-    }
-    Component {
-        id: whatsNewCard
-        WhatsNewCard {
-            whatsNew: root.whatsNew
-            smallFont: homePage.smallFont
-        }
     }
     function focusAfterHome() {
         if (homePage.visible || (root.activeFocusItem && root.activeFocusItem !== root.contentItem))

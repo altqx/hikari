@@ -7599,6 +7599,13 @@ Failed to copy %2 fonts.</source>
         <source>Home</source>
         <translation>முகப்பு</translation>
     </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>மேலும் %n</numerusform>
+            <numerusform>மேலும் %n</numerusform>
+        </translation>
+    </message>
     <message>
         <source>New</source>
         <translation>புதிய</translation>
@@ -7620,6 +7627,22 @@ Failed to copy %2 fonts.</source>
         <translation>வீடியோவைத் திற…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>மேலும்</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>புதிய கோப்புகள் பயன்படுத்துவது: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>புதிய கோப்புகள் எந்தப் பாணிப் பட்டியலையும் பயன்படுத்தாது…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>கோப்புகள், திட்டப்பணிகள், கட்டளைகளைத் தேடு</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>கடைசி அமர்வு</translation>
     </message>
@@ -7627,12 +7650,24 @@ Failed to copy %2 fonts.</source>
         <source>1 document</source>
         <translation>1 ஆவணம்</translation>
     </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>தொடர்க: %1</translation>
+    </message>
     <message numerus="yes">
         <source>%n documents</source>
         <translation>
             <numerusform>%n ஆவணம்</numerusform>
             <numerusform>%n ஆவணங்கள்</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>விட்ட இடத்திலிருந்து தொடர்க</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>கடைசித் தாவல்கள்: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -7664,15 +7699,23 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>சமீபத்திய திட்டப்பணிகள் இல்லை</translation>
+        <translation type="vanished">சமீபத்திய திட்டப்பணிகள் இல்லை</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>பொருந்தும் திட்டப்பணிகள் இல்லை</translation>
+        <translation type="vanished">பொருந்தும் திட்டப்பணிகள் இல்லை</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>சமீபத்திய திட்டப்பணிகளை வடிகட்டு</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>நீங்கள் திறக்கும் கோப்புகளும் திட்டப்பணிகளும் இங்கே காட்டப்படும்.</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>“%1” உடன் எதுவும் பொருந்தவில்லை.</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -7681,6 +7724,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recent files</source>
         <translation>சமீபத்திய கோப்புகள்</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>சமீபத்தியவை</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>கோப்புகள்</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>திட்டப்பணிகள்</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -7692,19 +7747,19 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Name</source>
-        <translation>பெயர்</translation>
+        <translation type="vanished">பெயர்</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>கடைசியாகத் திறந்தது</translation>
+        <translation type="vanished">கடைசியாகத் திறந்தது</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>சமீபத்திய கோப்புகள் இல்லை</translation>
+        <translation type="vanished">சமீபத்திய கோப்புகள் இல்லை</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>பொருந்தும் கோப்புகள் இல்லை</translation>
+        <translation type="vanished">பொருந்தும் கோப்புகள் இல்லை</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -7744,7 +7799,80 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>%1 முதல்</translation>
+        <translation type="vanished">%1 முதல்</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>செருகுநிரல்கள்</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>%n புதுப்பிப்பு</numerusform>
+            <numerusform>%n புதுப்பிப்புகள்</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>அதிகாரப்பூர்வ செருகுநிரல்கள் வடிவங்கள், முன்னமைவுகள், தீம்களைச் சேர்க்கின்றன.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>%n இயக்கத்தில்</numerusform>
+            <numerusform>%n இயக்கத்தில்</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>%n புதுப்பிப்பு கூடுதல் அனுமதிகளைக் கேட்கிறது.</numerusform>
+            <numerusform>%n புதுப்பிப்புகள் கூடுதல் அனுமதிகளைக் கேட்கின்றன.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>புதுப்பிப்புச் சரிபார்ப்புகள் முடக்கத்தில் உள்ளன.</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>மதிப்பாய்வு செய்…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>அனைத்தையும் புதுப்பி</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>நிர்வகிக்கவும்</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>சந்தை</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI முடக்கத்தில் உள்ளது</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>மொழிபெயர்ப்பு உதவி, மதிப்பாய்வு, முகவர் பலகம். நீங்கள் AI ஐ இயக்கும் வரை எதுவும் அனுப்பப்படாது.</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>இயக்கு…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>%1 இல் புதியவை</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>அடுத்த பதிப்பு வரை மூடு</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>புதியவை அனைத்தும்</translation>
     </message>
 </context>
 <context>
@@ -29883,6 +30011,45 @@ do not work on comments</source>
     <message>
         <source>Delete segment</source>
         <translation>துண்டை நீக்கு</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>HikariSub இன் புதிய தோற்றம்</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>அமைதியான தோற்றம்</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>அமைதியான வண்ணங்கள், தலைப்புப் பட்டியில் ஆவணத் தாவல்கள், உங்கள் பணியை முன்வைக்கும் முகப்புப் பக்கம்.</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>முழுத் திரை, டைப்செட்டிங்கிற்கும்</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>எளிய பயன்முறை கட்டுப்பாடுகளைக் கீழே வைத்து முழுப் படத்தையும் காட்டுகிறது; வெளியேறாமலே பாணிகளைத் திருத்தலாம், ஒவ்வொன்றாகப் பார்க்கலாம்.</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>ஒரே சாளரத்தில் அமைப்புகள்</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>தேடல் எந்த அமைப்பையும் கண்டுபிடிக்கும்; ஒவ்வொரு மாற்றமும் உடனே பொருந்தும்.</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>செருகுநிரல்களால் இன்னும் அதிகம்</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>செருகுநிரல்கள் வடிவங்கள், தீம்கள், படவுருக்கள், தளவமைப்புகள், பாணிப் பட்டியல்கள், அகராதிகளைச் சேர்க்கலாம்; அவற்றை எந்த நிரலாக்க மொழியிலும் எழுதலாம்.</translation>
     </message>
 </context>
 <context>

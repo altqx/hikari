@@ -7522,6 +7522,12 @@ Failed to copy %2 fonts.</source>
         <source>Home</source>
         <translation>홈</translation>
     </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>외 %n개</numerusform>
+        </translation>
+    </message>
     <message>
         <source>New</source>
         <translation>새로 만들기</translation>
@@ -7543,6 +7549,22 @@ Failed to copy %2 fonts.</source>
         <translation>영상 열기…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>더 보기</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>새 파일에 사용: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>새 파일에 스타일 목록 사용 안 함…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>파일, 프로젝트, 명령 검색</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>마지막 작업</translation>
     </message>
@@ -7550,11 +7572,23 @@ Failed to copy %2 fonts.</source>
         <source>1 document</source>
         <translation>문서 1개</translation>
     </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>이어서 하기: %1</translation>
+    </message>
     <message numerus="yes">
         <source>%n documents</source>
         <translation>
             <numerusform>문서 %n개</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>하던 작업 이어서 하기</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>마지막 탭: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -7586,15 +7620,23 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>최근 프로젝트 없음</translation>
+        <translation type="vanished">최근 프로젝트 없음</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>일치하는 프로젝트 없음</translation>
+        <translation type="vanished">일치하는 프로젝트 없음</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>최근 프로젝트 필터</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>여는 파일과 프로젝트가 여기에 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>“%1”과(와) 일치하는 항목이 없습니다.</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -7603,6 +7645,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recent files</source>
         <translation>최근 파일</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>최근</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>파일</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>프로젝트</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -7614,19 +7668,19 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Name</source>
-        <translation>이름</translation>
+        <translation type="vanished">이름</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>마지막 열람</translation>
+        <translation type="vanished">마지막 열람</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>최근 파일 없음</translation>
+        <translation type="vanished">최근 파일 없음</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>일치하는 파일 없음</translation>
+        <translation type="vanished">일치하는 파일 없음</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -7666,7 +7720,77 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>%1부터</translation>
+        <translation type="vanished">%1부터</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>플러그인</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>업데이트 %n개</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>공식 플러그인은 형식, 프리셋, 테마를 추가합니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>%n개 켜짐</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>업데이트 %n개가 더 많은 권한을 요청합니다.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>업데이트 확인이 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>검토…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>모두 업데이트</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>관리</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>마켓플레이스</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI가 꺼져 있음</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>번역 도움, 검토, 에이전트 패널. AI를 켜기 전에는 아무것도 전송되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>켜기…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>%1의 새로운 기능</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>다음 버전까지 닫기</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>새로운 기능 모두 보기</translation>
     </message>
 </context>
 <context>
@@ -29631,6 +29755,45 @@ do not work on comments</source>
     <message>
         <source>Delete segment</source>
         <translation>세그먼트 삭제</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>HikariSub의 새로운 모습</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>더 차분한 모습</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>더 차분한 색상, 제목 표시줄의 문서 탭, 작업을 먼저 보여 주는 홈 페이지.</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>식자에도 쓸 수 있는 전체 화면</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>간단 모드에서는 조작 막대를 아래에 두고 화면 전체를 보여 주며, 나가지 않고도 스타일을 편집하고 차례로 넘겨 볼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>하나의 창에 모은 설정</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>검색으로 어떤 설정이든 찾을 수 있으며 모든 변경이 바로 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>플러그인으로 더 많이</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>플러그인은 형식, 테마, 아이콘, 레이아웃, 스타일 목록, 사전을 추가할 수 있으며 어떤 프로그래밍 언어로든 작성할 수 있습니다.</translation>
     </message>
 </context>
 <context>

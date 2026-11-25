@@ -307,6 +307,9 @@ std::vector<SettingDefinition> &definitions()
         {"workspace.gettingStarted", "", String, Workspace, Mapped, false, std::string()},
         // The side bars changed last (side_bars.h JSON); empty: a profile older than them.
         {"workspace.sideBars", "", String, Workspace, Mapped, false, std::string()},
+        {"home.recentTab", "", String, Workspace, Mapped, false, std::string("files")},
+        {"home.whatsNewClosed", "", String, Profile, Mapped, false, std::string()},
+        {"home.aiCardClosed", "", Bool, Profile, Mapped, false, false},
         {"notices.toasts", "", Bool, Profile, Mapped, false, true},
         {"notices.hiddenQuestions", "", StringList, Profile, Mapped, false, std::vector<std::string>()},
         {"styles.lastCatalog", "", String, Profile, Mapped, false, std::string()},

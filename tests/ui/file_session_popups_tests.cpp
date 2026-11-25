@@ -342,25 +342,25 @@ private slots:
             QVERIFY(before.openFile(writeAss(dir.filePath(QStringLiteral("ask/last.ass")), "l")));
         }
         start(1);
-        QObject *card = named("homeOffer");
+        QObject *card = named("homeContinue");
         QVERIFY(card);
         QTRY_VERIFY(card->property("visible").toBool());
-        QVERIFY(!shown("homeSession"));
+        QCOMPARE(card->property("shows").toString(), QStringLiteral("ask"));
         QVERIFY(!shown("startupBar"));
         QVERIFY(titles(*application).isEmpty());
-        QCOMPARE(named("homeOfferTitle")->property("text").toString(), QStringLiteral("Restore the last session?"));
-        QCOMPARE(named("homeOfferDetail")->property("text").toString(), QStringLiteral("1 document · last.ass"));
-        QVERIFY(shown("homeOfferRestore"));
-        QVERIFY(!shown("homeOfferAutosaves"));
-        QVERIFY(!shown("homeOfferDismiss"));
-        QObject *always = named("homeOfferAlways");
+        QCOMPARE(named("homeContinueTitle")->property("text").toString(), QStringLiteral("Restore the last session?"));
+        QCOMPARE(named("homeContinueLine")->property("text").toString(), QStringLiteral("1 document · last.ass"));
+        QVERIFY(shown("homeContinueRestore"));
+        QVERIFY(!shown("homeContinueAutosaves"));
+        QVERIFY(!shown("homeContinueDismiss"));
+        QObject *always = named("homeContinueAlways");
         QVERIFY(always->property("visible").toBool());
         always->setProperty("checked", true);
         QVERIFY(QMetaObject::invokeMethod(always, "toggled"));
         QCOMPARE(application->sessionRestore(), 2);
-        QVERIFY(QMetaObject::invokeMethod(named("homeOfferRestore"), "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(named("homeContinueRestore"), "clicked"));
         QTRY_COMPARE(titles(*application), QStringList{QStringLiteral("last.ass")});
-        QTRY_VERIFY(!card->property("visible").toBool());
+        QTRY_VERIFY(card->property("shows").toString() != QLatin1String("ask"));
         QVERIFY(!shown("startupBar"));
     }
 
