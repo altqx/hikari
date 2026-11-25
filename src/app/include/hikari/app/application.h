@@ -33,6 +33,7 @@
 #include "hikari/app/automation_shell.h"
 #include "hikari/app/lua_export_filters.h"
 #include "hikari/app/plugin_manager.h"
+#include "hikari/app/plugin_secrets.h"
 #include "hikari/app/plugin_marketplace.h"
 #include "hikari/app/plugin_runtime.h"
 #include "hikari/app/language_providers.h"
@@ -285,6 +286,7 @@ public:
         DiscordPresence::Config presence;
         // Unset: the keychain and <userFolder>/ai.
         std::optional<AiFeatures::Ports> aiPorts;
+        std::function<std::unique_ptr<application::ai::KeyStore>()> pluginKeychain;
         /// False: the default AI ports never look for, ask or start the Claude Code and Codex CLIs.
         bool externalAgents = true;
         StarPrompt::Config starPrompt;
@@ -367,6 +369,12 @@ public:
     Q_INVOKABLE QStringList projectWaitsForTrust(int shellWindow) const;
     // Writes each value that differs from the window's to project.toml and removes `cleared` from it; false when a write failed.
     Q_INVOKABLE bool applyProjectSettings(int shellWindow, const QVariantMap &values, const QStringList &cleared);
+    // The Project tab's plugin pages: the plugin manager's rows of the plugins that are on, each with only its projectable
+    // settings, and each setting with `project`: the Project's value, missing when it has none.
+    Q_INVOKABLE QVariantList projectPluginSettings(int shellWindow) const;
+    // Sets a plugin setting in project.toml; "null" removes it. Why it was refused, or "".
+    Q_INVOKABLE QString setProjectPluginSetting(int shellWindow, const QString &plugin, const QString &setting,
+                                                const QString &json);
     // The Project is untrusted and holds scripts (.hikari/automation/), a [plugins] table or AI keys it names.
     Q_INVOKABLE bool projectNeedsTrust(int shellWindow) const;
     // Why projectNeedsTrust: "scripts" (scripts or plugin settings) and "keys".
@@ -424,6 +432,7 @@ public:
     Q_INVOKABLE bool reloadTarget();
     Q_PROPERTY(QString encodingSuggestion READ encodingSuggestion NOTIFY encodingSuggestionChanged)
     Q_PROPERTY(bool canReopenWithEncoding READ canReopenWithEncoding NOTIFY encodingSuggestionChanged)
+    Q_PROPERTY(bool canAttach READ canAttach NOTIFY attachmentsChanged)
     bool canReopenWithEncoding() const;
     // The label of the legacy encoding the target's file looks like it is in; empty for UTF-8 and once dismissed.
     QString encodingSuggestion() const;
@@ -433,6 +442,23 @@ public:
     // Reads the target's file as `name` (an ICU name) into UTF-8; the Document starts modified, so the next save
     // writes UTF-8. A file that is not text in `name` keeps the Document as it is.
     Q_INVOKABLE bool reopenWithEncoding(const QString &name);
+
+    // An ASS editing target that takes edits.
+    bool canAttach() const;
+    // {name, font, size (decoded bytes)} for the editing target's attachments, in file order.
+    Q_INVOKABLE QVariantList attachmentRows() const;
+    // What to confirm before attaching `files`: one over 10 MB, a total over 50 MB, a font whose licence
+    // restricts embedding.
+    Q_INVOKABLE QStringList attachmentWarnings(bool fonts, const QList<QUrl> &files) const;
+    // One undo step ("Attach fonts" or "Attach graphics"); fonts are named as Aegisub names them ("_0").
+    // Nothing is attached when a file cannot be read.
+    Q_INVOKABLE bool attachFiles(bool fonts, const QList<QUrl> &files);
+    // One undo step ("Remove attachment"); rows as attachmentRows lists them.
+    Q_INVOKABLE bool removeAttachments(QList<int> rows);
+    // Where `row` extracts to in `folder`: its name without any folder part; empty when it has none.
+    Q_INVOKABLE QUrl attachmentFile(const QUrl &folder, int row) const;
+    // "written", "failed", or "exists" when `file` exists and `replace` is false.
+    Q_INVOKABLE QString extractAttachment(int row, const QUrl &file, bool replace);
     // id 0: the editing target. Its next save writes over the change on disk.
     Q_INVOKABLE bool acceptFileOnDisk(qulonglong id);
     // Opens the file on disk as the read-only reference and compares the two; false
@@ -705,9 +731,12 @@ public:
     Q_INVOKABLE bool addEditorWord(const QString &word, bool project = false);
     // options: {ignoreComments, ignoreUpperCase, project (Add to dictionary's tier)}. Each returns {found, available, line,
     // before, after, word, suggestions, replacement, changed, problem, unchanged,
-    // restarted}: found false: no errors; available false: no dictionary; line: the
-    // Grid's number; unchanged: the action did nothing; restarted: the Line changed since
-    // the word was shown, so the walk started again from it.
+    // restarted, lines, checked, tally, language, folder}: found false: no errors; available false: no
+    // dictionary; line: the Grid's number; unchanged: the action did nothing; restarted: the Line changed
+    // since the word was shown, so the walk started again from it; lines: the document's; checked: the
+    // lines walked; tally: {found, replaced, ignored, added}; language: the dictionary's name; folder:
+    // where dictionaries are looked for; from, to: the word in the Line editor's field, -1 when not shown;
+    // off: spelling is turned off in Settings, not missing a dictionary.
     Q_INVOKABLE QVariantMap openSpellChecker(const QVariantMap &options, int shellWindow);
     Q_INVOKABLE QVariantMap spellCheckerActivated(const QVariantMap &options);
     Q_INVOKABLE QVariantMap spellCheckerReplace(const QString &replacement, const QVariantMap &options);
@@ -717,6 +746,10 @@ public:
     Q_INVOKABLE QVariantMap spellCheckerIgnoreAll(const QString &word, const QVariantMap &options);
     Q_INVOKABLE QVariantMap spellCheckerAddWord(const QString &word, const QVariantMap &options);
     Q_INVOKABLE void closeSpellChecker(int shellWindow);
+    // [{symbol, name}]: the installed dictionaries, then the plugins'.
+    Q_INVOKABLE QVariantList dictionaryChoices() const;
+    // Into project.toml when the window's Project sets the language, else the user's settings.
+    Q_INVOKABLE void chooseDictionaryLanguage(const QString &symbol, int shellWindow);
     Q_INVOKABLE QStringList addedDictionaryWords() const;
     Q_INVOKABLE bool removeDictionaryWords(const QStringList &words);
     Q_PROPERTY(bool grammarOn READ grammarOn NOTIFY grammarChanged)
@@ -906,9 +939,9 @@ public:
     Q_INVOKABLE QString sampleFrame(int renderer, int width, int height);
     // device: an index into the opening's list.
     Q_INVOKABLE void playTestSound(int device);
-    // The controls' state at the defaults; nothing is stored until OK or Apply.
+    // The controls' state at the defaults; nothing is stored until applySettings.
     Q_INVOKABLE QVariantMap resetSettings(const QVariantMap &values);
-    // page: an OptionsPage id ("general", "appearance", ...); stored only at OK or Apply.
+    // page: an OptionsPage id ("general", "appearance", ...); stored only by applySettings.
     Q_INVOKABLE QVariantMap resetSettingsPage(const QVariantMap &values, const QString &page);
     // The conversion catalog's Styles.
     Q_INVOKABLE QStringList settingsStyles() const;
@@ -1270,6 +1303,7 @@ signals:
     void filesForwarded();
     void timecodesChanged();
     void encodingSuggestionChanged();
+    void attachmentsChanged();
     void keyframesChanged();
 
 private:
@@ -1540,6 +1574,7 @@ private:
     std::unique_ptr<AgentController> m_agent;
     std::unique_ptr<SkillsSettings> m_skillsSettings;
     std::unique_ptr<InlineAiController> m_inlineAi;
+    std::unique_ptr<PluginSecrets> m_pluginSecrets;
     std::unique_ptr<PluginManager> m_pluginManager;
     std::unique_ptr<PluginMarketplace> m_pluginMarketplace;
     std::unique_ptr<PluginPrograms> m_pluginPrograms;
@@ -1793,12 +1828,14 @@ private:
     void syncReadingProblems();
     std::optional<std::u16string> windowLineRaw(int shellWindow, int role) const;
     QVariantMap spellCheckState(int shellWindow, bool changed, const QString &problem = {});
+    bool spellingTurnedOff(int shellWindow) const;
     std::optional<QVariantMap> restartStaleSpellCheck(application::EditSession &session, const QVariantMap &options);
     void showSpellCheckWord(int shellWindow);
     struct SpellSlot {
         std::unique_ptr<application::SpellChecker> checker;
         // MUST KILL: set on first use even with spelling off; turning spelling on doesn't reset it.
         bool started = false;
+        bool failed = false;
     };
     // By dictionary language and Project folder; windows on both the same share a checker.
     std::map<QString, SpellSlot> m_spellCheckers;

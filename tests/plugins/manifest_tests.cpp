@@ -69,7 +69,8 @@ TEST(PluginManifest, EveryFieldReads)
     json["contributes"] = *Json::parse(R"({"commands": [{"id": "greet", "title": "Greet"}],
         "panels": [{"id": "board", "title": "Board"}, {"id": "notes", "title": "Notes", "area": "bottom"}],
         "settings": [{"id": "loud", "title": "Loud", "type": "boolean", "default": false},
-                     {"id": "mode", "title": "Mode", "type": "choice", "options": ["a", "b"], "default": "b"},
+                     {"id": "mode", "title": "Mode", "type": "choice",
+                      "options": [{"value": "a", "title": "A"}, {"value": "b", "title": "B"}], "default": "b"},
                      {"id": "count", "title": "Count", "type": "integer", "default": 3, "minimum": 1}]})");
     const auto m = parse(json);
     ASSERT_TRUE(m) << m.error().at << " " << m.error().detail;
@@ -294,8 +295,14 @@ TEST(PluginManifest, RepeatedIdsAndBadDefaultsAreRefused)
     EXPECT_EQ(repeated.kind, Kind::DuplicateId);
     EXPECT_EQ(repeated.at, "/contributes/commands/1/id");
 
-    json["contributes"] = *Json::parse(R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": ["a"], "default": "z"}]})");
+    json["contributes"] = *Json::parse(
+        R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": [{"value": "a", "title": "A"}], "default": "z"}]})");
     EXPECT_EQ(problem(json).kind, Kind::BadDefault);
+    json["contributes"] = *Json::parse(
+        R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": [{"value": "a", "title": "A"}], "default": "A"}]})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
+    json["contributes"] = *Json::parse(R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": ["a"], "default": "a"}]})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
     json["contributes"] = *Json::parse(R"({"settings": [{"id": "n", "title": "N", "type": "number", "default": 0.5, "minimum": 1}]})");
     EXPECT_EQ(problem(json).at, "/contributes/settings/0/default");
     json["contributes"] = *Json::parse(R"({"settings": [{"id": "n", "title": "N", "type": "integer", "default": 0.5}]})");
@@ -768,6 +775,41 @@ TEST(PluginManifest, AnMcpServerNamesADeclaredProgramWithoutTheApi)
     server["program"] = Json(std::string("srv"));
     json["contributes"]["mcpServers"].push(*Json::parse(R"({"id": "tools", "title": "Again", "program": "srv"})"));
     EXPECT_EQ(problem(json).kind, ManifestProblem::Kind::DuplicateId);
+}
+
+TEST(PluginManifest, AnAiToolNamesADeclaredCommandOnceWithSchemasInTheSubset)
+{
+    Json json = minimal();
+    json["contributes"] = *Json::parse(R"({"commands": [{"id": "count", "title": "Count"}, {"id": "fix", "title": "Fix"}],
+        "aiTools": [{"command": "count", "description": "Counts words", "mark": "read",
+            "parameters": {"type": "object", "properties": {"line": {"type": "integer"}}, "additionalProperties": false},
+            "result": {"type": "object", "properties": {"words": {"type": "integer"}}}},
+            {"command": "fix", "description": "Fixes", "mark": "write",
+            "parameters": {"type": "object", "additionalProperties": false}}]})");
+    const auto parsed = parse(json);
+    ASSERT_TRUE(parsed) << parsed.error().at << " " << parsed.error().detail;
+    ASSERT_EQ(parsed->aiTools.size(), 2u);
+    EXPECT_EQ(parsed->aiTools[0].command, "count");
+    EXPECT_EQ(parsed->aiTools[0].description, "Counts words");
+    EXPECT_TRUE(parsed->aiTools[0].read);
+    EXPECT_EQ(parsed->aiTools[0].parameters.find("properties")->find("line")->find("type")->asString(), "integer");
+    EXPECT_TRUE(parsed->aiTools[0].result.isObject());
+    EXPECT_FALSE(parsed->aiTools[1].read);
+    EXPECT_TRUE(parsed->aiTools[1].result.isNull());
+
+    Json &tool = json["contributes"]["aiTools"].asArray()[1];
+    tool["command"] = Json(std::string("nope"));
+    EXPECT_EQ(problem(json).kind, Kind::UnknownCommand);
+    tool["command"] = Json(std::string("count"));
+    EXPECT_EQ(problem(json).kind, Kind::DuplicateId);
+    tool["command"] = Json(std::string("fix"));
+    tool["parameters"] = *Json::parse(R"({"type": "object", "additionalProperties": true})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
+    tool["parameters"] = *Json::parse(R"({"type": "object", "additionalProperties": false, "if": {}})");
+    EXPECT_EQ(problem(json).at, "/contributes/aiTools/1/parameters");
+    tool["parameters"] = *Json::parse(R"({"type": "object", "additionalProperties": false})");
+    tool["result"] = *Json::parse(R"({"type": "thing"})");
+    EXPECT_EQ(problem(json).at, "/contributes/aiTools/1/result");
 }
 
 TEST(PluginManifest, ALanguageServerNamesADeclaredProgramWithoutTheApiAndKeepsItsDefaults)

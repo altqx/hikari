@@ -1063,6 +1063,141 @@
     </message>
 </context>
 <context>
+    <name>HikariSub.Attachments</name>
+    <message>
+        <source>“%1” is %2 MB, over 10 MB.</source>
+        <translation>“%1”의 크기는 %2MB로 10MB를 넘습니다.</translation>
+    </message>
+    <message>
+        <source>The licence of “%1” restricts embedding it in other files.</source>
+        <translation>“%1”의 라이선스는 다른 파일에 포함하는 것을 제한합니다.</translation>
+    </message>
+    <message>
+        <source>The attachments would total %1 MB, over 50 MB.</source>
+        <translation>첨부 파일의 합계가 %1MB로 50MB를 넘게 됩니다.</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <translation>첨부 파일</translation>
+    </message>
+    <message>
+        <source>Could not read “%1”; nothing was attached.</source>
+        <translation>“%1”을(를) 읽을 수 없어 아무것도 첨부하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Attachments…</source>
+        <translation>첨부 파일…</translation>
+    </message>
+    <message>
+        <source>Lists the fonts and graphics attached to the subtitles</source>
+        <translation>자막에 첨부된 글꼴과 그림을 보여 줍니다</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>글꼴 첨부</translation>
+    </message>
+    <message>
+        <source>Attach graphics</source>
+        <translation>그림 첨부</translation>
+    </message>
+    <message>
+        <source>Attach them anyway?</source>
+        <translation>그래도 첨부할까요?</translation>
+    </message>
+    <message>
+        <source>Attach</source>
+        <translation>첨부</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Extract</source>
+        <translation>추출</translation>
+    </message>
+    <message>
+        <source>Could not write %1.</source>
+        <translation>%1을(를) 쓸 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>“%1” already exists. Replace it?</source>
+        <translation>“%1”이(가) 이미 있습니다. 바꿀까요?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>바꾸기</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>이름</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>유형</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>크기</translation>
+    </message>
+    <message>
+        <source>These subtitles have no attachments.</source>
+        <translation>이 자막에는 첨부 파일이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Only ASS subtitles hold attachments.</source>
+        <translation>첨부 파일은 ASS 자막에만 넣을 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>글꼴</translation>
+    </message>
+    <message>
+        <source>Graphic</source>
+        <translation>그림</translation>
+    </message>
+    <message>
+        <source>Attached fonts are used to draw these subtitles, and travel with the file. Extracting writes a copy; the subtitles do not change.</source>
+        <translation>첨부된 글꼴은 이 자막을 그리는 데 쓰이며 파일과 함께 전달됩니다. 추출하면 사본을 쓰며 자막은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Attach font…</source>
+        <translation>글꼴 첨부…</translation>
+    </message>
+    <message>
+        <source>Attach graphic…</source>
+        <translation>그림 첨부…</translation>
+    </message>
+    <message>
+        <source>Extract…</source>
+        <translation>추출…</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>제거</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Font files (*.ttf *.ttc *.otf *.otc)</source>
+        <translation>글꼴 파일 (*.ttf *.ttc *.otf *.otc)</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>모든 파일 (*)</translation>
+    </message>
+    <message>
+        <source>Graphics (*.bmp *.gif *.jpg *.jpeg *.ico *.png *.wmf *.emf)</source>
+        <translation>그림 (*.bmp *.gif *.jpg *.jpeg *.ico *.png *.wmf *.emf)</translation>
+    </message>
+    <message>
+        <source>Extract to folder</source>
+        <translation>폴더로 추출</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.Audio</name>
     <message>
         <source>Play</source>
@@ -2369,7 +2504,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>The macro was cancelled; only the script resolution was set.</source>
-        <translation>매크로가 취소되어 스크립트 해상도만 설정되었습니다.</translation>
+        <translation type="vanished">매크로가 취소되어 스크립트 해상도만 설정되었습니다.</translation>
     </message>
     <message>
         <source>“%1” can’t run on this document: it needs %2 MB, and a macro can use at most %3 MB.</source>
@@ -4238,6 +4373,11 @@ Output device: %2</source>
     <message>
         <source>Check spelling as you type</source>
         <translation>입력하는 동안 철자 검사</translation>
+    </message>
+    <message>
+        <source>Line editor · Translated</source>
+        <extracomment>The Line editor&apos;s panel title while its text field is the Translated text.</extracomment>
+        <translation>줄 편집기 · 번역문</translation>
     </message>
     <message>
         <source>Line editor</source>
@@ -6784,7 +6924,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Step %1 of %2</source>
-        <translation>단계 %1/%2</translation>
+        <translation type="vanished">단계 %1/%2</translation>
     </message>
     <message>
         <source>Welcome to HikariSub</source>
@@ -6820,7 +6960,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>HikariSub 0.0.x is installed on this computer. Nothing in it is changed.</source>
-        <translation>이 컴퓨터에 HikariSub 0.0.x가 설치되어 있습니다. 설치본의 내용은 변경되지 않습니다.</translation>
+        <translation type="vanished">이 컴퓨터에 HikariSub 0.0.x가 설치되어 있습니다. 설치본의 내용은 변경되지 않습니다.</translation>
     </message>
     <message>
         <source>Later: Settings › General › Import settings…</source>
@@ -6856,7 +6996,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Choose a theme. This window changes as you choose.</source>
-        <translation>테마를 선택하십시오. 선택하는 대로 이 창이 바뀝니다.</translation>
+        <translation type="vanished">테마를 선택하십시오. 선택하는 대로 이 창이 바뀝니다.</translation>
     </message>
     <message>
         <source>Later: Settings › Appearance</source>
@@ -6876,7 +7016,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Enable high contrast</source>
-        <translation>고대비 사용</translation>
+        <translation type="vanished">고대비 사용</translation>
     </message>
     <message>
         <source>Title bar</source>
@@ -6900,11 +7040,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>What do you mostly do?</source>
-        <translation>주로 어떤 작업을 하십니까?</translation>
+        <translation type="vanished">주로 어떤 작업을 하십니까?</translation>
     </message>
     <message>
         <source>Pick one to set the layout your first tab opens with. Leave it to keep Editing, which has a bit of everything.</source>
-        <translation>하나를 고르면 첫 탭이 열릴 때의 레이아웃이 정해집니다. 고르지 않으면 모든 기능을 조금씩 갖춘 편집 레이아웃이 유지됩니다.</translation>
+        <translation type="vanished">하나를 고르면 첫 탭이 열릴 때의 레이아웃이 정해집니다. 고르지 않으면 모든 기능을 조금씩 갖춘 편집 레이아웃이 유지됩니다.</translation>
     </message>
     <message>
         <source>Later: View › Layout, or the layout switcher in the title bar</source>
@@ -6983,6 +7123,110 @@ Failed to copy %2 fonts.</source>
         <translation>편집</translation>
     </message>
     <message>
+        <source>Welcome</source>
+        <translation>환영합니다</translation>
+    </message>
+    <message>
+        <source>Bring over</source>
+        <translation>가져오기</translation>
+    </message>
+    <message>
+        <source>How you work</source>
+        <translation>작업 방식</translation>
+    </message>
+    <message>
+        <source>AI</source>
+        <translation>AI</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>준비</translation>
+    </message>
+    <message>
+        <source>Full screen</source>
+        <translation>전체 화면</translation>
+    </message>
+    <message>
+        <source>%1’s settings were found on this computer. Nothing in them is changed.</source>
+        <translation>이 컴퓨터에서 %1 설정을 찾았습니다. 원본은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Settings from %1 and %2 were found on this computer. Nothing in them is changed.</source>
+        <translation>이 컴퓨터에서 %1와(과) %2의 설정을 찾았습니다. 원본은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Settings from %1, %2 and %3 were found on this computer. Nothing in them is changed.</source>
+        <translation>이 컴퓨터에서 %1, %2, %3의 설정을 찾았습니다. 원본은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>HikariSub (built in)</source>
+        <translation>HikariSub (기본 제공)</translation>
+    </message>
+    <message>
+        <source>Steps</source>
+        <translation>단계</translation>
+    </message>
+    <message>
+        <source>Step %1 of %2, %3</source>
+        <translation>%2단계 중 %1단계, %3</translation>
+    </message>
+    <message>
+        <source>current</source>
+        <translation>현재</translation>
+    </message>
+    <message>
+        <source>done</source>
+        <translation>완료</translation>
+    </message>
+    <message>
+        <source>Skip setup keeps HikariSub’s defaults.</source>
+        <translation>설정을 건너뛰면 HikariSub 기본값을 사용합니다.</translation>
+    </message>
+    <message>
+        <source>This window changes as you choose.</source>
+        <translation>선택하는 대로 이 창이 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>High contrast</source>
+        <translation>고대비</translation>
+    </message>
+    <message>
+        <source>Built in</source>
+        <translation>기본 제공</translation>
+    </message>
+    <message>
+        <source>From plugins</source>
+        <translation>플러그인 테마</translation>
+    </message>
+    <message>
+        <source>More themes…</source>
+        <translation>테마 더 보기…</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>마켓플레이스</translation>
+    </message>
+    <message>
+        <source>Icons</source>
+        <translation>아이콘</translation>
+    </message>
+    <message>
+        <source>How do you mostly work?</source>
+        <translation>주로 어떻게 작업하시나요?</translation>
+    </message>
+    <message>
+        <source>This sets the layout your first tab opens with. Leave it on Editing for a bit of everything.</source>
+        <translation>첫 탭이 열릴 때의 레이아웃을 정합니다. 두루 쓰려면 편집으로 두세요.</translation>
+    </message>
+    <message>
+        <source>Video, audio, the line editor and the grid.</source>
+        <translation>비디오, 오디오, 줄 편집기, 그리드.</translation>
+    </message>
+    <message>
+        <source>Just the picture and a line box. View › Full screen typesetting any time.</source>
+        <translation>영상과 줄 상자만. 보기 › 전체 화면 식자로 언제든지 전환할 수 있습니다.</translation>
+    </message>
+    <message>
         <source>Later: Settings › General › Saving and Settings › Spelling and grammar</source>
         <translation>나중에: 설정 › 일반 › 저장, 설정 › 철자 및 문법</translation>
     </message>
@@ -7035,8 +7279,36 @@ Failed to copy %2 fonts.</source>
         <translation>지난 화는 벌써 봣어요.</translation>
     </message>
     <message>
+        <source>At most once a day, when HikariSub starts.</source>
+        <translation>HikariSub가 시작될 때, 하루에 한 번까지.</translation>
+    </message>
+    <message>
         <source>Updates and privacy</source>
         <translation>업데이트 및 개인정보</translation>
+    </message>
+    <message>
+        <source>HikariSub can help with translation, review and an agent that edits with you. It stays off unless you turn it on.</source>
+        <translation>HikariSub는 번역, 검토, 그리고 함께 편집하는 에이전트를 도울 수 있습니다. 직접 켜기 전에는 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <source>Later: Settings › AI</source>
+        <translation>나중에: 설정 › AI</translation>
+    </message>
+    <message>
+        <source>Keep AI off</source>
+        <translation>AI 끈 채로 두기</translation>
+    </message>
+    <message>
+        <source>No AI menus, panels or downloads. Nothing about your subtitles leaves this computer.</source>
+        <translation>AI 메뉴, 패널, 다운로드가 없습니다. 자막에 관한 어떤 것도 이 컴퓨터를 떠나지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Turn AI on</source>
+        <translation>AI 켜기</translation>
+    </message>
+    <message>
+        <source>HikariSub downloads the AI component once, after Finish. You add a provider or sign in to an agent in Settings › AI.</source>
+        <translation>마침 후에 HikariSub가 AI 구성 요소를 한 번 내려받습니다. 제공자 추가나 에이전트 로그인은 설정 › AI에서 합니다.</translation>
     </message>
     <message>
         <source>Which versions HikariSub offers you, whether it looks for them by itself, and whether it sends anonymous usage data.</source>
@@ -7068,7 +7340,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>At most once a day, when HikariSub starts. What’s new on Home needs it too.</source>
-        <translation>HikariSub을 시작할 때 하루에 한 번까지 확인합니다. 홈의 새로운 기능에도 필요합니다.</translation>
+        <translation type="vanished">HikariSub을 시작할 때 하루에 한 번까지 확인합니다. 홈의 새로운 기능에도 필요합니다.</translation>
     </message>
     <message>
         <source>Send anonymous usage data</source>
@@ -7083,6 +7355,70 @@ Failed to copy %2 fonts.</source>
         <translation>보내는 정보</translation>
     </message>
     <message>
+        <source>Your Discord status shows the mode you’re in. Never folders, your subtitles or the video.</source>
+        <translation>Discord 상태에 지금 쓰는 모드가 표시됩니다. 폴더, 자막, 영상은 절대 표시되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>You’re set</source>
+        <translation>준비가 끝났습니다</translation>
+    </message>
+    <message>
+        <source>Finish saves these choices. Everything is in Settings.</source>
+        <translation>마침을 누르면 이 선택이 저장됩니다. 모든 것은 설정에 있습니다.</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>언어</translation>
+    </message>
+    <message>
+        <source>%1 accent</source>
+        <translation>%1 강조 색</translation>
+    </message>
+    <message>
+        <source>%1 icons</source>
+        <translation>%1 아이콘</translation>
+    </message>
+    <message>
+        <source>HikariSub icons</source>
+        <translation>HikariSub 아이콘</translation>
+    </message>
+    <message>
+        <source>Layout</source>
+        <translation>레이아웃</translation>
+    </message>
+    <message>
+        <source>Full screen, once a video is open</source>
+        <translation>전체 화면, 비디오를 열면</translation>
+    </message>
+    <message>
+        <source>On, downloads after Finish</source>
+        <translation>켬, 마침 후 다운로드</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>켬</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>업데이트</translation>
+    </message>
+    <message>
+        <source>Stable only, automatically</source>
+        <translation>안정 버전만, 자동으로</translation>
+    </message>
+    <message>
+        <source>Stable only, not automatically</source>
+        <translation>안정 버전만, 자동 아님</translation>
+    </message>
+    <message>
+        <source>Pre-releases, automatically</source>
+        <translation>시험판 포함, 자동으로</translation>
+    </message>
+    <message>
+        <source>Pre-releases, not automatically</source>
+        <translation>시험판 포함, 자동 아님</translation>
+    </message>
+    <message>
         <source>Your files</source>
         <translation>내 파일</translation>
     </message>
@@ -7092,15 +7428,31 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Later: Settings › General</source>
-        <translation>나중에: 설정 › 일반</translation>
+        <translation type="vanished">나중에: 설정 › 일반</translation>
     </message>
     <message>
         <source>Your folder</source>
-        <translation>사용자 폴더</translation>
+        <translation type="vanished">사용자 폴더</translation>
     </message>
     <message>
         <source>Open folder</source>
         <translation>폴더 열기</translation>
+    </message>
+    <message>
+        <source>Good to know</source>
+        <translation>알아 두면 좋은 것</translation>
+    </message>
+    <message>
+        <source>Open anything, or run any command</source>
+        <translation>무엇이든 열거나 아무 명령이나 실행</translation>
+    </message>
+    <message>
+        <source>Formats, presets and themes from the marketplace</source>
+        <translation>마켓플레이스의 형식, 프리셋, 테마</translation>
+    </message>
+    <message>
+        <source>Automation › Plugins</source>
+        <translation>자동화 › 플러그인</translation>
     </message>
     <message>
         <source>Back</source>
@@ -7360,6 +7712,13 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>No lines match the filter</source>
         <translation>필터와 일치하는 줄 없음</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n line(s) translated</source>
+        <extracomment>%1 is the translated lines; %n all the lines that aren&apos;t comments.</extracomment>
+        <translation>
+            <numerusform>%1/%n줄 번역됨</numerusform>
+        </translation>
     </message>
     <message>
         <source>Line group description</source>
@@ -9549,8 +9908,52 @@ Failed to copy %2 fonts.</source>
         <translation>전체 화면 식자</translation>
     </message>
     <message>
+        <source>Jump to</source>
+        <translation>위치로 이동</translation>
+    </message>
+    <message>
+        <source>Zoom 50 %</source>
+        <translation>확대/축소 50%</translation>
+    </message>
+    <message>
+        <source>Zoom 100 %</source>
+        <translation>확대/축소 100%</translation>
+    </message>
+    <message>
+        <source>Zoom 200 %</source>
+        <translation>확대/축소 200%</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>확대</translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>축소</translation>
+    </message>
+    <message>
+        <source>Zoom to fit</source>
+        <translation>맞춤 확대/축소</translation>
+    </message>
+    <message>
+        <source>Zoom to 1:1 device pixels</source>
+        <translation>1:1 장치 픽셀로 확대/축소</translation>
+    </message>
+    <message>
+        <source>Next subtitle boundary</source>
+        <translation>다음 자막 경계</translation>
+    </message>
+    <message>
+        <source>Previous subtitle boundary</source>
+        <translation>이전 자막 경계</translation>
+    </message>
+    <message>
         <source>Reopen with encoding…</source>
         <translation>인코딩을 지정해 다시 열기…</translation>
+    </message>
+    <message>
+        <source>Attachments…</source>
+        <translation>첨부 파일…</translation>
     </message>
     <message>
         <source>Global</source>
@@ -10064,9 +10467,9 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>%1번 줄이 실패했습니다: %2.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -12644,6 +13047,46 @@ Failed to copy %2 fonts.</source>
         <translation>인코딩을 지정해 다시 열기…</translation>
     </message>
     <message>
+        <source>Jump to</source>
+        <translation>위치로 이동</translation>
+    </message>
+    <message>
+        <source>Zoom 50 %</source>
+        <translation>확대/축소 50%</translation>
+    </message>
+    <message>
+        <source>Zoom 100 %</source>
+        <translation>확대/축소 100%</translation>
+    </message>
+    <message>
+        <source>Zoom 200 %</source>
+        <translation>확대/축소 200%</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>확대</translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>축소</translation>
+    </message>
+    <message>
+        <source>Fit to panel</source>
+        <translation>패널에 맞추기</translation>
+    </message>
+    <message>
+        <source>1:1 device pixels</source>
+        <translation>1:1 장치 픽셀</translation>
+    </message>
+    <message>
+        <source>Next subtitle boundary</source>
+        <translation>다음 자막 경계</translation>
+    </message>
+    <message>
+        <source>Previous subtitle boundary</source>
+        <translation>이전 자막 경계</translation>
+    </message>
+    <message>
         <source>Opens a video file</source>
         <translation>영상 파일을 엽니다</translation>
     </message>
@@ -12836,6 +13279,14 @@ Failed to copy %2 fonts.</source>
         <translation>영상 열기…[&amp;O]</translation>
     </message>
     <message>
+        <source>Previous file</source>
+        <translation>이전 파일</translation>
+    </message>
+    <message>
+        <source>Next file</source>
+        <translation>다음 파일</translation>
+    </message>
+    <message>
         <source>Opens a keyframes file</source>
         <translation>키 프레임 파일을 엽니다</translation>
     </message>
@@ -12860,6 +13311,18 @@ Failed to copy %2 fonts.</source>
         <translation>다음 프레임으로 이동합니다</translation>
     </message>
     <message>
+        <source>Moves the video to the previous start or end of a line</source>
+        <translation>영상을 바로 앞의 줄 시작 또는 끝으로 이동합니다</translation>
+    </message>
+    <message>
+        <source>Moves the video to the next start or end of a line</source>
+        <translation>영상을 바로 다음의 줄 시작 또는 끝으로 이동합니다</translation>
+    </message>
+    <message>
+        <source>Types a time or a frame to show</source>
+        <translation>표시할 시간이나 프레임을 입력합니다</translation>
+    </message>
+    <message>
         <source>Sets the selected lines’ start to the video frame’s time</source>
         <translation>선택한 줄의 시작 시간을 영상 프레임 시간으로 설정합니다</translation>
     </message>
@@ -12878,6 +13341,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>가로 세로 비율 변경…</translation>
+    </message>
+    <message>
+        <source>Zoom level</source>
+        <translation>확대/축소 수준</translation>
     </message>
     <message>
         <source>Opens an audio file</source>
@@ -13289,11 +13756,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Not wired</source>
-        <extracomment>A wired input in the inspector: &quot;From palette › value&quot;</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>From %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13304,19 +13766,61 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Choose a colour</source>
         <translation type="unfinished"></translation>
     </message>
-    <message numerus="yes">
-        <source>%n nodes selected.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-        </translation>
-    </message>
     <message>
         <source>Select a node to see its fields.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n %1 nodes</source>
+        <translation>
+            <numerusform>%1 노드 %n개</numerusform>
+        </translation>
+    </message>
     <message>
         <source>“%1” is not a node this HikariSub knows. It may come from a newer version. Update HikariSub, or delete the node; its fields and wires are kept until then.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drag a value to change it · Shift for fine steps</source>
+        <translation>끌어서 값 바꾸기 · Shift로 미세 조정</translation>
+    </message>
+    <message>
+        <source>Wired</source>
+        <translation>연결됨</translation>
+    </message>
+    <message>
+        <source>On line %1</source>
+        <extracomment>The Node panel&apos;s heading for the values from the last preview run on a line</extracomment>
+        <translation>%1번 줄에서</translation>
+    </message>
+    <message>
+        <source>from the last run · %1 a line</source>
+        <translation>마지막 실행 기준 · 줄당 %1</translation>
+    </message>
+    <message>
+        <source>→ %1</source>
+        <extracomment>An output&apos;s wires in the Node panel: &quot;→ fade › tags, emit › tags&quot;</extracomment>
+        <translation>→ %1</translation>
+    </message>
+    <message>
+        <source>Selection</source>
+        <translation>선택 항목</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>그룹으로 묶기</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Values from the last run show for one node at a time.</source>
+        <translation>마지막 실행의 값은 한 번에 노드 하나씩만 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Problems</source>
+        <translation>문제</translation>
     </message>
     <message>
         <source>Name</source>
@@ -13327,9 +13831,44 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Mixed</source>
+        <translation>혼합</translation>
+    </message>
+    <message>
+        <source>Changed from the default</source>
+        <extracomment>Read out by screen readers for a Node panel field whose value isn&apos;t the node&apos;s default</extracomment>
+        <translation>기본값에서 변경됨</translation>
+    </message>
+    <message>
+        <source>Reset to the default</source>
+        <translation>기본값으로 재설정</translation>
+    </message>
+    <message>
         <source>+ graph seed %1</source>
         <extracomment>Under a Random node&apos;s seed: its numbers also depend on the graph&apos;s seed</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Go to “%1”</source>
+        <extracomment>Selects and centres the node a wired input comes from</extracomment>
+        <translation>“%1”(으)로 이동</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>기본값</translation>
+    </message>
+    <message>
+        <source>x</source>
+        <extracomment>The axis after a point&apos;s coordinate in the Node panel</extracomment>
+        <translation>x</translation>
+    </message>
+    <message>
+        <source>y</source>
+        <translation>y</translation>
+    </message>
+    <message>
+        <source>Pick on the video</source>
+        <translation>영상에서 지정</translation>
     </message>
     <message>
         <source>Lua code</source>
@@ -13348,8 +13887,54 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>At least %1</source>
+        <extracomment>A field&apos;s range in the Node panel, and the refusal of a smaller value: &quot;At least 1&quot;</extracomment>
+        <translation>%1 이상</translation>
+    </message>
+    <message>
+        <source>At most %1</source>
+        <extracomment>A field&apos;s range in the Node panel, and the refusal of a larger value: &quot;At most 400&quot;</extracomment>
+        <translation>%1 이하</translation>
+    </message>
+    <message>
+        <source>Between %1 and %2</source>
+        <extracomment>A refused value in the Node panel: &quot;Between 10 and 400&quot;</extracomment>
+        <translation>%1에서 %2 사이</translation>
+    </message>
+    <message>
+        <source>px</source>
+        <extracomment>A unit after a number in the Node panel: pixels</extracomment>
+        <translation>px</translation>
+    </message>
+    <message>
         <source>ms</source>
+        <extracomment>The unit after a time in the Node panel: milliseconds</extracomment>
         <translation type="unfinished">ms</translation>
+    </message>
+    <message>
+        <source>Enter a number</source>
+        <translation>숫자를 입력하십시오</translation>
+    </message>
+    <message>
+        <source>Enter X and Y as numbers</source>
+        <translation>X와 Y를 숫자로 입력하십시오</translation>
+    </message>
+    <message>
+        <source>Enter a colour as #RRGGBB</source>
+        <translation>색상을 #RRGGBB 형식으로 입력하십시오</translation>
+    </message>
+    <message>
+        <source>Enter a name</source>
+        <translation>이름을 입력하십시오</translation>
+    </message>
+    <message>
+        <source>Use only letters, digits, _ and -</source>
+        <translation>문자, 숫자, _, -만 사용하십시오</translation>
+    </message>
+    <message>
+        <source>Another node is called “%1”.</source>
+        <extracomment>A refused node name: “fade” is the name another node has</extracomment>
+        <translation>이름이 “%1”인 노드가 이미 있습니다.</translation>
     </message>
     <message>
         <source>New seed</source>
@@ -13364,20 +13949,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Inputs</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Outputs</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>to %1</source>
-        <extracomment>An output&apos;s wires in the inspector: &quot;to fade › tags, emit › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>On line %1, from the last run</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13394,18 +13966,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Timing</source>
-        <translation type="unfinished">타이밍</translation>
+        <translation type="obsolete">타이밍</translation>
     </message>
     <message numerus="yes">
         <source>Wrote %n lines in %1 on the last run</source>
-        <extracomment>A node&apos;s timing: &quot;Last run 0.42 ms on line 12&quot;; an Emit adds how many lines it wrote</extracomment>
+        <extracomment>A node&apos;s timing beside &quot;On line 46&quot;: &quot;from the last run · 0.3 ms a line&quot;; an Emit says how many lines it wrote</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
-    </message>
-    <message>
-        <source>Last run %1 on line %2</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>1 line</source>
@@ -13434,6 +14002,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">%1번 줄 미리 보기</translation>
     </message>
     <message>
+        <source>Set to %1×%2</source>
+        <extracomment>Writes the PlayRes the preview uses into a file that has none; %1×%2 is the size</extracomment>
+        <translation>%1×%2(으)로 설정</translation>
+    </message>
+    <message>
         <source>Kept from the last run that worked</source>
         <translation type="unfinished">마지막으로 성공한 실행의 결과</translation>
     </message>
@@ -13446,8 +14019,8 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Nothing runs until the file’s Lua is trusted.</source>
-        <translation type="unfinished"></translation>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the notice above.</source>
+        <translation>파일의 Lua를 신뢰할 때까지 아무것도 실행되지 않습니다. 위 알림에서 미리 보기를 선택하십시오.</translation>
     </message>
     <message>
         <source>No preview: the graph has problems.</source>
@@ -13630,7 +14203,32 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
         <extracomment>Over the video: the node effects&apos; preview of Line %1, %2 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
-        <translation type="unfinished">&lt;b&gt;미리 보기&lt;/b&gt; · %1번 줄 · %2</translation>
+        <translation type="obsolete">&lt;b&gt;미리 보기&lt;/b&gt; · %1번 줄 · %2</translation>
+    </message>
+    <message>
+        <source>%1 · no source line here</source>
+        <extracomment>Over the video: the node effects&apos; preview has no source line chosen, or none at the playhead; %1 is &quot;Preview&quot;</extracomment>
+        <translation>%1 · 여기에 원본 줄 없음</translation>
+    </message>
+    <message>
+        <source>%1 off until you trust this file</source>
+        <extracomment>Over the video: the node effects&apos; preview waits until the file&apos;s Lua is trusted; %1 is &quot;Preview&quot;</extracomment>
+        <translation>이 파일을 신뢰할 때까지 %1 꺼짐</translation>
+    </message>
+    <message>
+        <source>%1 · fix the problems to see it</source>
+        <extracomment>Over the video: the graph has problems and no earlier run worked; %1 is &quot;Preview&quot;</extracomment>
+        <translation>%1 · 문제를 고치면 표시됨</translation>
+    </message>
+    <message>
+        <source>%1 · no script resolution · Apply sets %2×%3</source>
+        <extracomment>Over the video: the file has no PlayRes, and Apply writes this size with the lines; %1 is &quot;Preview&quot;, %2×%3 the size</extracomment>
+        <translation>%1 · 스크립트 해상도 없음 · 적용 시 %2×%3(으)로 설정</translation>
+    </message>
+    <message>
+        <source>%1 · line %2 · %3</source>
+        <extracomment>Over the video: %1 is &quot;Preview&quot;, then the node effects&apos; preview of Line %2, %3 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
+        <translation>%1 · %2번 줄 · %3</translation>
     </message>
     <message>
         <source>last run that worked</source>
@@ -13847,6 +14445,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>For selected lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Step down</source>
+        <translation>한 단계 줄이기</translation>
+    </message>
+    <message>
+        <source>Step up</source>
+        <translation>한 단계 늘리기</translation>
     </message>
 </context>
 <context>
@@ -15121,6 +15727,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>전체 화면 종료 후 보이는 줄 찾기</translation>
     </message>
     <message>
+        <source>The symbol that stands for each tag block when tags are replaced.</source>
+        <translation>태그를 바꿀 때 각 태그 블록을 대신하는 기호입니다.</translation>
+    </message>
+    <message>
+        <source>Mark lines on the current frame</source>
+        <translation>현재 프레임의 줄 표시</translation>
+    </message>
+    <message>
+        <source>Tints the lines that show on the current video frame.</source>
+        <translation>현재 비디오 프레임에 보이는 줄에 색을 입힙니다.</translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>새 파일의 스타일</translation>
     </message>
@@ -15453,6 +16071,22 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Earlier saves of each file kept in the Recovery folder. Range from 0 to 100</source>
         <translation>복구 폴더에 보관하는 각 파일의 이전 저장본 수. 범위는 0부터 100까지</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>표시</translation>
+    </message>
+    <message>
+        <source>Replace with symbol</source>
+        <translation>기호로 바꾸기</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>숨기기</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid</source>
+        <translation>자막 목록의 태그</translation>
     </message>
     <message>
         <source>The wheel zooms around the pointer. Zoom video shows a frame to drag.</source>
@@ -15864,7 +16498,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Press Apply or Cancel first: the import is added at once</source>
-        <translation>먼저 적용 또는 취소를 누르십시오. 가져온 항목은 즉시 추가됩니다.</translation>
+        <translation type="vanished">먼저 적용 또는 취소를 누르십시오. 가져온 항목은 즉시 추가됩니다.</translation>
     </message>
     <message>
         <source>Macro</source>
@@ -16171,6 +16805,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>이전 버전 단축키 가져오기</translation>
     </message>
     <message>
+        <source>Vector clip smoothing</source>
+        <translation>벡터 클립 매끄러움</translation>
+    </message>
+    <message>
+        <source>How closely a freehand stroke is followed. Range from 0 to 100</source>
+        <translation>자유 곡선이 획을 얼마나 가깝게 따를지 정합니다. 0부터 100까지</translation>
+    </message>
+    <message>
+        <source>Drawing smoothing</source>
+        <translation>도형 매끄러움</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>설정이 있는 플러그인이 없습니다.</translation>
     </message>
@@ -16195,6 +16841,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Enter a number.</source>
         <translation>숫자를 입력하십시오.</translation>
+    </message>
+    <message>
+        <source>%1, item %2</source>
+        <translation>%1, 항목 %2</translation>
+    </message>
+    <message>
+        <source>Remove item %1</source>
+        <translation>항목 %1 제거</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>설정 안 됨</translation>
     </message>
     <message>
         <source>The file could not be read.</source>
@@ -16898,7 +17556,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Press OK or Apply to turn AI back on.</source>
-        <translation>AI를 다시 켜려면 확인 또는 적용을 누르세요.</translation>
+        <translation type="vanished">AI를 다시 켜려면 확인 또는 적용을 누르세요.</translation>
     </message>
     <message>
         <source>Providers</source>
@@ -17248,7 +17906,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>The JSON setup needs the address: press OK or Apply to start listening on 127.0.0.1.</source>
-        <translation>JSON 설정에는 주소가 필요합니다. 확인 또는 적용을 눌러 127.0.0.1에서 수신을 시작하세요.</translation>
+        <translation type="vanished">JSON 설정에는 주소가 필요합니다. 확인 또는 적용을 눌러 127.0.0.1에서 수신을 시작하세요.</translation>
     </message>
     <message>
         <source>The JSON setup is for agents that connect over HTTP, so it needs “Also listen on http://127.0.0.1”.</source>
@@ -17577,10 +18235,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Actions save at once. The other settings here save with OK or Apply.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Requests go only to the providers you add and to %1. The AI component runs in a sandbox and reaches the network only through HikariSub.</source>
         <translation>요청은 추가한 공급자와 %1에만 갑니다. AI 구성 요소는 샌드박스에서 실행되며 HikariSub를 통해서만 네트워크에 연결합니다.</translation>
     </message>
@@ -17713,6 +18367,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The keychain didn’t take the secrets; nothing was saved.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The JSON setup needs the address, which it gets once HikariSub listens on 127.0.0.1.</source>
+        <translation>JSON 설정에는 주소가 필요하며, HikariSub가 127.0.0.1에서 수신을 시작하면 주소가 채워집니다.</translation>
     </message>
     <message>
         <source>MCP servers</source>
@@ -17865,6 +18523,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Replaces HikariSub’s interface icons. Icons a theme doesn’t cover show HikariSub’s own.</source>
         <translation>HikariSub의 인터페이스 아이콘을 바꿉니다. 테마에 없는 아이콘은 HikariSub의 기본 아이콘으로 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>This window has no trusted project to keep it in.</source>
+        <translation>이 창에는 이 값을 둘 신뢰하는 프로젝트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>A project can’t set “%1”.</source>
+        <translation>프로젝트에서는 “%1”(을)를 설정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>project.toml can’t be written.</source>
+        <translation>project.toml에 쓸 수 없습니다.</translation>
     </message>
 </context>
 <context>
@@ -18452,6 +19122,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Install updates automatically</source>
         <translation>업데이트 자동 설치</translation>
+    </message>
+    <message>
+        <source>Trust tool marks from %1</source>
+        <translation>%1에서 온 도구 표시 신뢰</translation>
+    </message>
+    <message>
+        <source>Its tools that only read then run without asking. Until then, every tool it adds asks first, as a change does.</source>
+        <translation>읽기만 하는 도구는 그 후 묻지 않고 실행됩니다. 그 전까지는 추가한 모든 도구가 변경처럼 먼저 묻습니다.</translation>
     </message>
     <message>
         <source>It didn’t start.</source>
@@ -19069,6 +19747,35 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 stopped: %2</source>
         <translation>%1이(가) 멈췄습니다: %2</translation>
+    </message>
+    <message>
+        <source>Save a copy as a theme plugin…</source>
+        <translation>테마 플러그인으로 사본 저장…</translation>
+    </message>
+    <message>
+        <source>Choose where to save the theme plugin</source>
+        <translation>테마 플러그인을 저장할 위치 선택</translation>
+    </message>
+    <message>
+        <source>%1 copy</source>
+        <comment>a theme plugin saved from a theme</comment>
+        <translation>%1 사본</translation>
+    </message>
+    <message>
+        <source>Can’t write the theme plugin to %1.</source>
+        <translation>테마 플러그인을 %1에 쓸 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>“%1” takes text</source>
+        <translation>“%1”에는 텍스트가 필요합니다</translation>
+    </message>
+    <message>
+        <source>No system keychain to keep it in</source>
+        <translation>저장할 시스템 키체인이 없습니다</translation>
+    </message>
+    <message>
+        <source>Couldn’t keep “%1” in the system keychain</source>
+        <translation>시스템 키체인에 “%1”(을)를 저장하지 못했습니다</translation>
     </message>
 </context>
 <context>
@@ -20067,8 +20774,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>참조</translation>
     </message>
     <message>
+        <source>Reference · %1</source>
+        <translation>참조 · %1</translation>
+    </message>
+    <message>
         <source>Reference: %1</source>
-        <translation>참조: %1</translation>
+        <translation type="vanished">참조: %1</translation>
     </message>
     <message>
         <source>Reference (protected, read-only): %1</source>
@@ -20085,6 +20796,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Follow the editing line</source>
         <translation>편집 중인 줄 따라가기</translation>
+    </message>
+    <message>
+        <source>Independent</source>
+        <translation>독립</translation>
+    </message>
+    <message>
+        <source>Linked</source>
+        <translation>연동</translation>
+    </message>
+    <message>
+        <source>Reference navigation</source>
+        <translation>참조 탐색</translation>
     </message>
     <message>
         <source>No matching line</source>
@@ -20105,6 +20828,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Reference lines (protected, read-only)</source>
         <translation>참조 줄(보호됨, 읽기 전용)</translation>
+    </message>
+    <message>
+        <source>Read-only. Independent: it moves on its own; Linked follows the editing line by time.</source>
+        <translation>읽기 전용입니다. 독립: 따로 움직입니다. 연동: 편집 중인 줄을 시간에 맞춰 따라갑니다.</translation>
     </message>
     <message>
         <source>Copy</source>
@@ -22387,7 +23114,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No spelling errors were found</source>
-        <translation>철자 오류를 찾을 수 없습니다</translation>
+        <translation type="vanished">철자 오류를 찾을 수 없습니다</translation>
     </message>
     <message>
         <source>No suggestions</source>
@@ -22415,15 +23142,15 @@ because it was edited.</source>
     </message>
     <message>
         <source>No dictionaries found</source>
-        <translation>사전을 찾을 수 없음</translation>
+        <translation type="vanished">사전을 찾을 수 없음</translation>
     </message>
     <message>
         <source>No spelling errors in %1</source>
-        <translation>%1에 철자 오류 없음</translation>
+        <translation type="vanished">%1에 철자 오류 없음</translation>
     </message>
     <message>
         <source>Spelling settings…</source>
-        <translation>철자 설정…</translation>
+        <translation type="vanished">철자 설정…</translation>
     </message>
     <message>
         <source>Check again</source>
@@ -22443,17 +23170,22 @@ because it was edited.</source>
     </message>
     <message>
         <source>Checking line %1 of %2…</source>
-        <translation>줄 %1/%2 검사 중…</translation>
+        <translation type="vanished">줄 %1/%2 검사 중…</translation>
     </message>
     <message>
         <source>Finding %1 of %2 · %3</source>
-        <translation>검사 결과 %1/%2 · %3</translation>
+        <translation type="vanished">검사 결과 %1/%2 · %3</translation>
     </message>
     <message numerus="yes">
         <source>%n lines checked</source>
         <translation>
             <numerusform>%n줄 검사함</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <extracomment>Joins two counts, as in &quot;3 words replaced, 2 ignored&quot;.</extracomment>
+        <translation>%1, %2</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -22473,7 +23205,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No more grammar findings in %1</source>
-        <translation>%1에 더 이상 문법 검사 결과 없음</translation>
+        <translation type="vanished">%1에 더 이상 문법 검사 결과 없음</translation>
     </message>
     <message>
         <source>No more grammar findings</source>
@@ -22481,11 +23213,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>No grammar findings in %1</source>
-        <translation>%1에 문법 검사 결과 없음</translation>
+        <translation type="vanished">%1에 문법 검사 결과 없음</translation>
     </message>
     <message>
         <source>No grammar findings</source>
-        <translation>문법 검사 결과 없음</translation>
+        <translation type="vanished">문법 검사 결과 없음</translation>
     </message>
     <message>
         <source>Choose an English in Settings to check grammar with Harper.</source>
@@ -22493,7 +23225,7 @@ because it was edited.</source>
     </message>
     <message numerus="yes">
         <source>%n lines checked.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>%n줄을 검사했습니다.</numerusform>
         </translation>
     </message>
@@ -22512,6 +23244,77 @@ because it was edited.</source>
     <message>
         <source>Misspelled word: %1</source>
         <translation>철자 오류 단어: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n word(s) replaced</source>
+        <translation>
+            <numerusform>단어 %n개 바꿈</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ignored</source>
+        <extracomment>After &quot;3 words replaced, &quot;: how many misspelled words were ignored.</extracomment>
+        <translation>
+            <numerusform>%n개 무시함</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n added to the dictionary</source>
+        <extracomment>How many words were added to the dictionary.</extracomment>
+        <translation>
+            <numerusform>%n개 사전에 추가함</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>, </source>
+        <extracomment>Joins &quot;3 words replaced&quot;, &quot;2 ignored&quot; and &quot;1 added to the dictionary&quot;.</extracomment>
+        <translation type="vanished">, </translation>
+    </message>
+    <message numerus="yes">
+        <source>Line %1 of %2 · %n found so far</source>
+        <translation>
+            <numerusform>줄 %1/%2 · 지금까지 %n개 찾음</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Dictionary language</source>
+        <translation>사전 언어</translation>
+    </message>
+    <message>
+        <source>Checking · line %1 of %2</source>
+        <translation>검사 중 · 줄 %1/%2</translation>
+    </message>
+    <message>
+        <source>Spell checking is turned off.</source>
+        <translation>철자 검사가 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <source>No dictionary for %1 was found, so nothing can be checked.</source>
+        <translation>%1 사전을 찾을 수 없어 검사할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>No dictionary was found, so nothing can be checked.</source>
+        <translation>사전을 찾을 수 없어 검사할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>No more spelling mistakes</source>
+        <translation>더 이상 철자 오류 없음</translation>
+    </message>
+    <message>
+        <source>Dictionaries are .dic and .aff files in “%1”.</source>
+        <translation>사전은 “%1”에 있는 .dic 및 .aff 파일입니다.</translation>
+    </message>
+    <message>
+        <source>Choose a language…</source>
+        <translation>언어 선택…</translation>
+    </message>
+    <message>
+        <source>Open Settings…</source>
+        <translation>설정 열기…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
     </message>
     <message>
         <source>Line %1</source>
@@ -22574,6 +23377,11 @@ because it was edited.</source>
     <message>
         <source>Failed to initialise the spellchecker.</source>
         <translation>철자 검사기를 초기화하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <extracomment>A dictionary&apos;s language and region code, as in English (US).</extracomment>
+        <translation>%1 (%2)</translation>
     </message>
     <message>
         <source>The edited line cannot be committed.</source>
@@ -22886,7 +23694,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Save style</source>
-        <translation>스타일 저장</translation>
+        <translation type="vanished">스타일 저장</translation>
     </message>
     <message>
         <source>Style catalogue</source>
@@ -23140,7 +23948,7 @@ because it was edited.</source>
     </message>
     <message numerus="yes">
         <source>%1, %n line(s)</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>%1, %n줄</numerusform>
         </translation>
     </message>
@@ -23226,7 +24034,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Add to file</source>
-        <translation>파일에 추가</translation>
+        <translation type="vanished">파일에 추가</translation>
     </message>
     <message>
         <source>Copy the selected catalogue styles into this file</source>
@@ -23234,7 +24042,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Add to catalogue</source>
-        <translation>목록에 추가</translation>
+        <translation type="vanished">목록에 추가</translation>
     </message>
     <message>
         <source>Copy the selected file styles into the catalogue</source>
@@ -23374,11 +24182,23 @@ because it was edited.</source>
     </message>
     <message>
         <source>Preview text</source>
-        <translation>미리 보기 텍스트</translation>
+        <translation type="vanished">미리 보기 텍스트</translation>
     </message>
     <message>
         <source>Apply</source>
         <translation>적용</translation>
+    </message>
+    <message>
+        <source>No styles in this file. Make one with + or copy one from the catalogue.</source>
+        <translation>이 파일에 스타일이 없습니다. +로 만들거나 목록에서 복사하세요.</translation>
+    </message>
+    <message>
+        <source>Copy to catalogue</source>
+        <translation>목록으로 복사</translation>
+    </message>
+    <message>
+        <source>Copy to this file</source>
+        <translation>이 파일로 복사</translation>
     </message>
     <message>
         <source>Yours</source>
@@ -23395,6 +24215,52 @@ because it was edited.</source>
     <message>
         <source>Move to yours</source>
         <translation>내 항목으로 이동</translation>
+    </message>
+    <message>
+        <source>Finding fonts</source>
+        <translation>글꼴 찾는 중</translation>
+    </message>
+    <message>
+        <source>No style chosen</source>
+        <translation>선택한 스타일 없음</translation>
+    </message>
+    <message>
+        <source>From the catalogue…</source>
+        <translation>목록에서…</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n styles</source>
+        <translation>
+            <numerusform>스타일 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n line(s) use it</source>
+        <translation>
+            <numerusform>%n줄에서 사용</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>글꼴 찾는 중 · 글꼴 파일 %n개 읽는 중 · %1&#xa0;%</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Revert style</source>
+        <translation>스타일 원래대로</translation>
+    </message>
+    <message>
+        <source>Text sample</source>
+        <translation>텍스트 견본</translation>
+    </message>
+    <message>
+        <source>Font not installed</source>
+        <translation>글꼴이 설치되지 않음</translation>
+    </message>
+    <message>
+        <source>Font not installed: shown in %1</source>
+        <translation>글꼴이 설치되지 않음: %1(으)로 표시</translation>
     </message>
     <message>
         <source>Colours and transparency</source>
@@ -23498,7 +24364,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Revert</source>
-        <translation>원래대로</translation>
+        <translation type="vanished">원래대로</translation>
     </message>
     <message>
         <source>A catalogue named “%1” already exists.</source>
@@ -23573,11 +24439,11 @@ Styles deleted:
     </message>
     <message>
         <source>Style</source>
-        <translation>스타일</translation>
+        <translation type="vanished">스타일</translation>
     </message>
     <message>
         <source>Lines</source>
-        <translation>줄</translation>
+        <translation type="vanished">줄</translation>
     </message>
     <message>
         <source>No styles: the file has no ASS styles</source>
@@ -23593,7 +24459,13 @@ Styles deleted:
     </message>
     <message>
         <source>Lines: %1</source>
-        <translation>줄: %1</translation>
+        <translation type="vanished">줄: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n line(s)</source>
+        <translation>
+            <numerusform>%n줄</numerusform>
+        </translation>
     </message>
     <message>
         <source>the current line’s style</source>
@@ -23601,7 +24473,7 @@ Styles deleted:
     </message>
     <message>
         <source>Current line’s style</source>
-        <translation>현재 줄의 스타일</translation>
+        <translation type="vanished">현재 줄의 스타일</translation>
     </message>
     <message>
         <source>Apply to the selected lines</source>
@@ -25881,8 +26753,8 @@ Styles deleted:
         <translation>%1ms</translation>
     </message>
     <message>
-        <source>Rules: lead-in %1 ms, lead-out %2 ms, gaps %3 ms, keyframes %4/%5 and %6/%7 ms</source>
-        <translation type="unfinished"></translation>
+        <source>Back</source>
+        <translation>뒤로</translation>
     </message>
     <message>
         <source>The rules need a video.</source>
@@ -25960,13 +26832,27 @@ Styles deleted:
         <source>Open keyframes…</source>
         <translation>키 프레임 열기…</translation>
     </message>
-    <message>
-        <source>Assistant</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n line(s) change</source>
+        <translation>
+            <numerusform>%n줄 변경</numerusform>
+        </translation>
     </message>
     <message>
-        <source>Mode</source>
-        <translation type="unfinished"></translation>
+        <source>Show changes</source>
+        <translation>변경 사항 보기</translation>
+    </message>
+    <message>
+        <source>kf</source>
+        <translation>키프</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>변경 사항</translation>
+    </message>
+    <message>
+        <source>Timing assistant</source>
+        <translation>타이밍 도우미</translation>
     </message>
     <message>
         <source>Snap to keyframes</source>
@@ -26705,6 +27591,19 @@ Styles deleted:
         <translation>원문: %1</translation>
     </message>
     <message>
+        <source>AI translation</source>
+        <translation>AI 번역</translation>
+    </message>
+    <message>
+        <source>Type the translation. %1 pastes the original.</source>
+        <extracomment>%1 is the keys of Paste all, which copies the Original text into the translation.</extracomment>
+        <translation>번역문을 입력하십시오. %1 키를 누르면 원문을 붙여 넣습니다.</translation>
+    </message>
+    <message>
+        <source>Type the translation.</source>
+        <translation>번역문을 입력하십시오.</translation>
+    </message>
+    <message>
         <source>Karaoke line: the tags before its text are carried, the karaoke timing is not.</source>
         <translation>노래방 줄: 글자 앞의 태그는 가져오지만 노래방 타이밍은 가져오지 않습니다.</translation>
     </message>
@@ -26936,6 +27835,28 @@ Styles deleted:
         <source>Shows and saves the original text and the translation of each line</source>
         <translation>각 줄의 원문과 번역문을 표시하고 저장합니다</translation>
     </message>
+    <message>
+        <source>AI translation stopped.</source>
+        <translation>AI 번역이 중지되었습니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>AI translation · %1 of %n line(s)</source>
+        <translation>
+            <numerusform>AI 번역 · %1/%n줄</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Providers…</source>
+        <translation>공급자…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>닫기</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Video</name>
@@ -27129,15 +28050,15 @@ Styles deleted:
     </message>
     <message>
         <source>Video position</source>
-        <translation>영상 위치</translation>
+        <translation type="vanished">영상 위치</translation>
     </message>
     <message>
         <source>Video times</source>
-        <translation>영상 시간</translation>
+        <translation type="vanished">영상 시간</translation>
     </message>
     <message>
         <source>Frame time; frame number; frames from the line’s start frame; milliseconds from the line’s start and end</source>
-        <translation>프레임 시간; 프레임 번호; 줄 시작 프레임부터의 프레임 수; 줄 시작과 끝으로부터의 밀리초</translation>
+        <translation type="vanished">프레임 시간; 프레임 번호; 줄 시작 프레임부터의 프레임 수; 줄 시작과 끝으로부터의 밀리초</translation>
     </message>
     <message>
         <source>Previous file</source>
@@ -27164,6 +28085,15 @@ Styles deleted:
         <translation>멈춤</translation>
     </message>
     <message>
+        <source>Jump to</source>
+        <translation>위치로 이동</translation>
+    </message>
+    <message>
+        <source>%1 frames from line %2’s start · %3 ms from its start · %4 ms from its end</source>
+        <extracomment>The video time&apos;s tooltip: %1 signed frames, %2 the active line&apos;s number, %3 and %4 signed milliseconds</extracomment>
+        <translation>%2번 줄 시작에서 %1프레임 · 시작에서 %3ms · 끝에서 %4ms</translation>
+    </message>
+    <message>
         <source>Next file</source>
         <translation>다음 파일</translation>
     </message>
@@ -27186,6 +28116,11 @@ Styles deleted:
     <message>
         <source>All files (*)</source>
         <translation>모든 파일 (*)</translation>
+    </message>
+    <message>
+        <source>frame %1 / %2</source>
+        <extracomment>The video&apos;s frame readout: %1 the shown frame, %2 how many frames the video has</extracomment>
+        <translation>프레임 %1 / %2</translation>
     </message>
     <message>
         <source>Video (%1)</source>
@@ -27319,6 +28254,10 @@ Styles deleted:
     <message>
         <source>Reset zoom and pan</source>
         <translation>확대/축소 및 이동 초기화</translation>
+    </message>
+    <message>
+        <source>Zoom level</source>
+        <translation>확대/축소 수준</translation>
     </message>
     <message>
         <source>Unload video</source>
@@ -28067,6 +29006,48 @@ or codecs or a splitter may be missing</source>
     <message>
         <source>Could not save the keyframes file %1</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not a time or frame: %1. Try %2 or a frame number.</source>
+        <extracomment>Jump to&apos;s bad input: %1 what was typed, %2 the time shown now</extracomment>
+        <translation>시간이나 프레임이 아닙니다: %1. %2 또는 프레임 번호를 입력해 보십시오.</translation>
+    </message>
+    <message>
+        <source>Video time, %1, editable</source>
+        <translation>영상 시간, %1, 편집 가능</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <extracomment>The video zoom readout while the whole frame fits the panel</extracomment>
+        <translation>맞춤</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>The video zoom readout: %1 the zoom as a whole percentage, as in &quot;200 %&quot;</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video zoom, %1</source>
+        <translation>영상 확대/축소, %1</translation>
+    </message>
+    <message>
+        <source>Video zoom</source>
+        <translation>영상 확대/축소</translation>
+    </message>
+    <message>
+        <source>50 %</source>
+        <extracomment>A zoom level in the video zoom readout&apos;s menu</extracomment>
+        <translation>50%</translation>
+    </message>
+    <message>
+        <source>100 %</source>
+        <extracomment>A zoom level in the video zoom readout&apos;s menu</extracomment>
+        <translation>100%</translation>
+    </message>
+    <message>
+        <source>200 %</source>
+        <extracomment>A zoom level in the video zoom readout&apos;s menu</extracomment>
+        <translation>200%</translation>
     </message>
 </context>
 <context>
@@ -29348,8 +30329,40 @@ or codecs or a splitter may be missing</source>
         <translation>이동 끝점</translation>
     </message>
     <message>
-        <source>Clip and drawing</source>
-        <translation>클립과 도형</translation>
+        <source>Clip</source>
+        <translation>클립</translation>
+    </message>
+    <message>
+        <source>Target rectangle</source>
+        <translation>대상 사각형</translation>
+    </message>
+    <message>
+        <source>Original rectangle</source>
+        <translation>원래 사각형</translation>
+    </message>
+    <message>
+        <source>First point</source>
+        <translation>첫 번째 점</translation>
+    </message>
+    <message>
+        <source>Second point</source>
+        <translation>두 번째 점</translation>
+    </message>
+    <message>
+        <source>Shape rectangle</source>
+        <translation>도형 사각형</translation>
+    </message>
+    <message>
+        <source>Slider knob</source>
+        <translation>슬라이더 손잡이</translation>
+    </message>
+    <message>
+        <source>Slider track</source>
+        <translation>슬라이더 트랙</translation>
+    </message>
+    <message>
+        <source>Helper cross</source>
+        <translation>보조 십자선</translation>
     </message>
     <message>
         <source>Changed line</source>
