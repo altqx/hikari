@@ -15,6 +15,7 @@
 #endif
 
 #include <memory>
+#include <utility>
 
 Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
 
@@ -47,13 +48,14 @@ class ColdStartTests : public QObject {
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow *window = nullptr;
 
-    void start()
+    void load(bool gettingStarted = false)
     {
         QVERIFY(dir.isValid());
         app::Application::Options options;
         options.settingsFile = dir.filePath(QStringLiteral("settings.toml"));
         options.recoveryDir = dir.filePath(QStringLiteral("Recovery"));
         options.spellingBackend = {};
+        options.gettingStarted = gettingStarted;
         application = std::make_unique<app::Application>(options);
         engine = std::make_unique<QQmlApplicationEngine>();
         hikari::ui::attachDocking(*engine);
@@ -62,7 +64,16 @@ class ColdStartTests : public QObject {
         QVERIFY(!engine->rootObjects().isEmpty());
         window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         QVERIFY(window);
+    }
+    void start()
+    {
+        load();
         QVERIFY(QTest::qWaitForWindowExposed(window));
+    }
+    QQuickWindow *gettingStarted() const
+    {
+        auto *dialog = window->findChild<QQuickWindow *>(QStringLiteral("gettingStartedDialog"));
+        return dialog && dialog->isVisible() ? dialog : nullptr;
     }
     QList<QObject *> titleBarMenus() const
     {
@@ -115,6 +126,25 @@ private slots:
 
         application->audioOutputMenu();
         QVERIFY2(mediaBackendLoaded(), "listing the outputs did not load a backend, so the check above proves nothing");
+    }
+
+    void gettingStartedOpensAfterTheFirstFrame()
+    {
+        load(true);
+        QVERIFY(application->gettingStartedDue());
+        bool framed = false;
+        bool openBeforeTheFrame = false;
+        connect(
+            window, &QQuickWindow::frameSwapped, this,
+            [&] {
+                if (std::exchange(framed, true))
+                    return;
+                openBeforeTheFrame = gettingStarted() != nullptr;
+            },
+            Qt::QueuedConnection);
+        QTRY_VERIFY(framed);
+        QVERIFY2(!openBeforeTheFrame, "the setup opened before the main window's first frame");
+        QTRY_VERIFY(gettingStarted());
     }
 
     void titleBarMenusWaitForTheirFirstOpen()

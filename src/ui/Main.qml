@@ -11654,6 +11654,24 @@ ApplicationWindow {
         }
     }
 
+    property bool framed: false
+    property var waitingForFrame: []
+    function afterFirstFrame(task) {
+        if (root.framed)
+            Qt.callLater(task)
+        else
+            root.waitingForFrame.push(task)
+    }
+    Connections {
+        target: root
+        enabled: !root.framed
+        function onFrameSwapped() {
+            root.framed = true
+            for (const task of root.waitingForFrame.splice(0))
+                Qt.callLater(task)
+        }
+    }
+
     Component.onCompleted: {
         root.app.shellWindowLoaded(root)
         root.app.pluginRuntime?.setConditions(root.shellWindow, root.pluginConditions)
@@ -11664,7 +11682,7 @@ ApplicationWindow {
         if (root.karaokeTurnedOn || root.foldTurnedOn)
             root.workspaceLayout.resumeMode("Karaoke")
         if (root.app.gettingStartedDue())
-            Qt.callLater(() => root.lazy(gettingStartedDialogLoader).openSetup())
+            root.afterFirstFrame(() => root.lazy(gettingStartedDialogLoader).openSetup())
         if (root.shellWindow === 0 && root.automationReset?.due)
             Qt.callLater(() => root.lazy(automationResetDialogLoader).open())
         if (root.shellWindow === 0 && root.crashReports.pending.length > 0
