@@ -170,7 +170,7 @@ ne-13. The library has three tiers, as [ADR 0030](../adr/0030-open-a-folder-as-a
 
 1. **This project:** `.hikari/node-effects/<name>.json` in the window's Project, shown only when there is one.
 2. **Yours:** the user folder's `node-effects` folder, as now.
-3. **Plugins:** graphs a plugin ships. The heading stays hidden for now: a manifest key for plugin graphs is future work outside #1436.
+3. **Plugins:** graphs a plugin ships. The heading stays hidden for now: a manifest key for plugin graphs is future work outside #1436. They stay the last group under a separator, as now, and Manage library… doesn't list them, since a plugin owns its graphs.
 
 From the library ▸ and Insert from the library ▸ list the tiers under headings. Save to the library… asks which tier when there is a Project. **Manage library…**, the last row of From the library ▸, opens a dialog listing each tier's graphs with Rename… and Delete, and Move to project or Move to yours.
 

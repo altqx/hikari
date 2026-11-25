@@ -2354,6 +2354,8 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
     auto *effects = v.nodeEffects.get();
     effects->setSessionSource([this, shellWindow] { return windowSession(shellWindow); });
     effects->setLibraryFolder(std::filesystem::path(m_userFolder.toStdU16String()) / u"node-effects");
+    if (m_projects)
+        effects->setProjectFolder(std::filesystem::path(m_projects->root(shellWindow).toStdU16String()));
     effects->setSettings(&m_settings->settings());
     connect(effects, &ui::NodeEffectsController::documentEdited, this, [this] { refreshViews(); });
     connect(effects, &ui::NodeEffectsController::videoChanged, this, [this, active, effects] {

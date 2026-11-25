@@ -322,6 +322,78 @@ private slots:
         QCOMPARE(historyNames(*m_session).back(), std::string("Delete graph"));
     }
 
+    void theLibraryHasAProjectTierAndSnippets()
+    {
+        QTemporaryDir dir;
+        controller().setLibraryFolder(std::filesystem::path(dir.filePath(QStringLiteral("user")).toStdU16String()));
+        QCOMPARE(controller().library().size(), 1);
+        QVERIFY(!controller().hasProjectLibrary());
+        controller().setProjectFolder(std::filesystem::path(dir.filePath(QStringLiteral("show")).toStdU16String()));
+        QVERIFY(controller().hasProjectLibrary());
+        QCOMPARE(controller().library().front().toMap().value(QStringLiteral("tier")), QStringLiteral("project"));
+
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        const QString name = controller().name();
+        QSignalSpy confirmed(&controller(), &NodeEffectsController::confirmed);
+        QVERIFY(controller().saveToLibrary(QStringLiteral("project")));
+        QCOMPARE(confirmed.size(), 1);
+        QCOMPARE(confirmed.front().at(0).toString(), QStringLiteral("Saved to this project’s library"));
+        QVERIFY(QFile::exists(dir.filePath(QStringLiteral("show/.hikari/node-effects/%1.json").arg(name))));
+        QVERIFY(controller().libraryHolds(QStringLiteral("project"), name));
+        QVERIFY(!controller().libraryHolds(QStringLiteral("user"), name));
+        QVERIFY(controller().saveToLibrary(QStringLiteral("user")));
+        QCOMPARE(confirmed.back().at(0).toString(), QStringLiteral("Saved to your library"));
+
+        QVERIFY(!controller().moveInLibrary(QStringLiteral("user"), name));
+        QVERIFY(controller().removeFromLibrary(QStringLiteral("user"), name));
+        QVERIFY(controller().moveInLibrary(QStringLiteral("project"), name));
+        QVERIFY(controller().libraryHolds(QStringLiteral("user"), name));
+        QVERIFY(!controller().libraryHolds(QStringLiteral("project"), name));
+        QCOMPARE(controller().libraryNameProblem(QStringLiteral("user"), name, QStringLiteral("a/b")).isEmpty(), false);
+        QVERIFY(controller().renameInLibrary(QStringLiteral("user"), name, QStringLiteral("Romaji fade")));
+        QCOMPARE(controller().snippets().size(), 1);
+        QCOMPARE(controller().snippets().front().toMap().value(QStringLiteral("name")), QStringLiteral("Romaji fade"));
+
+        const qsizetype nodes = controller().nodes().size();
+        const QString group = controller().addSnippet(QStringLiteral("user"), QStringLiteral("Romaji fade"), 500, 80);
+        QCOMPARE(group, QStringLiteral("Romaji_fade"));
+        QCOMPARE(controller().nodes().size(), nodes + 1);
+        QCOMPARE(controller().selection(), QStringList{group});
+        QCOMPARE(nodeNamed(controller(), group).value(QStringLiteral("x")).toDouble(), 500.0);
+        QVERIFY(controller().addSnippet(QStringLiteral("project"), QStringLiteral("Romaji fade"), 0, 0).isEmpty());
+        QVERIFY(controller().problems().isEmpty());
+    }
+
+    void deletingSaysWhatWentWithAnUndo()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        QSignalSpy confirmed(&controller(), &NodeEffectsController::confirmed);
+        const qsizetype nodes = controller().nodes().size();
+        const std::size_t before = m_session->historySize();
+        const QStringList two = {controller().nodes().at(0).toMap().value(QStringLiteral("id")).toString(),
+                                 controller().nodes().at(1).toMap().value(QStringLiteral("id")).toString()};
+        controller().setSelection(two);
+        controller().removeSelected();
+        QCOMPARE(m_session->historySize(), before + 1);
+        QCOMPARE(confirmed.size(), 1);
+        QVERIFY(confirmed.back().at(0).toString().startsWith(QStringLiteral("Deleted 2 node")));
+        QVERIFY(confirmed.back().at(1).toBool());
+        QVERIFY(m_session->undo());
+        controller().refresh();
+        QCOMPARE(controller().nodes().size(), nodes);
+
+        QVERIFY(controller().apply(false));
+        const int lines = controller().lastApply().value(QStringLiteral("lines")).toInt();
+        QVERIFY(lines > 0);
+        const QString name = controller().name();
+        QVERIFY(controller().deleteGraph());
+        QVERIFY(confirmed.back().at(0).toString().startsWith(QStringLiteral("Deleted “%1” and its %2 line").arg(name).arg(lines)));
+        QVERIFY(controller().newGraph());
+        const QString empty = controller().name();
+        QVERIFY(controller().deleteGraph());
+        QCOMPARE(confirmed.back().at(0).toString(), QStringLiteral("Deleted “%1”").arg(empty));
+    }
+
     void luaWaitsForTheTemplateEditorsTrustChoice()
     {
         TemplateEditorController editor;
