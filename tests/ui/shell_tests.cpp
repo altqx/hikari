@@ -14113,6 +14113,13 @@ private slots:
             }
         };
         fitsTheEditor(editor);
+        auto *hint = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"));
+        auto *cancel = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteCancel"));
+        QVERIFY(hint && cancel);
+        if (hint->isVisible()) {
+            QVERIFY(!hint->property("truncated").toBool());
+            QVERIFY(hint->mapToItem(cancel, QPointF(hint->width(), 0)).x() <= 0.5);
+        }
         auto *text = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"));
         QTRY_VERIFY(text->hasActiveFocus());
         QCOMPARE(item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteTime"))->property("text").toString(),
@@ -14708,6 +14715,11 @@ private slots:
                 QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "startAdding", Q_ARG(QVariant, 2000)));
                 QTRY_VERIFY(item("qcNotesAddEditor")->isVisible());
                 grab(QStringLiteral("/area11-qc-editor") + suffix);
+                auto *editor = item("qcNotesAddEditor");
+                const QRect crop = editor->mapRectToScene(QRectF(0, 0, editor->width(), editor->height()))
+                                       .adjusted(-8, -8, 8, 8)
+                                       .toAlignedRect();
+                QVERIFY(window->grabWindow().copy(crop).save(out + QStringLiteral("/area11-qc-editor-crop") + suffix));
                 QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "stopEditing"));
                 close("qcNotesDock");
             }

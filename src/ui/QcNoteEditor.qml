@@ -157,15 +157,19 @@ Pane {
                 text: qsTr("Delete")
                 onClicked: editor.remove()
             }
-            Label {
-                visible: editor.adding
-                text: qsTr("Ctrl+Enter saves · Esc cancels")
-                font: editor.labelFont
-                color: Theme.muted
-                elide: Text.ElideRight
+            Item {
                 Layout.fillWidth: true
+                implicitHeight: hint.implicitHeight
+                Label {
+                    id: hint
+                    objectName: "qcNoteHint"
+                    visible: editor.adding && implicitWidth <= parent.width
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Ctrl+Enter saves · Esc cancels")
+                    font: editor.labelFont
+                    color: Theme.muted
+                }
             }
-            Item { Layout.fillWidth: !editor.adding }
             Button {
                 objectName: "qcNoteCancel"
                 text: qsTr("Cancel")
