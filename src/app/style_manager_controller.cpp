@@ -1,7 +1,9 @@
 #include "hikari/app/style_manager_controller.h"
 
+#include "hikari/application/playback_pipeline.h"
 #include "hikari/application/plugin_content.h"
 #include "hikari/core/ass_load.h"
+#include "hikari/core/ass_save.h"
 #include "tiered_presets.h"
 
 #include <QColor>
@@ -11,6 +13,7 @@
 #include <QQuickImageProvider>
 #include <QSet>
 #include <QFile>
+#include <QPainter>
 #include <QUrl>
 
 #include <algorithm>
@@ -991,33 +994,83 @@ void StyleManagerController::renderPreview(const QVariantMap &values, int width,
     if (width < 1 || height < 1)
         return;
     const core::StyleValues style = styleOf(values, m_edit ? m_edit->opened : application::defaultStyle());
-    m_preview = renderStylePreview(m_renderer, style, width, height, text,
-                                   m_hooks.fonts ? m_hooks.fonts() : std::vector<application::FontLease>(),
-                                   m_atScreenSize ? scale : 1, false);
+    auto fonts = m_hooks.fonts ? m_hooks.fonts() : std::vector<application::FontLease>();
+    const qreal pixels = m_atScreenSize ? scale : 1;
+    const auto still = m_hooks.videoStill ? m_hooks.videoStill() : std::nullopt;
+    if (still && still->frame && still->frame->stride > 0) {
+        m_preview = renderStyleOnFrame(m_renderer, style, *still->frame, videoScriptInfo(), width, height, text,
+                                       std::move(fonts), pixels);
+        m_previewChip = previewChipText(still->time);
+    } else {
+        m_preview = renderStylePreview(m_renderer, style, width, height, text, std::move(fonts), pixels, false);
+        m_previewChip.clear();
+    }
     ++m_previewKey;
     emit previewChanged();
+}
+
+std::vector<std::pair<std::u8string, std::u8string>> StyleManagerController::videoScriptInfo() const
+{
+    std::vector<std::pair<std::u8string, std::u8string>> out;
+    auto *session = m_hooks.target ? m_hooks.target() : nullptr;
+    if (!session)
+        return out;
+    for (const std::u8string_view key : {u8"PlayResX", u8"PlayResY", u8"LayoutResX", u8"LayoutResY",
+                                         u8"ScaledBorderAndShadow", u8"WrapStyle", u8"YCbCr Matrix", u8"Kerning"})
+        if (auto value = session->document().scriptInfo(key))
+            out.emplace_back(std::u8string(key), std::move(*value));
+    return out;
+}
+
+QString StyleManagerController::previewChipText(core::DocumentTime time) const
+{
+    const std::u8string clock = core::assTimeText(time.microseconds() / 1000);
+    const QString at = QString::fromUtf8(reinterpret_cast<const char *>(clock.data()), qsizetype(clock.size()));
+    auto *session = m_hooks.target ? m_hooks.target() : nullptr;
+    if (!session || !session->selection().active)
+        return at;
+    const auto lines = session->document().lines();
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        if (lines[i]->id == *session->selection().active)
+            return QCoreApplication::translate("HikariSub.Styles", "Line %1 · %2").arg(i + 1).arg(at);
+    return at;
+}
+
+namespace {
+
+std::u8string styleAndLine(const core::StyleValues &style, const QString &text)
+{
+    const auto fields = core::legacy::styleRawFields(style);
+    std::u8string line = u8"Style: ";
+    for (std::size_t i = 0; i < fields.size(); ++i)
+        line += (i ? u8"," : u8"") + fields[i];
+    return u8"[V4+ Styles]\r\n"
+           u8"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+           u8"Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, "
+           u8"MarginV, Encoding\r\n" + line + u8"\r\n \r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, "
+           u8"MarginV, Effect, Text\r\nDialogue: 0,0:00:00.00,1:01:26.00," + style.name + u8",,0000,0000,0000,," + u8(text) + u8"\r\n";
+}
+
+application::RenderSnapshot previewSnapshot(const std::u8string &script, std::vector<application::FontLease> fonts)
+{
+    application::RenderSnapshot snapshot;
+    snapshot.script.resize(script.size());
+    std::memcpy(snapshot.script.data(), script.data(), script.size());
+    snapshot.fonts = std::move(fonts);
+    return snapshot;
+}
+
 }
 
 QImage renderStylePreview(backends::LibassRenderer &renderer, core::StyleValues style, int width, int height,
                           const QString &text, std::vector<application::FontLease> fonts, qreal scale, bool wrap)
 {
     style.alignment = u8"5";
-    const auto fields = core::legacy::styleRawFields(style);
-    std::u8string line = u8"Style: ";
-    for (std::size_t i = 0; i < fields.size(); ++i)
-        line += (i ? u8"," : u8"") + fields[i];
     const std::u8string script =
         u8"[Script Info]\r\nPlayResX: " + u8(QString::number(width)) + u8"\r\nPlayResY: " + u8(QString::number(height)) +
-        u8"\r\nScaledBorderAndShadow: Yes\r\nScriptType: v4.00+\r\nWrapStyle: " + (wrap ? u8"0" : u8"2") +
-        u8"\r\n[V4+ Styles]\r\n"
-        u8"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
-        u8"Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, "
-        u8"MarginV, Encoding\r\n" + line + u8"\r\n \r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, "
-        u8"MarginV, Effect, Text\r\nDialogue: 0,0:00:00.00,1:01:26.00," + style.name + u8",,0000,0000,0000,," + u8(text) + u8"\r\n";
-    application::RenderSnapshot snapshot;
-    snapshot.script.resize(script.size());
-    std::memcpy(snapshot.script.data(), script.data(), script.size());
-    snapshot.fonts = std::move(fonts);
+        u8"\r\nScaledBorderAndShadow: Yes\r\nScriptType: v4.00+\r\nWrapStyle: " + (wrap ? u8"0" : u8"2") + u8"\r\n" +
+        styleAndLine(style, text);
+    application::RenderSnapshot snapshot = previewSnapshot(script, std::move(fonts));
     const qreal s = scale > 1 ? scale : 1;
     const int pixelWidth = std::max(1, qRound(width * s)), pixelHeight = std::max(1, qRound(height * s));
     QImage image(pixelWidth, pixelHeight, QImage::Format_ARGB32_Premultiplied);
@@ -1035,6 +1088,52 @@ QImage renderStylePreview(backends::LibassRenderer &renderer, core::StyleValues 
         if (const auto frame = application::renderOverlay(renderer, core::DocumentTime(1'000'000),
                                                           {pixelWidth, pixelHeight, width, height}))
             application::compositeOverlay(*frame, image.bits(), pixelWidth, pixelHeight, image.bytesPerLine());
+    image.setDevicePixelRatio(s);
+    return image;
+}
+
+QImage renderStyleOnFrame(backends::LibassRenderer &renderer, const core::StyleValues &style,
+                          const application::IndexedFrame &frame,
+                          const std::vector<std::pair<std::u8string, std::u8string>> &scriptInfo, int width, int height,
+                          const QString &text, std::vector<application::FontLease> fonts, qreal scale)
+{
+    std::u8string script = u8"[Script Info]\r\nScriptType: v4.00+\r\n";
+    for (const auto &[key, value] : scriptInfo)
+        script += key + u8": " + value + u8"\r\n";
+    script += styleAndLine(style, text);
+
+    const int frameWidth = frame.width, frameHeight = frame.height;
+    QImage picture(frameWidth, frameHeight, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < frameHeight; ++y) {
+        const auto *from = reinterpret_cast<const std::uint8_t *>(frame.bgra.data()) + std::ptrdiff_t(y) * frame.stride;
+        auto *to = picture.scanLine(y);
+        for (int x = 0; x < frameWidth * 4; x += 4) {
+            for (int c = 0; c < 3; ++c)
+                to[x + c] = std::uint8_t((from[x + c] * 4 + 2) / 5);
+            to[x + 3] = 255;
+        }
+    }
+    std::optional<application::PixelRect> drawn;
+    if (renderer.prepare(previewSnapshot(script, std::move(fonts))))
+        if (const auto overlay = application::renderOverlay(renderer, core::DocumentTime(1'000'000),
+                                                            {frameWidth, frameHeight, frameWidth, frameHeight})) {
+            application::compositeOverlay(*overlay, picture.bits(), frameWidth, frameHeight, picture.bytesPerLine());
+            drawn = application::overlayBounds(*overlay);
+        }
+
+    const qreal s = scale > 1 ? scale : 1;
+    const int boxWidth = std::max(1, qRound(width * s)), boxHeight = std::max(1, qRound(height * s));
+    const int centreX = drawn ? drawn->x + drawn->width / 2 : frameWidth / 2;
+    const int centreY = drawn ? drawn->y + drawn->height / 2 : frameHeight / 2;
+    const QRect window(std::clamp(centreX - boxWidth / 2, 0, std::max(0, frameWidth - boxWidth)),
+                       std::clamp(centreY - boxHeight / 2, 0, std::max(0, frameHeight - boxHeight)),
+                       std::min(boxWidth, frameWidth), std::min(boxHeight, frameHeight));
+    QImage image(boxWidth, boxHeight, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::black);
+    {
+        QPainter painter(&image);
+        painter.drawImage(QPoint((boxWidth - window.width()) / 2, (boxHeight - window.height()) / 2), picture, window);
+    }
     image.setDevicePixelRatio(s);
     return image;
 }

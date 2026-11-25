@@ -690,6 +690,12 @@ DialogWindow {
     Connections {
         target: manager.styles
         function onPreviewAtScreenSizeChanged() { manager.updatePreview() }
+        function onVideoFrameChanged() { videoFrameRedraw.restart() }
+    }
+    Timer {
+        id: videoFrameRedraw
+        interval: 100
+        onTriggered: if (manager.visible) manager.updatePreview()
     }
     function updatePreview() {
         if (!editing)
@@ -1745,6 +1751,20 @@ DialogWindow {
                         font: manager.fontAt(11)
                         background: Rectangle { color: "#B0000000"; radius: 2 }
                         text: qsTr("%n styles: the preview shows %1", "", manager.editedRows.length).arg(manager.values.name || "")
+                    }
+                    Label {
+                        objectName: "stylePreviewChip"
+                        visible: text.length > 0
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 6
+                        padding: 2
+                        leftPadding: 6
+                        rightPadding: 6
+                        color: "#FFFFFF"
+                        font: manager.fontAt(11)
+                        background: Rectangle { color: "#99000000"; radius: Theme.radius }
+                        text: manager.styles.previewChip
                     }
                 }
             }
