@@ -941,6 +941,27 @@
             <numerusform>Applied: %n lines from %1 in %2</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n result · Tab: next category</numerusform>
+            <numerusform>%n results · Tab: next category</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>Deleted %n node</numerusform>
+            <numerusform>Deleted %n nodes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>Deleted “%1” and its %n line</numerusform>
+            <numerusform>Deleted “%1” and its %n lines</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Options</name>
@@ -1509,6 +1530,13 @@
         <translation>
             <numerusform>%n line uses it</numerusform>
             <numerusform>%n lines use it</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>Finding fonts · reading %n font file · %1&#xa0;%</numerusform>
+            <numerusform>Finding fonts · reading %n font files · %1&#xa0;%</numerusform>
         </translation>
     </message>
     <message numerus="yes">

@@ -13232,6 +13232,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Undo</source>
+        <translation>செயல்தவிர்</translation>
+    </message>
+    <message>
         <source>Select the lines a typesetting graph should run on.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13364,10 +13368,6 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -13375,6 +13375,80 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>அனைத்தும்</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>கணிதம்</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>துணுக்குகள்</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>செருகுநிரல்கள்</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>இந்தத் திட்டப்பணி</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>உங்களுடையவை</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>துணுக்குகள் · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 › %2 → %3 › %4 க்குப் பொருந்தும் கணுக்கள்</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · துணுக்கு</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · %2 செருகுநிரல்</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>பொருந்தும் கணுக்களைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>கணுக்கள், துணுக்குகள், செருகுநிரல்கள் ஆகியவற்றைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>%1 › %2 இலிருந்து இணைக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Inserted between %1 › %2 and %3 › %4</source>
+        <translation>%1 › %2 க்கும் %3 › %4 க்கும் இடையே செருகப்பட்டது</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n முடிவு · Tab: அடுத்த வகை</numerusform>
+            <numerusform>%n முடிவுகள் · Tab: அடுத்த வகை</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>சுட்டியின் இடத்தில் சேர்க்கும்</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>மையத்தில் சேர்க்கும்</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -13385,9 +13459,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>இந்தக் கம்பிக்கு எந்தக் கணுவும் பொருந்தவில்லை.</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>நகர்த்து</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>சேர்</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>சேர்த்துத் திறந்தே வை</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>மூடு</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -13789,8 +13878,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் உள்ள “%1” ஐ மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>உங்கள் நூலகத்தில் உள்ள “%1” ஐ மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>மாற்று</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>திட்டப்பணியைத் திறக்கும் அனைவருக்காகவும், திட்டப்பணியின் .hikari கோப்புறையில் ஒரு நகலை வைத்திருக்கும்.</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -13838,7 +13943,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">ரத்துசெய்</translation>
+        <translation>ரத்துசெய்</translation>
     </message>
     <message>
         <source>Rename</source>
@@ -14037,6 +14142,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>%n கணு நீக்கப்பட்டது</numerusform>
+            <numerusform>%n கணுக்கள் நீக்கப்பட்டன</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -14048,6 +14160,17 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>“%1” நீக்கப்பட்டது</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>“%1” மற்றும் அதன் %n வரி நீக்கப்பட்டன</numerusform>
+            <numerusform>“%1” மற்றும் அதன் %n வரிகள் நீக்கப்பட்டன</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -14092,6 +14215,67 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>ஒரு படி கூட்டு</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>நூலகத்தை நிர்வகி…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>நூலகத்தை நிர்வகி</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>நூலகத்திலிருந்து நீக்கு</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>“%1” ஐ நூலகத்திலிருந்து நீக்கவா?</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>இதைப் பயன்படுத்தும் கோப்புகள் தங்கள் சொந்த நகலை வைத்திருக்கும்.</translation>
+    </message>
+    <message>
+        <source>This project’s library already has “%1”.</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் “%1” ஏற்கெனவே உள்ளது.</translation>
+    </message>
+    <message>
+        <source>Your library already has “%1”.</source>
+        <translation>உங்கள் நூலகத்தில் “%1” ஏற்கெனவே உள்ளது.</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>சேமித்த கிராஃப்கள்</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>உங்களுடையவற்றுக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>திட்டப்பணிக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>மூடு</translation>
+    </message>
+    <message>
+        <source>A graph from %1. Its nodes go in as one group.</source>
+        <extracomment>The Add popup&apos;s preview of a snippet: &quot;A graph from Yours. Its nodes go in as one group.&quot;</extracomment>
+        <translation>%1 இலிருந்து ஒரு கிராஃப். அதன் கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>இந்த நூலகத்தில் அந்தப் பெயரில் வேறொரு கிராஃப் ஏற்கெனவே உள்ளது.</translation>
     </message>
 </context>
 <context>
@@ -23776,6 +23960,10 @@ because it was edited.</source>
         <translation>உங்களுடையவற்றுக்கு நகர்த்து</translation>
     </message>
     <message>
+        <source>Finding fonts</source>
+        <translation>எழுத்துருக்களைத் தேடுகிறது</translation>
+    </message>
+    <message>
         <source>No style chosen</source>
         <translation>பாணி எதுவும் தேர்ந்தெடுக்கப்படவில்லை</translation>
     </message>
@@ -23795,6 +23983,13 @@ because it was edited.</source>
         <translation>
             <numerusform>%n வரி இதைப் பயன்படுத்துகிறது</numerusform>
             <numerusform>%n வரிகள் இதைப் பயன்படுத்துகின்றன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>எழுத்துருக்களைத் தேடுகிறது · %n எழுத்துருக் கோப்பைப் படிக்கிறது · %1&#xa0;%</numerusform>
+            <numerusform>எழுத்துருக்களைத் தேடுகிறது · %n எழுத்துருக் கோப்புகளைப் படிக்கிறது · %1&#xa0;%</numerusform>
         </translation>
     </message>
     <message>
@@ -29932,8 +30127,40 @@ or codecs or a splitter may be missing</source>
         <translation>நகர்வு முடிவு</translation>
     </message>
     <message>
-        <source>Clip and drawing</source>
-        <translation>கிளிப்பும் வரைபடமும்</translation>
+        <source>Clip</source>
+        <translation>கிளிப்</translation>
+    </message>
+    <message>
+        <source>Target rectangle</source>
+        <translation>இலக்குச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>Original rectangle</source>
+        <translation>மூலச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>First point</source>
+        <translation>முதல் புள்ளி</translation>
+    </message>
+    <message>
+        <source>Second point</source>
+        <translation>இரண்டாவது புள்ளி</translation>
+    </message>
+    <message>
+        <source>Shape rectangle</source>
+        <translation>வடிவச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>Slider knob</source>
+        <translation>நகர்த்தியின் குமிழ்</translation>
+    </message>
+    <message>
+        <source>Slider track</source>
+        <translation>நகர்த்தியின் தடம்</translation>
+    </message>
+    <message>
+        <source>Helper cross</source>
+        <translation>உதவிக் குறுக்குக்குறி</translation>
     </message>
     <message>
         <source>Changed line</source>

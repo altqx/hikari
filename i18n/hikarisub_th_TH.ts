@@ -13115,6 +13115,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Undo</source>
+        <translation>เลิกทำ</translation>
+    </message>
+    <message>
         <source>Select the lines a typesetting graph should run on.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13244,10 +13248,6 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -13255,6 +13255,79 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>ทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>คณิตศาสตร์</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>สนิปเพ็ต</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>ปลั๊กอิน</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>โปรเจกต์นี้</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>สนิปเพ็ต · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>โหนดที่เข้ากับ %1 › %2 → %3 › %4</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · สนิปเพ็ต</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · ปลั๊กอิน %2</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>ค้นหาโหนดที่เข้ากัน</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>ค้นหาโหนด สนิปเพ็ต และปลั๊กอิน</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>เชื่อมต่อจาก %1 › %2</translation>
+    </message>
+    <message>
+        <source>Inserted between %1 › %2 and %3 › %4</source>
+        <translation>แทรกระหว่าง %1 › %2 และ %3 › %4</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>ผลลัพธ์ %n รายการ · Tab: หมวดหมู่ถัดไป</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>เพิ่มที่ตัวชี้</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>เพิ่มที่กึ่งกลาง</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -13265,9 +13338,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>ไม่มีโหนดที่เข้ากับเส้นเชื่อมนี้</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>ย้าย</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>เพิ่ม</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>เพิ่มและเปิดค้างไว้</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>ปิด</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -13658,8 +13746,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>แทนที่ “%1” ในไลบรารีของโปรเจกต์นี้หรือไม่</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>แทนที่ “%1” ในไลบรารีของคุณหรือไม่</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>แทนที่</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>เก็บสำเนาไว้ในโฟลเดอร์ .hikari ของโปรเจกต์ สำหรับทุกคนที่เปิดโปรเจกต์นี้</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -13707,7 +13811,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">ยกเลิก</translation>
+        <translation>ยกเลิก</translation>
     </message>
     <message>
         <source>Rename</source>
@@ -13906,6 +14010,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>ลบโหนด %n โหนดแล้ว</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -13917,6 +14027,16 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>ลบ “%1” แล้ว</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>ลบ “%1” และบรรทัดที่สร้างขึ้น %n บรรทัดแล้ว</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -13961,6 +14081,67 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>เพิ่มทีละขั้น</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>จัดการไลบรารี…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>จัดการไลบรารี</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>ลบออกจากไลบรารี</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>ลบ “%1” ออกจากไลบรารีหรือไม่</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>ไฟล์ที่ใช้กราฟนี้จะเก็บสำเนาของตัวเองไว้</translation>
+    </message>
+    <message>
+        <source>This project’s library already has “%1”.</source>
+        <translation>ไลบรารีของโปรเจกต์นี้มี “%1” อยู่แล้ว</translation>
+    </message>
+    <message>
+        <source>Your library already has “%1”.</source>
+        <translation>ไลบรารีของคุณมี “%1” อยู่แล้ว</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>กราฟที่บันทึกไว้</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>ย้ายไปยังโปรเจกต์</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>ปิด</translation>
+    </message>
+    <message>
+        <source>A graph from %1. Its nodes go in as one group.</source>
+        <extracomment>The Add popup&apos;s preview of a snippet: &quot;A graph from Yours. Its nodes go in as one group.&quot;</extracomment>
+        <translation>กราฟจาก %1 โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>บันทึกลงในไลบรารีของโปรเจกต์นี้แล้ว</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>บันทึกลงในไลบรารีของคุณแล้ว</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>มีกราฟอื่นในไลบรารีนี้ใช้ชื่อนี้แล้ว</translation>
     </message>
 </context>
 <context>
@@ -23568,6 +23749,10 @@ because it was edited.</source>
         <translation>ย้ายไปยังของคุณ</translation>
     </message>
     <message>
+        <source>Finding fonts</source>
+        <translation>กำลังค้นหาแบบอักษร</translation>
+    </message>
+    <message>
         <source>No style chosen</source>
         <translation>ยังไม่ได้เลือกสไตล์</translation>
     </message>
@@ -23585,6 +23770,12 @@ because it was edited.</source>
         <source>%n line(s) use it</source>
         <translation>
             <numerusform>ใช้ใน %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>กำลังค้นหาแบบอักษร · กำลังอ่านไฟล์แบบอักษร %n ไฟล์ · %1&#xa0;%</numerusform>
         </translation>
     </message>
     <message>
@@ -29670,8 +29861,40 @@ or codecs or a splitter may be missing</source>
         <translation>จุดสิ้นสุดการเคลื่อนตำแหน่ง</translation>
     </message>
     <message>
-        <source>Clip and drawing</source>
-        <translation>คลิปและภาพวาด</translation>
+        <source>Clip</source>
+        <translation>คลิป</translation>
+    </message>
+    <message>
+        <source>Target rectangle</source>
+        <translation>สี่เหลี่ยมเป้าหมาย</translation>
+    </message>
+    <message>
+        <source>Original rectangle</source>
+        <translation>สี่เหลี่ยมต้นฉบับ</translation>
+    </message>
+    <message>
+        <source>First point</source>
+        <translation>จุดแรก</translation>
+    </message>
+    <message>
+        <source>Second point</source>
+        <translation>จุดที่สอง</translation>
+    </message>
+    <message>
+        <source>Shape rectangle</source>
+        <translation>สี่เหลี่ยมของรูปร่าง</translation>
+    </message>
+    <message>
+        <source>Slider knob</source>
+        <translation>ปุ่มของแถบเลื่อน</translation>
+    </message>
+    <message>
+        <source>Slider track</source>
+        <translation>รางของแถบเลื่อน</translation>
+    </message>
+    <message>
+        <source>Helper cross</source>
+        <translation>กากบาทช่วย</translation>
     </message>
     <message>
         <source>Changed line</source>
