@@ -25,6 +25,7 @@ DialogWindow {
     modal: true
     resizable: true
     flush: true
+    footerMargin: 12
     defaultButton: closeButton
     initialFocus: searchField
     property var values: ({})
@@ -1758,7 +1759,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "video.fullscreenBarPosition"
-                            iconRole: "fullscreen"
                             SettingChoice {
                                 setting: "video.fullscreenBarPosition"
                                 model: [qsTr("Below the picture (letterbox)"), qsTr("Over the picture")]
@@ -1768,7 +1768,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "video.fullscreenBar"
-                            iconRole: "show-toolbar"
                             SettingChoice {
                                 setting: "video.fullscreenBar"
                                 model: [qsTr("Auto-hide"), qsTr("Always"), qsTr("Never")]

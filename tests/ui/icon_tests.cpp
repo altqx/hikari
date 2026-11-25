@@ -858,7 +858,7 @@ Rectangle {
             QStringLiteral("style-apply"),
             QStringLiteral("chevron-left"), QStringLiteral("chevron-right"),
             QStringLiteral("settings-grid"), QStringLiteral("notices"),
-            QStringLiteral("select-all"), QStringLiteral("preview-text"),
+            QStringLiteral("select-all"),
             QStringLiteral("dialog-memory"), QStringLiteral("getting-started"), QStringLiteral("ai-send"),
             QStringLiteral("review-keep"), QStringLiteral("tab-close-right"), QStringLiteral("convert-folds"),
             QStringLiteral("explorer"), QStringLiteral("group-by-name"), QStringLiteral("gradient-by-line"),
