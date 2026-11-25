@@ -179,15 +179,12 @@ Popup {
         return row.entry.plugin !== "" ? qsTr("%1 · plugin %2").arg(row.entry.categoryTitle, row.entry.plugin)
                                        : row.entry.categoryTitle
     }
-    function escaped(text) {
-        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    }
     function marked(text) {
         const i = query === "" ? -1 : text.toLowerCase().indexOf(query)
         if (i < 0)
-            return escaped(text)
-        return escaped(text.slice(0, i)) + "<font color=\"" + Theme.accent + "\">" + escaped(text.slice(i, i + query.length))
-                + "</font>" + escaped(text.slice(i + query.length))
+            return Qt.escapeHtml(text)
+        return Qt.escapeHtml(text.slice(0, i)) + "<font color=\"" + Theme.accent + "\">" + Qt.escapeHtml(text.slice(i, i + query.length))
+                + "</font>" + Qt.escapeHtml(text.slice(i + query.length))
     }
     function nextChoosable(index, step) {
         for (let i = index + step; i >= 0 && i < rows.length; i += step)
@@ -349,7 +346,7 @@ Popup {
                         spacing: 6
                         Label {
                             Layout.fillWidth: true
-                            text: row.heading ? popup.escaped(row.modelData.title) : popup.marked(row.modelData.title)
+                            text: row.heading ? Qt.escapeHtml(row.modelData.title) : popup.marked(row.modelData.title)
                             textFormat: Text.StyledText
                             color: row.heading ? Theme.muted : Theme.text
                             font.pixelSize: row.heading ? 11 : Qt.application.font.pixelSize
