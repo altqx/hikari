@@ -3090,6 +3090,7 @@ DialogWindow {
 
     Loader {
         id: questionLoader
+        visible: false
         active: false
         sourceComponent: Component {
             MessageBox {
