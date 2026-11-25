@@ -33,11 +33,6 @@ std::u8string wide(const QString &s)
     return std::u8string(b.begin(), b.end());
 }
 
-QString tr(const char *text)
-{
-    return QCoreApplication::translate("HikariSub.NodeEffects", text);
-}
-
 QStringList namesIn(const std::filesystem::path &folder)
 {
     QStringList out;
@@ -125,17 +120,17 @@ bool NodeEffectsController::saveToLibrary(const QString &tier)
     const bool saved = NodeGraphLibrary(folder).save(g->name, *m_graph);
     emit libraryChanged();
     if (saved)
-        emit confirmed(tier == kProject ? tr("Saved to this project’s library") : tr("Saved to your library"), false);
+        emit confirmed(tier == kProject ? QCoreApplication::translate("HikariSub.NodeEffects", "Saved to this project’s library") : QCoreApplication::translate("HikariSub.NodeEffects", "Saved to your library"), false);
     return saved;
 }
 
 QString NodeEffectsController::libraryNameProblem(const QString &tier, const QString &from, const QString &to) const
 {
     if (!application::isGraphName(wide(to)))
-        return tr("A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a "
+        return QCoreApplication::translate("HikariSub.NodeEffects", "A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a "
                   "comma, a double quote, a control character or any of / \\ : * ? < > |.");
     if (to.compare(from, Qt::CaseInsensitive) != 0 && libraryHolds(tier, to))
-        return tr("Another graph in this library has that name.");
+        return QCoreApplication::translate("HikariSub.NodeEffects", "Another graph in this library has that name.");
     return {};
 }
 
