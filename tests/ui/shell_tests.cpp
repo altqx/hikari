@@ -4669,9 +4669,11 @@ private slots:
         QVERIFY(noPlayRes != topLeft);
 
         const QImage doubled = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 2);
-        QCOMPARE(doubled.size(), QSize(320, 232));
+        QCOMPARE(doubled.size(), QSize(400, 232));
         QCOMPARE(doubled.devicePixelRatio(), 2.0);
-        QCOMPARE(doubled.pixel(0, 0), qRgb(0, 0, 0));
+        QCOMPARE(doubled.pixel(39, 0), qRgb(0, 0, 0));
+        QCOMPARE(doubled.pixel(40, 231), dimmed);
+        QCOMPARE(doubled.pixel(360, 0), qRgb(0, 0, 0));
     }
 
     void stylePreviewShowsTheVideoFrameAndItsLine()
@@ -4713,7 +4715,7 @@ private slots:
             const auto start = frame ? session.frameStart(frame->index) : std::nullopt;
             if (!start)
                 return QString();
-            const std::u8string clock = core::assTimeText(start->microseconds() / 1000);
+            const std::u8string clock = core::legacy::assTimeText(start->microseconds() / 1000);
             return QStringLiteral("Line 1 · ") + QString::fromUtf8(reinterpret_cast<const char *>(clock.data()), qsizetype(clock.size()));
         };
         QTRY_COMPARE_WITH_TIMEOUT(styles.previewChip(), chipAt(), 5000);

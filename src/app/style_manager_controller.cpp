@@ -1024,7 +1024,7 @@ std::vector<std::pair<std::u8string, std::u8string>> StyleManagerController::vid
 
 QString StyleManagerController::previewChipText(core::DocumentTime time) const
 {
-    const std::u8string clock = core::assTimeText(time.microseconds() / 1000);
+    const std::u8string clock = core::legacy::assTimeText(time.microseconds() / 1000);
     const QString at = QString::fromUtf8(reinterpret_cast<const char *>(clock.data()), qsizetype(clock.size()));
     auto *session = m_hooks.target ? m_hooks.target() : nullptr;
     if (!session || !session->selection().active)
