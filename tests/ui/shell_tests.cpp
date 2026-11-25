@@ -13,6 +13,9 @@
 #include "hikari/core/extradata.h"
 #include "hikari/application/node_graph.h"
 #include "hikari/application/typesetting_graphs.h"
+#include "hikari/application/document_overlay.h"
+#include "hikari/application/resample.h"
+#include "hikari/application/script_resolution.h"
 #include "hikari/application/kanji_timer.h"
 #include "hikari/core/tag_transfer.h"
 #include "hikari/core/tag_cleanup.h"
@@ -513,8 +516,9 @@ QString text(const core::LineRecord *line)
 class PickerFonts final : public application::FontServicePort {
 public:
     std::vector<std::pair<std::string, std::u32string>> families;
-    int refreshes = 0;
+    std::atomic<int> refreshes = 0;
     std::function<void()> onResolve;
+    std::function<void()> onScanStep;
     std::expected<application::FontReport, application::FontError>
     resolve(const application::FontEnvironment &, const std::vector<application::FontRequest> &requests) override
     {
@@ -548,6 +552,17 @@ public:
             out.push_back(face);
         }
         return out;
+    }
+    std::vector<application::SystemFace> listSystemFaces(const application::FaceListProgress &progress) override
+    {
+        auto faces = systemFaces();
+        for (std::size_t i = 0; i < faces.size(); ++i) {
+            if (onScanStep)
+                onScanStep();
+            if (!progress(i + 1, int((i + 1) * 100 / faces.size())))
+                break;
+        }
+        return faces;
     }
     std::vector<application::SystemFace> pickerFaces(const application::FontEnvironment &env) override
     {
@@ -1753,7 +1768,7 @@ private slots:
 
         const QString script = scriptWithoutPlayRes();
         QVERIFY(application->openFile(script));
-        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("1280 x 720"));
+        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
         QCOMPARE(statusField("statusVideoResolution"), QString());
         QCOMPARE(statusField("statusVideoName"), QString());
 
@@ -1773,7 +1788,7 @@ private slots:
         QCOMPARE(statusField("statusFramesPerSecond"), QStringLiteral("23.976 FPS"));
         QCOMPARE(statusField("statusAspectRatio"), QStringLiteral("4 : 3"));
         QCOMPARE(statusField("statusVideoName"), QStringLiteral("cfr.mkv"));
-        QCOMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("1280 x 720"));
+        QCOMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
         QVERIFY(!statusField("statusText").contains(QLatin1String("status.ass")));
 
         QQuickItem *bar = visualItem("statusBar");
@@ -1956,12 +1971,12 @@ private slots:
             QVERIFY(shot.save(out + QStringLiteral("/main-window") + suffix));
             QVERIFY(shot.copy(crop(bar)).save(out + QStringLiteral("/status-bar") + suffix));
             application->shell().setStatusText(QString());
-            QVERIFY(application->resample(1280, 720, 320, 240, false));
+            QVERIFY(application->resample(384, 288, 320, 240, false));
             QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("320 x 240"));
             QTest::qWait(200);
             QVERIFY(window->grabWindow().copy(crop(bar)).save(out + QStringLiteral("/status-bar-matching") + suffix));
             application->editor().undo();
-            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("1280 x 720"));
+            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
         }
         restartWithoutSound();
         window->resize(1600, 900);
@@ -4241,6 +4256,8 @@ private slots:
         application->fontCatalogs().setFontService(std::move(service));
         application->settingsStore()->set("styles.editFilterText", QStringLiteral("ą"));
         application->settingsStore()->set("styles.editFilterTextOn", false);
+        application->fontCatalogs().allFonts();
+        application->fontCatalogs().waitScanned();
         return raw;
     }
     QString fontAss(const char *name, const char *events)
@@ -4536,6 +4553,85 @@ private slots:
         QCOMPARE(missing.value(QStringLiteral("shownIn")).toString(), QStringLiteral("DejaVu Sans"));
         catalogs.waitResolved();
         service->onResolve = nullptr;
+    }
+
+    void findingFontsShowsWhileTheFontsAreRead()
+    {
+        auto *service = usePickerFonts();
+        auto &catalogs = application->fontCatalogs();
+        std::atomic<int> steps = 0;
+        std::atomic<int> allowed = 0;
+        service->onScanStep = [&] {
+            const int step = ++steps;
+            while (step > allowed)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        const auto release = qScopeGuard([&] {
+            allowed = 1000;
+            catalogs.waitScanned();
+            service->onScanStep = nullptr;
+        });
+        QVERIFY(application->openFile(fontAss("style-scan.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n")));
+        auto *manager = lazyWindow("styleManager");
+        QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(manager));
+        const QVariantMap values = application->styleManager().beginEdit(false, 0);
+        QVERIFY(QMetaObject::invokeMethod(manager, "beginEditing", Q_ARG(QVariant, values), Q_ARG(QVariant, false)));
+        auto *text = findItem(manager->contentItem(), QStringLiteral("styleFindingFonts"));
+        auto *done = findItem(manager->contentItem(), QStringLiteral("styleFindingFontsDone"));
+        auto *line = findItem(manager->contentItem(), QStringLiteral("styleFindingFontsLine"));
+        auto *preview = findItem(manager->contentItem(), QStringLiteral("stylePreview"));
+        QVERIFY(text && done && line && preview);
+        QTRY_VERIFY(preview->isVisible() && preview->height() > 0);
+        QCOMPARE(text->property("text").toString(), QString());
+        QVERIFY(!line->isVisible());
+        const QPointF previewAt = preview->mapToScene(QPointF(0, 0));
+
+        catalogs.refreshFonts();
+        QTRY_VERIFY(line->isVisible());
+        QCOMPARE(text->property("text").toString(), QStringLiteral("Finding fonts"));
+        QVERIFY(!done->isVisible());
+        allowed = 2;
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("Finding fonts · reading 2 font file(s) · 40\u00a0%"));
+        QVERIFY(done->isVisible());
+        QCOMPARE(preview->mapToScene(QPointF(0, 0)), previewAt);
+        QCOMPARE(done->width(), line->width() * 0.4);
+        if (const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR"); !out.isEmpty()) {
+            QVERIFY(QDir().mkpath(out));
+            auto &settings = *application->settingsStore();
+            auto restoreTheme = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
+            settings.setValue(QStringLiteral("appearance.followSystem"), false);
+            app::attachStylePreview(*engine, application->styleManager());
+            const int key = application->styleManager().previewKey();
+            QVERIFY(QMetaObject::invokeMethod(manager, "updatePreview"));
+            QTRY_VERIFY(application->styleManager().previewKey() > key);
+            auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
+            for (const auto code : ui::theme::kCodes) {
+                const QString theme = ui::theme::codeName(code);
+                settings.setValue(QStringLiteral("appearance.theme"), theme);
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                // MUST KILL: fixed 250 ms wait before the grab
+                QTest::qWait(250);
+                QVERIFY(manager->grabWindow().save(out + QStringLiteral("/sy1-finding-") + theme + QStringLiteral(".png")));
+            }
+        }
+
+        auto *font = findItem(manager->contentItem(), QStringLiteral("styleFont"));
+        QTRY_VERIFY(font->isVisible() && font->width() > 0);
+        typeIntoFontBox(manager, font);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(manager->property("changedKeys").toMap().value(QStringLiteral("fontname")).toBool());
+        QVERIFY(catalogs.scanning());
+
+        allowed = 1000;
+        QTRY_VERIFY(!line->isVisible());
+        QCOMPARE(text->property("text").toString(), QString());
+        QVERIFY(!catalogs.scanning());
+        QVERIFY(QMetaObject::invokeMethod(manager, "commit", Q_ARG(QVariant, false)));
+        QCOMPARE(application->styleManager().beginEdit(false, 0).value(QStringLiteral("fontname")).toString(),
+                 QStringLiteral("Verdana"));
     }
 
     void fontPopupsResolveThePreviewTextsCharacters()
@@ -6167,7 +6263,7 @@ private slots:
         const int refreshes = service->refreshes;
         catalogs.refreshFonts();
         QCOMPARE(catalogs.generation(), before + 2);
-        QCOMPARE(service->refreshes, refreshes + 1);
+        QTRY_COMPARE(service->refreshes.load(), refreshes + 1);
         {
             QFile c(fonts.filePath(QStringLiteral("more.otf")));
             c.open(QIODevice::WriteOnly);
@@ -17661,6 +17757,83 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void applyingIntoAFileWithoutPlayResLeavesEveryLineWhereItWas()
+    {
+        restartWithoutSound();
+        QTemporaryDir folder;
+        const QString path = folder.filePath(QStringLiteral("no-playres.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+                    "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                    "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,"
+                    "10,10,10,1\n\n[Events]\nFormat: Layer, Start, "
+                    "End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Wafer gym\n"
+                    "Dialogue: 0,0:00:01.20,0:00:02.00,Default,,0,0,0,,Second line\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &video = application->video().session();
+        application->setAskForBadResolution(false);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->exactTimebase(), 20000);
+        const auto showAt = [&](int ms) {
+            const int frame = video.legacyTimebase().frameAt(ms);
+            video.seekTo(core::DocumentTime(std::int64_t(ms) * 1000));
+            QTRY_COMPARE_WITH_TIMEOUT(video.shownFrame(), std::optional<int>(frame), 20000);
+        };
+        const auto settled = [&] {
+            QTest::qWait(500);
+            return video.lastOverlay();
+        };
+        showAt(1500);
+        QTRY_VERIFY_WITH_TIMEOUT(video.lastOverlay() && !video.lastOverlay()->empty, 20000);
+        const auto other = settled();
+        showAt(500);
+        QTRY_VERIFY_WITH_TIMEOUT(video.lastOverlay()->pixels != other->pixels, 20000);
+        const auto source = settled();
+        const auto sourceInk = application::inkBounds(*source);
+        QVERIFY(sourceInk);
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        QTRY_VERIFY(application->editor().hasLine());
+
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "openTypesettingGraph"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        const auto graphs = application::typesettingGraphs();
+        const auto shake = std::ranges::find(graphs, std::string_view("shake"), &application::TypesettingGraph::id);
+        QVERIFY(effects.addTypesettingGraph(int(shake - graphs.begin())));
+        QTRY_VERIFY(effects.videoPreview());
+        QCOMPARE(effects.previewResolution(), QSize(384, 288));
+        QTRY_VERIFY(item("videoNodeBadgeText")->property("text").toString().endsWith(
+            QStringLiteral(" · no script resolution · Apply sets 384×288")));
+        QVERIFY(item("nodeSetScriptResolution")->isVisible());
+        QVERIFY(effects.apply(false));
+
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        QCOMPARE(application::writtenScriptResolution(session->document()), (application::Resolution{384, 288}));
+        showAt(1500);
+        QTRY_VERIFY_WITH_TIMEOUT(video.lastOverlay()->pixels == other->pixels, 20000);
+        showAt(500);
+        QTRY_VERIFY_WITH_TIMEOUT(video.lastOverlay()->pixels != other->pixels, 20000);
+        const auto generated = application::inkBounds(*settled());
+        QVERIFY(generated);
+        const double scale = double(source->width) / 384;
+        const auto centre = [](const application::PixelRect &r) { return QPointF(r.x + r.width / 2.0, r.y + r.height / 2.0); };
+        const QPointF moved = centre(*generated) - centre(*sourceInk);
+        QVERIFY2(std::abs(moved.x()) <= 8 * scale && std::abs(moved.y()) <= 8 * scale,
+                 qPrintable(QStringLiteral("moved %1,%2 at scale %3").arg(moved.x()).arg(moved.y()).arg(scale)));
+
+        QVERIFY(application->editor().undo());
+        QVERIFY(application::lacksScriptResolution(application::writtenScriptResolution(session->document())));
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void ne1PreviewScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
@@ -17686,7 +17859,7 @@ private slots:
                     QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1-") + tag + QLatin1Char('-') +
                                                       QLatin1String(step) + QStringLiteral(".png")));
                 };
-                const auto freshAppAt = [&](const char *name) {
+                const auto freshAppAt = [&](const char *name, bool playRes = true) {
                     restartWithoutSound();
                     auto &settings = *application->settingsStore();
                     settings.setValue(QStringLiteral("appearance.followSystem"), false);
@@ -17697,7 +17870,9 @@ private slots:
                     {
                         QFile f(path);
                         QVERIFY(f.open(QIODevice::WriteOnly));
-                        f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[V4+ Styles]\n"
+                        f.write(playRes ? "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n"
+                                        : "[Script Info]\nScriptType: v4.00+\n\n");
+                        f.write("[V4+ Styles]\n"
                                 "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
                                 "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
                                 "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
@@ -17733,6 +17908,13 @@ private slots:
                 QTRY_COMPARE_WITH_TIMEOUT(application->nodeEffects().previewBlocked(), QStringLiteral("problems"), 10000);
                 application->nodeEffects().setDelays(150, 800);
                 shot("0-problems");
+
+                freshAppAt("ne1-no-playres", false);
+                QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "openTypesettingGraph"));
+                QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+                QVERIFY(application->nodeEffects().addTypesettingGraph(graphIndex("shake")));
+                QTRY_VERIFY(!application->nodeEffects().previewResolution().isEmpty());
+                shot("0-no-playres");
 
                 freshAppAt("ne1-view");
                 auto &effects = application->nodeEffects();
@@ -26973,8 +27155,8 @@ private slots:
         auto *height = in(dialog, "scriptResolutionHeight");
         auto *useVideo = in(dialog, "scriptResolutionUseVideo");
         auto *always = in(dialog, "scriptResolutionAlways");
-        QCOMPARE(width->property("value").toInt(), 320);
-        QCOMPARE(height->property("value").toInt(), 240);
+        QCOMPARE(width->property("value").toInt(), 384);
+        QCOMPARE(height->property("value").toInt(), 288);
         QVERIFY(useVideo->property("enabled").toBool());
         QVERIFY(always->property("enabled").toBool());
         QVERIFY(!always->property("checked").toBool());
@@ -30593,6 +30775,27 @@ private slots:
         QVERIFY(handle());
         QVERIFY2(near(deviceToFrame(*handle()), frameOf({100, 80}), 0.5),
                  qPrintable(QStringLiteral("%1,%2").arg(deviceToFrame(*handle()).x()).arg(deviceToFrame(*handle()).y())));
+
+        {
+            QQuickItem *tip = visualItem("visualHandleTip");
+            QVERIFY(tip);
+            auto *label = tip->findChild<QObject *>(QStringLiteral("visualHandleTipLabel"));
+            QVERIFY(label);
+            QTest::mouseMove(window, videoPoint(*handle()) + QPoint(60, 60));
+            QTRY_COMPARE(tip->property("row").toInt(), -1);
+            QVERIFY(!label->property("visible").toBool());
+            QTest::mouseMove(window, videoPoint(*handle()) + QPoint(2, 1));
+            QTRY_COMPARE(tip->property("name").toString(), QStringLiteral("Position"));
+            QTRY_VERIFY(label->property("visible").toBool());
+            QCOMPARE(label->property("text").toString(), QStringLiteral("Position"));
+            if (const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR"); !out.isEmpty()) {
+                QVERIFY(QDir().mkpath(out));
+                QVERIFY(window->grabWindow().save(QDir(out).filePath(QStringLiteral("vt8e-handle-tip.png"))));
+            }
+            QTest::mouseMove(window, videoPoint(*handle()) + QPoint(60, 60));
+            QTRY_COMPARE(tip->property("row").toInt(), -1);
+            QTRY_VERIFY(!label->property("visible").toBool());
+        }
 
         const std::size_t steps = session->historySize();
         const QPoint start = videoPoint(*handle());
@@ -41735,6 +41938,33 @@ private slots:
         QVERIFY(!fullscreenItem("visualInspectorHandle3"));
         QVERIFY(fullscreenItem("visualApplyTo")->isVisible());
         {
+            auto *applyTo = fullscreenItem("visualApplyTo");
+            const auto foot = [&] { return applyTo->mapToItem(fsBar, QPointF(0, applyTo->height())).y(); };
+            const auto barFoot = [&] { return fsBar->height() - fsBar->property("bottomPadding").toReal(); };
+            const auto shoot = [&](const char *name) {
+                if (const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR"); !out.isEmpty()) {
+                    QVERIFY(QDir().mkpath(out));
+                    QVERIFY(fsWindow->grabWindow().save(QDir(out).filePath(QString::fromLatin1(name))));
+                }
+            };
+            QTRY_VERIFY2(std::abs(foot() - barFoot()) <= 1, qPrintable(QStringLiteral("%1 %2").arg(foot()).arg(barFoot())));
+            const qreal arrows = foot();
+            shoot("vt8f-scale-arrows.png");
+            QVERIFY(tools.setOption(QStringLiteral("rectangle"), 1));
+            QTRY_VERIFY(!fullscreenItem("visualInspectorHandles")->isVisible());
+            QTRY_COMPARE(foot(), arrows);
+            const QPointF middle = tools.videoRect().center();
+            tools.pointer(3, middle.x() - 60, middle.y() - 30, Qt::LeftButton, Qt::LeftButton, 0);
+            tools.pointer(2, middle.x() + 60, middle.y() + 30, Qt::NoButton, Qt::LeftButton, 0);
+            tools.pointer(4, middle.x() + 60, middle.y() + 30, Qt::LeftButton, Qt::NoButton, 0);
+            QTRY_VERIFY(tools.handleRows().contains(3));
+            QTRY_VERIFY(fullscreenItem("visualInspectorHandles")->isVisible());
+            QTRY_COMPARE(foot(), arrows);
+            shoot("vt8f-scale-rectangle.png");
+            QVERIFY(tools.setOption(QStringLiteral("rectangle"), 0));
+            QTRY_VERIFY(fullscreenItem("visualInspectorHandle2"));
+        }
+        {
             auto *keys = fullscreenItem("videoFullscreenKeys");
             const auto in = [&](const char *region) {
                 QQuickItem *focus = fsWindow->activeFocusItem();
@@ -42044,6 +42274,8 @@ private slots:
         fs.setMode(ui::VideoFullscreenController::Mode::Typesetting);
         QTRY_VERIFY(fullscreenItem("fullscreenTypesetting") && fullscreenItem("fullscreenTypesetting")->isVisible());
         auto *inspector = fullscreenItem("fullscreenInspector");
+        QVERIFY(fullscreenItem("visualHandleTip"));
+        QVERIFY(!fullscreenItem("visualHandleTip")->property("shown").toBool());
         const auto inside = [&](QQuickItem *item, QQuickItem *area) {
             for (; item; item = item->parentItem())
                 if (item == area)
@@ -42276,11 +42508,19 @@ private slots:
             shot("menu");
             QMetaObject::invokeMethod(fsMenu, "close");
             QTRY_VERIFY(!fsMenu->property("visible").toBool());
+            QVERIFY(application->video().showFrameAt(0));
+            QTRY_COMPARE(application->video().session().shownFrame().value_or(-1), 0);
             tools.selectFamily(6);
+            const QPointF middle = tools.videoRect().center();
+            tools.pointer(3, middle.x() - 60, middle.y() - 30, Qt::LeftButton, Qt::LeftButton, 0);
+            tools.pointer(2, middle.x() + 60, middle.y() + 30, Qt::NoButton, Qt::LeftButton, 0);
+            tools.pointer(4, middle.x() + 60, middle.y() + 30, Qt::LeftButton, Qt::NoButton, 0);
             QTRY_VERIFY(fullscreenItem("visualInspectorHandles")->isVisible());
             QTest::mouseMove(fsWindow, centre + QPoint(4, 0));
             shot("tool");
             tools.selectFamily(0);
+            QVERIFY(application->video().showFrameAt(30));
+            QTRY_COMPARE(application->video().session().shownFrame().value_or(-1), 30);
             fs.setMode(ui::VideoFullscreenController::Mode::Simple);
             QTRY_VERIFY(!fullscreenItem("fullscreenTypesetting"));
             fs.setBarMode(1);

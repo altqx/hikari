@@ -2524,7 +2524,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>The macro was cancelled; only the script resolution was set.</source>
-        <translation>குறுநிரல் ரத்துசெய்யப்பட்டது; ச்கிரிப்ட் தெளிவுத்திறன் மட்டுமே அமைக்கப்பட்டது.</translation>
+        <translation type="vanished">குறுநிரல் ரத்துசெய்யப்பட்டது; ச்கிரிப்ட் தெளிவுத்திறன் மட்டுமே அமைக்கப்பட்டது.</translation>
     </message>
     <message>
         <source>“%1” can’t run on this document: it needs %2 MB, and a macro can use at most %3 MB.</source>
@@ -13647,6 +13647,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">வரி %1 இல் முன்னோட்டம்</translation>
     </message>
     <message>
+        <source>Set to %1×%2</source>
+        <extracomment>Writes the PlayRes the preview uses into a file that has none; %1×%2 is the size</extracomment>
+        <translation>%1×%2 ஆக அமை</translation>
+    </message>
+    <message>
         <source>Kept from the last run that worked</source>
         <translation type="unfinished">வேலை செய்த கடைசி இயக்கத்திலிருந்து வைக்கப்பட்டது</translation>
     </message>
@@ -13863,6 +13868,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>%1 · fix the problems to see it</source>
         <extracomment>Over the video: the graph has problems and no earlier run worked; %1 is &quot;Preview&quot;</extracomment>
         <translation>%1 · அதைப் பார்க்க சிக்கல்களைச் சரிசெய்யவும்</translation>
+    </message>
+    <message>
+        <source>%1 · no script resolution · Apply sets %2×%3</source>
+        <extracomment>Over the video: the file has no PlayRes, and Apply writes this size with the lines; %1 is &quot;Preview&quot;, %2×%3 the size</extracomment>
+        <translation>%1 · ச்கிரிப்ட் தெளிவுத்திறன் இல்லை · பயன்படுத்து %2×%3 ஆக அமைக்கும்</translation>
     </message>
     <message>
         <source>%1 · line %2 · %3</source>
@@ -23776,6 +23786,10 @@ because it was edited.</source>
         <translation>உங்களுடையவற்றுக்கு நகர்த்து</translation>
     </message>
     <message>
+        <source>Finding fonts</source>
+        <translation>எழுத்துருக்களைத் தேடுகிறது</translation>
+    </message>
+    <message>
         <source>No style chosen</source>
         <translation>பாணி எதுவும் தேர்ந்தெடுக்கப்படவில்லை</translation>
     </message>
@@ -23795,6 +23809,13 @@ because it was edited.</source>
         <translation>
             <numerusform>%n வரி இதைப் பயன்படுத்துகிறது</numerusform>
             <numerusform>%n வரிகள் இதைப் பயன்படுத்துகின்றன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>எழுத்துருக்களைத் தேடுகிறது · %n எழுத்துருக் கோப்பைப் படிக்கிறது · %1&#xa0;%</numerusform>
+            <numerusform>எழுத்துருக்களைத் தேடுகிறது · %n எழுத்துருக் கோப்புகளைப் படிக்கிறது · %1&#xa0;%</numerusform>
         </translation>
     </message>
     <message>
@@ -29932,8 +29953,40 @@ or codecs or a splitter may be missing</source>
         <translation>நகர்வு முடிவு</translation>
     </message>
     <message>
-        <source>Clip and drawing</source>
-        <translation>கிளிப்பும் வரைபடமும்</translation>
+        <source>Clip</source>
+        <translation>கிளிப்</translation>
+    </message>
+    <message>
+        <source>Target rectangle</source>
+        <translation>இலக்குச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>Original rectangle</source>
+        <translation>மூலச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>First point</source>
+        <translation>முதல் புள்ளி</translation>
+    </message>
+    <message>
+        <source>Second point</source>
+        <translation>இரண்டாவது புள்ளி</translation>
+    </message>
+    <message>
+        <source>Shape rectangle</source>
+        <translation>வடிவச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>Slider knob</source>
+        <translation>நகர்த்தியின் குமிழ்</translation>
+    </message>
+    <message>
+        <source>Slider track</source>
+        <translation>நகர்த்தியின் தடம்</translation>
+    </message>
+    <message>
+        <source>Helper cross</source>
+        <translation>உதவிக் குறுக்குக்குறி</translation>
     </message>
     <message>
         <source>Changed line</source>
