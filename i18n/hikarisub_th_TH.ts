@@ -18058,6 +18058,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1 อ้างถึงข้อความ %2 ที่ %3 แต่ i18n/en.json ไม่มีข้อความนี้</translation>
+    </message>
+    <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
         <translation>แพ็กเกจมีลายเซ็น แต่แมนิเฟสต์ไม่ได้ระบุ publicKey สำหรับตรวจสอบลายเซ็นนั้น</translation>
     </message>

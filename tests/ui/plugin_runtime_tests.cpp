@@ -1830,16 +1830,19 @@ end)
         QCOMPARE(tools[0].pluginName, std::string("단어"));
         QCOMPARE(tools[0].englishPluginName, std::string("Words"));
         QCOMPARE(tools[0].description, std::string("Counts the words"));
+        const auto locale = [&] {
+            std::optional<std::expected<api::Json, api::Error>> answer;
+            runtime.runAiTool(runtime.aiTools()[0], api::Json::object(), [&](auto result) { answer = std::move(result); });
+            [&] { QTRY_VERIFY(answer.has_value()); }();
+            return answer && answer->has_value() ? (*answer)->asString() : std::string();
+        };
+        QCOMPARE(locale(), std::string("ko_KR"));
 
         language.clear();
         runtime.sync();
         QCOMPARE(command().value(QStringLiteral("title")).toString(), QStringLiteral("Count words"));
         QCOMPARE(command().value(QStringLiteral("pluginName")).toString(), QStringLiteral("Words"));
-        std::optional<std::expected<api::Json, api::Error>> answer;
-        runtime.runAiTool(runtime.aiTools()[0], api::Json::object(), [&](auto result) { answer = std::move(result); });
-        QTRY_VERIFY(answer.has_value());
-        QVERIFY(answer->has_value());
-        QCOMPARE((*answer)->asString(), std::string("ko_KR"));
+        QCOMPARE(locale(), std::string("ko_KR"));
     }
 
     void aReadAiToolReadsButCantChangeAnythingAndItsHandlerAnswers()
