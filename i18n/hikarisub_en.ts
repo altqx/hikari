@@ -1627,6 +1627,13 @@
             <numerusform>%n template lines changed since the last Apply; the generated lines are older.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>Templates applied with problems: %1 (and %n more).</numerusform>
+            <numerusform>Templates applied with problems: %1 (and %n more).</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.TimeShift</name>

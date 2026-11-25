@@ -25036,7 +25036,7 @@ Usunięte style:
     </message>
     <message>
         <source>Templates</source>
-        <translation>Szablony</translation>
+        <translation type="vanished">Szablony</translation>
     </message>
     <message>
         <source>New</source>
@@ -25045,6 +25045,47 @@ Usunięte style:
     <message>
         <source>Line %1, %2</source>
         <translation>Linijka %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>Zastosuj szablony</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>Stosowanie szablonów · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>Stosowanie szablonów…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>Pokaż linijkę</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Szczegóły</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>Ten plik nie ma szablonów</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>Nowy szablon</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>Z presetu…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>Po zastosowaniu szablony zamieniają linijki karaoke na linijki efektów.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -25151,11 +25192,11 @@ Usunięte style:
     </message>
     <message>
         <source>Apply</source>
-        <translation>Zastosuj</translation>
+        <translation type="vanished">Zastosuj</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>Inne sposoby zastosowania</translation>
+        <translation type="vanished">Inne sposoby zastosowania</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -25203,7 +25244,7 @@ Usunięte style:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>1 linijka szablonu</translation>
     </message>
     <message numerus="yes">
@@ -25240,11 +25281,11 @@ Usunięte style:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>Ten dokument nie ma jeszcze linijek szablonu.</translation>
+        <translation type="vanished">Ten dokument nie ma jeszcze linijek szablonu.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>Linijka szablonu to komentarz, którego efekt zaczyna się od “template”: Zastosuj zamienia każdą linijkę karaoke w jej stylu na nowe linijki.</translation>
+        <translation type="vanished">Linijka szablonu to komentarz, którego efekt zaczyna się od “template”: Zastosuj zamienia każdą linijkę karaoke w jej stylu na nowe linijki.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -25292,11 +25333,11 @@ Usunięte style:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>Ponownie generowane są tylko zaznaczone linijki; wynik pozostałych linijek zostaje bez zmian.</translation>
+        <translation type="vanished">Ponownie generowane są tylko zaznaczone linijki; wynik pozostałych linijek zostaje bez zmian.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>Zaznacz linijkę karaoke albo linijkę wygenerowaną z niej od otwarcia pliku.</translation>
+        <translation type="vanished">Zaznacz linijkę karaoke albo linijkę wygenerowaną z niej od otwarcia pliku.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -25874,6 +25915,35 @@ Usunięte style:
         <translation>wszystkie zmienne globalne, w tym te z karaskel</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, wiersz %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problem).</numerusform>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problemy).</numerusform>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problemów).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>Zastosowano szablony z problemami: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>Nie zastosowano szablonów: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>templater zatrzymał się przed zakończeniem</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -25881,14 +25951,6 @@ Usunięte style:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>Templater zatrzymał się przed zakończeniem.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

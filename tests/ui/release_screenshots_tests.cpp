@@ -1319,13 +1319,17 @@ private slots:
         QVERIFY(dock);
         QVERIFY(QMetaObject::invokeMethod(root(), "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
         QTRY_VERIFY(dock->property("isOpen").toBool());
-        QQuickItem *mode = nullptr;
-        QTRY_VERIFY((mode = item("templateMode")) && mode->isVisible() && mode->isEnabled());
+        QTRY_VERIFY(item("templateApply") && item("templateApply")->isVisible());
         QTest::mouseMove(window, QPoint(1, 1));
         shootOpen(QStringLiteral("karaoke"), QStringLiteral("template-language"), [&](QList<QObject *> &shown) {
-            QObject *popup = popupOf(mode);
-            openMenu(popup);
-            shown << popup;
+            QObject *menu = named("panelOptionsMenu");
+            QVERIFY(QMetaObject::invokeMethod(menu, "openFor", Q_ARG(QVariant, QVariant::fromValue<QObject *>(dock)),
+                                              Q_ARG(QVariant, QVariant::fromValue<QObject *>(item("templatePanel")))));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QObject *language = nullptr;
+            QTRY_VERIFY((language = named("panelOptions_templateMode")));
+            openMenu(language);
+            shown << menu << language;
         });
     }
 

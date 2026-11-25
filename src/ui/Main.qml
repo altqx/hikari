@@ -1563,6 +1563,11 @@ ApplicationWindow {
                     { name: "foldGenerated", text: qsTranslate("HikariSub.Grid", "Fold generated lines"), checkable: true,
                       checked: () => root.shell.foldGenerated,
                       run: () => root.shell.foldGenerated = !root.shell.foldGenerated }]
+        if (dock === templateDock)
+            return [{ name: "templateApplySelected", iconRole: "select-lines",
+                      text: qsTranslate("HikariSub.TemplateEditor", "Apply to the selected lines"),
+                      enabled: () => root.templateEditor.canApplySelected,
+                      run: () => root.templateEditor.apply(true) }]
         if (dock === qcNotesDock)
             return [{ name: "qcNotesImport", text: qsTranslate("HikariSub.QcNotes", "Import notes file…"), iconRole: "import",
                       enabled: () => root.qcNotes.editable, run: () => qcNotesTool.openImport() },
@@ -1620,6 +1625,12 @@ ApplicationWindow {
                     { name: "videoThenPlay", text: root.videoFollow.playName, iconRole: "play-line",
                       items: root.videoFollow.playChoices.map((text, i) => ({
                           text: text, checked: () => root.videoFollow.play === i, run: () => root.videoFollow.setPlay(i) })) }]
+        if (dock === templateDock)
+            return [{ name: "templateMode", text: qsTranslate("HikariSub.TemplateEditor", "Template language"),
+                      iconRole: "template-editor",
+                      items: ["karaOK", "Aegisub 3.2.2"].map((text, i) => ({
+                          text: text, checked: () => root.templateEditor.karaOKMode === (i === 0),
+                          run: () => root.templateEditor.setKaraOKMode(i === 0) })) }]
         return []
     }
     function closePanel(dock) {
@@ -9154,6 +9165,9 @@ ApplicationWindow {
                     anchors.fill: parent
                     controller: root.templateEditor
                     video: root.video
+                    automation: root.automation
+                    onShowLineRequested: id => root.shell.activateLine(id)
+                    onDetailsRequested: runId => root.openAutomationRun(runId)
                 }
             }
         }
