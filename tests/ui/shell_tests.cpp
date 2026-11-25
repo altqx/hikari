@@ -29,6 +29,7 @@
 #include "style/text_menus.h"
 #include "window_decorations.h"
 #include "window_frame.h"
+#include "window_menus_closed.h"
 #include "line_grid.h"
 #include "line_table_model.h"
 #include "list_files.h"
@@ -1458,7 +1459,7 @@ private slots:
         }
     }
 
-    void documentTabsSitUnderTheMenuBar()
+    void documentTabsSitInTheTitleBarRow()
     {
         auto *root = engine->rootObjects().first();
         auto *menuBar = root->property("menuBar").value<QQuickItem *>();
@@ -1470,16 +1471,17 @@ private slots:
         QCOMPARE(footer->objectName(), QStringLiteral("statusBar"));
         QQuickItem *bar = visualItem("documentTabBar");
         QVERIFY(bar && bar->isVisible());
+        QVERIFY(menuBar->isAncestorOf(bar));
         const auto rows = header->childItems();
-        QCOMPARE(rows.value(0), bar);
         QQuickItem *layoutNotice = visualItem("layoutNotice");
         QQuickItem *updateBar = visualItem("updateReadyBar");
         QVERIFY(layoutNotice && !layoutNotice->isVisible() && updateBar && !updateBar->isVisible());
-        QCOMPARE(rows.indexOf(layoutNotice), 1);
-        QCOMPARE(rows.indexOf(updateBar), 2);
+        QCOMPARE(rows.indexOf(layoutNotice), 0);
+        QCOMPARE(rows.indexOf(updateBar), 1);
         const auto top = [](QQuickItem *i) { return qRound(i->mapToScene(QPointF()).y()); };
-        QTRY_COMPARE(top(bar), qRound(menuBar->height()));
-        QCOMPARE(top(bar) + qRound(bar->height()), top(content));
+        QTRY_COMPARE(top(bar), top(menuBar));
+        QCOMPARE(qRound(bar->height()), qRound(menuBar->height()));
+        QCOMPARE(top(menuBar) + qRound(menuBar->height()), top(content));
         QCOMPARE(top(footer), top(content) + qRound(content->height()));
 
         const auto tabCount = [&] { return int(application->tabs().size()); };
@@ -1509,10 +1511,7 @@ private slots:
         QTRY_VERIFY(!menu->property("visible").toBool());
         while (tabCount() < 30)
             application->addPage();
-        QQuickItem *flick = nullptr;
-        for (auto *child : bar->childItems())
-            if (child->inherits("QQuickFlickable"))
-                flick = child;
+        QQuickItem *flick = visualItem("documentTabScroll");
         QVERIFY(flick);
         QTRY_VERIFY(flick->property("contentWidth").toReal() > flick->width());
         flick->setProperty("contentX", 0);
@@ -1521,10 +1520,10 @@ private slots:
                           Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(window, &wheel);
         QTRY_VERIFY(flick->property("contentX").toReal() > 0);
-        QCOMPARE(top(bar), qRound(menuBar->height()));
+        QCOMPARE(top(bar), top(menuBar));
     }
 
-    void titleBarHoldsMenusSwitcherTitleAndWindowButtons()
+    void titleBarHoldsMenusSwitcherTabsAndWindowButtons()
     {
         using ui::MainWindowFrame;
         namespace wf = ui::windowframe;
@@ -1538,27 +1537,38 @@ private slots:
         QCOMPARE(bar->objectName(), QStringLiteral("mainTitleBar"));
         auto *frame = qobject_cast<MainWindowFrame *>(bar->property("frame").value<QObject *>());
         QVERIFY(frame);
+        const WindowMenusClosed menusClosed(frame);
         QTRY_VERIFY(frame->custom());
         QVERIFY(window->flags().testFlag(Qt::FramelessWindowHint));
         QTRY_COMPARE(qRound(bar->height()), 36);
         QQuickItem *icon = visualItem("titleBarAppIcon");
         auto *menus = visualItem("appMenus");
         QQuickItem *switcher = visualItem("layoutSwitcher");
-        QQuickItem *title = visualItem("titleBarTitle");
+        QQuickItem *tabs = visualItem("titleBarTabs");
+        QQuickItem *tabBar = visualItem("documentTabBar");
+        QVERIFY(tabs && tabBar);
+        if (!tabBar->property("shown").toBool())
+            application->addPage();
+        QTRY_VERIFY(tabBar->property("shown").toBool());
+        QTRY_VERIFY(visualItem("documentTab0"));
+        QQuickItem *firstTab = visualItem("documentTab0");
+        QQuickItem *newTab = visualItem("newTabButton");
+        QTRY_COMPARE(qRound(firstTab->height()), qRound(tabs->height()));
         QQuickItem *minimize = visualItem("titleBarMinimize");
         QQuickItem *maximize = visualItem("titleBarMaximize");
         QQuickItem *close = visualItem("titleBarClose");
-        for (QQuickItem *i : {icon, menus, switcher, title, minimize, maximize, close}) {
+        for (QQuickItem *i : {icon, menus, switcher, tabs, firstTab, newTab, minimize, maximize, close}) {
             QVERIFY(i);
             QVERIFY2(i->isVisible() && bar->isAncestorOf(i), qPrintable(i->objectName()));
         }
-        QCOMPARE(title->property("text").toString(), window->title());
         QVERIFY(!visualItem("statusBar")->findChild<QQuickItem *>(QStringLiteral("layoutSwitcher")));
         const auto rect = [](QQuickItem *i) { return QRectF(i->mapToScene(QPointF()), i->size()); };
         QVERIFY(rect(icon).right() <= rect(menus).left());
         QVERIFY(rect(menus).right() < rect(switcher).left());
-        QVERIFY(rect(switcher).right() + 32 <= rect(title).left());
-        QVERIFY(rect(title).right() + 32 <= rect(minimize).left());
+        QVERIFY(rect(switcher).right() + 8 <= rect(tabs).left());
+        QVERIFY(rect(tabs).right() + 8 <= rect(minimize).left());
+        QVERIFY(rect(tabs).contains(rect(firstTab)) && rect(tabs).contains(rect(newTab)));
+        QVERIFY(rect(newTab).right() + 16 < rect(tabs).right());
         QCOMPARE(qRound(rect(close).right()), window->width());
         QCOMPARE(qRound(rect(minimize).width()), 46);
         const auto name = [](QObject *o) {
@@ -1583,8 +1593,11 @@ private slots:
         QCOMPARE(name(fileTitle), QStringLiteral("File"));
 
         const auto centre = [&](QQuickItem *i) { return rect(i).center(); };
-        QCOMPARE(frame->hitAt(centre(title)), MainWindowFrame::Caption);
-        QCOMPARE(frame->hitAt(QPointF(rect(switcher).right() + 8, 16)), MainWindowFrame::Caption);
+        const QPointF emptyTabRow(rect(tabs).right() - 8, rect(tabs).center().y());
+        QCOMPARE(frame->hitAt(emptyTabRow), MainWindowFrame::Caption);
+        QCOMPARE(frame->hitAt(QPointF(rect(tabs).left() - 4, 16)), MainWindowFrame::Caption);
+        QCOMPARE(frame->hitAt(centre(firstTab)), MainWindowFrame::Client);
+        QCOMPARE(frame->hitAt(centre(newTab)), MainWindowFrame::Client);
         QCOMPARE(frame->hitAt(centre(fileTitle)), MainWindowFrame::Client);
         QCOMPARE(frame->hitAt(centre(switcher)), MainWindowFrame::Client);
         QCOMPARE(frame->hitAt(centre(minimize)), MainWindowFrame::Client);
@@ -1594,7 +1607,7 @@ private slots:
         QCOMPARE(frame->hitAt(QPointF(window->width() / 2.0, bar->height() + 8)), MainWindowFrame::Client);
 
         QSignalSpy windowMenu(frame, &MainWindowFrame::windowMenuRequested);
-        QTest::mouseClick(window, Qt::RightButton, {}, centre(title).toPoint());
+        QTest::mouseClick(window, Qt::RightButton, {}, emptyTabRow.toPoint());
         QCOMPARE(windowMenu.count(), 1);
         QTest::mouseClick(window, Qt::LeftButton, {}, centre(icon).toPoint());
         QCOMPARE(windowMenu.count(), 2);
@@ -1603,7 +1616,7 @@ private slots:
         QVERIFY(edges);
         QCOMPARE(edges->isVisible(), drawnEdges);
         QCOMPARE(edges->size(), QSizeF(window->size()));
-        QTest::mouseDClick(window, Qt::LeftButton, {}, centre(title).toPoint());
+        QTest::mouseDClick(window, Qt::LeftButton, {}, emptyTabRow.toPoint());
         QTRY_COMPARE(window->visibility(), QWindow::Maximized);
         QTRY_COMPARE(maximize->property("text").toString(), QStringLiteral("Restore"));
         QCOMPARE(maximize->property("iconRole").toString(), QStringLiteral("window-restore"));
@@ -1628,6 +1641,8 @@ private slots:
         QCOMPARE(target(), visualItem("rightSideBarToggle"));
         QTest::keyClick(window, Qt::Key_Left);
         QCOMPARE(target(), visualItem("leftSideBarToggle"));
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(target(), visualItem("nodeEffectsToggle"));
         QTest::keyClick(window, Qt::Key_Left);
         QCOMPARE(target(), switcher);
         QVERIFY(switcher->property("keyboardCurrent").toBool());
@@ -1671,14 +1686,15 @@ private slots:
         QTRY_VERIFY(window->minimumWidth() <= 660);
         window->resize(660, window->height());
         QTRY_COMPARE(qRound(bar->width()), 660);
-        QTRY_VERIFY(!title->isVisible());
         QQuickItem *more = visualItem("titleBarMore");
         QTRY_VERIFY(more && more->isVisible());
         const int folded = bar->property("foldFrom").toInt();
         const int count = menus->property("count").toInt();
         QVERIFY(folded > 0 && folded < count);
         QTRY_VERIFY(rect(more).right() < rect(switcher).left());
-        QTRY_VERIFY(rect(switcher).right() <= rect(minimize).left());
+        QTRY_VERIFY(rect(switcher).right() + 8 <= rect(tabs).left());
+        QVERIFY(rect(tabs).width() >= tabBar->property("minimumWidth").toReal());
+        QVERIFY(rect(tabs).right() <= rect(minimize).left());
         QCOMPARE(name(more), QStringLiteral("More menus"));
         QVERIFY(QMetaObject::invokeMethod(more, "click"));
         auto *moreMenu = named("titleBarMoreMenu");
@@ -1696,16 +1712,15 @@ private slots:
         window->resize(wide, window->height());
         for (QObject *dock : wideDocks)
             QVERIFY(QMetaObject::invokeMethod(dock, "open"));
-        QTRY_VERIFY(title->isVisible());
         QTRY_VERIFY(!visualItem("titleBarMore")->isVisible());
 
         settings.setValue(QStringLiteral("appearance.titleBar"), QStringLiteral("system"));
         QTRY_VERIFY(!frame->custom());
         QVERIFY(!window->flags().testFlag(Qt::FramelessWindowHint));
         QTRY_COMPARE(qRound(bar->height()), 30);
-        for (QQuickItem *i : {icon, title, minimize, maximize, close})
+        for (QQuickItem *i : {icon, minimize, maximize, close})
             QVERIFY2(!i->isVisible(), qPrintable(i->objectName()));
-        QVERIFY(menus->isVisible() && switcher->isVisible());
+        QVERIFY(menus->isVisible() && switcher->isVisible() && firstTab->isVisible());
         QVERIFY(!edges->isVisible());
         QCOMPARE(frame->hitAt(centre(menus)), MainWindowFrame::Client);
         QCOMPARE(name(bar), QStringLiteral("Menus"));
@@ -1757,8 +1772,7 @@ private slots:
         auto *header = root->property("header").value<QQuickItem *>();
         QVERIFY(header && header->objectName() == QLatin1String("windowTop"));
         for (auto *row : header->childItems())
-            QVERIFY2(row->objectName() == QLatin1String("documentTabBar") || !row->isVisible(),
-                     qPrintable(row->objectName()));
+            QVERIFY2(!row->isVisible(), qPrintable(row->objectName()));
         QQuickItem *strip = visualItem("statusBar");
         QVERIFY(strip && strip->isVisible());
         QTRY_COMPARE(qRound(strip->mapToScene(QPointF(0, strip->height())).y()), qRound(window->contentItem()->height()));
@@ -17966,6 +17980,85 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphKeysActOnTheCanvasAheadOfGlobalKeys()
+    {
+        restartWithoutSound();
+        QVERIFY(application->openFile(episode));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (!effects.hasGraph())
+            QVERIFY(effects.newGraph());
+        const QString a = effects.addNode(QStringLiteral("math.random"), 0, 0);
+        const QString b = effects.addNode(QStringLiteral("math.random"), 200, 0);
+        effects.commit();
+        auto *canvas = item("nodeCanvas");
+        QTRY_VERIFY(canvas->isVisible());
+        canvas->forceActiveFocus();
+        QTRY_VERIFY(canvas->hasActiveFocus());
+        effects.setSelection({a, b});
+        press(Qt::Key_G, Qt::ControlModifier);
+        QTRY_VERIFY(std::ranges::none_of(effects.nodes(), [&](const QVariant &n) {
+            return n.toMap().value(QStringLiteral("id")).toString() == a;
+        }));
+        QCOMPARE(QGuiApplication::focusWindow(), window);
+        QVERIFY(canvas->hasActiveFocus());
+        press(Qt::Key_Return);
+        QTRY_COMPARE(effects.path().size(), qsizetype(1));
+        press(Qt::Key_Backspace);
+        QTRY_VERIFY(effects.path().isEmpty());
+
+        auto &h = application->hotkeys();
+        h.beginOptions();
+        QVERIFY(hotkeyPosition(QStringLiteral("Node graph Group")) > hotkeyPosition(QStringLiteral("Audio Tap to time")));
+        QCOMPARE(hotkeyRow(QStringLiteral("Node graph Group")).value(QStringLiteral("accel")).toString(), QStringLiteral("Ctrl-G"));
+        QCOMPARE(hotkeyRow(QStringLiteral("Global Node effects")).value(QStringLiteral("accel")).toString(),
+                 QStringLiteral("Ctrl-Shift-E"));
+        h.commitOptions();
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
+    void nodeGraphShortcutsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_KEYS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_KEYS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            auto *window = qobject_cast<QQuickWindow *>(openSettings());
+            QVERIFY(window);
+            QTRY_VERIFY(window->isVisible());
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            showSettingsPage("hotkeys");
+            auto *filter = dialogItem("settingsDialog", "hotkeyFilter");
+            const int nodeGraph = filter->property("modes").toList().indexOf(QVariant(9));
+            QVERIFY(nodeGraph > 0);
+            filter->setProperty("currentIndex", nodeGraph);
+            QVERIFY(QMetaObject::invokeMethod(filter, "activated", Q_ARG(int, nodeGraph)));
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1a-node-graph-%1.png").arg(code)));
+            filter->setProperty("currentIndex", 0);
+            QVERIFY(QMetaObject::invokeMethod(filter, "activated", Q_ARG(int, 0)));
+            auto *search = dialogItem("settingsDialog", "hotkeySearch");
+            search->setProperty("text", QStringLiteral("node"));
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1a-search-node-%1.png").arg(code)));
+            search->setProperty("text", QString());
+            QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+            QTRY_VERIFY(!window->isVisible());
+        }
+    }
+
     void applyingIntoAFileWithoutPlayResLeavesEveryLineWhereItWas()
     {
         restartWithoutSound();
@@ -26192,7 +26285,7 @@ private slots:
         auto &h = application->hotkeys();
         h.beginOptions();
         h.select(hotkeyPosition(QStringLiteral("Subtitles Ignore filtering in some actions")));
-        h.optionsMap(QStringLiteral("Ctrl-Shift-G"), 1, QStringLiteral("cancel"));
+        h.optionsMap(QStringLiteral("Ctrl-Shift-Y"), 1, QStringLiteral("cancel"));
         h.commitOptions();
         auto &filter = application->gridFilter();
         auto &settings = *application->settingsStore();
@@ -26205,12 +26298,12 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(!settings.boolean("grid.ignoreFiltering"));
         QVERIFY(filter.ignoreInActions());
-        QCOMPARE(h.accelOf(QStringLiteral("GRID_FILTER_IGNORE_IN_ACTIONS"), 1), QStringLiteral("Ctrl-Shift-G"));
+        QCOMPARE(h.accelOf(QStringLiteral("GRID_FILTER_IGNORE_IN_ACTIONS"), 1), QStringLiteral("Ctrl-Shift-Y"));
         item<QQuickItem>("editingGrid")->forceActiveFocus();
-        press(Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier);
+        press(Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
         QVERIFY(filter.ignoreInActions());
         QVERIFY(settings.boolean("grid.ignoreFiltering"));
-        press(Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier);
+        press(Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
         QVERIFY(!filter.ignoreInActions());
         QVERIFY(!settings.boolean("grid.ignoreFiltering"));
     }
@@ -26285,12 +26378,12 @@ private slots:
         QCOMPARE(table().value(QStringLiteral("GLOBAL_TOGGLE_LEFT_SIDE_BAR")), QStringLiteral("Ctrl+Alt+B"));
         QCOMPARE(table().value(QStringLiteral("GLOBAL_QUICK_FIX")), QStringLiteral("Alt+Return"));
         QVERIFY(!table().contains(QStringLiteral("GLOBAL_KEEP_AI_CHANGE")));
-        QCOMPARE(table().size(), 43);
+        QCOMPARE(table().size(), 45);
         application->settingsStore()->set(app::AiFeatures::kOffSetting, false);
         QCOMPARE(table().value(QStringLiteral("GLOBAL_KEEP_AI_CHANGE")), QStringLiteral("Ctrl+Shift+Return"));
-        QCOMPARE(table().size(), 47);
+        QCOMPARE(table().size(), 49);
         application->settingsStore()->reset(QString::fromLatin1(app::AiFeatures::kOffSetting));
-        QCOMPARE(table().size(), 43);
+        QCOMPARE(table().size(), 45);
         h.beginOptions();
         h.select(hotkeyPosition(QStringLiteral("Subtitles Duplicate lines")));
         h.optionsMap(QStringLiteral("Ctrl-Alt-D"), 0, QStringLiteral("cancel"));
@@ -34939,7 +35032,7 @@ private slots:
         auto *close = visualItem("documentTabClose0");
         QCOMPARE(icon(close), QStringLiteral("tab-close"));
         QCOMPARE(name(close), QStringLiteral("Close episode.ass"));
-        QCOMPARE(QSizeF(close->implicitWidth(), close->implicitHeight()), QSizeF(18, 18));
+        QCOMPARE(QSizeF(close->implicitWidth(), close->implicitHeight()), QSizeF(22, 22));
         QCOMPARE(icon(visualItem("newTabButton")), QStringLiteral("tab-new"));
         QCOMPARE(name(visualItem("newTabButton")), QStringLiteral("Open new tab"));
         QVERIFY(!visualItem("documentTabModified0")->isVisible());

@@ -2340,6 +2340,17 @@ ApplicationWindow {
         id: titleBar
         frame: windowFrame
         menus: appMenus
+        tabs: DocumentTabBar {
+            id: documentTabBar
+            app: root.app
+            review: root.review
+            shellWindow: root.shellWindow
+            onCloseRequested: index => root.closeTab(index)
+            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
+            onSaveRequested: id => root.saveSubtitles(id)
+            onSaveAllRequested: root.saveAllTabs()
+            onCloseAllRequested: tabCommands.confirmCloseAll()
+        }
         switcher: LayoutSwitcher {
             id: layoutSwitcher
             layouts: root.workspaceLayout
@@ -6085,7 +6096,6 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
-        spaceAbove: documentTabBar.height
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -9270,10 +9280,12 @@ ApplicationWindow {
                 title: root.nodeEffects.hasGraph ? qsTranslate("HikariSub.NodeEffects", "Graph: %1").arg(root.nodeEffects.name)
                                                  : qsTranslate("HikariSub.NodeEffects", "Graph")
                 accessibleName: qsTranslate("HikariSub.NodeEffects", "Graph")
+                keyTarget: nodeGraphTool.keyTarget
                 NodeGraphCanvas {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
+                    hotkeys: root.hotkeys
                 }
             }
         }
@@ -9430,18 +9442,6 @@ ApplicationWindow {
     header: ColumnLayout {
         objectName: "windowTop"
         spacing: 0
-        DocumentTabBar {
-            id: documentTabBar
-            app: root.app
-            review: root.review
-            shellWindow: root.shellWindow
-            Layout.fillWidth: true
-            onCloseRequested: index => root.closeTab(index)
-            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
-            onSaveRequested: id => root.saveSubtitles(id)
-            onSaveAllRequested: root.saveAllTabs()
-            onCloseAllRequested: tabCommands.confirmCloseAll()
-        }
         Pane {
             id: layoutNotice
             objectName: "layoutNotice"
@@ -12188,6 +12188,8 @@ ApplicationWindow {
             return root.runEditorHotkey(symbol, field)
         if (symbol.startsWith("GRID_"))
             return root.runGridHotkey(symbol)
+        if (symbol.startsWith("NODE_GRAPH_"))
+            return nodeGraphTool.runHotkey(symbol)
         const menuSelected1 = ["GLOBAL_OPEN_SUBS", "GLOBAL_OPEN_VIDEO", "GLOBAL_OPEN_KEYFRAMES", "GLOBAL_OPEN_DUMMY_VIDEO",
                                "GLOBAL_OPEN_TIMECODES", "GLOBAL_SAVE_TIMECODES", "GLOBAL_SAVE_KEYFRAMES",
                                "GLOBAL_OPEN_AUTO_SAVE", "GLOBAL_DELETE_TEMPORARY_FILES",
