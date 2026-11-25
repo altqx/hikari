@@ -217,7 +217,6 @@ Item {
                     required property int index
                     objectName: "highContrastPick_" + modelData.role
                     readonly property string colour: Theme.userColour(page.stagedList("appearance.colours"), page.shownTheme, modelData.role)
-                    iconRole: index === 0 ? "ui-colours" : ""
                     text: modelData.name
                     Rectangle {
                         Layout.preferredWidth: 24

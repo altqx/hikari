@@ -974,9 +974,6 @@ icon("video-seek", "Video seeking method", [], ["settings-dialog"],
      stroke("M1.5 12.5h13") + stroke("M2.5 7.5h5M5.5 5.5l2 2-2 2") + accent(stroke("M10.5 4.5v8"), solid("M9 2.5h3l-1.5 2z")))
 icon("theme", "Theme", [], ["settings-dialog"],
      stroke("M13.5 10A6 6 0 1 1 6 2.5a5 5 0 0 0 7.5 7.5z") + accent(stroke("M11.5 1.5v2M10.5 2.5h2")))
-icon("ui-colours", "UI colors", [], ["settings-dialog"],
-     rect(1.5, 2.5, 4, 4, 0.5) + rect(1.5, 9.5, 4, 4, 0.5) + stroke("M8 4.5h6.5M8 11.5h6.5")
-     + accent(frect(2, 3, 3, 3), frect(2, 10, 3, 3)), mirror=True)
 icon("restore-default", "Restore default", [], ["kanji-timer", "settings-dialog"],
      RELOAD_CCW + accent(dot(8, 8, 1.5)), mirror=True)
 icon("settings-grid", "Subtitle grid", [], ["settings-dialog"],

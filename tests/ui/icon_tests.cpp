@@ -852,7 +852,7 @@ Rectangle {
             QStringLiteral("tree-select"), QStringLiteral("insert-before"), QStringLiteral("insert-after"),
             QStringLiteral("swap-lines"), QStringLiteral("join-lines"), QStringLiteral("join-keep-first"),
             QStringLiteral("join-keep-last"), QStringLiteral("split-words"), QStringLiteral("split-wraps"),
-            QStringLiteral("select-visible"), QStringLiteral("translation-shift"), QStringLiteral("ui-colours"),
+            QStringLiteral("select-visible"), QStringLiteral("translation-shift"),
             QStringLiteral("layout-restore"), QStringLiteral("restore-default"),
             QStringLiteral("translation-mode"), QStringLiteral("comment-original"), QStringLiteral("moving-tags"),
             QStringLiteral("style-apply"),

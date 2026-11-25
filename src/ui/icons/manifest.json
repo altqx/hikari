@@ -3824,17 +3824,6 @@
    ]
   },
   {
-   "role": "ui-colours",
-   "file": "ui-colours.svg",
-   "label": "UI colors",
-   "accent": true,
-   "mirror": true,
-   "legacy": [],
-   "surfaces": [
-    "settings-dialog"
-   ]
-  },
-  {
    "role": "restore-default",
    "file": "restore-default.svg",
    "label": "Restore default",

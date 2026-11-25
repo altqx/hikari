@@ -160,7 +160,7 @@ LE5 ([#230](https://github.com/altqx/hikari/issues/230)) replaced the Manage tag
 
 IC1 also draws icons for each Settings page's primary options, which PF1 places beside their labels (MS1's research, docs/research/musescore-shell.md, PF1 "Per-option icons"). An option that matches a menu command uses that command's icon.
 
-Since the unified Settings window of [#1359](https://github.com/altqx/hikari/issues/1359), rows carry no icons; only the pages do ([settings.md](settings.md)). [#1377](https://github.com/altqx/hikari/issues/1377) retired the roles drawn only for rows: audio-device, audio-delay, audio-commit-default, boundary-thickness, cache, inactive-lines, preview-resolution, renderer, tab-name-length, tags-insert, time-offset-end, time-offset-start and time-per-letter; #1205 retired ui-font, accent-colour and preview-text. tools/icons/draw_icons.py's history can redraw any of them for a new surface. The table below is what PF1 placed.
+Since the unified Settings window of [#1359](https://github.com/altqx/hikari/issues/1359), rows carry no icons; only the pages do ([settings.md](settings.md)). [#1377](https://github.com/altqx/hikari/issues/1377) retired the roles drawn only for rows: audio-device, audio-delay, audio-commit-default, boundary-thickness, cache, inactive-lines, preview-resolution, renderer, tab-name-length, tags-insert, time-offset-end, time-offset-start and time-per-letter; #1205 retired ui-font, accent-colour, ui-colours and preview-text. tools/icons/draw_icons.py's history can redraw any of them for a new surface. The table below is what PF1 placed.
 
 | Page | Option | Role |
 | --- | --- | --- |
@@ -183,7 +183,7 @@ Since the unified Settings window of [#1359](https://github.com/altqx/hikari/iss
 | Audio | Lead-in / Lead-out | lead-in |
 | Appearance | Theme | theme (new: the moon and a star) |
 | Appearance | Accent color | accent-colour (retired in #1205) |
-| Appearance | UI colors (high contrast) | ui-colours (new) |
+| Appearance | UI colors (high contrast) | ui-colours (retired in #1205) |
 | Hotkeys | the filter | filter |
 | Hotkeys, every page | Restore default hotkey, Set default, Reset to default | restore-default (new) |
 | Subtitle properties | Subtitle information | script-properties |
