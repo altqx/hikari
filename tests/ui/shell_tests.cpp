@@ -34980,6 +34980,57 @@ private slots:
         application->editor().discard();
     }
 
+    void stylePreviewOnTheVideoScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        const QString path = dir.filePath(QStringLiteral("sy1-video.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+                    "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                    "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Sign - Station,DejaVu Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
+                    "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,first\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,Sign - Station,,0,0,0,,sign\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().session().lastFrame(), 20000);
+        auto *root = engine->rootObjects().first();
+        auto *manager = lazyWindow("styleManager");
+        for (const QString style : {QStringLiteral("Default"), QStringLiteral("Sign - Station")}) {
+            QVERIFY(QMetaObject::invokeMethod(manager, "showFor", Q_ARG(QVariant, style)));
+            QTRY_VERIFY(manager->isVisible());
+            QVERIFY(QTest::qWaitForWindowExposed(manager));
+            QTRY_VERIFY_WITH_TIMEOUT(styles.previewChip().startsWith(QStringLiteral("Line 1")), 5000);
+            for (const auto code : ui::theme::kCodes) {
+                const QString theme = ui::theme::codeName(code);
+                settings.setValue(QStringLiteral("appearance.theme"), theme);
+                auto *controls = root->property("palette").value<QObject *>();
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                // MUST KILL: fixed 250 ms wait before the grab
+                QTest::qWait(250);
+                const QString name = style == QStringLiteral("Default") ? QStringLiteral("bottom") : QStringLiteral("sign");
+                QVERIFY(manager->grabWindow().save(out + QStringLiteral("/sy1-video-") + name + QLatin1Char('-') + theme +
+                                                   QStringLiteral(".png")));
+            }
+        }
+    }
+
     void colourAndFontScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
