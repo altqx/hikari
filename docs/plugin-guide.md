@@ -214,7 +214,7 @@ exit $LASTEXITCODE
 - **`contributes.settings`.** Settings that the user changes in the plugin manager and that the plugin reads with `hikari.settings.get`.
 - **`permissions`.** What the plugin asks for, each with a reason that the install question shows. See below.
 - **`summary`, `icon`, `screenshots`.** What the marketplace shows. A `README.md` in the package is its page.
-- **Translations.** `i18n/<locale>.json` files are read by `hikari.i18n.t`.
+- **Translations.** `i18n/<locale>.json` files are read by `hikari.i18n.t`. A manifest text written as `%key%`, such as a command's `"title": "%count.title%"`, takes its text from them too, and `i18n/en.json` must hold every key. See [Translated manifest text](plugins.md#translated-manifest-text).
 - **`contributes.nodes`.** Lua nodes for node effects. Each names its `file`, its `inputs` and `outputs`, and the node joins the Add node list under your plugin's name. Its code runs in the node sandbox, not in your plugin's helper, so it can't call `hikari`. See [Nodes](plugins.md#nodes) and the [Zigzag](examples/zigzag/) example.
 
 ## Permissions and tiers

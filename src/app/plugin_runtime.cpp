@@ -5,6 +5,7 @@
 #include "hikari/app/plugin_nodes.h"
 #include "hikari/backends/program_plugin_link.h"
 #include "hikari/backends/program_process.h"
+#include "hikari/plugins/manifest_text.h"
 
 #include "log_controller.h"
 
@@ -398,6 +399,7 @@ void PluginRuntime::sync()
     PluginIcons pluginIcons;
     std::set<std::string> trustsToolMarks;
     if (m_installer) {
+        m_installer->setLocale(m_wiring.language ? m_wiring.language().toStdString() : std::string());
         std::set<std::string> installedIds;
         const auto registry = m_installer->registry();
         if (registry)
@@ -427,7 +429,8 @@ void PluginRuntime::sync()
                     addPluginContent(content, id, *manifest, root);
                     addPluginIcons(pluginIcons, id, *manifest, root);
                 }
-                std::ranges::move(pluginThemesOf(id, *manifest, root, shows), std::back_inserter(pluginThemes));
+                std::ranges::move(pluginThemesOf(id, *manifest, root, shows, m_installer->catalog(id).value_or(api::Json::object())),
+                                  std::back_inserter(pluginThemes));
                 if (!manifest->nodes.empty()) {
                     std::expected<std::vector<application::PluginNode>, std::string> own = std::unexpected(std::string());
                     if (pluginNodesRun(entry, *manifest))
@@ -458,6 +461,7 @@ void PluginRuntime::sync()
     for (auto it = m_plugins.begin(); it != m_plugins.end();) {
         const auto keep = wanted.find(it->first);
         if (keep != wanted.end() && keep->second.version == it->second->manifest.version && !m_reloading.contains(it->first)) {
+            plugins::copyText(it->second->manifest, keep->second);
             ++it;
             continue;
         }
@@ -534,6 +538,7 @@ std::vector<backends::ai::PluginToolEntry> PluginRuntime::aiTools() const
             out.push_back({.name = backends::ai::pluginToolName(plugin->manifest.id, tool.command),
                            .plugin = plugin->id,
                            .pluginName = plugin->manifest.name,
+                           .englishPluginName = plugin->manifest.englishName,
                            .command = tool.command,
                            .description = tool.description,
                            .parameters = tool.parameters,

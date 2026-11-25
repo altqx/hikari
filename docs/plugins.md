@@ -601,7 +601,7 @@ A new download URL or hash for an existing program is not more, since the signed
   | The timescale text on its background | 4.5:1, except in a `dark` theme | 4.5:1 |
 
   A plugin may ship a high-contrast theme if it passes the high-contrast column (Q673).
-- **Titles.** A theme's title and its accent choices' titles are translatable text through [#1239](https://github.com/altqx/hikari/issues/1239), for built-in and plugin themes alike.
+- **Titles.** A theme's title and its accent choices' titles are translatable text: a plugin theme's accent `title` may be a `%key%`, as in [Translated manifest text](#translated-manifest-text).
 - **Choosing one.** A plugin theme's id is `plugin:<plugin id>/<theme id>`. Settings › Appearance lists themes by type, the built-ins first and plugin themes after them with the plugin's name. `appearance.theme` is the theme shown while Follow system theme is off. Four settings say which theme each side shows while it's on, and each takes only themes of its type:
 
   | Setting | Type | Default |
@@ -926,7 +926,7 @@ end)
 
 **AI tools.** Each `contributes.aiTools` entry is `{command, description, parameters, result, mark}`.
 
-- **What the AI sees.** The tool's name is `p_<the first 8 hex digits of the SHA-256 of "<plugin id>/<command>">_<command>`, with `-` as `_` and cut to 64 characters, so it fits every provider. Its description starts with the plugin's name, then `description`, and its input is `parameters`.
+- **What the AI sees.** The tool's name is `p_<the first 8 hex digits of the SHA-256 of "<plugin id>/<command>">_<command>`, with `-` as `_` and cut to 64 characters, so it fits every provider. Its description starts with the plugin's name, then `description`, both in English when they're [`%key%` texts](#translated-manifest-text), and its input is `parameters`.
 - **A call** runs the command through a tool gate of its own, not `plugins.run`, with `args` checked against `parameters` and `context.via = "ai"`. The handler's return value, checked against `result` when given, is the tool's answer.
 - **Trust.** Like an MCP server's, a plugin's marks count only once the user turns on "Trust tool marks from <plugin>" in its details, off by default. Until then every tool of the plugin counts as a write.
 - **Approval.** A trusted `read` tool runs without asking, like HikariSub's own reads. A `write` tool asks or runs by the thread's mode, like other writes.
@@ -1003,7 +1003,26 @@ end)
 
 **Changes.** A change from Settings, the plugin manager or a Project sends `plugin_settings.changed` to the plugin.
 
-**Not in 0.1.0** (Q649). Named profiles, managed or policy settings, settings sync and per-language settings stay out ([#1240](https://github.com/altqx/hikari/issues/1240)–[#1243](https://github.com/altqx/hikari/issues/1243)), and the manifest has no key for them. Translatable plugin text is [#1239](https://github.com/altqx/hikari/issues/1239).
+**Not in 0.1.0** (Q649). Named profiles, managed or policy settings, settings sync and per-language settings stay out ([#1240](https://github.com/altqx/hikari/issues/1240)–[#1243](https://github.com/altqx/hikari/issues/1243)), and the manifest has no key for them. Setting text is translated as in [Translated manifest text](#translated-manifest-text).
+
+### Translated manifest text
+
+[#1239](https://github.com/altqx/hikari/issues/1239). A text in the manifest can be a key into the plugin's `i18n/` files, the ones `hikari.i18n.t` reads.
+
+- **The form.** A string that is exactly `%key%`, where the key holds letters, digits, `.`, `_` and `-`, is a key. Anything else is shown as written.
+- **Which texts.**
+  - The plugin: `name`, `description`, `summary` and screenshots' `caption`.
+  - Permission reasons, and `files` requests' `title`.
+  - Contributions: commands' `title` and `description`; status items' `title`, `text` and `tooltip`; panels' `title`.
+  - Settings' `title`, `description`, `group`, `deprecated`, `placeholder` and `keywords`, and a choice option's `title`.
+  - The `title` of nodes, formats, programs, language servers, MCP servers, styles, graphs, layouts, dictionaries, themes and icon themes; nodes' `summary` and MCP servers' `description`.
+  - A theme file's accent `title`.
+- **The language.** HikariSub looks a key up as `hikari.i18n.t` does: `i18n/<locale>.json`, then `i18n/<language>.json`, then `i18n/en.json`.
+- **The fallback.** A package is refused when a key is missing from `i18n/en.json`, so English always ships. A package is also refused when any `i18n/*.json` file isn't a JSON object of strings.
+- **What stays English.** AI tool descriptions, and the plugin's name before them, are read from `i18n/en.json`, since the AI reads them in English.
+- **Switching the language.** The plugin manager, the palette, menus, the status bar, panels, settings and themes show the new language at once. A plugin that runs keeps the old `hikari.i18n.locale` until it starts again.
+- **The marketplace** lists a plugin's name and summary in English.
+- **Older HikariSub.** A build without translated manifest text shows a `%key%` as written.
 
 ### Discord status text
 

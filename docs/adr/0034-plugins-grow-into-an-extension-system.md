@@ -100,7 +100,8 @@ Q601, then Q638–Q649 for one unified Settings window, like VS Code's (#1238; r
 - **Links** (Q644). `hikarisub://settings/<id>`, with `plugin.<plugin id>.<setting id>` for a plugin's setting and `?scope=project` for the Project tab, only opens the window and shows the setting.
 - **API** (Q645, Q646). `settings.open {setting, scope}` does what a link does. `settings.list` and `settings.get` gain `title`, `source` and `projectable`, and list plugins' settings.
 - **Programs.** Settings may fill a program's environment, so a token reaches an MCP server without being written down.
-- **Not yet.** Translatable plugin text ships in API 1 before stable, on its own card, [#1239](https://github.com/altqx/hikari/issues/1239), not designed here (Q642). Named profiles, managed or policy settings, settings sync and per-language settings stay out of 0.1.0 (#1240–#1243), and no manifest key hints at them (Q649).
+- **Translated manifest text** ([#1239](https://github.com/altqx/hikari/issues/1239), Q642). A manifest text written as `%key%` takes its text from the plugin's `i18n/` files, by the rule `hikari.i18n.t` uses, so manifest text and runtime text follow one language. This is VS Code's `%key%` without a second set of files. `i18n/en.json` must hold every key, so the English text always ships. AI tool descriptions stay English.
+- **Not yet.** Named profiles, managed or policy settings, settings sync and per-language settings stay out of 0.1.0 (#1240–#1243), and no manifest key hints at them (Q649).
 - **One exception to "the schema holds every key".** The `{value, title}` choice options change the schema file in #1230, together with the code and tests that read today's list of titles.
 
 ## Quick picks, input boxes and the command palette

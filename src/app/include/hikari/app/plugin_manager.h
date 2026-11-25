@@ -46,6 +46,8 @@ public:
     // plugins.json; empty without a user folder.
     const QString &registryFile() const { return m_registryFile; }
     const plugins::OfficialAuthor &officialAuthor() const { return m_official; }
+    // HikariSub's language ("" for English), for the plugins' %key% texts.
+    void setLanguage(const QString &language);
     void setOfficialAuthor(plugins::OfficialAuthor official);
     // Rows {id, name, version, description, enabled, keyId ("" when unsigned), source ("file", "marketplace" or "dev"),
     // unrestricted, official (signed by officialAuthor() under its handle), icon (a file URL, or empty), authors, homepage, permissions: [text], adds: [text], settings: [the

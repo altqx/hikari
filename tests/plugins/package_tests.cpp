@@ -1,5 +1,7 @@
 #include "hikari/plugins/package.h"
+#include "hikari/plugins/manifest_text.h"
 #include "hikari/plugins/qml_imports.h"
+#include "hikari/plugins/text.h"
 
 #include "test_signer.h"
 
@@ -593,4 +595,104 @@ TEST(PluginPackage, InterfaceIconsDrawInCurrentColorOnly)
     EXPECT_EQ(refusal("<script/>"), "holds a <script> element");
     EXPECT_EQ(interfaceIconProblem({"i.svg", bytes(svg("", R"(viewBox="0 0 24 24")"))}), "has no viewBox of 0 0 16 16 on its <svg>");
     EXPECT_EQ(interfaceIconProblem({"i.svg", bytes(svg("", R"(viewBox="0,0,16,16")"))}), std::nullopt);
+}
+
+namespace {
+
+std::vector<PackageFile> withText(std::string_view english, std::vector<PackageFile> extra = {})
+{
+    const std::string manifest = R"({"id": "com.example.hello", "name": "%name%", "version": "1.0.0", "api": 1,
+        "main": "lua/main.lua", "authors": ["Ana"],
+        "contributes": {"commands": [{"id": "count", "title": "%count.title%"}]}})";
+    std::vector<PackageFile> files{{"hikari-plugin.json", bytes(manifest)}, {"lua/main.lua", bytes("return {}")}};
+    if (!english.empty())
+        files.push_back({"i18n/en.json", bytes(english)});
+    files.insert(files.end(), extra.begin(), extra.end());
+    return files;
+}
+
+}
+
+TEST(PluginPackage, AManifestTextKeyNeedsItsEnglishText)
+{
+    const PackageProblem none = refusal(withText(""));
+    EXPECT_EQ(none.kind, Kind::MissingText);
+    EXPECT_EQ(none.path, "hikari-plugin.json");
+    EXPECT_EQ(none.at, "/name");
+    EXPECT_EQ(none.detail, "name");
+
+    const PackageProblem title = refusal(withText(R"({"name": "Hello"})"));
+    EXPECT_EQ(title.kind, Kind::MissingText);
+    EXPECT_EQ(title.at, "/contributes/commands/0/title");
+    EXPECT_EQ(title.detail, "count.title");
+
+    const auto package = openPackage(withText(R"({"name": "Hello", "count.title": "Count lines"})"), 1);
+    ASSERT_TRUE(package) << package.error().path << " " << package.error().detail;
+    EXPECT_EQ(package->manifest.name, "%name%") << "a package keeps its manifest as written";
+}
+
+TEST(PluginPackage, EveryI18nFileIsAJsonObjectOfStrings)
+{
+    constexpr std::string_view english = R"({"name": "Hello", "count.title": "Count lines"})";
+    const PackageProblem broken = refusal(withText(english, {{"i18n/ko_KR.json", bytes(R"({"name": 1})")}}));
+    EXPECT_EQ(broken.kind, Kind::BadContent);
+    EXPECT_EQ(broken.path, "i18n/ko_KR.json");
+    EXPECT_EQ(refusal(withText("[]")).path, "i18n/en.json");
+}
+
+TEST(PluginPackage, AThemeAccentTitleKeyNeedsItsEnglishText)
+{
+    std::string dusk = builtinTheme("dark");
+    const std::size_t title = dusk.find(R"("title": ")", dusk.find(R"("accents")"));
+    ASSERT_NE(title, std::string::npos);
+    const std::size_t end = dusk.find('"', title + 10);
+    dusk.replace(title + 10, end - (title + 10), "%dusk.accent%");
+    constexpr std::string_view themes = R"({"themes": [{"id": "dusk", "title": "Dusk", "type": "dark", "path": "dusk.json"}]})";
+
+    const PackageProblem missing = refusal(dataPackage(themes, {{"dusk.json", bytes(dusk)}}));
+    EXPECT_EQ(missing.kind, Kind::MissingText);
+    EXPECT_EQ(missing.path, "dusk.json");
+    EXPECT_EQ(missing.at, "/accents/0/title");
+    EXPECT_TRUE(openPackage(dataPackage(themes, {{"dusk.json", bytes(dusk)}, {"i18n/en.json", bytes(R"({"dusk.accent": "Ember"})")}}), 1));
+}
+
+TEST(PluginText, CatalogsFollowTheLanguageThenTheLocale)
+{
+    EXPECT_EQ(catalogFiles(""), (std::vector<std::string>{"i18n/en.json"}));
+    EXPECT_EQ(catalogFiles("pt_BR"), (std::vector<std::string>{"i18n/en.json", "i18n/pt.json", "i18n/pt_BR.json"}));
+    EXPECT_EQ(catalogFiles("pl"), (std::vector<std::string>{"i18n/en.json", "i18n/pl.json"}));
+    EXPECT_EQ(textKey("%count.title%"), "count.title");
+    EXPECT_FALSE(textKey("100%"));
+    EXPECT_FALSE(textKey("%has space%"));
+    EXPECT_FALSE(textKey("%%"));
+}
+
+TEST(PluginText, LocalizePutsTheCatalogsTextInPlaceAndKeepsTheAisInEnglish)
+{
+    auto manifest = parseManifest(R"({"id": "com.example.hello", "name": "%name%", "version": "1.0.0", "api": 1,
+        "main": "lua/main.lua", "authors": ["Ana"], "summary": "Plain words",
+        "permissions": {"background": "%why%"},
+        "contributes": {
+            "commands": [{"id": "count", "title": "%count.title%", "description": "%count.about%"}],
+            "settings": [{"id": "mode", "title": "%mode%", "type": "string", "default": "a", "description": "%mode.about%"}],
+            "aiTools": [{"command": "count", "description": "%count.about%", "mark": "read",
+                         "parameters": {"type": "object", "additionalProperties": false}}]}})",
+                                  1);
+    ASSERT_TRUE(manifest) << manifest.error().at << " " << manifest.error().detail;
+    hikari::api::Json english = hikari::api::Json::object();
+    ASSERT_TRUE(mergeCatalog(english, R"({"name": "Hello", "count.title": "Count", "count.about": "Counts the lines",
+        "mode": "Mode", "mode.about": "How it counts", "why": "It counts while you work"})", "i18n/en.json"));
+    hikari::api::Json korean = english;
+    ASSERT_TRUE(mergeCatalog(korean, R"({"name": "안녕", "count.title": "세기", "count.about": "줄을 셉니다"})", "i18n/ko.json"));
+
+    localize(*manifest, korean, english);
+    EXPECT_EQ(manifest->name, "안녕");
+    EXPECT_EQ(manifest->englishName, "Hello");
+    EXPECT_EQ(manifest->summary, "Plain words");
+    EXPECT_EQ(manifest->commands[0].title, "세기");
+    EXPECT_EQ(manifest->commands[0].description, "줄을 셉니다");
+    EXPECT_EQ(manifest->aiTools[0].description, "Counts the lines");
+    EXPECT_EQ(manifest->settings[0].title, "Mode") << "a key the language lacks falls back to i18n/en.json";
+    EXPECT_EQ(manifest->settings[0].definition.find("description")->asString(), "How it counts");
+    EXPECT_EQ(manifest->permissions.background, "It counts while you work");
 }
