@@ -1321,6 +1321,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
             std::vector<FontCollectorController::Tab> out;
             for (const auto id : m_workspace.allTabs()) {
                 FontCollectorController::Tab tab;
+                tab.id = id;
                 if (auto *session = m_files->session(id))
                     tab.document = std::make_shared<core::Document>(session->document());
                 if (const auto destination = m_files->destination(id))
@@ -1331,10 +1332,13 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
             }
             return out;
         };
-        hooks.currentTab = [this] { return currentTab(); };
-        hooks.attach = [this](int tab, const std::vector<AttachmentFile> &files) { return attachFonts(tab, files); };
-        const auto goTo =[this](int tab, const std::function<bool(const core::LineRecord &, int)> &match) {
-            selectTab(tab);
+        hooks.currentTab = [this] { return m_workspace.editingTarget(); };
+        hooks.attach = [this](application::DocumentId tab, const std::vector<AttachmentFile> &files) {
+            return attachFonts(tab, files);
+        };
+        const auto goTo = [this](application::DocumentId tab, const std::function<bool(const core::LineRecord &, int)> &match) {
+            if (!bringTabForward(tab))
+                return;
             if (auto *session = targetSession()) {
                 const auto lines = session->document().lines();
                 for (int i = 0; i < int(lines.size()); ++i)
@@ -1344,8 +1348,8 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                     }
             }
         };
-        hooks.goToLine = [goTo](int tab, int line) { goTo(tab, [line](const core::LineRecord &, int i) { return i == line; }); };
-        hooks.goToStyle = [goTo](int tab, const QString &style) {
+        hooks.goToLine = [goTo](application::DocumentId tab, int line) { goTo(tab, [line](const core::LineRecord &, int i) { return i == line; }); };
+        hooks.goToStyle = [goTo](application::DocumentId tab, const QString &style) {
             const std::u16string name = style.toStdU16String();
             goTo(tab, [name](const core::LineRecord &l, int) { return core::toUtf16(l.style) == name; });
         };
