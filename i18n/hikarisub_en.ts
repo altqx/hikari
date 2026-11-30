@@ -1054,6 +1054,49 @@
             <numerusform>Applied: %n lines from %1 in %2</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n result · Tab: next category</numerusform>
+            <numerusform>%n results · Tab: next category</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>Deleted %n node</numerusform>
+            <numerusform>Deleted %n nodes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>Deleted “%1” and its %n line</numerusform>
+            <numerusform>Deleted “%1” and its %n lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Saved in this project’s library. Its %n node goes in as one group.</numerusform>
+            <numerusform>Saved in this project’s library. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Saved in your library. Its %n node goes in as one group.</numerusform>
+            <numerusform>Saved in your library. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>From the plugin %1. Its %n node goes in as one group.</numerusform>
+            <numerusform>From the plugin %1. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Options</name>

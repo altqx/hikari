@@ -44,11 +44,12 @@ Pane {
         return Math.ceil(Math.min(widest, 110)) + root.changedMarkWidth
     }
     readonly property real changedMarkWidth: 6 + 4
-    readonly property real trailWidth: {
+    property real trailWidth: 0
+    function measureTrail() {
         let widest = 0
         for (let i = 0; i < fieldEditors.count; ++i)
             widest = Math.max(widest, fieldEditors.itemAt(i)?.naturalTrailWidth ?? 0)
-        return Math.ceil(widest)
+        trailWidth = Math.ceil(widest)
     }
 
     function label(name) {
@@ -271,6 +272,8 @@ Pane {
             Repeater {
                 id: fieldEditors
                 model: root.fields.length
+                onItemAdded: root.measureTrail()
+                onItemRemoved: Qt.callLater(root.measureTrail)
                 delegate: NodeFieldEditor {
                     required property int index
                     Layout.fillWidth: true
@@ -289,6 +292,7 @@ Pane {
                     listType: root.listType()
                     openColour: root.colourPicker !== null ? root.openColour : null
                     onGoTo: node => root.goTo(node)
+                    onNaturalTrailWidthChanged: root.measureTrail()
                 }
             }
 

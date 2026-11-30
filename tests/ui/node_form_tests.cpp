@@ -99,6 +99,7 @@ private slots:
         m_controller->setDelays(0, 60000);
         m_controller->setShown(true);
         QVERIFY(m_controller->newGraph());
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop")));
     }
 
     void cleanup()

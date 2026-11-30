@@ -431,6 +431,35 @@ std::optional<NodeGraph> groupedNodes(const NodeGraph &graph, std::span<const st
     return outer;
 }
 
+std::optional<NodeGraph> withSnippet(NodeGraph graph, const NodeGraph &snippet, std::string_view groupId,
+                                     std::pair<double, double> at)
+{
+    if (snippet.nodes.empty() || !isNodeId(groupId) || nodeOf(graph, groupId))
+        return std::nullopt;
+    NodeGraph inner = laidOutGraph(snippet);
+    double left = 0, right = 0, top = 0;
+    bool first = true;
+    for (const GraphNode &n : inner.nodes) {
+        const auto [x, y] = n.at.value_or(std::pair(0.0, 0.0));
+        left = first ? x : std::min(left, x);
+        right = first ? x : std::max(right, x);
+        top = first ? y : std::min(top, y);
+        first = false;
+    }
+    GraphNode in{freeNodeId(inner, "in"), "groups.input"}, out{freeNodeId(inner, "out"), "groups.output"};
+    in.fields["ports"] = json::Json::array();
+    out.fields["ports"] = json::Json::array();
+    in.at = std::pair(left - kColumn, top);
+    out.at = std::pair(right + kColumn, top);
+    inner.nodes.push_back(std::move(in));
+    inner.nodes.push_back(std::move(out));
+    GraphNode group{std::string(groupId), "groups.group"};
+    group.at = at;
+    setInner(group, inner);
+    graph.nodes.push_back(std::move(group));
+    return graph;
+}
+
 bool foldsUnwiredOutputs(const GraphNode &node)
 {
     return node.type == "units.info";

@@ -9413,6 +9413,7 @@ ApplicationWindow {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
+                    onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
                     hotkeys: root.hotkeys
                 }
             }
@@ -9843,7 +9844,9 @@ ApplicationWindow {
             Layout.fillWidth: true
             controller: root.nodeEffects
             quickInput: appQuickInput
+            messages: root.messages
             onLeave: root.setNodeEffects(false)
+            onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
             onProblemChosen: node => {
                 root.nodeEffects.selection = [node]
                 nodeGraphTool.centreOn(node)
@@ -10019,6 +10022,27 @@ ApplicationWindow {
             id: saveLayoutDialog
             layouts: root.workspaceLayout
             settings: root.app.settings
+        }
+    }
+    Loader {
+        id: nodeLibraryDialogLoader
+        objectName: "nodeLibraryDialogLoader"
+        active: false
+        sourceComponent: NodeLibraryDialog {
+            controller: root.nodeEffects
+            settings: root.app.settings
+        }
+    }
+    Connections {
+        target: root.nodeEffects
+        function onConfirmed(text, undoable) {
+            const step = root.editor.historyCursor
+            notices.post("info", qsTranslate("HikariSub.NodeEffects", "Node effects"), text, undoable ? {
+                actions: [{ text: qsTranslate("HikariSub.NodeEffects", "Undo"), run: () => {
+                    if (root.editor.historyCursor === step)
+                        root.editor.undo()
+                } }]
+            } : {})
         }
     }
     Loader {

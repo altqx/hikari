@@ -14357,6 +14357,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Undo</source>
+        <translation>Cofnij</translation>
+    </message>
+    <message>
         <source>Select the lines a typesetting graph should run on.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14517,10 +14521,6 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -14528,6 +14528,91 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Wszystkie</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>Matematyka</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>Snippety</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Wtyczki</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>Ten projekt</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>Twoje</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>Snippety · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>Węzły pasujące do %1 › %2 → %3 › %4</translation>
+    </message>
+    <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>snippet</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · snippet</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · wtyczka %2</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · w opisie</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>Szukaj pasujących węzłów</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>Szukaj węzłów, snippetów i wtyczek</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>Połączony z %1 › %2</translation>
+    </message>
+    <message>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>Wstawia między %1 › %2 a %3 › %4</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n wynik · Tab: następna kategoria</numerusform>
+            <numerusform>%n wyniki · Tab: następna kategoria</numerusform>
+            <numerusform>%n wyników · Tab: następna kategoria</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>Dodaje pod wskaźnikiem</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>Dodaje na środku</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -14538,9 +14623,24 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>Żaden węzeł nie pasuje do tego połączenia.</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>przejdź</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>dodaj</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>dodaj i nie zamykaj</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>zamknij</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -15028,7 +15128,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>Zmień nazwę…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -15039,8 +15139,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>Zastąpić “%1” w bibliotece tego projektu?</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>Zastąpić “%1” w Twojej bibliotece?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zamień</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>Zachowuje kopię w folderze .hikari projektu, dostępną dla każdego, kto otworzy projekt.</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -15088,11 +15204,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">Anuluj</translation>
+        <translation>Anuluj</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">Zmień nazwę</translation>
+        <translation>Zmień nazwę</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -15292,6 +15408,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>Usunięto %n węzeł</numerusform>
+            <numerusform>Usunięto %n węzły</numerusform>
+            <numerusform>Usunięto %n węzłów</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -15303,6 +15427,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>Usunięto “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>Usunięto “%1” i jego %n linijkę</numerusform>
+            <numerusform>Usunięto “%1” i jego %n linijki</numerusform>
+            <numerusform>Usunięto “%1” i jego %n linijek</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -15347,6 +15483,87 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>Zwiększ</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>Zarządzaj biblioteką…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>Zarządzaj biblioteką</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>Usuń z biblioteki</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>Usunąć “%1” z biblioteki?</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>Pliki, które go używają, zachowają własną kopię.</translation>
+    </message>
+    <message>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>W tym projekcie jest już “%1”. Zmień nazwę jednego z nich, a potem go przenieś.</translation>
+    </message>
+    <message>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>W Twoich jest już “%1”. Zmień nazwę jednego z nich, a potem go przenieś.</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>Zapisane grafy</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>Przenieś do Twoich</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>Przenieś do projektu</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Zamknij</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>Zapisano w bibliotece tego projektu</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>Zapisano w Twojej bibliotece</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>Inny graf w tej bibliotece ma już tę nazwę.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
