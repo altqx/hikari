@@ -4,6 +4,7 @@
 #include "hikari/app/plugin_manager.h"
 #include "hikari/app/plugin_runtime.h"
 #include "hikari/app/plugin_ui.h"
+#include "hikari/app/skills_settings.h"
 #include "hikari/backends/ai_requests.h"
 #include "hikari/backends/ai_sidecar_host.h"
 #include "hikari/backends/ai_sidecar_updater.h"
@@ -22300,6 +22301,12 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(off, "click"));
         QTRY_VERIFY(application->ai()->on());
         QTRY_VERIFY(dialogItem("settingsDialog", "aiProviders")->isVisible());
+        QVERIFY(dialogItem("settingsDialog", "aiSkills")->isVisible());
+        QVERIFY(!app::builtinSkills().empty());
+        for (const app::BuiltinSkill &skill : app::builtinSkills()) {
+            const QByteArray row = "aiSkill_builtin_" + QByteArray::fromStdString(skill.name);
+            QVERIFY2(dialogItem("settingsDialog", row.constData()), row.constData());
+        }
         QVERIFY(dialogItem("settingsDialog", "aiSandboxNote")->isVisible());
         QCOMPARE(dialogItem("settingsDialog", "aiSandboxNote")->property("text").toString().contains(QStringLiteral("isn’t sandboxed")),
                  !application->ai()->sandboxed());
