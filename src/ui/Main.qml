@@ -2174,6 +2174,13 @@ ApplicationWindow {
             root.requestActivate()
         }
     }
+    Connections {
+        target: root.app
+        function onShellWindowRaiseRequested(shellWindow) {
+            if (shellWindow === root.shellWindow)
+                root.raiseMainWindow()
+        }
+    }
     function openInMainWindow(dialog) {
         raiseMainWindow()
         dialog.open()
