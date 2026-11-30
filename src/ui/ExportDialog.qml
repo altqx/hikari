@@ -684,15 +684,9 @@ DialogWindow {
         visible: dialog.exporting
         spacing: 4
         Layout.fillWidth: true
-        Rectangle {
+        RunLine {
             Layout.fillWidth: true
-            implicitHeight: 2
-            color: Theme.line
-            Rectangle {
-                height: parent.height
-                width: parent.width * beforeExport.progressValue
-                color: Theme.accent
-            }
+            progress: beforeExport.progressValue
         }
         RowLayout {
             spacing: 8

@@ -237,17 +237,11 @@ Pane {
                     onClicked: root.automation.cancelRun()
                 }
             }
-            Rectangle {
+            RunLine {
                 objectName: "templateApplyingTrack"
+                fillName: "templateApplyingLine"
                 Layout.fillWidth: true
-                implicitHeight: 2
-                color: Theme.line
-                Rectangle {
-                    objectName: "templateApplyingLine"
-                    height: parent.height
-                    width: applyingRow.known ? parent.width * Math.min(1, root.automation.progress / 100) : 0
-                    color: Theme.accent
-                }
+                progress: applyingRow.known ? root.automation.progress / 100 : 0
             }
         }
 

@@ -461,16 +461,10 @@ DialogWindow {
         visible: dialog.working
         spacing: 4
         Layout.fillWidth: true
-        Rectangle {
+        RunLine {
+            fillName: "fontCollectorProgress"
             Layout.fillWidth: true
-            implicitHeight: 2
-            color: Theme.line
-            Rectangle {
-                objectName: "fontCollectorProgress"
-                height: parent.height
-                width: parent.width * Math.max(0, dialog.runProgress)
-                color: Theme.accent
-            }
+            progress: Math.max(0, dialog.runProgress)
         }
         RowLayout {
             spacing: 8

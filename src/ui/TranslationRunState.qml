@@ -27,18 +27,12 @@ ColumnLayout {
         id: fontSource
         visible: false
     }
-    Rectangle {
+    RunLine {
         objectName: "translationRunTrack"
+        fillName: "translationRunLine"
         visible: runState.running
-        color: Theme.line
-        implicitHeight: 2
         Layout.fillWidth: true
-        Rectangle {
-            objectName: "translationRunLine"
-            color: Theme.accent
-            height: parent.height
-            width: parent.width * Math.min(1, (runState.bar.progress.done || 0) / Math.max(1, runState.bar.progress.total || 0))
-        }
+        progress: (runState.bar.progress.done || 0) / Math.max(1, runState.bar.progress.total || 0)
     }
     RowLayout {
         objectName: "translationRunRow"
