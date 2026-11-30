@@ -1968,8 +1968,8 @@ Output device: %2</source>
         <translation>%1 ரத்துசெய்யப்பட்டது</translation>
     </message>
     <message>
-        <source>%1 named problems</source>
-        <translation>%1 சிக்கல்களைக் குறிப்பிட்டது</translation>
+        <source>%1 reported problems</source>
+        <translation>%1 சிக்கல்களைப் புகாரளித்தது</translation>
     </message>
     <message>
         <source>%1 failed</source>
@@ -6923,8 +6923,8 @@ Output device: %2</source>
         <translation>வீடியோ வசன வரிகளை %1 மூலம் காட்டுகிறது; அதன் வெளியீட்டை இந்தச் சரிபார்ப்பு உறுதிசெய்வதில்லை.</translation>
     </message>
     <message>
-        <source>The collected fonts alone reproduce every frame.</source>
-        <translation>சேகரித்த எழுத்துருக்கள் மட்டுமே ஒவ்வொரு சட்டகத்தையும் மீளுருவாக்குகின்றன.</translation>
+        <source>With the collected fonts alone, every frame looks as it does on this computer.</source>
+        <translation>சேகரித்த எழுத்துருக்களை மட்டும் கொண்டே ஒவ்வொரு சட்டகமும் இந்தக் கணினியில் தெரிவது போலவே தெரிகிறது.</translation>
     </message>
     <message>
         <source>found</source>
@@ -7003,8 +7003,8 @@ Output device: %2</source>
         <translation>செயல்தவிர் அவற்றை “%1” இலிருந்து ஒரே படியில் நீக்கும்.</translation>
     </message>
     <message>
-        <source>Finished in %1ms</source>
-        <translation>%1ms இல் முடிந்தது</translation>
+        <source>Finished in %1</source>
+        <translation>%1 இல் முடிந்தது</translation>
     </message>
     <message>
         <source>Cancelled; nothing was written.</source>

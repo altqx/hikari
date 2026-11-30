@@ -2824,7 +2824,7 @@ Panels	Automation	%1 is assigned to %2. Assign it to %3 instead?		src/ui/Automat
 Panels	Automation	%1 is read-only until the macro ends		src/ui/AutomationProgress.qml
 Panels	Automation	%1 min %2 s		src/ui/AutomationManager.qml
 Panels	Automation	%1 ms		src/ui/Main.qml src/ui/TapCalibrationWindow.qml src/ui/TemplateEditor.qml …
-Panels	Automation	%1 named problems		src/ui/AutomationProgress.qml
+Panels	Automation	%1 reported problems		src/ui/AutomationProgress.qml
 Panels	Automation	%1 of %2		src/ui/AutomationManager.qml
 Panels	Automation	%1 options		src/ui/AutomationManager.qml src/ui/DockMenuButton.qml
 Panels	Automation	%1 s		src/ui/AutomationManager.qml src/ui/KanjiTimerDialog.qml src/ui/TemplateEditor.qml …
@@ -3468,7 +3468,7 @@ Messages	Fonts	"Copied font ""%1""."	quotes	src/app/font_collector_controller.cp
 Messages	Fonts	Different fonts with the same file name: %1. Only one of them is kept in a folder.\n	whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	Families answered by a font of another name: %1.\n	whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	Families the renderer did not find: %1.\n	whitespace	src/app/font_collector_controller.cpp
-Messages	Fonts	Finished in %1ms		src/app/font_collector_controller.cpp
+Messages	Fonts	Finished in %1		src/app/font_collector_controller.cpp
 Messages	Fonts	Finished, %1 %2.\n	whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	"Font ""%1"" belongs to a style\nthat is not used."	quotes hard-wrap	src/app/font_collector_controller.cpp
 Messages	Fonts	"Font ""%1"" does not contain characters: ""%2""."	quotes	src/app/font_collector_controller.cpp
@@ -3495,7 +3495,7 @@ Messages	Fonts	"Saved a font named """	quotes	src/app/font_collector_controller.
 Messages	Fonts	Some fonts do not contain all glyphs used in the text.\n	whitespace	src/app/font_collector_controller.cpp src/application/font_collector.cpp
 Messages	Fonts	Tab %1: the renderer could not read this document; it was not checked.\n	whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	Tab %1: with the collected fonts alone, %2 of %3 frames differ.\n	whitespace	src/app/font_collector_controller.cpp
-Messages	Fonts	The collected fonts alone reproduce every frame.\n	whitespace	src/app/font_collector_controller.cpp
+Messages	Fonts	With the collected fonts alone, every frame looks as it does on this computer.\n	whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	The output does not hold every collected font under its own name: the collection is incomplete.\n	whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	"The output is labelled incomplete (""%1"").\n"	quotes whitespace	src/app/font_collector_controller.cpp
 Messages	Fonts	"The renderer also used ""%1"" (%2); it is not collected."	quotes	src/app/font_collector_controller.cpp
