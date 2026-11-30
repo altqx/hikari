@@ -7934,6 +7934,7 @@ private slots:
         QTRY_VERIFY(application->editor().hasLine());
         auto *lineText = item("lineText");
         auto *menu = named("lineTextMenu");
+        buildMenus();
         auto *separator = lineText->findChild<QObject *>(QStringLiteral("lineTextTextRowsSeparator"));
         QVERIFY(separator);
         lineText->setProperty("readOnly", true);
@@ -11982,8 +11983,8 @@ ApplicationWindow {
             const auto &t = session->document().lines()[row]->text;
             return QString::fromUtf8(reinterpret_cast<const char *>(t.data()), qsizetype(t.size()));
         };
-        auto *gridItem = root->findChild<QObject *>(QStringLiteral("gridRemoveTags"));
-        auto *editorItem = root->findChild<QObject *>(QStringLiteral("translationTextRemoveTags"));
+        auto *gridItem = named("gridRemoveTags");
+        auto *editorItem = named("translationTextRemoveTags");
         QVERIFY(gridItem && editorItem);
         QObject *removeTags = gridItem->property("action").value<QObject *>();
         QCOMPARE(editorItem->property("action").value<QObject *>(), removeTags);
@@ -12049,8 +12050,8 @@ ApplicationWindow {
             const auto id = session->document().lines()[row]->id;
             session->setSelection(application::Selection{id, {id}, id, {}});
         };
-        auto *tagBlocks = root->findChild<QObject *>(QStringLiteral("splitAtTagBlocks"));
-        auto *everyN = root->findChild<QObject *>(QStringLiteral("splitEveryN"));
+        auto *tagBlocks = named("splitAtTagBlocks");
+        auto *everyN = named("splitEveryN");
         QVERIFY(tagBlocks && everyN);
         QCOMPARE(tagBlocks->property("iconRole").toString(), QStringLiteral("split-tag-blocks"));
         QCOMPARE(everyN->property("iconRole").toString(), QStringLiteral("split-every-n"));
@@ -21479,6 +21480,7 @@ private slots:
         item("editingGrid")->forceActiveFocus();
         press(Qt::Key_Home);
         QTRY_VERIFY_WITH_TIMEOUT(application->video().session().shownFrame() == std::optional<int>(24), 20000);
+        buildMenus();
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first()->findChild<QObject *>(QStringLiteral("splitAtVideoTime")),
                                           "triggered"));
         QTRY_COMPARE(session->document().lines().size(), std::size_t(3));
@@ -21590,6 +21592,7 @@ private slots:
         auto *text = item("lineText");
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("{\\b1}one {\\i1}two"));
         auto *session = targetSession();
+        buildMenus();
         auto *splitHere = text->findChild<QObject *>(QStringLiteral("lineTextSplitHereMenu"));
         auto *estimate = text->findChild<QObject *>(QStringLiteral("lineTextSplitEstimate"));
         QVERIFY(splitHere && estimate);
@@ -21642,6 +21645,7 @@ private slots:
         auto *session = targetSession();
         auto &editor = application->editor();
         auto *box = item("lineTextAsItWas");
+        buildMenus();
         auto *show = text->findChild<QObject *>(QStringLiteral("lineTextShowAsItWas"));
         auto *revert = text->findChild<QObject *>(QStringLiteral("lineTextRevertLine"));
         auto *insert = text->findChild<QObject *>(QStringLiteral("lineTextInsertAsItWas"));
