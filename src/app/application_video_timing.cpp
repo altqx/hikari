@@ -152,8 +152,10 @@ void Application::followGridPress(std::optional<core::LineId> before, core::Line
 void Application::trackVideoFollow(WindowMedia &media)
 {
     connect(media.video.get(), &ui::VideoController::textsChanged, this, [this, &media] {
-        if (&media == &activeMedia())
-            refreshFrameMarks();
+        if (&media != &activeMedia())
+            return;
+        refreshFrameMarks();
+        m_styleManager->videoFrameShown();
     });
     auto last = std::make_shared<VideoSession::State>(VideoSession::State::Closed);
     connect(media.video.get(), &ui::VideoController::changed, this, [this, &media, last] {

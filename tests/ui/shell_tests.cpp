@@ -1,4 +1,5 @@
 #include "hikari/app/application.h"
+#include "hikari/app/resolution_preview.h"
 #include "hikari/app/ai_features.h"
 #include "hikari/app/plugin_manager.h"
 #include "hikari/app/plugin_runtime.h"
@@ -922,6 +923,20 @@ class ShellTest : public QObject {
         return buildMenus() ? named(name) : nullptr;
     }
     QQuickWindow *lazyWindow(const char *name) const { return qobject_cast<QQuickWindow *>(named(name)); }
+    bool panelShown(const char *dock) const
+    {
+        QVariant result;
+        return QMetaObject::invokeMethod(engine->rootObjects().first(), "panelShown", Q_RETURN_ARG(QVariant, result),
+                                         Q_ARG(QVariant, QVariant::fromValue(named(dock))))
+               && result.toBool();
+    }
+    QString sideBars() const { return engine->rootObjects().first()->property("sideBarsJson").toString(); }
+    void restoreSideBars(const QString &json) const
+    {
+        QObject *root = engine->rootObjects().first();
+        QVERIFY(QMetaObject::invokeMethod(root, "setSideBars", Q_ARG(QVariant, json)));
+        QVERIFY(QMetaObject::invokeMethod(root, "placeSideBarPanels"));
+    }
     QQuickItem *stylesFilter()
     {
         if (!QMetaObject::invokeMethod(named("panelShowStyles"), "triggered"))
@@ -1447,16 +1462,31 @@ private slots:
             collectAccessible(child, out);
         }
     }
+    QQuickWindow *resolutionQuestion() const
+    {
+        return engine->rootObjects().first()->findChild<QQuickWindow *>(QStringLiteral("resolutionQuestion"));
+    }
     void closeMismatchQuestion(int wait = 3000)
     {
-        QQuickWindow *box = nullptr;
-        if (QTest::qWaitFor([&] {
-                box = messageBox("messages");
-                return box && box->isVisible() && box->title() == QLatin1String("Open video");
-            }, wait)) {
-            QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep")));
-            QTRY_VERIFY(!box->isVisible());
+        QQuickWindow *question = nullptr;
+        if (QTest::qWaitFor([&] { return (question = resolutionQuestion()) && question->isVisible(); }, wait)) {
+            QMetaObject::invokeMethod(question, "reject");
+            QTRY_VERIFY(!question->isVisible());
         }
+    }
+    QStringList resolutionChoices() const
+    {
+        QStringList ids;
+        for (const QVariant &c : resolutionQuestion()->property("choices").toList())
+            ids << c.toMap().value(QStringLiteral("id")).toString();
+        return ids;
+    }
+    bool answerResolutionQuestion(const QString &choice)
+    {
+        auto *question = resolutionQuestion();
+        auto *card = question ? findItem(question->contentItem(), QStringLiteral("resolutionChoice_") + choice) : nullptr;
+        auto *answer = question ? findItem(question->contentItem(), QStringLiteral("resolutionQuestionAnswer")) : nullptr;
+        return card && answer && QMetaObject::invokeMethod(card, "click") && QMetaObject::invokeMethod(answer, "click");
     }
 
     void documentTabsSitInTheTitleBarRow()
@@ -1693,8 +1723,8 @@ private slots:
         QVERIFY(folded > 0 && folded < count);
         QTRY_VERIFY(rect(more).right() < rect(switcher).left());
         QTRY_VERIFY(rect(switcher).right() + 8 <= rect(tabs).left());
-        QVERIFY(rect(tabs).width() >= tabBar->property("minimumWidth").toReal());
-        QVERIFY(rect(tabs).right() <= rect(minimize).left());
+        QTRY_VERIFY(rect(tabs).width() >= tabBar->property("minimumWidth").toReal());
+        QTRY_VERIFY(rect(tabs).right() <= rect(minimize).left());
         QCOMPARE(name(more), QStringLiteral("More menus"));
         QVERIFY(QMetaObject::invokeMethod(more, "click"));
         auto *moreMenu = named("titleBarMoreMenu");
@@ -1760,9 +1790,9 @@ private slots:
     void statusBarFieldsWithoutAndWithMedia()
     {
         restartWithoutSound();
-        static const char *const middle[] = {"statusVideoScale", "statusVideoZoom", "statusVideoDuration",
-                                             "statusFramesPerSecond", "statusVideoResolution", "statusAspectRatio",
-                                             "statusSubtitlesResolution"};
+        static const char *const middle[] = {"statusVideoZoom",           "statusVideoResolution",
+                                             "statusSubtitlesResolution", "statusFramesPerSecond",
+                                             "statusVideoDuration",       "statusVideoName"};
         for (const char *name : middle) {
             QQuickItem *f = visualItem(name);
             QVERIFY2(f && !f->isVisible(), name);
@@ -1777,49 +1807,53 @@ private slots:
         QVERIFY(strip && strip->isVisible());
         QTRY_COMPARE(qRound(strip->mapToScene(QPointF(0, strip->height())).y()), qRound(window->contentItem()->height()));
         QVERIFY(visualItem("statusText")->isVisible());
-        QVERIFY(visualItem("statusVideoName")->isVisible());
         QCOMPARE(statusField("statusVideoName"), QString());
 
         const QString script = scriptWithoutPlayRes();
         QVERIFY(application->openFile(script));
-        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
+        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 384 \u00D7 288"));
         QCOMPARE(statusField("statusVideoResolution"), QString());
         QCOMPARE(statusField("statusVideoName"), QString());
 
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
         closeMismatchQuestion();
-        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("320 x 240"));
+        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("Video 320 \u00D7 240"));
         const auto &view = application->visualTools().videoView();
-        const auto scale = [&] {
-            return QString::number(static_cast<int>((static_cast<float>(view.clientWidth()) / 320.f) * 100)) +
-                   QLatin1Char('%');
+        const auto videoTip = [&] {
+            return QStringLiteral("Video resolution, aspect ratio 4 : 3, shown at %1 %")
+                .arg(static_cast<int>((static_cast<float>(view.clientWidth()) / 320.f) * 100));
         };
+        const auto tip = [&](const char *name) { return visualItem(name)->property("tip").toString(); };
         QVERIFY(view.clientWidth() > 0);
-        QCOMPARE(statusField("statusVideoScale"), scale());
-        QCOMPARE(statusField("statusVideoZoom"), QStringLiteral("100%"));
-        QCOMPARE(statusField("statusVideoDuration"), QStringLiteral("00:00:01,960"));
-        QCOMPARE(statusField("statusFramesPerSecond"), QStringLiteral("23.976 FPS"));
-        QCOMPARE(statusField("statusAspectRatio"), QStringLiteral("4 : 3"));
+        QTRY_COMPARE(tip("statusVideoResolution"), videoTip());
+        QCOMPARE(statusField("statusVideoZoom"), QStringLiteral("Zoom 100 %"));
+        QCOMPARE(statusField("statusVideoDuration"), QStringLiteral("Length 00:00:01,960"));
+        QCOMPARE(statusField("statusFramesPerSecond"), QStringLiteral("23.976 fps"));
         QCOMPARE(statusField("statusVideoName"), QStringLiteral("cfr.mkv"));
-        QCOMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
+        QCOMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 384 \u00D7 288"));
+        const char *const order[] = {"statusText",          "statusVideoZoom",       "statusVideoResolution",
+                                     "statusSubtitlesResolution", "statusFramesPerSecond", "statusVideoDuration",
+                                     "statusVideoName"};
+        for (std::size_t i = 1; i < std::size(order); ++i)
+            QVERIFY2(visualItem(order[i - 1])->mapToScene(QPointF()).x() < visualItem(order[i])->mapToScene(QPointF()).x(),
+                     order[i]);
         QVERIFY(!statusField("statusText").contains(QLatin1String("status.ass")));
 
         QQuickItem *bar = visualItem("statusBar");
         QVERIFY(bar);
         const QColor warning = bar->property("warningColour").value<QColor>();
         const auto colour = [&](const char *name) { return visualItem(name)->property("color").value<QColor>(); };
-        QCOMPARE(colour("statusVideoResolution"), warning);
+        QVERIFY(colour("statusVideoResolution") != warning);
         QCOMPARE(colour("statusSubtitlesResolution"), warning);
         QVERIFY(colour("statusFramesPerSecond") != warning);
-        QCOMPARE(visualItem("statusVideoResolution")->property("tip").toString(), QStringLiteral("Video resolution"));
-        QCOMPARE(visualItem("statusVideoName")->property("tip").toString(), QStringLiteral("Video file name"));
-        QCOMPARE(visualItem("statusText")->property("tip").toString(), QString());
+        QCOMPARE(tip("statusVideoName"), QStringLiteral("Video file name"));
+        QCOMPARE(tip("statusText"), QString());
 
-        const QString before = statusField("statusVideoScale");
+        const QString before = tip("statusVideoResolution");
         window->resize(window->width() + 400, window->height());
-        QTRY_VERIFY(statusField("statusVideoScale") != before);
-        QCOMPARE(statusField("statusVideoScale"), scale());
+        QTRY_VERIFY(tip("statusVideoResolution") != before);
+        QCOMPARE(tip("statusVideoResolution"), videoTip());
 
         QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(bar);
         QVERIFY(iface);
@@ -1828,11 +1862,13 @@ private slots:
         collectAccessible(iface, fields);
         QAccessibleInterface *resolution = nullptr;
         for (QAccessibleInterface *f : fields)
-            if (f->text(QAccessible::Name) == QLatin1String("320 x 240"))
+            if (f->text(QAccessible::Name) == QStringLiteral("Video 320 \u00D7 240"))
                 resolution = f;
         QVERIFY(resolution);
         QCOMPARE(resolution->role(), QAccessible::StaticText);
-        QCOMPARE(resolution->text(QAccessible::Description), QStringLiteral("Video resolution"));
+        QCOMPARE(resolution->text(QAccessible::Description), videoTip());
+        for (QAccessibleInterface *f : fields)
+            QVERIFY2(f->text(QAccessible::Name) != QStringLiteral("320 \u00D7 240"), "the value is read once, with its label");
         QVERIFY(!bar->findChild<QQuickItem *>(QStringLiteral("layoutSwitcher")));
         std::function<void(QQuickItem *)> noTabStop = [&](QQuickItem *item) {
             for (QQuickItem *f : item->childItems()) {
@@ -1843,7 +1879,7 @@ private slots:
         noTabStop(bar);
 
         QVERIFY(application->resample(1280, 720, 320, 240, false));
-        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("320 x 240"));
+        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 320 \u00D7 240"));
         QVERIFY(colour("statusVideoResolution") != warning);
         QVERIFY(colour("statusSubtitlesResolution") != warning);
     }
@@ -1855,9 +1891,64 @@ private slots:
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/sar.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
         closeMismatchQuestion();
-        QTRY_COMPARE(statusField("statusAspectRatio"), QStringLiteral("379 : 240"));
-        QCOMPARE(statusField("statusVideoResolution"), QStringLiteral("320 x 240"));
+        QTRY_VERIFY(visualItem("statusVideoResolution")->property("tip").toString().contains(QLatin1String("aspect ratio 379 : 240,")));
+        QCOMPARE(statusField("statusVideoResolution"), QStringLiteral("Video 320 \u00D7 240"));
         QCOMPARE(statusField("statusVideoName"), QStringLiteral("sar.mkv"));
+    }
+
+    void statusBarEllipsisScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_STATUS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_STATUS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        restartWithoutSound();
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        QTemporaryDir folder;
+        const QString video =
+            folder.filePath(QStringLiteral("Sprite Fright - episode 01, the long cut with director's commentary (1080p).mkv"));
+        QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"), video));
+        QVERIFY(application->openFile(scriptWithoutPlayRes()));
+        application->video().openVideo(video);
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        window->resize(1366, 768);
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+        QQuickItem *bar = visualItem("statusBar");
+        QVERIFY(bar);
+        const QVariantList plugins{
+            QVariantMap{{QStringLiteral("key"), QStringLiteral("demo.git")}, {QStringLiteral("plugin"), QStringLiteral("demo")},
+                        {QStringLiteral("pluginName"), QStringLiteral("Git line marks")}, {QStringLiteral("title"), QStringLiteral("Branch")},
+                        {QStringLiteral("text"), QStringLiteral("main")}, {QStringLiteral("icon"), QString()},
+                        {QStringLiteral("tooltip"), QString()}, {QStringLiteral("command"), QString()}, {QStringLiteral("tone"), QString()}},
+            QVariantMap{{QStringLiteral("key"), QStringLiteral("demo.cps")}, {QStringLiteral("plugin"), QStringLiteral("demo")},
+                        {QStringLiteral("pluginName"), QStringLiteral("Reading speed")}, {QStringLiteral("title"), QStringLiteral("CPS")},
+                        {QStringLiteral("text"), QStringLiteral("3 lines over 17 CPS")}, {QStringLiteral("icon"), QString()},
+                        {QStringLiteral("tooltip"), QString()}, {QStringLiteral("command"), QString()},
+                        {QStringLiteral("tone"), QStringLiteral("warning")}}};
+        const QVariant noPlugins = bar->property("pluginItems");
+        const QString help = QStringLiteral("Opens the Styles manager for the current file and the storage");
+        for (const auto code : ui::theme::kCodes) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            for (const bool withPlugins : {false, true}) {
+                bar->setProperty("pluginItems", withPlugins ? QVariant(plugins) : noPlugins);
+                application->shell().setStatusText(help);
+                QTest::qWait(300);
+                const qreal dpr = window->devicePixelRatio();
+                const QPointF at = bar->mapToScene(QPointF());
+                const QImage shot = window->grabWindow().copy(
+                    QRectF(at.x() * dpr, (at.y() - 40) * dpr, bar->width() * dpr, (bar->height() + 40) * dpr).toRect());
+                QVERIFY(shot.save(QStringLiteral("%1/status-1366-%2-%3.png")
+                                      .arg(out, withPlugins ? QStringLiteral("plugins") : QStringLiteral("long"),
+                                           ui::theme::codeName(code))));
+            }
+        }
+        bar->setProperty("pluginItems", noPlugins);
+        application->shell().setStatusText(QString());
     }
 
     void menuHelpShowsInTheStatusBar()
@@ -1965,7 +2056,7 @@ private slots:
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
         closeMismatchQuestion();
-        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("320 x 240"));
+        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("Video 320 \u00D7 240"));
         auto *root = engine->rootObjects().first();
         QQuickItem *bar = visualItem("statusBar");
         const auto crop = [](QQuickItem *item) {
@@ -1986,11 +2077,11 @@ private slots:
             QVERIFY(shot.copy(crop(bar)).save(out + QStringLiteral("/status-bar") + suffix));
             application->shell().setStatusText(QString());
             QVERIFY(application->resample(384, 288, 320, 240, false));
-            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("320 x 240"));
+            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 320 \u00D7 240"));
             QTest::qWait(200);
             QVERIFY(window->grabWindow().copy(crop(bar)).save(out + QStringLiteral("/status-bar-matching") + suffix));
             application->editor().undo();
-            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
+            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 384 \u00D7 288"));
         }
         restartWithoutSound();
         window->resize(1600, 900);
@@ -3647,7 +3738,7 @@ private slots:
         QVERIFY(selected({0, 1}));
     }
 
-    void historyWindowJumpsBetweenSteps()
+    void historyPanelJumpsBetweenSteps()
     {
         const QString path = writeFile(dir, "history.ass",
                                        "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,first\n"
@@ -3675,32 +3766,37 @@ private slots:
         QCOMPARE(editor.historyCursor(), 2);
         QVERIFY(editor.canUndoToLastSave());
 
+        const QString bars = sideBars();
+        QVERIFY(!panelShown("historyDock"));
         press(Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history);
-        QTRY_VERIFY(history->isVisible());
-        auto *list = history->findChild<QQuickItem *>(QStringLiteral("historyList"));
-        QVERIFY(list);
+        QTRY_VERIFY(panelShown("historyDock"));
+        auto *history = item("historyTool");
+        auto *list = item("historyList");
+        auto *go = item<QObject>("historyGo");
         QCOMPARE(list->property("currentIndex").toInt(), 2);
-        QCOMPARE(history->title(), QStringLiteral("History"));
-        QCOMPARE(history->findChild<QObject *>(QStringLiteral("historyCount"))->property("text").toString(),
+        QCOMPARE(item<QObject>("historyPanel")->property("title").toString(), QStringLiteral("History"));
+        QCOMPARE(item<QObject>("historyCount")->property("text").toString(),
                  QStringLiteral("3 steps. Steps after the current one can be redone."));
-        QCOMPARE(history->modality(), Qt::NonModal);
-        QVERIFY(history->property("resizable").toBool());
         QTRY_VERIFY(list->hasActiveFocus());
-        list->setProperty("currentIndex", 0);
-        QTest::keyClick(history, Qt::Key_Return);
+        QVERIFY(!go->property("enabled").toBool());
+        press(Qt::Key_Return);
+        QCOMPARE(editor.historyCursor(), 2);
+        press(Qt::Key_Up);
+        press(Qt::Key_Up);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QVERIFY(go->property("enabled").toBool());
+        press(Qt::Key_Return);
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
-        QVERIFY(history->isVisible());
+        QVERIFY(panelShown("historyDock"));
         QCOMPARE(editor.historyCursor(), 0);
         list->setProperty("currentIndex", 2);
-        QVERIFY(QMetaObject::invokeMethod(history->findChild<QObject *>(QStringLiteral("historyGo")), "click"));
+        QVERIFY(QMetaObject::invokeMethod(go, "click"));
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first12"));
         list->setProperty("currentIndex", 0);
-        QVERIFY(QMetaObject::invokeMethod(history->findChild<QObject *>(QStringLiteral("historyGo")), "click"));
+        QVERIFY(QMetaObject::invokeMethod(go, "click"));
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
-        QVERIFY(history->isVisible());
-        auto *documentLabel = history->findChild<QObject *>(QStringLiteral("historyDocument"));
+        QVERIFY(panelShown("historyDock"));
+        auto *documentLabel = item<QObject>("historyDocument");
         QVERIFY(documentLabel);
         QVERIFY(documentLabel->property("text").toString().contains(QStringLiteral("history.ass")));
         const int historyTab = application->currentTab();
@@ -3713,8 +3809,10 @@ private slots:
         application->selectTab(historyTab);
         QTRY_VERIFY(documentLabel->property("text").toString().contains(QStringLiteral("history.ass")));
         QCOMPARE(editor.historyCursor(), 0);
-        QTest::keyClick(history, Qt::Key_Escape);
-        QTRY_VERIFY(!history->isVisible());
+        history->forceActiveFocus();
+        press(Qt::Key_Escape);
+        QTRY_VERIFY(item("editingGrid")->hasActiveFocus());
+        restoreSideBars(bars);
 
         QVERIFY(editor.undoToLastSave());
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first1"));
@@ -3722,6 +3820,89 @@ private slots:
         QVERIFY(!editor.canUndoToLastSave());
         QVERIFY(editor.redo());
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first12"));
+    }
+
+    void editHistoryOpensHistoryBesideThePostprocessorAndFocusesTheCurrentStep()
+    {
+        QObject *root = engine->rootObjects().first();
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        const QString bars = sideBars();
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(writeFile(dir, "history-menu.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n")));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        QTRY_VERIFY(application->editor().hasLine());
+        application->editor().setActorText(QStringLiteral("b"));
+        QVERIFY(application->editor().commit());
+        QTRY_COMPARE(application->editor().historyCursor(), 1);
+        QVERIFY(!panelShown("historyDock"));
+        QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(panelShown("historyDock"));
+        QVERIFY(!panelShown("postprocessorDock"));
+        QQuickItem *list = nullptr;
+        QTRY_VERIFY((list = visualItem("historyList")));
+        QTRY_VERIFY(list->hasActiveFocus());
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        QVERIFY(!visualItem("historyGo")->property("enabled").toBool());
+        const QJsonObject json = QJsonDocument::fromJson(sideBars().toUtf8()).object();
+        const QVariantList panels = json.value(QStringLiteral("second")).toObject().value(QStringLiteral("panels")).toArray().toVariantList();
+        QCOMPARE(panels.indexOf(QStringLiteral("History")), panels.indexOf(QStringLiteral("Postprocessor")) + 1);
+        restoreSideBars(bars);
+    }
+
+    void historyPanelScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QObject *root = engine->rootObjects().first();
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        const QString bars = sideBars();
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(episode));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        QTRY_VERIFY(application->editor().hasLine());
+        for (const char *text : {"first", "second", "third"}) {
+            application->editor().setActorText(QString::fromLatin1(text));
+            QVERIFY(application->editor().commit());
+        }
+        const QString tag = qEnvironmentVariable("HIKARI_SURFACE_SHOT_TAG");
+        const auto shoot = [&](const QString &what, const QSize size) {
+            for (const auto code : ui::theme::kCodes) {
+                settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                auto *controls = root->property("palette").value<QObject *>();
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QTest::qWait(300);
+                QVERIFY(window->grabWindow().save(out + QStringLiteral("/history-%1-%2x%3-%4%5.png")
+                                                  .arg(what).arg(size.width()).arg(size.height())
+                                                  .arg(ui::theme::codeName(code), tag)));
+            }
+        };
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800)}) {
+            window->resize(size);
+            QTRY_COMPARE(window->size(), size);
+            QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+            QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Timing")));
+            QVERIFY(application->workspaceLayout().resetCurrentLayout());
+            QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+            QTRY_VERIFY(panelShown("historyDock"));
+            shoot(QStringLiteral("timing"), size);
+            QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+            QVERIFY(application->workspaceLayout().resetCurrentLayout());
+            QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+            QTRY_VERIFY(root->property("arrangementSettled").toBool());
+            QTRY_VERIFY(!item<QObject>("explorerDock")->property("isOpen").toBool());
+            QTest::qWait(300);
+            QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+            QTRY_VERIFY2(panelShown("historyDock"), qPrintable(sideBars()));
+            shoot(QStringLiteral("editing-menu"), size);
+        }
+        restoreSideBars(bars);
     }
 
     void gridMenuInsertsDuplicatesAndDeletes()
@@ -4651,6 +4832,160 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(manager, "commit", Q_ARG(QVariant, false)));
         QCOMPARE(application->styleManager().beginEdit(false, 0).value(QStringLiteral("fontname")).toString(),
                  QStringLiteral("Verdana"));
+    }
+
+    void stylePreviewDrawsTheTextOnTheDimmedFrame()
+    {
+        application::IndexedFrame frame;
+        frame.width = 320;
+        frame.height = 240;
+        frame.stride = frame.width * 4;
+        frame.bgra.resize(std::size_t(frame.stride) * frame.height);
+        for (std::size_t i = 0; i < frame.bgra.size(); i += 4) {
+            frame.bgra[i] = std::byte{100};
+            frame.bgra[i + 1] = std::byte{150};
+            frame.bgra[i + 2] = std::byte{200};
+            frame.bgra[i + 3] = std::byte{255};
+        }
+        const QRgb dimmed = qRgb(160, 120, 80);
+        backends::LibassRenderer renderer;
+        auto style = application::defaultStyle();
+        const std::vector<std::pair<std::u8string, std::u8string>> playRes{{u8"PlayResX", u8"320"}, {u8"PlayResY", u8"240"}};
+
+        QRectF textBox(1, 1, 1, 1);
+        const QImage empty = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QString(), {}, 1, &textBox);
+        QCOMPARE(empty.size(), QSize(200, 116));
+        QVERIFY(textBox.isEmpty());
+        for (const QPoint at : {QPoint(0, 0), QPoint(100, 58), QPoint(199, 115)})
+            QCOMPARE(empty.pixel(at), dimmed);
+
+        style.alignment = u8"7";
+        style.primary = core::Colour{255, 255, 255, 0};
+        const QImage topLeft =
+            app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 1, &textBox);
+        QCOMPARE(topLeft.size(), QSize(200, 116));
+        QVERIFY(!textBox.isEmpty());
+        QVERIFY2(QRectF(0, 0, 200, 116).contains(textBox) && textBox.left() < 40 && textBox.top() < 40,
+                 qPrintable(QDebug::toString(textBox)));
+        int lit = 0;
+        for (int y = 0; y < 40; ++y)
+            for (int x = 0; x < 100; ++x)
+                lit += topLeft.pixel(x, y) != dimmed;
+        QVERIFY(lit > 20);
+        QCOMPARE(topLeft.pixel(199, 115), dimmed);
+
+        const QImage noPlayRes = app::renderStyleOnFrame(renderer, style, frame, {}, 200, 116, QStringLiteral("Wafer"));
+        QVERIFY(noPlayRes != topLeft);
+
+        const QRectF single = textBox;
+        const QImage doubled =
+            app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 2, &textBox);
+        QCOMPARE(textBox, QRectF((single.x() + 40) / 2, single.y() / 2, single.width() / 2, single.height() / 2));
+        QCOMPARE(doubled.size(), QSize(400, 232));
+        QCOMPARE(doubled.devicePixelRatio(), 2.0);
+        QCOMPARE(doubled.pixel(39, 0), qRgb(0, 0, 0));
+        QCOMPARE(doubled.pixel(40, 231), dimmed);
+        QCOMPARE(doubled.pixel(360, 0), qRgb(0, 0, 0));
+    }
+
+    void stylePreviewShowsTheVideoFrameAndItsLine()
+    {
+        const QString path = dir.filePath(QStringLiteral("style-video.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[V4+ Styles]\nFormat: Name, Fontname, "
+                    "Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                    "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, "
+                    "Encoding\nStyle: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,"
+                    "1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one\n"
+                    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,two\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        auto *manager = lazyWindow("styleManager");
+        QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(manager));
+        QVERIFY(QMetaObject::invokeMethod(manager, "beginEditing", Q_ARG(QVariant, styles.beginEdit(false, 0)),
+                                          Q_ARG(QVariant, false)));
+        auto *chip = findItem(manager->contentItem(), QStringLiteral("stylePreviewChip"));
+        QVERIFY(chip);
+        QTRY_VERIFY(styles.previewKey() > 0);
+        QCOMPARE(styles.previewChip(), QString());
+        QVERIFY(!chip->isVisible());
+
+        auto &session = application->video().session();
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(session.lastFrame(), 20000);
+        const auto chipAt = [&] {
+            const auto frame = session.lastFrame();
+            const auto start = frame ? session.frameStart(frame->index) : std::nullopt;
+            if (!start)
+                return QString();
+            const std::u8string clock = core::legacy::assTimeText(start->microseconds() / 1000);
+            return QStringLiteral("Line 1 · ") + QString::fromUtf8(reinterpret_cast<const char *>(clock.data()), qsizetype(clock.size()));
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(styles.previewChip(), chipAt(), 5000);
+        QVERIFY(chip->isVisible());
+        QCOMPARE(chip->property("text").toString(), styles.previewChip());
+        const auto *preview = findItem(manager->contentItem(), QStringLiteral("stylePreview"));
+        QCOMPARE(styles.preview().size(), (preview->size() * styles.previewScale()).toSize());
+
+        const QString before = styles.previewChip();
+        session.seekTo(core::DocumentTime(1'500'000));
+        QTRY_VERIFY_WITH_TIMEOUT(styles.previewChip() != before, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(styles.previewChip(), chipAt(), 5000);
+    }
+
+    void stylePreviewChipMovesAboveTheText()
+    {
+        const QString path = dir.filePath(QStringLiteral("style-chip.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, "
+                    "Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                    "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, "
+                    "Encoding\nStyle: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,"
+                    "1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().session().lastFrame(), 20000);
+        auto *manager = lazyWindow("styleManager");
+        QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(manager));
+        QVariantMap values = styles.beginEdit(false, 0);
+        QVERIFY(QMetaObject::invokeMethod(manager, "beginEditing", Q_ARG(QVariant, values), Q_ARG(QVariant, false)));
+        auto *chip = findItem(manager->contentItem(), QStringLiteral("stylePreviewChip"));
+        auto *preview = findItem(manager->contentItem(), QStringLiteral("stylePreview"));
+        QVERIFY(chip && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(chip->isVisible(), 5000);
+        const auto draw = [&](const QString &alignment) {
+            values.insert(QStringLiteral("alignment"), alignment);
+            const int key = styles.previewKey();
+            styles.renderPreview(values, int(preview->width()), int(preview->height()), QStringLiteral("Wafer"),
+                                 styles.previewScale());
+            QCOMPARE(styles.previewKey(), key + 1);
+        };
+        draw(QStringLiteral("2"));
+        QTRY_VERIFY(!chip->property("overText").toBool());
+        QVERIFY2(chip->y() > preview->height() / 2, qPrintable(QString::number(chip->y())));
+        draw(QStringLiteral("3"));
+        QTRY_VERIFY(chip->property("overText").toBool());
+        QVERIFY2(chip->y() < preview->height() / 2, qPrintable(QString::number(chip->y())));
+        QCOMPARE(chip->x() + chip->width(), preview->width() - 6);
     }
 
     void fontPopupsResolveThePreviewTextsCharacters()
@@ -7283,11 +7618,11 @@ private slots:
                                               : QStringLiteral("nothing"))));
         }
         QTRY_VERIFY(root->property("floatingPanelActive").toBool());
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history && !history->isVisible());
+        const QString bars = sideBars();
+        QVERIFY(!panelShown("historyDock"));
         QTest::keyClick(floating, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
     }
 
     static QString plainLabel(QString text)
@@ -10667,23 +11002,24 @@ private slots:
         auto *root = engine->rootObjects().first();
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QQuickWindow *box = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT((box = messageBox("messages")) && box->isVisible(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT((box = resolutionQuestion()) && box->isVisible(), 20000);
         const auto values = application->resampleValues();
         const int width = values.value(QStringLiteral("videoWidth")).toInt();
         const int height = values.value(QStringLiteral("videoHeight")).toInt();
         QVERIFY(width > 0 && height > 0);
         QVERIFY(values.value(QStringLiteral("hasVideo")).toBool());
         QCOMPARE(box->title(), QStringLiteral("Open video"));
-        QCOMPARE(box->property("text").toString(),
-                 QStringLiteral("The video is %1 × %2 and the subtitles are 100 × 100.").arg(width).arg(height));
-        QVERIFY(box->property("offerDontAsk").toBool());
-        QStringList ids;
-        for (const QVariant &c : box->property("choices").toList())
-            ids << c.toMap().value(QStringLiteral("id")).toString();
-        QCOMPARE(ids, width == height ? (QStringList{QStringLiteral("keep"), QStringLiteral("only"), QStringLiteral("resample")})
-                                      : (QStringList{QStringLiteral("keep"), QStringLiteral("only"), QStringLiteral("stretch"),
-                                                     QStringLiteral("resample")}));
-        QVERIFY(QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("resample"))));
+        QCOMPARE(dialogItem("resolutionQuestion", "resolutionQuestionSizes")->property("text").toString(),
+                 QStringLiteral("Video %1 × %2. The subtitles were laid out for 100 × 100.").arg(width).arg(height));
+        QVERIFY(dialogItem("resolutionQuestion", "resolutionQuestionDontAsk")->isVisible());
+        QVERIFY(!dialogItem("resolutionQuestion", "resolutionQuestionSetLayout")->isVisible());
+        QCOMPARE(box->property("chosen").toString(), QStringLiteral("resample"));
+        QCOMPARE(dialogItem("resolutionQuestion", "resolutionQuestionAnswer")->property("text").toString(), QStringLiteral("Resample"));
+        QCOMPARE(resolutionChoices(),
+                 width == height ? (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("sizeOnly")})
+                                 : (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("stretch"),
+                                                QStringLiteral("sizeOnly")}));
+        QVERIFY(answerResolutionQuestion(QStringLiteral("resample")));
         QTRY_VERIFY(!box->isVisible());
         QCOMPARE(session->history().back().name, std::string("Changing subtitles resolution"));
         QCOMPARE(session->document().scriptInfo(u8"PlayResX"), std::optional(std::u8string(
@@ -10778,9 +11114,9 @@ private slots:
                                                {QStringLiteral("videoWidth"), 999}, {QStringLiteral("videoHeight"), 555}};
             QVERIFY(QMetaObject::invokeMethod(root, "askResolutionMismatch", Q_ARG(QVariant, stale)));
             QQuickWindow *question = nullptr;
-            QTRY_VERIFY((question = messageBox("messages")) && question->isVisible());
+            QTRY_VERIFY((question = resolutionQuestion()) && question->isVisible());
             const auto before = session->historySize();
-            QVERIFY(QMetaObject::invokeMethod(question, "answer", Q_ARG(QVariant, QStringLiteral("resample"))));
+            QVERIFY(answerResolutionQuestion(QStringLiteral("resample")));
             QTRY_VERIFY(!question->isVisible());
             QCOMPARE(session->historySize(), before);
             QCOMPARE(session->document().scriptInfo(u8"PlayResX"), std::optional(std::u8string(u8"400")));
@@ -14202,6 +14538,21 @@ private slots:
             }
         };
         fitsTheEditor(editor);
+        const auto hintFits = [&] {
+            auto *hint = item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"));
+            auto *cancel = item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteCancel"));
+            return hint && cancel && !hint->property("truncated").toBool()
+                   && hint->mapToItem(cancel, QPointF(hint->width(), 0)).x() <= 0.5;
+        };
+        auto *hint = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"));
+        QVERIFY(hint);
+        QVERIFY(!hint->isVisible() || hintFits());
+        const auto tipOf = [&](const char *name) {
+            auto *button = editor->findChild<QQuickItem *>(QLatin1String(name));
+            return QQmlProperty::read(button, QStringLiteral("ToolTip.text"), qmlContext(button)).toString();
+        };
+        QCOMPARE(tipOf("qcNoteCancel"), QStringLiteral("Cancel (Esc)"));
+        QCOMPARE(tipOf("qcNoteSave"), QStringLiteral("Add note (Ctrl+Enter)"));
         auto *text = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"));
         QTRY_VERIFY(text->hasActiveFocus());
         QCOMPARE(item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteTime"))->property("text").toString(),
@@ -14246,6 +14597,18 @@ private slots:
         QTRY_COMPARE(qc.total(), 2);
         QTRY_COMPARE(item("qcNotesMessage")->property("text").toString(), QStringLiteral("Imported 2 note(s)."));
         QTRY_VERIFY(item("qcNotesList")->isVisible());
+
+        auto *qcDock = item<QObject>("qcNotesDock");
+        qcDock->setProperty("isFloating", true);
+        QTRY_VERIFY(item("qcNotesTool")->window() != window);
+        item("qcNotesTool")->window()->resize(640, 560);
+        QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "startAdding", Q_ARG(QVariant, 2000)));
+        QTRY_VERIFY(item("qcNotesAddEditor")->isVisible());
+        QTRY_VERIFY(item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"))->isVisible());
+        QVERIFY(hintFits());
+        QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "stopEditing"));
+        qcDock->setProperty("isFloating", false);
+        QTRY_VERIFY(item("qcNotesTool")->window() == window);
     }
 
     void kanjiTimerSuggestsAndWritesFurigana()
@@ -14797,6 +15160,20 @@ private slots:
                 QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "startAdding", Q_ARG(QVariant, 2000)));
                 QTRY_VERIFY(item("qcNotesAddEditor")->isVisible());
                 grab(QStringLiteral("/area11-qc-editor") + suffix);
+                auto *editor = item("qcNotesAddEditor");
+                const QRect crop = editor->mapRectToScene(QRectF(0, 0, editor->width(), editor->height()))
+                                       .adjusted(-8, -8, 8, 8)
+                                       .toAlignedRect();
+                QVERIFY(window->grabWindow().copy(crop).save(out + QStringLiteral("/area11-qc-editor-crop") + suffix));
+                editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"))->setProperty("text", QStringLiteral("Fix the typo"));
+                auto *save = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteSave"));
+                QTRY_VERIFY(save->isEnabled());
+                save->setProperty("hoverEnabled", true);
+                QTest::mouseMove(window, save->mapToScene(QPointF(save->width() / 2, save->height() / 2)).toPoint());
+                QTRY_VERIFY(save->property("hovered").toBool());
+                QTest::qWait(1200);
+                QVERIFY(window->grabWindow().copy(crop.adjusted(0, -40, 0, 40)).save(out + QStringLiteral("/area11-qc-editor-tip") + suffix));
+                QTest::mouseMove(window, QPoint(1, 1));
                 QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "stopEditing"));
                 close("qcNotesDock");
             }
@@ -15184,9 +15561,9 @@ private slots:
                                                {QStringLiteral("subsWidth"), 1280}, {QStringLiteral("subsHeight"), 720}};
             QVERIFY(QMetaObject::invokeMethod(root, "askResolutionMismatch", Q_ARG(QVariant, sizes)));
             QQuickWindow *box = nullptr;
-            QTRY_VERIFY((box = messageBox("messages")) && box->isVisible());
+            QTRY_VERIFY((box = resolutionQuestion()) && box->isVisible());
             save(box, QStringLiteral("resolution-question-") + code);
-            QVERIFY(QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep"))));
+            QVERIFY(QMetaObject::invokeMethod(box, "reject"));
             QTRY_VERIFY(!box->isVisible());
         }
         application->editor().discard();
@@ -16968,7 +17345,6 @@ private slots:
         };
         using Buttons = std::vector<std::pair<const char *, Role>>;
         const std::vector<Buttons> footers{
-            {{"historyGo", Accept}, {"historyClose", Reject}},
             {{"automationReassignOk", Accept}, {"automationReassignKeepBoth", Action}, {"automationReassignCancel", Reject}},
             {{"fpsOk", Accept}, {"fpsCancel", Reject}},
             {{"columnsOk", Accept}, {"columnsCancel", Reject}},
@@ -17034,7 +17410,7 @@ private slots:
         };
         for (const char *name : pu6Windows)
             QVERIFY2(pu6Window(name), name);
-        for (const char *lazy : {"historyWindow", "tapCalibrationWindow", "selectLinesDialog", "columnsWindow",
+        for (const char *lazy : {"tapCalibrationWindow", "selectLinesDialog", "columnsWindow",
                                  "translationShiftWindow", "saveLayoutDialog", "manageLayoutsDialog", "aboutDialog",
                                  "creditsDialog", "whatsNewDialog", "reportIssue", "updateAvailable", "styleManager"})
             named(lazy);
@@ -17074,12 +17450,12 @@ private slots:
             QTRY_VERIFY(!pu6->isVisible());
         }
 
-        auto *history = qobject_cast<QQuickWindow *>(item<QObject>("historyWindow"));
-        QVERIFY(history);
-        QVERIFY(QMetaObject::invokeMethod(history, "open"));
-        QVERIFY(QTest::qWaitForWindowExposed(history));
-        auto *go = findItem(history->contentItem(), QStringLiteral("historyGo"));
-        auto *close = findItem(history->contentItem(), QStringLiteral("historyClose"));
+        auto *selectLines = qobject_cast<QQuickWindow *>(item<QObject>("selectLinesDialog"));
+        QVERIFY(selectLines);
+        QVERIFY(QMetaObject::invokeMethod(selectLines, "openDialog"));
+        QVERIFY(QTest::qWaitForWindowExposed(selectLines));
+        auto *go = findItem(selectLines->contentItem(), QStringLiteral("selectRun"));
+        auto *close = findItem(selectLines->contentItem(), QStringLiteral("selectClose"));
         QVERIFY(go && close);
         auto *box = boxOf(go);
         const auto left = [&](QQuickItem *item) { return item->mapToItem(box, QPointF()).x(); };
@@ -17097,17 +17473,17 @@ private slots:
         const QVariant platformLayout = box->property("buttonLayout");
         {
             auto restoreLayout = qScopeGuard([&] { box->setProperty("buttonLayout", platformLayout); });
-            QTRY_COMPARE(order(0), (QStringList{"Go to step", "Close"}));
-            QTRY_COMPARE(order(2), (QStringList{"Go to step", "Close"}));
-            QTRY_COMPARE(order(3), (QStringList{"Close", "Go to step"}));
+            QTRY_COMPARE(order(0), (QStringList{"Select", "Close"}));
+            QTRY_COMPARE(order(2), (QStringList{"Select", "Close"}));
+            QTRY_COMPARE(order(3), (QStringList{"Close", "Select"}));
         }
         qreal right = 0;
         for (QQuickItem *b : {go, close})
             right = std::max(right, left(b) + b->width());
         QTRY_COMPARE(right, box->width());
-        const QPointF boxRight = box->mapToItem(history->contentItem(), QPointF(box->width(), 0));
-        QVERIFY(boxRight.x() > history->width() - 30);
-        history->close();
+        const QPointF boxRight = box->mapToItem(selectLines->contentItem(), QPointF(box->width(), 0));
+        QVERIFY(boxRight.x() > selectLines->width() - 30);
+        selectLines->close();
 
         QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(item<QObject>("searchDock")))));
         QObject *question = nullptr;
@@ -18346,6 +18722,118 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphWiresAndMenusScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_MENUS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_MENUS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1b-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1b.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 1.0);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        effects.setSelection({});
+
+        QVariantMap wire;
+        for (const QVariant &w : effects.wires())
+            if (w.toMap().value(QStringLiteral("toNode")).toString() == "palette")
+                wire = w.toMap();
+        QVERIFY(!wire.isEmpty());
+        QVariantMap index;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == "palette")
+                for (const QVariant &p : n.toMap().value(QStringLiteral("inputs")).toList())
+                    if (p.toMap().value(QStringLiteral("name")).toString() == "index")
+                        index = p.toMap();
+        QVERIFY(!index.isEmpty());
+        const auto middle = [&] {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "wireMiddle", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, wire));
+            return at.toPointF();
+        };
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        const auto shown = [&](const char *name, const QString &shot) {
+            auto *popup = item<QObject>(name);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            save(shot);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+
+            canvas->setProperty("hoveredWire", wire);
+            save(QStringLiteral("wire-hover-") + code);
+            canvas->setProperty("hoveredWire", QVariant());
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectWire", Q_ARG(QVariant, wire)));
+            QVERIFY(QMetaObject::invokeMethod(menus, "openWire", Q_ARG(QVariant, wire), Q_ARG(QVariant, middle())));
+            shown("nodeWireMenu", QStringLiteral("wire-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectWire", Q_ARG(QVariant, QVariant())));
+
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("node-menu-") + code);
+            effects.setSelection({QStringLiteral("palette"), QStringLiteral("place")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, effects.selection()),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("nodes-menu-") + code);
+            effects.setSelection({});
+
+            QVERIFY(QMetaObject::invokeMethod(menus, "openPort", Q_ARG(QVariant, QStringLiteral("palette")), Q_ARG(QVariant, index),
+                                              Q_ARG(QVariant, true), Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodePortMenu", QStringLiteral("port-menu-") + code);
+            auto *connect = item<QObject>("nodeConnectPopup");
+            QVariantMap port{{QStringLiteral("node"), QStringLiteral("palette")}, {QStringLiteral("name"), QStringLiteral("index")},
+                             {QStringLiteral("input"), true}};
+            QVERIFY(QMetaObject::invokeMethod(connect, "openFor", Q_ARG(QVariant, port), Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeConnectPopup", QStringLiteral("connect-") + code);
+
+            QVERIFY(QMetaObject::invokeMethod(canvas, "startRename", Q_ARG(QVariant, QStringLiteral("palette"))));
+            QQuickItem *field = nullptr;
+            QTRY_VERIFY((field = visualItem("nodeRenameField")) != nullptr);
+            field->setProperty("text", QStringLiteral("place"));
+            save(QStringLiteral("rename-taken-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "cancelRename"));
+            QTRY_VERIFY(visualItem("nodeRenameField") == nullptr);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
@@ -18983,7 +19471,6 @@ private slots:
             });
         };
         showAndShoot("selectLinesDialog", "openDialog", {}, QStringLiteral("select-lines"));
-        showAndShoot("historyWindow", "open", {}, QStringLiteral("history"));
         showAndShoot("columnsWindow", "choose", {false}, QStringLiteral("copy-columns"));
         showAndShoot("translationShiftWindow", "open", {}, QStringLiteral("translation-matching"));
 
@@ -25967,16 +26454,15 @@ private slots:
         QCOMPARE(installedKeys("global").value(QStringLiteral("GLOBAL_HISTORY")).toString(), QStringLiteral("Ctrl+Shift+K"));
         QVERIFY(application->hotkeys().globalShortcuts().contains(
             QVariantMap{{QStringLiteral("symbol"), QStringLiteral("GLOBAL_HISTORY")}, {QStringLiteral("keys"), QStringLiteral("Ctrl+Shift+K")}}));
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history);
+        const QString bars = sideBars();
         item<QQuickItem>("editingGrid")->forceActiveFocus();
         press(Qt::Key_Home);
         QTRY_VERIFY(application->editor().hasLine());
         press(Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
-        QVERIFY(!history->isVisible());
+        QVERIFY(!panelShown("historyDock"));
         press(Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
         app::HotkeysController again(application->automationHotkeys(), settings);
         QCOMPARE(again.accelOf(QStringLiteral("GLOBAL_HISTORY"), 0), QStringLiteral("Ctrl-Shift-K"));
         QCOMPARE(again.accelOf(QStringLiteral("AUDIO_COMMIT"), 4), QStringLiteral("Enter"));
@@ -26436,15 +26922,14 @@ private slots:
         press(Qt::Key_I, Qt::ControlModifier);
         QVERIFY(!timingDock->property("isOpen").toBool());
         application->editor().discard();
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history);
+        const QString bars = sideBars();
         item("startField")->forceActiveFocus();
         press(Qt::Key_H, Qt::ControlModifier | Qt::AltModifier);
-        QVERIFY(!history->isVisible());
+        QVERIFY(!panelShown("historyDock"));
         item("editingGrid")->forceActiveFocus();
         press(Qt::Key_H, Qt::ControlModifier | Qt::AltModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
         auto *styles = lazyWindow("styleManager");
@@ -26521,12 +27006,12 @@ private slots:
         QTRY_COMPARE(lines(), 5);
         press(Qt::Key_5);
         QCOMPARE(lines(), 5);
-        auto *history = lazyWindow("historyWindow");
+        const QString bars = sideBars();
         press(Qt::Key_Slash);
-        QVERIFY(!history->isVisible());
+        QVERIFY(!panelShown("historyDock"));
         press(Qt::Key_Slash, Qt::KeypadModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
     }
 
     void hotkeyGestureOnMenus()
@@ -26582,9 +27067,9 @@ private slots:
         auto *stop = visualItem("stopVideo");
         QVERIFY(stop);
         QCOMPARE(stop->property("tip").toString(), QStringLiteral("Stop\nShift+click to set a shortcut"));
-        QTRY_VERIFY_WITH_TIMEOUT(messageBox("messages") && messageBox("messages")->isVisible(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(resolutionQuestion() && resolutionQuestion()->isVisible(), 20000);
         closeMismatchQuestion();
-        QVERIFY(!messageBox("messages")->isVisible());
+        QVERIFY(!resolutionQuestion()->isVisible());
         clickWith(stop, Qt::ShiftModifier | Qt::ControlModifier);
         QTRY_VERIFY(mapping->isVisible());
         QCOMPARE(mapping->title(), QStringLiteral("Keys for “Stop”"));
@@ -35096,10 +35581,8 @@ private slots:
         QVERIFY(pageIcon && pageIcon->property("valid").toBool());
         QCOMPARE(pageIcon->property("iconRole").toString(), QStringLiteral("settings"));
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
-        for (const char *w : {"historyWindow", "styleManager"}) {
-            auto *shown = lazyWindow(w);
-            QVERIFY2(shown && !shown->icon().isNull(), w);
-        }
+        auto *styles = lazyWindow("styleManager");
+        QVERIFY(styles && !styles->icon().isNull());
     }
 
     void surfaceScreenshots()
@@ -35428,6 +35911,57 @@ private slots:
         application->editor().discard();
     }
 
+    void stylePreviewOnTheVideoScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        const QString path = dir.filePath(QStringLiteral("sy1-video.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+                    "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                    "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Sign - Station,DejaVu Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
+                    "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,first\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,Sign - Station,,0,0,0,,sign\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().session().lastFrame(), 20000);
+        auto *root = engine->rootObjects().first();
+        auto *manager = lazyWindow("styleManager");
+        for (const QString style : {QStringLiteral("Default"), QStringLiteral("Sign - Station")}) {
+            QVERIFY(QMetaObject::invokeMethod(manager, "showFor", Q_ARG(QVariant, style)));
+            QTRY_VERIFY(manager->isVisible());
+            QVERIFY(QTest::qWaitForWindowExposed(manager));
+            QTRY_VERIFY_WITH_TIMEOUT(styles.previewChip().startsWith(QStringLiteral("Line 1")), 5000);
+            for (const auto code : ui::theme::kCodes) {
+                const QString theme = ui::theme::codeName(code);
+                settings.setValue(QStringLiteral("appearance.theme"), theme);
+                auto *controls = root->property("palette").value<QObject *>();
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                // MUST KILL: fixed 250 ms wait before the grab
+                QTest::qWait(250);
+                const QString name = style == QStringLiteral("Default") ? QStringLiteral("bottom") : QStringLiteral("sign");
+                QVERIFY(manager->grabWindow().save(out + QStringLiteral("/sy1-video-") + name + QLatin1Char('-') + theme +
+                                                   QStringLiteral(".png")));
+            }
+        }
+    }
+
     void colourAndFontScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
@@ -35730,7 +36264,7 @@ private slots:
         QCOMPARE(application->openTimecodesFile(QUrl::fromLocalFile(timecodes).toString()), QString());
         QCOMPARE(application->timecodesFile(), QDir::toNativeSeparators(timecodes));
         QTRY_VERIFY(close->property("enabled").toBool());
-        QCOMPARE(application->statusBar().fields()[ui::StatusBarController::FramesPerSecond], QStringLiteral("10 FPS"));
+        QCOMPARE(application->statusBar().fields()[ui::StatusBarController::FramesPerSecond], QStringLiteral("10"));
         QCOMPARE(application->statusBar().tooltips()[ui::StatusBarController::FramesPerSecond],
                  QStringLiteral("Frames per second, average of the timecodes file fa21-timecodes.txt"));
 
@@ -39134,6 +39668,161 @@ private slots:
         QVERIFY(session->document().lines().front()->text == u8"{\\c&H0019FF&}line");
         QCOMPARE(application->settingsStore()->integer("video.matrixMismatch"),
                  int(application::VideoPropertyAction::ConvertColours));
+        application->editor().discard();
+    }
+
+    void theResolutionQuestionAlsoSetsTheLayoutResolution()
+    {
+        app::Application::Options options;
+        options.playbackAudio = false;
+        options.askVideoProperties = true;
+        restartWith(options);
+        auto restart = qScopeGuard([&] { restartWithoutSound(); });
+        app::attachResolutionPreview(*engine, [&] { return application->shownFrame(); });
+        auto &settings = *application->settingsStore();
+        settings.set("video.missingMatrix", int(application::VideoPropertyAction::Ignore));
+        settings.set("video.untaggedMatrixWarning", false);
+        const QString path = dir.filePath(QStringLiteral("fold-layout.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n[Events]\n"
+                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(64,36)}line\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        auto info = [&](const char8_t *key) {
+            const auto value = session->document().scriptInfo(key);
+            return value ? QString::fromUtf8(reinterpret_cast<const char *>(value->data()), qsizetype(value->size())) : QString();
+        };
+        const auto noOtherQuestion = [&] {
+            return !QTest::qWaitFor([&] {
+                auto *box = messageBox("messages");
+                return box && box->isVisible();
+            }, 500);
+        };
+        QQuickWindow *question = nullptr;
+        const auto asked = [&] {
+            closeMismatchQuestion(0);
+            if (!application->video().reloadVideo())
+                application->video().openVideo(nativeFixture("colorhd.mkv"));
+            return QTest::qWaitFor([&] { return (question = resolutionQuestion()) && question->isVisible(); }, 20000);
+        };
+        QVERIFY(asked());
+        const QVariantMap sizes = question->property("sizes").toMap();
+        QCOMPARE(sizes.value(QStringLiteral("shape")).toString(), QStringLiteral("bigger"));
+        QCOMPARE(sizes.value(QStringLiteral("percent")).toInt(), 100);
+        QVERIFY(sizes.value(QStringLiteral("missingLayout")).toBool());
+        auto *caseLabel = dialogItem("resolutionQuestion", "resolutionQuestionCase");
+        QCOMPARE(caseLabel->property("text").toString(), QStringLiteral("The video is the same shape as the subtitles, twice the size."));
+        const auto caseFor = [&](int videoWidth, int videoHeight, int percent) {
+            QVariantMap other = sizes;
+            other.insert(QStringLiteral("videoWidth"), videoWidth);
+            other.insert(QStringLiteral("videoHeight"), videoHeight);
+            other.insert(QStringLiteral("percent"), percent);
+            question->setProperty("sizes", other);
+            return caseLabel->property("text").toString();
+        };
+        QCOMPARE(caseFor(1920, 1080, 200), QStringLiteral("The video is the same shape as the subtitles, 3 times the size."));
+        QCOMPARE(caseFor(1600, 900, 150), QStringLiteral("The video is the same shape as the subtitles, 2.5 times the size."));
+        QCOMPARE(caseFor(960, 540, 50), QStringLiteral("The video is the same shape as the subtitles, 50 % bigger."));
+        question->setProperty("sizes", sizes);
+        QCOMPARE(resolutionChoices(), (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("sizeOnly")}));
+        auto *layoutBox = dialogItem("resolutionQuestion", "resolutionQuestionSetLayout");
+        QVERIFY(layoutBox->isVisible());
+        QVERIFY(layoutBox->property("checked").toBool());
+        QCOMPARE(layoutBox->property("text").toString(), QStringLiteral("Also set the layout resolution to the video’s (1280 × 720)"));
+        QTRY_VERIFY(dialogItem("resolutionQuestion", "resolutionPreview_resample")->property("status").toInt() == 1);
+        QVERIFY(noOtherQuestion());
+
+        const std::size_t steps = session->historySize();
+        QVERIFY(answerResolutionQuestion(QStringLiteral("resample")));
+        QTRY_COMPARE(info(u8"PlayResX"), QStringLiteral("1280"));
+        QCOMPARE(info(u8"LayoutResX"), QStringLiteral("1280"));
+        QCOMPARE(info(u8"LayoutResY"), QStringLiteral("720"));
+        QCOMPARE(session->historySize(), steps + 1);
+        QVERIFY(noOtherQuestion());
+        QVERIFY(session->undo());
+        QCOMPARE(info(u8"PlayResX"), QStringLiteral("640"));
+        QVERIFY(info(u8"LayoutResX").isEmpty());
+
+        QVERIFY(asked());
+        QTRY_VERIFY(question->activeFocusItem());
+        QVERIFY(dialogItem("resolutionQuestion", "resolutionQuestionSetLayout")->property("checked").toBool());
+        dialogItem("resolutionQuestion", "resolutionQuestionDontAsk")->setProperty("checked", true);
+        const std::size_t beforeEscape = session->historySize();
+        QTest::keyClick(question, Qt::Key_Escape);
+        QTRY_VERIFY(!question->isVisible());
+        QVERIFY(noOtherQuestion());
+        QCOMPARE(session->historySize(), beforeEscape);
+        QVERIFY(info(u8"LayoutResX").isEmpty());
+        QCOMPARE(info(u8"PlayResX"), QStringLiteral("640"));
+        QVERIFY(application->askForBadResolution());
+
+        QVERIFY(asked());
+        layoutBox = dialogItem("resolutionQuestion", "resolutionQuestionSetLayout");
+        QVERIFY(QMetaObject::invokeMethod(layoutBox, "click"));
+        QVERIFY(!layoutBox->property("checked").toBool());
+        const std::size_t before = session->historySize();
+        QVERIFY(answerResolutionQuestion(QStringLiteral("keep")));
+        QTRY_VERIFY(!question->isVisible());
+        QVERIFY(noOtherQuestion());
+        QCOMPARE(session->historySize(), before);
+
+        settings.set("video.missingLayoutRes", int(application::VideoPropertyAction::Set));
+        QVERIFY(asked());
+        QVERIFY(!dialogItem("resolutionQuestion", "resolutionQuestionSetLayout")->isVisible());
+        QTRY_COMPARE(info(u8"LayoutResX"), QStringLiteral("1280"));
+        QVERIFY(QMetaObject::invokeMethod(question, "reject"));
+        QTRY_VERIFY(!question->isVisible());
+        application->editor().discard();
+    }
+
+    void resolutionQuestionScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_RESOLUTION_QUESTION_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_RESOLUTION_QUESTION_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        app::attachResolutionPreview(*engine, [&] { return application->shownFrame(); });
+        QVERIFY(application->openFile(episode));
+        application->setAskForBadResolution(true);
+        application->video().openVideo(nativeFixture("colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo() && application->video().session().lastFrame(), 20000);
+        closeMismatchQuestion();
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const QList<std::pair<QString, QVariantMap>> cases{
+            {QStringLiteral("same"),
+             {{QStringLiteral("subsWidth"), 640}, {QStringLiteral("subsHeight"), 360}, {QStringLiteral("videoWidth"), 1280},
+              {QStringLiteral("videoHeight"), 720}, {QStringLiteral("sameShape"), true}, {QStringLiteral("shape"), QStringLiteral("bigger")},
+              {QStringLiteral("percent"), 100}, {QStringLiteral("missingLayout"), true}}},
+            {QStringLiteral("wider"),
+             {{QStringLiteral("subsWidth"), 640}, {QStringLiteral("subsHeight"), 480}, {QStringLiteral("videoWidth"), 1280},
+              {QStringLiteral("videoHeight"), 720}, {QStringLiteral("sameShape"), false}, {QStringLiteral("shape"), QStringLiteral("wider")},
+              {QStringLiteral("percent"), 1}, {QStringLiteral("missingLayout"), false}}},
+        };
+        for (const auto code : ui::theme::kCodes) {
+            const QString theme = ui::theme::codeName(code);
+            settings.setValue(QStringLiteral("appearance.theme"), theme);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            for (const auto &[name, sizes] : cases) {
+                QVERIFY(QMetaObject::invokeMethod(root, "askResolutionMismatch", Q_ARG(QVariant, QVariant(sizes))));
+                QQuickWindow *question = nullptr;
+                QTRY_VERIFY((question = resolutionQuestion()) && question->isVisible());
+                QVERIFY(QTest::qWaitForWindowExposed(question));
+                QTRY_VERIFY(dialogItem("resolutionQuestion", "resolutionPreview_sizeOnly")->property("status").toInt() == 1);
+                QTest::qWait(300);
+                QVERIFY(question->grabWindow().save(QStringLiteral("%1/resolution-question-%2-%3.png").arg(out, name, theme)));
+                QVERIFY(QMetaObject::invokeMethod(question, "reject"));
+                QTRY_VERIFY(!question->isVisible());
+            }
+        }
+        application->setAskForBadResolution(false);
         application->editor().discard();
     }
 

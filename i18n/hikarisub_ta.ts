@@ -3224,6 +3224,106 @@ Output device: %2</source>
         <translation>வீடியோவைத் திற</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>பரிந்துரைக்கப்படுவது</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>அளவை மட்டும் மாற்று</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 % பெரியது.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, இரு மடங்கு அளவு.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 மடங்கு அளவு.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 % சிறியது.</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>வசனங்கள் உருவாக்கப்பட்ட படத்தைவிட வீடியோ அகலமானது.</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>வசனங்கள் உருவாக்கப்பட்ட படத்தைவிட வீடியோ உயரமானது.</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>வீடியோ %1 × %2. வசனங்கள் %3 × %4 க்காக அமைக்கப்பட்டன.</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>வசனங்கள் இதற்கு எப்படிப் பொருந்த வேண்டும் என்பதைத் தேர்ந்தெடுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>உருவாக்கியபடி, %1 × %2 வீடியோவில்</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>வசனங்களை வீடியோவுக்குப் பொருத்தும். ஒவ்வொன்றும் படத்தில் தன் அளவையும் இடத்தையும் வைத்திருக்கும், புதிய நிலைகள் வீடியோவின் பிக்சல்களைப் பயன்படுத்தும்.</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>வசனங்களை வீடியோவுக்குப் பொருத்தும். குறிகள் அவை குறிப்பவற்றின் மேலேயே இருக்கும்; உரை தன் விகிதங்களை வைத்திருக்கும்.</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>எதையும் மாற்றாது. இயக்கும்போது இவை இந்த வீடியோவுக்கு இன்னும் பொருந்தும், ஆனால் நீங்கள் சேர்க்கும் நிலைகள் பழைய அளவில் இருக்கும்.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>எதையும் மாற்றாது. படம் அகலமானதால், இயக்கி வசனங்களைப் பக்கவாட்டில் நீட்டும்.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>எதையும் மாற்றாது. படம் உயரமானதால், இயக்கி வசனங்களை மேல்நோக்கி நீட்டும்.</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>அவற்றைப் பொருத்தி, உரையையும் படத்துடன் நீட்டும். அதே படத்தை நீட்டிய வீடியோவுக்கு.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை சிறியதாகும், குறிகள் மேலும் இடமும் நகர்ந்து அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை பெரியதாகும், குறிகள் கீழும் வலமும் நகர்ந்து அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை சிறியதாகும், குறிகள் அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை பெரியதாகும், குறிகள் அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>ஒரு உரையாடல் வரி</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>குறி</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>தளவமைப்புத் தெளிவுத்திறனையும் வீடியோவுடையதாக (%1 × %2) அமை</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>மீண்டும் கேட்காதே</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
     </message>
@@ -9877,6 +9977,14 @@ Failed to copy %2 fonts.</source>
         <translation>தேர்வைக் கீழே நகர்த்து</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>மறுபெயரிடு…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>இந்தக் கணுவைப் பற்றி</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>உலகளாவிய</translation>
     </message>
@@ -11624,7 +11732,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Current</source>
-        <translation>தற்போதையது</translation>
+        <translation type="vanished">தற்போதையது</translation>
     </message>
     <message>
         <source>Go to step</source>
@@ -13589,6 +13697,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>அந்தக் கணு இந்த இணைப்புக் கம்பியில் பொருந்தாது.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13599,6 +13711,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
@@ -13629,6 +13742,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>கணுவின் பெயர்</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13646,6 +13763,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>இங்கே ஒரு கணுவைச் செருகு</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13798,12 +13919,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>தேர்வு</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>அனைத்தையும் துண்டி</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>குழுவாக்கு</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>“%1” பற்றி</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>நீக்கு</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>கணுவைச் சேர்…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>அனைத்தையும் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>வரைபடத்தைப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>பெரிதாக்கம் 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>இங்கே ஒரு கணுவைச் செருகு…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>இதனுடன் இணை…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>இதிலிருந்து இணை…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>%1 க்கு மீட்டமை</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>உள்ளீடுகளைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>வெளியீடுகளைத் தேடு</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>இந்த வெளியீட்டை எந்த உள்ளீடும் ஏற்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>இந்த உள்ளீட்டுக்கு எந்த வெளியீடும் தர முடியாது.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -20567,8 +20761,20 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Ctrl+Enter சேமிக்கும் · Esc ரத்துசெய்யும்</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>ரத்துசெய் (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>சேமி</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>குறிப்பைச் சேர் (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>சேமி (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>
@@ -23649,7 +23855,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>வீடியோ அளவீடு</translation>
+        <translation type="vanished">வீடியோ அளவீடு</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23669,11 +23875,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>வீடியோ தெளிவுத்திறன்</translation>
+        <translation type="vanished">வீடியோ தெளிவுத்திறன்</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>வீடியோ தோற்ற விகிதம்</translation>
+        <translation type="vanished">வீடியோ தோற்ற விகிதம்</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23690,6 +23896,41 @@ because it was edited.</source>
             <numerusform></numerusform>
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>பெரிதாக்கம் %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>வீடியோ %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>வீடியோ தெளிவுத்திறன், தோற்ற விகிதம் %1, %2 % அளவில் காட்டப்படுகிறது</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>வசனம் %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>நீளம் %1</translation>
     </message>
     <message>
         <source>Plugins working</source>
@@ -24517,6 +24758,10 @@ Styles deleted:
 %1
 நீக்கப்பட்ட பாணிகள்:
 %2</translation>
+    </message>
+    <message>
+        <source>Line %1 · %2</source>
+        <translation>வரி %1 · %2</translation>
     </message>
     <message>
         <source>Styles</source>

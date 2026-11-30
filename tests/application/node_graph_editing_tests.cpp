@@ -111,6 +111,46 @@ TEST(NodeGraphEditing, RemovingOrRenamingANodeTakesItsWiresAlong)
     EXPECT_FALSE(withNodeRenamed(graph, "k", "has space"));
 }
 
+TEST(NodeGraphEditing, ANodePutOnAWireTakesItsPlace)
+{
+    NodeGraph graph = palette();
+    graph.nodes.push_back({"calc", "math.calculate"});
+    const GraphWire wire{{"place", "result"}, {"palette", "index"}};
+    const auto put = withNodeOnWire(graph, "calc", wire);
+    ASSERT_TRUE(put);
+    EXPECT_EQ(put->wires.size(), graph.wires.size() + 1);
+    const auto has = [&](std::string_view from, std::string_view fromPort, std::string_view to, std::string_view toPort) {
+        return std::ranges::any_of(put->wires, [&](const GraphWire &w) {
+            return w.from.node == from && w.from.port == fromPort && w.to.node == to && w.to.port == toPort;
+        });
+    };
+    EXPECT_TRUE(has("place", "result", "calc", "a"));
+    EXPECT_TRUE(has("calc", "result", "palette", "index"));
+    EXPECT_FALSE(has("place", "result", "palette", "index"));
+    EXPECT_TRUE(validateGraph(*put).empty());
+}
+
+TEST(NodeGraphEditing, ANodeGoesOnAWireOnlyWhereItFits)
+{
+    NodeGraph graph = palette();
+    graph.nodes.push_back({"fade2", "tags.fade"});
+    EXPECT_FALSE(withNodeOnWire(graph, "fade2", {{"place", "result"}, {"palette", "index"}}));
+    EXPECT_FALSE(withNodeOnWire(graph, "k", {{"fade", "tags"}, {"fill", "before"}}));
+    EXPECT_FALSE(withNodeOnWire(graph, "place", {{"place", "result"}, {"palette", "index"}}));
+    EXPECT_FALSE(withNodeOnWire(graph, "fade2", {{"fade", "tags"}, {"emit", "tags"}}));
+    const auto put = withNodeOnWire(graph, "fade2", {{"fade", "tags"}, {"fill", "before"}});
+    ASSERT_TRUE(put);
+    EXPECT_TRUE(validateGraph(*put).empty());
+}
+
+TEST(NodeGraphEditing, DisconnectingANodeKeepsItAndTheOtherWires)
+{
+    const NodeGraph graph = palette();
+    const NodeGraph loose = withNodeDisconnected(graph, "fill");
+    EXPECT_EQ(loose.nodes.size(), graph.nodes.size());
+    EXPECT_EQ(loose.wires.size(), graph.wires.size() - 3);
+}
+
 TEST(NodeGraphEditing, AFieldIsSetOnSeveralNodesOrTakenOffThem)
 {
     NodeGraph graph;

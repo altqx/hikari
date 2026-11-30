@@ -476,6 +476,7 @@ constexpr HotkeyAction kActions[] = {
         {"GLOBAL_IMPORT_TEXT", 5375},
         {"NODE_GRAPH_ADD_NODE", 6001},
         {"NODE_GRAPH_SELECT_ALL", 6006},
+        {"NODE_GRAPH_RENAME", 6007},
         {"NODE_GRAPH_DELETE", 6008},
         {"NODE_GRAPH_GROUP", 6011},
         {"NODE_GRAPH_ENTER_GROUP", 6013},
@@ -493,6 +494,7 @@ constexpr HotkeyAction kActions[] = {
         {"NODE_GRAPH_MOVE_RIGHT", 6025},
         {"NODE_GRAPH_MOVE_UP", 6026},
         {"NODE_GRAPH_MOVE_DOWN", 6027},
+        {"NODE_GRAPH_ABOUT", 6028},
 };
 
 struct NameRow {
@@ -938,6 +940,7 @@ constexpr NameRow kNames[] = {
         {5375, "Import text…"},
         {6001, "Add node…"},
         {6006, "Select all"},
+        {6007, "Rename…"},
         {6008, "Delete"},
         {6011, "Group"},
         {6013, "Go into the group"},
@@ -955,6 +958,7 @@ constexpr NameRow kNames[] = {
         {6025, "Move the selection right"},
         {6026, "Move the selection up"},
         {6027, "Move the selection down"},
+        {6028, "About this node"},
 };
 
 struct DefaultRow {
@@ -1067,6 +1071,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {5338, GlobalHotkey, "Typesetting graph…", "Ctrl-Shift-G"},
         {6001, NodeGraphHotkey, "Add node…", "Shift-A"},
         {6006, NodeGraphHotkey, "Select all", "Ctrl-A"},
+        {6007, NodeGraphHotkey, "Rename…", "F2"},
         {6008, NodeGraphHotkey, "Delete", "Delete"},
         {6011, NodeGraphHotkey, "Group", "Ctrl-G"},
         {6013, NodeGraphHotkey, "Go into the group", "Enter"},
@@ -1084,6 +1089,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {6025, NodeGraphHotkey, "Move the selection right", "Ctrl-Right"},
         {6026, NodeGraphHotkey, "Move the selection up", "Ctrl-Up"},
         {6027, NodeGraphHotkey, "Move the selection down", "Ctrl-Down"},
+        {6028, NodeGraphHotkey, "About this node", "F1"},
 };
 constexpr DefaultRow kAudioDefaults[] = {
         {1010, AudioHotkey, "Apply changes", "Enter"},

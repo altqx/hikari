@@ -3248,6 +3248,106 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Otwórz wideo</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>Zalecane</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>Zmień tylko rozmiar</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest o %1 % większe.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest dwa razy większe.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest %1 razy większe.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest o %1 % mniejsze.</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>Wideo jest szersze niż obraz, dla którego powstały napisy.</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>Wideo jest wyższe niż obraz, dla którego powstały napisy.</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>Wideo %1 × %2. Napisy rozmieszczono dla %3 × %4.</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>Wybierz, jak dopasować do niego napisy.</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>Jak zostały zrobione, na wideo %1 × %2</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>Dopasuj napisy do wideo. Wszystko zachowuje rozmiar i miejsce na obrazie, a nowe pozycje używają pikseli wideo.</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>Dopasuj napisy do wideo. Znaki zostają na tym, co oznaczają; tekst zachowuje proporcje.</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>Nic nie zmieniaj. Napisy nadal pasują do tego wideo podczas odtwarzania, ale dodawane pozycje są w starym rozmiarze.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>Nic nie zmieniaj. Obraz jest szerszy, więc odtwarzacz rozciąga napisy na boki.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>Nic nie zmieniaj. Obraz jest wyższy, więc odtwarzacz rozciąga napisy w górę.</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>Dopasuj je i rozciągnij tekst razem z obrazem. Dla wideo, które jest tym samym obrazem, tylko rozciągniętym.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst maleje, a znaki przesuwają się w górę i w lewo, poza to, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst rośnie, a znaki przesuwają się w dół i w prawo, poza to, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst maleje, a znaki zsuwają się z tego, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst rośnie, a znaki zsuwają się z tego, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>Linijka dialogu</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>Znak</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>Ustaw też rozdzielczość układu na rozdzielczość wideo (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>Nie pytaj ponownie</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
     </message>
@@ -9956,6 +10056,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Przenieś zaznaczenie w dół</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>Zmień nazwę…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>O tym węźle</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>Globalne</translation>
     </message>
@@ -11736,7 +11844,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Current</source>
-        <translation>Bieżący</translation>
+        <translation type="vanished">Bieżący</translation>
     </message>
     <message>
         <source>Go to step</source>
@@ -13706,6 +13814,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>Ten węzeł nie pasuje do tego połączenia.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13716,6 +13828,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
@@ -13748,6 +13861,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>Nazwa węzła</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13766,6 +13883,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>Wstaw tu węzeł</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13919,12 +14040,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Zaznaczenie</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>Rozłącz wszystko</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>Grupuj</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>O węźle „%1”</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>Dodaj węzeł…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Zaznacz wszystko</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>Dopasuj graf</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>Powiększenie 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>Wstaw tu węzeł…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>Połącz z…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>Połącz od…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>Przywróć %1</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>Szukaj wejść</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>Szukaj wyjść</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>Żadne wejście nie przyjmie tego wyjścia.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>Żadne wyjście nie zasili tego wejścia.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -20722,8 +20916,20 @@ Linijki [Sekcja] je grupują.</translation>
         <translation>Ctrl+Enter zapisuje · Esc anuluje</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>Anuluj (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>Zapisz</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>Dodaj notatkę (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>Zapisz (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>
@@ -23848,7 +24054,7 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>Skala obrazu wideo</translation>
+        <translation type="vanished">Skala obrazu wideo</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23868,11 +24074,11 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>Rozdzielczość wideo</translation>
+        <translation type="vanished">Rozdzielczość wideo</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>Proporcje wideo</translation>
+        <translation type="vanished">Proporcje wideo</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23890,6 +24096,41 @@ ponieważ została zmieniona.</translation>
             <numerusform></numerusform>
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>Powiększenie %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>Wideo %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>Rozdzielczość wideo, proporcje %1, wyświetlane w skali %2%</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>Napisy %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 kl./s</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>Długość %1</translation>
     </message>
     <message>
         <source>Plugins working</source>
@@ -24728,6 +24969,10 @@ Styles deleted:
 %1
 Usunięte style:
 %2</translation>
+    </message>
+    <message>
+        <source>Line %1 · %2</source>
+        <translation>Linijka %1 · %2</translation>
     </message>
     <message>
         <source>Styles</source>

@@ -53,7 +53,7 @@ private slots:
     {
         QCOMPARE(texts(StatusBarController::fieldsFor({})), QStringList(9, QString()));
         QStringList expected(9, QString());
-        expected[F::SubtitlesResolution] = QStringLiteral("640 x 480");
+        expected[F::SubtitlesResolution] = QStringLiteral("640 \u00D7 480");
         QCOMPARE(texts(StatusBarController::fieldsFor(assDocument(640, 480))), expected);
         Inputs srt = assDocument(640, 480);
         srt.ass = false;
@@ -64,33 +64,33 @@ private slots:
     {
         const auto f = StatusBarController::fieldsFor(withVideo(assDocument(1280, 720)));
         QCOMPARE(f.text[F::HelpText], QString());
-        QCOMPARE(f.text[F::VideoScale], QStringLiteral("150%"));
-        QCOMPARE(f.text[F::VideoZoom], QStringLiteral("100%"));
+        QCOMPARE(f.text[F::VideoScale], QStringLiteral("150"));
+        QCOMPARE(f.text[F::VideoZoom], QStringLiteral("100"));
         QCOMPARE(f.text[F::VideoDuration], QStringLiteral("00:00:01,960"));
-        QCOMPARE(f.text[F::FramesPerSecond], QStringLiteral("23.976 FPS"));
-        QCOMPARE(f.text[F::VideoResolution], QStringLiteral("320 x 240"));
+        QCOMPARE(f.text[F::FramesPerSecond], QStringLiteral("23.976"));
+        QCOMPARE(f.text[F::VideoResolution], QStringLiteral("320 \u00D7 240"));
         QCOMPARE(f.text[F::AspectRatio], QStringLiteral("4 : 3"));
-        QCOMPARE(f.text[F::SubtitlesResolution], QStringLiteral("1280 x 720"));
+        QCOMPARE(f.text[F::SubtitlesResolution], QStringLiteral("1280 \u00D7 720"));
         QCOMPARE(f.text[F::VideoName], QStringLiteral("episode 01.mkv"));
         const auto bare = StatusBarController::fieldsFor(withVideo({}));
         QCOMPARE(bare.text[F::SubtitlesResolution], QString());
         QCOMPARE(bare.text[F::VideoName], QStringLiteral("episode 01.mkv"));
     }
 
-    void legacyFormats()
+    void valuesCarryNoUnits()
     {
         Inputs in = withVideo(assDocument(1280, 720));
         in.clientWidth = 333;
         in.zoomPercent = 2.4999f;
         auto f = StatusBarController::fieldsFor(in);
-        QCOMPARE(f.text[F::VideoScale], QStringLiteral("104%"));
-        QCOMPARE(f.text[F::VideoZoom], QStringLiteral("249%"));
+        QCOMPARE(f.text[F::VideoScale], QStringLiteral("104"));
+        QCOMPARE(f.text[F::VideoZoom], QStringLiteral("249"));
         in.fps = 25.f;
-        QCOMPARE(StatusBarController::fieldsFor(in).text[F::FramesPerSecond], QStringLiteral("25 FPS"));
+        QCOMPARE(StatusBarController::fieldsFor(in).text[F::FramesPerSecond], QStringLiteral("25"));
         in.fps = 29.97f;
-        QCOMPARE(StatusBarController::fieldsFor(in).text[F::FramesPerSecond], QStringLiteral("29.97 FPS"));
+        QCOMPARE(StatusBarController::fieldsFor(in).text[F::FramesPerSecond], QStringLiteral("29.97"));
         in.fps = 0.f;
-        QCOMPARE(StatusBarController::fieldsFor(in).text[F::FramesPerSecond], QStringLiteral("0 FPS"));
+        QCOMPARE(StatusBarController::fieldsFor(in).text[F::FramesPerSecond], QStringLiteral("0"));
         in.durationMs = 5'025'678;
         QCOMPARE(StatusBarController::fieldsFor(in).text[F::VideoDuration], QStringLiteral("01:23:45,678"));
         in.frameWidth = 0;
@@ -155,12 +155,11 @@ private slots:
         QVERIFY(!StatusBarController::nextMismatch(none, withVideo({}), false));
     }
 
-    void tooltipsAreLegacys()
+    void tooltipsNameWhatEachFieldShows()
     {
         QCOMPARE(StatusBarController::tooltipsFor({}),
-                 (QStringList{QString(), QStringLiteral("Video scale"), QStringLiteral("Video zoom"),
-                              QStringLiteral("Video duration"), QStringLiteral("Frames per second"),
-                              QStringLiteral("Video resolution"), QStringLiteral("Video aspect ratio"),
+                 (QStringList{QString(), QString(), QStringLiteral("Video zoom"), QStringLiteral("Video duration"),
+                              QStringLiteral("Frames per second"), QString(), QString(),
                               QStringLiteral("Subtitles resolution"), QStringLiteral("Video file name")}));
         QCOMPARE(StatusBarController::tooltipsFor(QStringLiteral("/media/tc/ep 01.txt"))[StatusBarController::FramesPerSecond],
                  QStringLiteral("Frames per second, average of the timecodes file ep 01.txt"));

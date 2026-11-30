@@ -46,6 +46,7 @@ constexpr std::array kLinks{
     GuideLink{Panel, "NodeInspector", "/en/docs/karaoke/node-effects"},
     GuideLink{Panel, "NodeSources", "/en/docs/karaoke/node-effects"},
     GuideLink{Panel, "Explorer", "/en/docs/basics/projects"},
+    GuideLink{Panel, "History", "/en/docs/basics/files-and-formats"},
     GuideLink{Window, "allTagsEdition", "/en/docs/typesetting/shapes-and-tags-editors"},
     GuideLink{Window, "automation", "/en/docs/automation/running-scripts"},
     GuideLink{Window, "dummyVideo", "/en/docs/basics/video"},
