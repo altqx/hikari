@@ -10,6 +10,8 @@ Rectangle {
     property real padding: 12
     property color boundary: Theme.line
     readonly property real naturalHeight: column.implicitHeight + 2 * padding
+    readonly property real contentWidth: column.width
+    readonly property bool scrolls: scroller.interactive
 
     implicitHeight: naturalHeight
     color: Theme.panel

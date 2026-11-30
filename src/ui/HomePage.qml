@@ -287,6 +287,7 @@ FocusScope {
             news: whatsNewContent
             visible: home.whatsNewShown
             showsPicture: !home.narrow
+            fitsItemsToHeight: home.narrow
             itemCount: !home.narrow && continueShown ? 2 : whatsNewContent.items.length
             readonly property bool continueShown: home.offer !== null && home.offer.active
                                                   || home.sessionNames.length > 0

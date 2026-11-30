@@ -11,6 +11,7 @@
 #include <QPalette>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QRegularExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -238,6 +239,7 @@ private slots:
 
     void init()
     {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop")));
         engine = std::make_unique<QQmlEngine>();
         QQmlComponent component(engine.get());
         component.setData(kQml, QUrl(QStringLiteral("qrc:/home-page-test.qml")));
@@ -393,6 +395,14 @@ private slots:
         QVERIFY(inHome("homeWhatsNew").top() >= inHome("homeContinue").bottom());
         QVERIFY(inHome("homeWhatsNew").bottom() <= inHome("homeRecentList").top());
         QVERIFY(item("homeWhatsNew")->height() <= 200);
+        QVERIFY(!item("homeWhatsNew")->property("scrolls").toBool());
+        QVERIFY(shown("whatsNewItem0"));
+        QVERIFY(!shown("whatsNewItem3"));
+        const QRectF card = inHome("homeWhatsNew");
+        for (const char *name : {"whatsNewItem0", "whatsNewItem1", "whatsNewItem2", "whatsNewAll"})
+            if (shown(name))
+                QVERIFY2(card.contains(inHome(name)), name);
+        QVERIFY(shown("whatsNewAll"));
         QCOMPARE(inHome("homePlugins").top(), inHome("homeWhatsNew").top());
         QVERIFY(inHome("homePlugins").left() > inHome("homeWhatsNew").right());
         QVERIFY(QRectF(0, 0, home->width(), home->height()).contains(inHome("homeRecentList")));
