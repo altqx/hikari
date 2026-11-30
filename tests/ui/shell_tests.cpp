@@ -8457,6 +8457,43 @@ private slots:
         QCOMPARE(sorted, want);
     }
 
+    void checkedMenuRowsShowTheCheckBoxLook()
+    {
+        QQmlComponent component(engine);
+        component.setData(R"(
+import QtQuick
+import Hikari.Ui
+Item {
+    property color accent: Theme.accent
+    property color field: Theme.field
+    property color boundary: Theme.control
+    property color onAccent: Theme.onAccent
+    property var on: checked.indicator
+    property var off: unchecked.indicator
+    property var plain: action.indicator
+    ShellMenu {
+        ShellMenuItem { id: checked; iconRole: "save"; text: "On"; checkable: true; checked: true; highlighted: true }
+        ShellMenuItem { id: unchecked; iconRole: "save"; text: "Off"; checkable: true }
+        ShellMenuItem { id: action; iconRole: "save"; text: "Act" }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/menu-checks.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *on = root->property("on").value<QQuickItem *>();
+        auto *off = root->property("off").value<QQuickItem *>();
+        auto *plain = root->property("plain").value<QQuickItem *>();
+        QVERIFY(on && off && plain);
+        const auto colour = [](QQuickItem *box, const char *name) { return box->property(name).value<QColor>(); };
+        QCOMPARE(colour(on, "color"), root->property("accent").value<QColor>());
+        QCOMPARE(findItem(on, QStringLiteral("menuCheckMark"))->childItems().front()->property("color").value<QColor>(),
+                 root->property("onAccent").value<QColor>());
+        QCOMPARE(colour(off, "color"), root->property("field").value<QColor>());
+        QCOMPARE(off->property("border").value<QObject *>()->property("color").value<QColor>(),
+                 root->property("boundary").value<QColor>());
+        QVERIFY(!plain->isVisible());
+    }
+
     void placementWindowMovesTabsAndResizes()
     {
         QVERIFY(application->openFile(episode));

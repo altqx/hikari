@@ -71,6 +71,32 @@ MenuItem {
     icon.width: 16
     icon.height: 16
 
+    indicator: Rectangle {
+        objectName: "menuCheckBox"
+        x: control.mirrored ? control.width - width - control.rightPadding : control.leftPadding
+        y: control.topPadding + (control.availableHeight - height) / 2
+        implicitWidth: 14
+        implicitHeight: 14
+        radius: 3
+        visible: control.checkable
+        readonly property bool on: control.checked && control.enabled
+        color: on ? Theme.accent : Theme.field
+        border.color: !control.enabled ? Theme.disabled : on ? Theme.accent : Theme.control
+        Item {
+            objectName: "menuCheckMark"
+            anchors.fill: parent
+            visible: control.checked
+            Rectangle {
+                x: 2.5; y: 7; width: 4.5; height: 1.6; rotation: 45; antialiasing: true
+                color: control.enabled ? Theme.onAccent : Theme.disabled
+            }
+            Rectangle {
+                x: 4.6; y: 6; width: 8; height: 1.6; rotation: -50; antialiasing: true
+                color: control.enabled ? Theme.onAccent : Theme.disabled
+            }
+        }
+    }
+
     contentItem: Loader {
         active: control.menu !== null && control.menu.hasOpened !== false
         sourceComponent: rowVisuals
