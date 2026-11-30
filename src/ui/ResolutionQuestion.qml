@@ -108,7 +108,7 @@ DialogWindow {
             Label {
                 objectName: "resolutionQuestionSizes"
                 text: qsTr("Video %1 × %2. The subtitles were laid out for %3 × %4.")
-                          .arg(question.videoWidth).arg(question.videoHeight).arg(question.subsWidth).arg(question.subsHeight)
+                          .arg(question.videoWidth, question.videoHeight, question.subsWidth, question.subsHeight)
                 color: Theme.muted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -128,7 +128,7 @@ DialogWindow {
             ColumnLayout {
                 spacing: 4
                 Label {
-                    text: qsTr("As made, on a %1 × %2 video").arg(question.subsWidth).arg(question.subsHeight)
+                    text: qsTr("As made, on a %1 × %2 video").arg(question.subsWidth, question.subsHeight)
                     color: Theme.muted
                     font: question.fontAt(11)
                 }
@@ -229,7 +229,7 @@ DialogWindow {
         id: layoutBox
         objectName: "resolutionQuestionSetLayout"
         visible: question.sizes.missingLayout === true
-        text: qsTr("Also set the layout resolution to the video’s (%1 × %2)").arg(question.videoWidth).arg(question.videoHeight)
+        text: qsTr("Also set the layout resolution to the video’s (%1 × %2)").arg(question.videoWidth, question.videoHeight)
         Layout.topMargin: 8
         Layout.leftMargin: -leftPadding
     }
