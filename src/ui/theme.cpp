@@ -1,5 +1,6 @@
 #include "theme.h"
 
+#include "icon_theme.h"
 #include "settings_store.h"
 #include "menu_key.h"
 #include "style/style_colours.h"
@@ -239,6 +240,12 @@ const std::vector<Entry> &entries()
     return registry().entries;
 }
 
+QString shownTitle(const Entry &entry)
+{
+    const QByteArray source = entry.title.toUtf8();
+    return codeFromName(entry.id) ? QCoreApplication::translate("HikariSub.Options", source.constData()) : entry.title;
+}
+
 const Entry *find(const QString &id)
 {
     for (const Entry &e : registry().entries)
@@ -418,6 +425,14 @@ void applyAudioColours(application::AudioDisplayOptions &o, const application::A
 double contrastRatio(const QColor &a, const QColor &b)
 {
     return themes::contrastRatio(a.rgba(), b.rgba());
+}
+
+QColor tintFill(const State &state, QColor ink, float alpha)
+{
+    if (themes::isHighContrast(state.type))
+        return state.roles.panel;
+    ink.setAlphaF(alpha);
+    return ink;
 }
 
 QColor composite(const QColor &over, const QColor &under)
@@ -732,10 +747,13 @@ void preview(const QVariantMap &values)
 {
     Hub::get().previewValues = values;
     Hub::get().refresh();
+    if (const auto icons = values.constFind(QLatin1String(icons::kThemeSetting)); icons != values.cend())
+        icons::preview(icons->toString());
 }
 
 void endPreview()
 {
+    icons::endPreview();
     if (!Hub::get().previewValues)
         return;
     Hub::get().previewValues.reset();
@@ -828,11 +846,8 @@ QVariantList Theme::themes() const
 {
     QVariantList out;
     for (const auto &e : theme::entries()) {
-        const bool builtin = theme::codeFromName(e.id).has_value();
-        const QByteArray source = e.title.toUtf8();
         out << QVariantMap{{QStringLiteral("code"), e.id},
-                           {QStringLiteral("name"), builtin ? QCoreApplication::translate("HikariSub.Options", source.constData())
-                                                            : e.title},
+                           {QStringLiteral("name"), theme::shownTitle(e)},
                            {QStringLiteral("source"), e.title},
                            {QStringLiteral("plugin"), e.plugin},
                            {QStringLiteral("type"), QString::fromLatin1(themes::typeName(e.file.type))},

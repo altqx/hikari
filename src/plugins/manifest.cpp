@@ -375,6 +375,61 @@ std::vector<McpServer> mcpServers(const Json *list)
     return out;
 }
 
+std::vector<AiTool> aiTools(const Json *list)
+{
+    std::vector<AiTool> out;
+    if (list)
+        for (const Json &item : list->asArray()) {
+            const Json *result = item.find("result");
+            out.push_back({text(item, "command"), text(item, "description"), *item.find("parameters"),
+                           result ? *result : Json(), text(item, "mark") == "read"});
+        }
+    return out;
+}
+
+std::optional<ManifestProblem> badAiTool(const Manifest &m, std::size_t index)
+{
+    const AiTool &tool = m.aiTools[index];
+    const std::string at = "/contributes/aiTools/" + std::to_string(index);
+    if (std::ranges::find(m.commands, tool.command, &Command::id) == m.commands.end())
+        return ManifestProblem{Kind::UnknownCommand, at + "/command", tool.command, 0};
+    if (auto why = api::checkSchema(tool.parameters, Json::object()))
+        return ManifestProblem{Kind::Schema, at + "/parameters", *why, 0};
+    if (auto why = tool.result.isNull() ? std::nullopt : api::checkSchema(tool.result, Json::object()))
+        return ManifestProblem{Kind::Schema, at + "/result", *why, 0};
+    return std::nullopt;
+}
+
+std::vector<LanguageServer> languageServers(const Json *list)
+{
+    std::vector<LanguageServer> out;
+    if (!list)
+        return out;
+    for (const Json &item : list->asArray()) {
+        LanguageServer server{text(item, "id"), text(item, "title"), text(item, "program")};
+        server.scope = text(item, "scope") == "line" ? LanguageServer::Scope::Line : LanguageServer::Scope::Document;
+        server.fields = providerFields(item);
+        server.tags = text(item, "tags") == "keep" ? LanguageServer::Tags::Keep : LanguageServer::Tags::Blank;
+        if (const std::string language = text(item, "languageId"); !language.empty())
+            server.languageId = language;
+        if (const Json *options = item.find("initializationOptions"))
+            server.initializationOptions = *options;
+        out.push_back(std::move(server));
+    }
+    return out;
+}
+
+std::optional<ManifestProblem> badLanguageServer(const Manifest &m, std::size_t index)
+{
+    const std::string at = "/contributes/languageServers/" + std::to_string(index) + "/program";
+    const Program *program = m.program(m.languageServers[index].program);
+    if (!program)
+        return ManifestProblem{Kind::Schema, at, "names no program in contributes.programs", 0};
+    if (program->api)
+        return ManifestProblem{Kind::Schema, at, "a language server's program can't have \"api\": true", 0};
+    return std::nullopt;
+}
+
 std::optional<ManifestProblem> badMcpServer(const Manifest &m, std::size_t index)
 {
     const std::string at = "/contributes/mcpServers/" + std::to_string(index) + "/program";
@@ -430,6 +485,16 @@ SettingType settingType(std::string_view type)
     return found == std::end(kTypes) ? SettingType::String : found->second;
 }
 
+const Json *findOption(const Setting &setting, const Json &value)
+{
+    const Json *options = setting.definition.find("options");
+    if (!options)
+        return nullptr;
+    const auto &list = options->asArray();
+    const auto found = std::ranges::find_if(list, [&](const Json &option) { return *option.find("value") == value; });
+    return found == list.end() ? nullptr : &*found;
+}
+
 std::size_t listLimit(const Setting &setting)
 {
     const Json *limit = setting.definition.find("maxItems");
@@ -446,11 +511,8 @@ std::optional<ManifestProblem> badDefault(const Setting &setting, std::size_t in
     const std::string at = "/contributes/settings/" + std::to_string(index) + "/default";
     if (setting.type == SettingType::List && value.asArray().size() > listLimit(setting))
         return ManifestProblem{Kind::BadDefault, at, "more than maxItems", 0};
-    if (const Json *options = d.find("options")) {
-        const auto &list = options->asArray();
-        if (std::find(list.begin(), list.end(), value) == list.end())
-            return ManifestProblem{Kind::BadDefault, at, "not one of the options", 0};
-    }
+    if (d.find("options") && !findOption(setting, value))
+        return ManifestProblem{Kind::BadDefault, at, "not one of the options", 0};
     if (const Json *m = d.find("minimum"); m && value.asNumber() < m->asNumber())
         return ManifestProblem{Kind::BadDefault, at, "below the minimum", 0};
     if (const Json *m = d.find("maximum"); m && value.asNumber() > m->asNumber())
@@ -570,6 +632,8 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
         m.icons = ownIcons(contributes->find("icons"));
         m.programs = programs(contributes->find("programs"));
         m.mcpServers = mcpServers(contributes->find("mcpServers"));
+        m.aiTools = aiTools(contributes->find("aiTools"));
+        m.languageServers = languageServers(contributes->find("languageServers"));
     }
 
     for (auto problem : {repeated(m.permissions.files, "/permissions/files"),
@@ -583,6 +647,8 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
                          repeated(m.graphs, "/contributes/graphs"),
                          repeated(m.layouts, "/contributes/layouts"),
                          repeated(m.mcpServers, "/contributes/mcpServers"),
+                         repeated(m.aiTools, "/contributes/aiTools", &AiTool::command, "command"),
+                         repeated(m.languageServers, "/contributes/languageServers"),
                          repeated(m.themes, "/contributes/themes"), repeated(m.iconThemes, "/contributes/iconThemes"),
                          repeated(m.icons, "/contributes/icons"), unknownOwnIcon(json.find("contributes"), m),
                          codeWithoutMain(json)})
@@ -605,6 +671,12 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
             return std::unexpected(*problem);
     for (std::size_t i = 0; i < m.mcpServers.size(); ++i)
         if (auto problem = badMcpServer(m, i))
+            return std::unexpected(*problem);
+    for (std::size_t i = 0; i < m.aiTools.size(); ++i)
+        if (auto problem = badAiTool(m, i))
+            return std::unexpected(*problem);
+    for (std::size_t i = 0; i < m.languageServers.size(); ++i)
+        if (auto problem = badLanguageServer(m, i))
             return std::unexpected(*problem);
     if (!m.mainProgram.empty()) {
         const Program *program = m.program(m.mainProgram);
@@ -753,14 +825,11 @@ std::optional<std::string> settingRefusal(const Setting &setting, const Json &va
             return name + " takes at most " + std::to_string(listLimit(setting)) + " items";
         break;
     }
-    if (const Json *options = d.find("options")) {
-        const auto &list = options->asArray();
-        if (std::find(list.begin(), list.end(), value) == list.end()) {
-            std::string choices;
-            for (const Json &option : list)
-                choices += (choices.empty() ? "" : ", ") + option.asString();
-            return name + " must be one of: " + choices;
-        }
+    if (const Json *options = d.find("options"); options && !findOption(setting, value)) {
+        std::string titles;
+        for (const Json &option : options->asArray())
+            titles += (titles.empty() ? "" : ", ") + option.find("title")->asString();
+        return name + " must be one of: " + titles;
     }
     if (const Json *m = d.find("minimum"); m && value.asNumber() < m->asNumber())
         return name + " must be at least " + m->dump();

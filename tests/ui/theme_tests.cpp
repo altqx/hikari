@@ -268,6 +268,31 @@ private slots:
         }
     }
 
+    void tintFillsAreTheRoleAtTheirAlphaExceptInHighContrast()
+    {
+        const auto defaults = ui::theme::choiceFrom([](const char *) { return QVariant(); });
+        const auto state = [&](Code code) {
+            ui::theme::State s;
+            s.id = ui::theme::codeName(code);
+            s.type = ui::theme::typeOf(s.id);
+            s.roles = roles(code, defaults);
+            return s;
+        };
+        const auto dark = state(Code::Dark);
+        QColor tint = dark.roles.danger;
+        tint.setAlphaF(0.18F);
+        QCOMPARE(ui::theme::tintFill(dark, dark.roles.danger, 0.18F), tint);
+        const auto light = state(Code::Light);
+        tint = light.roles.success;
+        tint.setAlphaF(0.14F);
+        QCOMPARE(ui::theme::tintFill(light, light.roles.success, 0.14F), tint);
+        for (const Code code : {Code::HighContrastBlack, Code::HighContrastWhite}) {
+            const auto contrast = state(code);
+            QCOMPARE(ui::theme::tintFill(contrast, contrast.roles.danger, 0.18F), contrast.roles.panel);
+            QCOMPARE(ui::theme::tintFill(contrast, contrast.roles.success, 0.14F), contrast.roles.panel);
+        }
+    }
+
     void rolesMeetContrast()
     {
         const auto defaults = ui::theme::choiceFrom([](const char *) { return QVariant(); });
@@ -847,6 +872,44 @@ Window {
         store.setValue(QStringLiteral("appearance.theme"), QStringLiteral("highContrastBlack"));
         store.setValue(QStringLiteral("appearance.colours"), QStringList{QStringLiteral("highContrastBlack/line=#00FF00")});
         QTRY_COMPARE(window->property("outlines").toList().front().value<QColor>(), hex(0x00FF00));
+    }
+
+    void actionButtonsAndChipsMatchTheButton()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import Hikari.Ui
+Window {
+    width: 400; height: 400
+    property var heights: [button.height, primary.height, danger.height, chip.height, segments.height]
+    property var radii: [button.background.radius, primary.background.radius, danger.background.radius, segments.radius]
+    property color chipRest: chip.background.border.color
+    property color chipOn: chipNarrowing.background.border.color
+    property color control: Theme.control
+    property color accent: Theme.accent
+    Column {
+        Button { id: button; text: "Save" }
+        PrimaryButton { id: primary; text: "Save" }
+        DangerButton { id: danger; text: "Delete" }
+        FilterChip { id: chip; text: "Style" }
+        FilterChip { id: chipNarrowing; text: "Style: Default"; on: true }
+        SegmentedButtons { id: segments; choices: [{text: "Rules"}, {text: "Changes"}] }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/action-buttons.qml")));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        const auto heights = window->property("heights").toList();
+        for (const QVariant &height : heights)
+            QCOMPARE(height.toReal(), heights.front().toReal());
+        const auto radii = window->property("radii").toList();
+        for (const QVariant &radius : radii)
+            QCOMPARE(radius.toReal(), radii.front().toReal());
+        QCOMPARE(window->property("chipRest").value<QColor>(), window->property("control").value<QColor>());
+        QCOMPARE(window->property("chipOn").value<QColor>(), window->property("accent").value<QColor>());
     }
 
     void comboBoxFieldCarriesTheBoxName()

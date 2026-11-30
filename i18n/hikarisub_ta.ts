@@ -1076,6 +1076,141 @@
     </message>
 </context>
 <context>
+    <name>HikariSub.Attachments</name>
+    <message>
+        <source>“%1” is %2 MB, over 10 MB.</source>
+        <translation>“%1” %2 MB அளவு, 10 MB-ஐ விட அதிகம்.</translation>
+    </message>
+    <message>
+        <source>The licence of “%1” restricts embedding it in other files.</source>
+        <translation>“%1”-இன் உரிமம் அதைப் பிற கோப்புகளில் உட்பொதிப்பதைக் கட்டுப்படுத்துகிறது.</translation>
+    </message>
+    <message>
+        <source>The attachments would total %1 MB, over 50 MB.</source>
+        <translation>இணைப்புகளின் மொத்த அளவு %1 MB ஆகும், 50 MB-ஐ விட அதிகம்.</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <translation>இணைப்புகள்</translation>
+    </message>
+    <message>
+        <source>Could not read “%1”; nothing was attached.</source>
+        <translation>“%1”-ஐப் படிக்க முடியவில்லை; எதுவும் இணைக்கப்படவில்லை.</translation>
+    </message>
+    <message>
+        <source>Attachments…</source>
+        <translation>இணைப்புகள்…</translation>
+    </message>
+    <message>
+        <source>Lists the fonts and graphics attached to the subtitles</source>
+        <translation>வசனங்களுடன் இணைக்கப்பட்ட எழுத்துருக்களையும் படங்களையும் பட்டியலிடுகிறது</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>எழுத்துருக்களை இணை</translation>
+    </message>
+    <message>
+        <source>Attach graphics</source>
+        <translation>படங்களை இணை</translation>
+    </message>
+    <message>
+        <source>Attach them anyway?</source>
+        <translation>இருந்தாலும் இணைக்கவா?</translation>
+    </message>
+    <message>
+        <source>Attach</source>
+        <translation>இணை</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>ரத்துசெய்</translation>
+    </message>
+    <message>
+        <source>Extract</source>
+        <translation>பிரித்தெடு</translation>
+    </message>
+    <message>
+        <source>Could not write %1.</source>
+        <translation>%1-ஐ எழுத முடியவில்லை.</translation>
+    </message>
+    <message>
+        <source>“%1” already exists. Replace it?</source>
+        <translation>“%1” ஏற்கெனவே உள்ளது. அதை மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>மாற்று</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>பெயர்</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>வகை</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>அளவு</translation>
+    </message>
+    <message>
+        <source>These subtitles have no attachments.</source>
+        <translation>இந்த வசனங்களில் இணைப்புகள் இல்லை.</translation>
+    </message>
+    <message>
+        <source>Only ASS subtitles hold attachments.</source>
+        <translation>ASS வசனங்கள் மட்டுமே இணைப்புகளைக் கொண்டிருக்கும்.</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>எழுத்துரு</translation>
+    </message>
+    <message>
+        <source>Graphic</source>
+        <translation>படம்</translation>
+    </message>
+    <message>
+        <source>Attached fonts are used to draw these subtitles, and travel with the file. Extracting writes a copy; the subtitles do not change.</source>
+        <translation>இணைக்கப்பட்ட எழுத்துருக்கள் இந்த வசனங்களை வரையப் பயன்படுகின்றன, கோப்புடனே செல்கின்றன. பிரித்தெடுத்தல் ஒரு நகலை எழுதும்; வசனங்கள் மாறாது.</translation>
+    </message>
+    <message>
+        <source>Attach font…</source>
+        <translation>எழுத்துருவை இணை…</translation>
+    </message>
+    <message>
+        <source>Attach graphic…</source>
+        <translation>படத்தை இணை…</translation>
+    </message>
+    <message>
+        <source>Extract…</source>
+        <translation>பிரித்தெடு…</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>நீக்கு</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>மூடு</translation>
+    </message>
+    <message>
+        <source>Font files (*.ttf *.ttc *.otf *.otc)</source>
+        <translation>எழுத்துருக் கோப்புகள் (*.ttf *.ttc *.otf *.otc)</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>எல்லாக் கோப்புகளும் (*)</translation>
+    </message>
+    <message>
+        <source>Graphics (*.bmp *.gif *.jpg *.jpeg *.ico *.png *.wmf *.emf)</source>
+        <translation>படங்கள் (*.bmp *.gif *.jpg *.jpeg *.ico *.png *.wmf *.emf)</translation>
+    </message>
+    <message>
+        <source>Extract to folder</source>
+        <translation>கோப்புறைக்குப் பிரித்தெடு</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.Audio</name>
     <message>
         <source>Play</source>
@@ -2389,7 +2524,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>The macro was cancelled; only the script resolution was set.</source>
-        <translation>குறுநிரல் ரத்துசெய்யப்பட்டது; ச்கிரிப்ட் தெளிவுத்திறன் மட்டுமே அமைக்கப்பட்டது.</translation>
+        <translation type="vanished">குறுநிரல் ரத்துசெய்யப்பட்டது; ச்கிரிப்ட் தெளிவுத்திறன் மட்டுமே அமைக்கப்பட்டது.</translation>
     </message>
     <message>
         <source>“%1” can’t run on this document: it needs %2 MB, and a macro can use at most %3 MB.</source>
@@ -4278,6 +4413,11 @@ Output device: %2</source>
     <message>
         <source>Check spelling as you type</source>
         <translation>தட்டச்சு செய்யும்போது எழுத்துப்பிழை சரிபார்ப்பு</translation>
+    </message>
+    <message>
+        <source>Line editor · Translated</source>
+        <extracomment>The Line editor&apos;s panel title while its text field is the Translated text.</extracomment>
+        <translation>வரி திருத்தி · மொழிபெயர்த்த உரை</translation>
     </message>
     <message>
         <source>Line editor</source>
@@ -6588,7 +6728,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Step %1 of %2</source>
-        <translation>படி %1 / %2</translation>
+        <translation type="vanished">படி %1 / %2</translation>
     </message>
     <message>
         <source>Welcome to HikariSub</source>
@@ -6624,7 +6764,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>HikariSub 0.0.x is installed on this computer. Nothing in it is changed.</source>
-        <translation>HikariSub 0.0.x இந்தக் கணினியில் நிறுவப்பட்டுள்ளது. அதில் எதுவும் மாற்றப்படாது.</translation>
+        <translation type="vanished">HikariSub 0.0.x இந்தக் கணினியில் நிறுவப்பட்டுள்ளது. அதில் எதுவும் மாற்றப்படாது.</translation>
     </message>
     <message>
         <source>Later: Settings › General › Import settings…</source>
@@ -6660,7 +6800,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Choose a theme. This window changes as you choose.</source>
-        <translation>ஒரு கருப்பொருளைத் தேர்ந்தெடுக்கவும். நீங்கள் தேர்ந்தெடுக்கும்போதே இந்தச் சாளரம் மாறும்.</translation>
+        <translation type="vanished">ஒரு கருப்பொருளைத் தேர்ந்தெடுக்கவும். நீங்கள் தேர்ந்தெடுக்கும்போதே இந்தச் சாளரம் மாறும்.</translation>
     </message>
     <message>
         <source>Later: Settings › Appearance</source>
@@ -6680,7 +6820,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Enable high contrast</source>
-        <translation>உயர் மாறுபாட்டை இயக்கு</translation>
+        <translation type="vanished">உயர் மாறுபாட்டை இயக்கு</translation>
     </message>
     <message>
         <source>Title bar</source>
@@ -6704,11 +6844,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>What do you mostly do?</source>
-        <translation>நீங்கள் பெரும்பாலும் என்ன செய்கிறீர்கள்?</translation>
+        <translation type="vanished">நீங்கள் பெரும்பாலும் என்ன செய்கிறீர்கள்?</translation>
     </message>
     <message>
         <source>Pick one to set the layout your first tab opens with. Leave it to keep Editing, which has a bit of everything.</source>
-        <translation>உங்கள் முதல் தாவல் திறக்கும் தளவமைப்பை அமைக்க ஒன்றைத் தேர்ந்தெடுக்கவும். எல்லாவற்றிலும் சிறிது கொண்ட திருத்துதல் தளவமைப்பை வைத்திருக்க இதை அப்படியே விடவும்.</translation>
+        <translation type="vanished">உங்கள் முதல் தாவல் திறக்கும் தளவமைப்பை அமைக்க ஒன்றைத் தேர்ந்தெடுக்கவும். எல்லாவற்றிலும் சிறிது கொண்ட திருத்துதல் தளவமைப்பை வைத்திருக்க இதை அப்படியே விடவும்.</translation>
     </message>
     <message>
         <source>Later: View › Layout, or the layout switcher in the title bar</source>
@@ -6787,6 +6927,110 @@ Failed to copy %2 fonts.</source>
         <translation>திருத்துதல்</translation>
     </message>
     <message>
+        <source>Welcome</source>
+        <translation>வரவேற்பு</translation>
+    </message>
+    <message>
+        <source>Bring over</source>
+        <translation>கொண்டு வா</translation>
+    </message>
+    <message>
+        <source>How you work</source>
+        <translation>நீங்கள் வேலை செய்யும் முறை</translation>
+    </message>
+    <message>
+        <source>AI</source>
+        <translation>AI</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>தயார்</translation>
+    </message>
+    <message>
+        <source>Full screen</source>
+        <translation>முழுத் திரை</translation>
+    </message>
+    <message>
+        <source>%1’s settings were found on this computer. Nothing in them is changed.</source>
+        <translation>%1 இன் அமைப்புகள் இந்தக் கணினியில் கண்டறியப்பட்டன. அவற்றில் எதுவும் மாற்றப்படாது.</translation>
+    </message>
+    <message>
+        <source>Settings from %1 and %2 were found on this computer. Nothing in them is changed.</source>
+        <translation>%1, %2 இன் அமைப்புகள் இந்தக் கணினியில் கண்டறியப்பட்டன. அவற்றில் எதுவும் மாற்றப்படாது.</translation>
+    </message>
+    <message>
+        <source>Settings from %1, %2 and %3 were found on this computer. Nothing in them is changed.</source>
+        <translation>%1, %2, %3 இன் அமைப்புகள் இந்தக் கணினியில் கண்டறியப்பட்டன. அவற்றில் எதுவும் மாற்றப்படாது.</translation>
+    </message>
+    <message>
+        <source>HikariSub (built in)</source>
+        <translation>HikariSub (உள்ளமைந்தது)</translation>
+    </message>
+    <message>
+        <source>Steps</source>
+        <translation>படிகள்</translation>
+    </message>
+    <message>
+        <source>Step %1 of %2, %3</source>
+        <translation>படி %1 / %2, %3</translation>
+    </message>
+    <message>
+        <source>current</source>
+        <translation>தற்போதையது</translation>
+    </message>
+    <message>
+        <source>done</source>
+        <translation>முடிந்தது</translation>
+    </message>
+    <message>
+        <source>Skip setup keeps HikariSub’s defaults.</source>
+        <translation>அமைவைத் தவிர்த்தால் HikariSub இன் இயல்புநிலைகள் இருக்கும்.</translation>
+    </message>
+    <message>
+        <source>This window changes as you choose.</source>
+        <translation>நீங்கள் தேர்வு செய்யச் செய்ய இந்தச் சாளரம் மாறும்.</translation>
+    </message>
+    <message>
+        <source>High contrast</source>
+        <translation>உயர் மாறுபாடு</translation>
+    </message>
+    <message>
+        <source>Built in</source>
+        <translation>உள்ளமைந்தவை</translation>
+    </message>
+    <message>
+        <source>From plugins</source>
+        <translation>செருகுநிரல்களிலிருந்து</translation>
+    </message>
+    <message>
+        <source>More themes…</source>
+        <translation>மேலும் கருப்பொருள்கள்…</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>சந்தை</translation>
+    </message>
+    <message>
+        <source>Icons</source>
+        <translation>சின்னங்கள்</translation>
+    </message>
+    <message>
+        <source>How do you mostly work?</source>
+        <translation>நீங்கள் பெரும்பாலும் எப்படி வேலை செய்கிறீர்கள்?</translation>
+    </message>
+    <message>
+        <source>This sets the layout your first tab opens with. Leave it on Editing for a bit of everything.</source>
+        <translation>உங்கள் முதல் தாவல் திறக்கும் தளவமைப்பை இது அமைக்கிறது. எல்லாவற்றிலும் கொஞ்சம் வேண்டுமெனில் திருத்துதலிலேயே விடுங்கள்.</translation>
+    </message>
+    <message>
+        <source>Video, audio, the line editor and the grid.</source>
+        <translation>வீடியோ, ஆடியோ, வரித் திருத்தி, கட்டம்.</translation>
+    </message>
+    <message>
+        <source>Just the picture and a line box. View › Full screen typesetting any time.</source>
+        <translation>படமும் ஒரு வரிப் பெட்டியும் மட்டும். பார்வை › முழுத் திரை டைப்செட்டிங் எப்போது வேண்டுமானாலும்.</translation>
+    </message>
+    <message>
         <source>Later: Settings › General › Saving and Settings › Spelling and grammar</source>
         <translation>பின்னர்: அமைப்புகள் › பொது › சேமித்தல் மற்றும் அமைப்புகள் › எழுத்துப்பிழை மற்றும் இலக்கணம்</translation>
     </message>
@@ -6839,8 +7083,36 @@ Failed to copy %2 fonts.</source>
         <translation>அவள் கடைசி அத்தியாயதை ஏற்கனவே பார்த்துவிட்டாள்.</translation>
     </message>
     <message>
+        <source>At most once a day, when HikariSub starts.</source>
+        <translation>HikariSub தொடங்கும்போது, நாளுக்கு அதிகபட்சம் ஒருமுறை.</translation>
+    </message>
+    <message>
         <source>Updates and privacy</source>
         <translation>புதுப்பிப்புகளும் தனியுரிமையும்</translation>
+    </message>
+    <message>
+        <source>HikariSub can help with translation, review and an agent that edits with you. It stays off unless you turn it on.</source>
+        <translation>மொழிபெயர்ப்பு, மதிப்பாய்வு, உங்களுடன் திருத்தும் ஒரு முகவர் ஆகியவற்றில் HikariSub உதவ முடியும். நீங்கள் இயக்கும் வரை இது முடக்கத்தில் இருக்கும்.</translation>
+    </message>
+    <message>
+        <source>Later: Settings › AI</source>
+        <translation>பின்னர்: அமைப்புகள் › AI</translation>
+    </message>
+    <message>
+        <source>Keep AI off</source>
+        <translation>AI ஐ முடக்கத்திலேயே வை</translation>
+    </message>
+    <message>
+        <source>No AI menus, panels or downloads. Nothing about your subtitles leaves this computer.</source>
+        <translation>AI பட்டிகள், பலகங்கள், பதிவிறக்கங்கள் இல்லை. உங்கள் வசனங்கள் பற்றிய எதுவும் இந்தக் கணினியை விட்டு வெளியேறாது.</translation>
+    </message>
+    <message>
+        <source>Turn AI on</source>
+        <translation>AI ஐ இயக்கு</translation>
+    </message>
+    <message>
+        <source>HikariSub downloads the AI component once, after Finish. You add a provider or sign in to an agent in Settings › AI.</source>
+        <translation>முடி அழுத்திய பின் HikariSub AI கூறை ஒருமுறை பதிவிறக்கும். வழங்குநரைச் சேர்ப்பது அல்லது முகவரில் உள்நுழைவது அமைப்புகள் › AI இல்.</translation>
     </message>
     <message>
         <source>Which versions HikariSub offers you, whether it looks for them by itself, and whether it sends anonymous usage data.</source>
@@ -6872,7 +7144,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>At most once a day, when HikariSub starts. What’s new on Home needs it too.</source>
-        <translation>HikariSub தொடங்கும்போது, நாளுக்கு அதிகபட்சம் ஒருமுறை. முகப்பில் உள்ள புதிதாக என்ன பகுதிக்கும் இது தேவை.</translation>
+        <translation type="vanished">HikariSub தொடங்கும்போது, நாளுக்கு அதிகபட்சம் ஒருமுறை. முகப்பில் உள்ள புதிதாக என்ன பகுதிக்கும் இது தேவை.</translation>
     </message>
     <message>
         <source>Send anonymous usage data</source>
@@ -6887,6 +7159,70 @@ Failed to copy %2 fonts.</source>
         <translation>என்ன அனுப்பப்படுகிறது</translation>
     </message>
     <message>
+        <source>Your Discord status shows the mode you’re in. Never folders, your subtitles or the video.</source>
+        <translation>நீங்கள் உள்ள பயன்முறையை உங்கள் Discord நிலை காட்டும். கோப்புறைகள், வசனங்கள், வீடியோ ஒருபோதும் இல்லை.</translation>
+    </message>
+    <message>
+        <source>You’re set</source>
+        <translation>எல்லாம் தயார்</translation>
+    </message>
+    <message>
+        <source>Finish saves these choices. Everything is in Settings.</source>
+        <translation>முடி இந்தத் தேர்வுகளைச் சேமிக்கும். அனைத்தும் அமைப்புகளில் உள்ளன.</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>மொழி</translation>
+    </message>
+    <message>
+        <source>%1 accent</source>
+        <translation>%1 சிறப்பு வண்ணம்</translation>
+    </message>
+    <message>
+        <source>%1 icons</source>
+        <translation>%1 சின்னங்கள்</translation>
+    </message>
+    <message>
+        <source>HikariSub icons</source>
+        <translation>HikariSub சின்னங்கள்</translation>
+    </message>
+    <message>
+        <source>Layout</source>
+        <translation>தளவமைப்பு</translation>
+    </message>
+    <message>
+        <source>Full screen, once a video is open</source>
+        <translation>முழுத் திரை, வீடியோ திறந்ததும்</translation>
+    </message>
+    <message>
+        <source>On, downloads after Finish</source>
+        <translation>இயக்கம், முடித்த பின் பதிவிறக்கும்</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>இயக்கம்</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>புதுப்பிப்புகள்</translation>
+    </message>
+    <message>
+        <source>Stable only, automatically</source>
+        <translation>நிலையானவை மட்டும், தானாக</translation>
+    </message>
+    <message>
+        <source>Stable only, not automatically</source>
+        <translation>நிலையானவை மட்டும், தானாக அல்ல</translation>
+    </message>
+    <message>
+        <source>Pre-releases, automatically</source>
+        <translation>முன்வெளியீடுகள், தானாக</translation>
+    </message>
+    <message>
+        <source>Pre-releases, not automatically</source>
+        <translation>முன்வெளியீடுகள், தானாக அல்ல</translation>
+    </message>
+    <message>
         <source>Your files</source>
         <translation>உங்கள் கோப்புகள்</translation>
     </message>
@@ -6896,15 +7232,31 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Later: Settings › General</source>
-        <translation>பின்னர்: அமைப்புகள் › பொது</translation>
+        <translation type="vanished">பின்னர்: அமைப்புகள் › பொது</translation>
     </message>
     <message>
         <source>Your folder</source>
-        <translation>உங்கள் கோப்புறை</translation>
+        <translation type="vanished">உங்கள் கோப்புறை</translation>
     </message>
     <message>
         <source>Open folder</source>
         <translation>கோப்புறையைத் திற</translation>
+    </message>
+    <message>
+        <source>Good to know</source>
+        <translation>தெரிந்துகொள்ள வேண்டியவை</translation>
+    </message>
+    <message>
+        <source>Open anything, or run any command</source>
+        <translation>எதையும் திற, அல்லது எந்தக் கட்டளையையும் இயக்கு</translation>
+    </message>
+    <message>
+        <source>Formats, presets and themes from the marketplace</source>
+        <translation>சந்தையிலிருந்து வடிவங்கள், முன்னமைவுகள், கருப்பொருள்கள்</translation>
+    </message>
+    <message>
+        <source>Automation › Plugins</source>
+        <translation>தானியங்கு › செருகுநிரல்கள்</translation>
     </message>
     <message>
         <source>Back</source>
@@ -7166,6 +7518,14 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>No lines match the filter</source>
         <translation>வடிப்பியுடன் பொருந்தும் வரிகள் இல்லை</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n line(s) translated</source>
+        <extracomment>%1 is the translated lines; %n all the lines that aren&apos;t comments.</extracomment>
+        <translation>
+            <numerusform>%n வரியில் %1 மொழிபெயர்க்கப்பட்டது</numerusform>
+            <numerusform>%n வரிகளில் %1 மொழிபெயர்க்கப்பட்டன</numerusform>
+        </translation>
     </message>
     <message>
         <source>Line group description</source>
@@ -7584,6 +7944,33 @@ Failed to copy %2 fonts.</source>
         <source>Filter the Grid</source>
         <translation>கட்டத்தை வடிகட்டு</translation>
     </message>
+    <message>
+        <source>Move lines up</source>
+        <translation>வரிகளை மேலே நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move lines down</source>
+        <translation>வரிகளைக் கீழே நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Delete text, keep tags</source>
+        <translation>உரையை நீக்கு, குறிச்சொற்களைத் தக்கவை</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid: Show</source>
+        <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
+        <translation>கட்டத்தில் குறிச்சொற்கள்: காட்டு</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid: Replace with symbol</source>
+        <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
+        <translation>கட்டத்தில் குறிச்சொற்கள்: அடையாளத்தால் மாற்று</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid: Hide</source>
+        <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
+        <translation>கட்டத்தில் குறிச்சொற்கள்: மறை</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -7900,6 +8287,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio shortcut</source>
         <translation>ஆடியோ குறுக்குவிசை</translation>
+    </message>
+    <message>
+        <source>Node graph shortcut</source>
+        <translation>கணு வரைபடக் குறுக்குவிசை</translation>
     </message>
     <message>
         <source>Press the keys</source>
@@ -9466,8 +9857,120 @@ Failed to copy %2 fonts.</source>
         <translation>முழுத் திரை டைப்செட்டிங்</translation>
     </message>
     <message>
+        <source>Jump to</source>
+        <translation>தாவிச் செல்</translation>
+    </message>
+    <message>
+        <source>Zoom 50 %</source>
+        <translation>பெரிதாக்கம் 50 %</translation>
+    </message>
+    <message>
+        <source>Zoom 100 %</source>
+        <translation>பெரிதாக்கம் 100 %</translation>
+    </message>
+    <message>
+        <source>Zoom 200 %</source>
+        <translation>பெரிதாக்கம் 200 %</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>பெரிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>சிறிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Zoom to fit</source>
+        <translation>பொருந்தும்படி பெரிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Zoom to 1:1 device pixels</source>
+        <translation>1:1 சாதனப் படப்புள்ளிகளுக்குப் பெரிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Next subtitle boundary</source>
+        <translation>அடுத்த வசன எல்லை</translation>
+    </message>
+    <message>
+        <source>Previous subtitle boundary</source>
+        <translation>முந்தைய வசன எல்லை</translation>
+    </message>
+    <message>
         <source>Reopen with encoding…</source>
         <translation>குறியாக்கத்துடன் மீண்டும் திற…</translation>
+    </message>
+    <message>
+        <source>Attachments…</source>
+        <translation>இணைப்புகள்…</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>கணுவைச் சேர்…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>அனைத்தையும் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>நீக்கு</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>குழுவாக்கு</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>குழுவுக்குள் செல்</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>குழுவிலிருந்து வெளியே செல்</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>வரைபடத்தைப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>தேர்வைப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>பெரிதாக்கம் 100 %</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>இடப்பக்கம் அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>வலப்பக்கம் அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>மேலே அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>கீழே அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>தேர்வை இடப்பக்கம் நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>தேர்வை வலப்பக்கம் நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>தேர்வை மேலே நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>தேர்வைக் கீழே நகர்த்து</translation>
     </message>
     <message>
         <source>Global</source>
@@ -9488,6 +9991,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>ஆடியோ</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>கணு வரைபடம்</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -9696,6 +10203,34 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Close keyframes</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cycle tags in the Grid</source>
+        <translation>கட்டத்தில் குறிச்சொற்களைச் சுழற்று</translation>
+    </message>
+    <message>
+        <source>Show tags in the Grid</source>
+        <translation>கட்டத்தில் குறிச்சொற்களைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>Replace tags in the Grid with a symbol</source>
+        <translation>கட்டத்தில் குறிச்சொற்களை அடையாளத்தால் மாற்று</translation>
+    </message>
+    <message>
+        <source>Delete text, keep tags</source>
+        <translation>உரையை நீக்கு, குறிச்சொற்களைத் தக்கவை</translation>
+    </message>
+    <message>
+        <source>Mark lines on the current frame</source>
+        <translation>தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி</translation>
+    </message>
+    <message>
+        <source>Move lines up</source>
+        <translation>வரிகளை மேலே நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move lines down</source>
+        <translation>வரிகளைக் கீழே நகர்த்து</translation>
     </message>
 </context>
 <context>
@@ -9969,10 +10504,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>வரி %1 தோல்வியடைந்தது: %2.</numerusform>
+            <numerusform>வரிகள் %1 தோல்வியடைந்தன: %2.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -12567,6 +13102,46 @@ Failed to copy %2 fonts.</source>
         <translation>குறியாக்கத்துடன் மீண்டும் திற…</translation>
     </message>
     <message>
+        <source>Jump to</source>
+        <translation>தாவிச் செல்</translation>
+    </message>
+    <message>
+        <source>Zoom 50 %</source>
+        <translation>பெரிதாக்கம் 50 %</translation>
+    </message>
+    <message>
+        <source>Zoom 100 %</source>
+        <translation>பெரிதாக்கம் 100 %</translation>
+    </message>
+    <message>
+        <source>Zoom 200 %</source>
+        <translation>பெரிதாக்கம் 200 %</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>பெரிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>சிறிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Fit to panel</source>
+        <translation>பலகத்துக்குப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>1:1 device pixels</source>
+        <translation>1:1 சாதனப் படப்புள்ளிகள்</translation>
+    </message>
+    <message>
+        <source>Next subtitle boundary</source>
+        <translation>அடுத்த வசன எல்லை</translation>
+    </message>
+    <message>
+        <source>Previous subtitle boundary</source>
+        <translation>முந்தைய வசன எல்லை</translation>
+    </message>
+    <message>
         <source>Opens a video file</source>
         <translation>வீடியோ கோப்பைத் திறக்கிறது</translation>
     </message>
@@ -12759,6 +13334,14 @@ Failed to copy %2 fonts.</source>
         <translation>வீடியோவைத் திற… (&amp;o)</translation>
     </message>
     <message>
+        <source>Previous file</source>
+        <translation>முந்தைய கோப்பு</translation>
+    </message>
+    <message>
+        <source>Next file</source>
+        <translation>அடுத்த கோப்பு</translation>
+    </message>
+    <message>
         <source>Opens a keyframes file</source>
         <translation>கீஃப்ரேம் கோப்பைத் திறக்கிறது</translation>
     </message>
@@ -12783,6 +13366,18 @@ Failed to copy %2 fonts.</source>
         <translation>ஒரு சட்டகம் முன்னோக்கிச் செல்கிறது</translation>
     </message>
     <message>
+        <source>Moves the video to the previous start or end of a line</source>
+        <translation>வீடியோவை ஒரு வரியின் முந்தைய தொடக்கத்துக்கோ முடிவுக்கோ நகர்த்துகிறது</translation>
+    </message>
+    <message>
+        <source>Moves the video to the next start or end of a line</source>
+        <translation>வீடியோவை ஒரு வரியின் அடுத்த தொடக்கத்துக்கோ முடிவுக்கோ நகர்த்துகிறது</translation>
+    </message>
+    <message>
+        <source>Types a time or a frame to show</source>
+        <translation>காட்ட வேண்டிய நேரத்தையோ சட்டகத்தையோ தட்டச்சு செய்கிறது</translation>
+    </message>
+    <message>
         <source>Sets the selected lines’ start to the video frame’s time</source>
         <translation>தேர்ந்தெடுத்த வரிகளின் தொடக்கத்தை வீடியோ சட்டகத்தின் நேரத்துக்கு அமைக்கிறது</translation>
     </message>
@@ -12801,6 +13396,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>தோற்ற விகிதத்தை மாற்றவும்…</translation>
+    </message>
+    <message>
+        <source>Zoom level</source>
+        <translation>பெரிதாக்கம்</translation>
     </message>
     <message>
         <source>Opens an audio file</source>
@@ -12857,14 +13456,6 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Open a file first</source>
         <translation>முதலில் ஒரு கோப்பைத் திறக்கவும்</translation>
-    </message>
-    <message>
-        <source>Shows or hides tags in the Grid</source>
-        <translation>கட்டத்தில் குறிச்சொற்களைக் காட்டுகிறது அல்லது மறைக்கிறது</translation>
-    </message>
-    <message>
-        <source>Hide tags in the Grid</source>
-        <translation>கட்டத்தில் குறிச்சொற்களை மறை</translation>
     </message>
     <message>
         <source>Shows or hides tags in the line editor</source>
@@ -12933,6 +13524,42 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Closes the open keyframes file and goes back to the video’s own keyframes</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Shows, replaces or hides tags in the Grid</source>
+        <translation>கட்டத்தில் குறிச்சொற்களைக் காட்டுகிறது, மாற்றுகிறது அல்லது மறைக்கிறது</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid</source>
+        <translation>கட்டத்தில் குறிச்சொற்கள்</translation>
+    </message>
+    <message>
+        <source>Shows tags in the Grid as they are</source>
+        <translation>கட்டத்தில் குறிச்சொற்களை உள்ளபடியே காட்டுகிறது</translation>
+    </message>
+    <message>
+        <source>Shows each tag block in the Grid as the symbol set in Settings › Grid</source>
+        <translation>கட்டத்தில் ஒவ்வொரு குறிச்சொல் தொகுதியையும் அமைப்புகள் › கட்டம் இல் அமைத்த அடையாளமாகக் காட்டுகிறது</translation>
+    </message>
+    <message>
+        <source>Replace with symbol</source>
+        <translation>அடையாளத்தால் மாற்று</translation>
+    </message>
+    <message>
+        <source>Hides tags in the Grid</source>
+        <translation>கட்டத்தில் குறிச்சொற்களை மறைக்கிறது</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>மறை</translation>
+    </message>
+    <message>
+        <source>Tints the lines in the Grid that show on the current video frame</source>
+        <translation>தற்போதைய வீடியோ சட்டகத்தில் தெரியும் வரிகளைக் கட்டத்தில் நிறமிடுகிறது</translation>
+    </message>
+    <message>
+        <source>Mark lines on the current frame</source>
+        <translation>தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி</translation>
     </message>
 </context>
 <context>
@@ -13187,11 +13814,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Not wired</source>
-        <extracomment>A wired input in the inspector: &quot;From palette › value&quot;</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>From %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13202,20 +13824,62 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Choose a colour</source>
         <translation type="unfinished"></translation>
     </message>
-    <message numerus="yes">
-        <source>%n nodes selected.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
     <message>
         <source>Select a node to see its fields.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n %1 nodes</source>
+        <translation>
+            <numerusform>%n %1 கணு</numerusform>
+            <numerusform>%n %1 கணுக்கள்</numerusform>
+        </translation>
+    </message>
     <message>
         <source>“%1” is not a node this HikariSub knows. It may come from a newer version. Update HikariSub, or delete the node; its fields and wires are kept until then.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drag a value to change it · Shift for fine steps</source>
+        <translation>மதிப்பை மாற்ற அதை இழுக்கவும் · நுண்ணிய படிகளுக்கு Shift</translation>
+    </message>
+    <message>
+        <source>Wired</source>
+        <translation>இணைக்கப்பட்டவை</translation>
+    </message>
+    <message>
+        <source>On line %1</source>
+        <extracomment>The Node panel&apos;s heading for the values from the last preview run on a line</extracomment>
+        <translation>வரி %1 இல்</translation>
+    </message>
+    <message>
+        <source>from the last run · %1 a line</source>
+        <translation>கடைசி இயக்கத்திலிருந்து · ஒரு வரிக்கு %1</translation>
+    </message>
+    <message>
+        <source>→ %1</source>
+        <extracomment>An output&apos;s wires in the Node panel: &quot;→ fade › tags, emit › tags&quot;</extracomment>
+        <translation>→ %1</translation>
+    </message>
+    <message>
+        <source>Selection</source>
+        <translation>தேர்வு</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>குழுவாக்கு</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>நீக்கு</translation>
+    </message>
+    <message>
+        <source>Values from the last run show for one node at a time.</source>
+        <translation>கடைசி இயக்கத்தின் மதிப்புகள் ஒரு நேரத்தில் ஒரு கணுவுக்கு மட்டுமே காட்டப்படும்.</translation>
+    </message>
+    <message>
+        <source>Problems</source>
+        <translation>சிக்கல்கள்</translation>
     </message>
     <message>
         <source>Name</source>
@@ -13226,9 +13890,44 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Mixed</source>
+        <translation>கலவை</translation>
+    </message>
+    <message>
+        <source>Changed from the default</source>
+        <extracomment>Read out by screen readers for a Node panel field whose value isn&apos;t the node&apos;s default</extracomment>
+        <translation>இயல்புநிலையிலிருந்து மாற்றப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Reset to the default</source>
+        <translation>இயல்புநிலைக்கு மீட்டமை</translation>
+    </message>
+    <message>
         <source>+ graph seed %1</source>
         <extracomment>Under a Random node&apos;s seed: its numbers also depend on the graph&apos;s seed</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Go to “%1”</source>
+        <extracomment>Selects and centres the node a wired input comes from</extracomment>
+        <translation>“%1” க்குச் செல்</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>இயல்புநிலை</translation>
+    </message>
+    <message>
+        <source>x</source>
+        <extracomment>The axis after a point&apos;s coordinate in the Node panel</extracomment>
+        <translation>x</translation>
+    </message>
+    <message>
+        <source>y</source>
+        <translation>y</translation>
+    </message>
+    <message>
+        <source>Pick on the video</source>
+        <translation>வீடியோவில் தேர்ந்தெடு</translation>
     </message>
     <message>
         <source>Lua code</source>
@@ -13247,8 +13946,54 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>At least %1</source>
+        <extracomment>A field&apos;s range in the Node panel, and the refusal of a smaller value: &quot;At least 1&quot;</extracomment>
+        <translation>குறைந்தது %1</translation>
+    </message>
+    <message>
+        <source>At most %1</source>
+        <extracomment>A field&apos;s range in the Node panel, and the refusal of a larger value: &quot;At most 400&quot;</extracomment>
+        <translation>அதிகபட்சம் %1</translation>
+    </message>
+    <message>
+        <source>Between %1 and %2</source>
+        <extracomment>A refused value in the Node panel: &quot;Between 10 and 400&quot;</extracomment>
+        <translation>%1 முதல் %2 வரை</translation>
+    </message>
+    <message>
+        <source>px</source>
+        <extracomment>A unit after a number in the Node panel: pixels</extracomment>
+        <translation>px</translation>
+    </message>
+    <message>
         <source>ms</source>
+        <extracomment>The unit after a time in the Node panel: milliseconds</extracomment>
         <translation type="unfinished">ms</translation>
+    </message>
+    <message>
+        <source>Enter a number</source>
+        <translation>ஓர் எண்ணை உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Enter X and Y as numbers</source>
+        <translation>X, Y ஐ எண்களாக உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Enter a colour as #RRGGBB</source>
+        <translation>வண்ணத்தை #RRGGBB ஆக உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Enter a name</source>
+        <translation>ஒரு பெயரை உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Use only letters, digits, _ and -</source>
+        <translation>எழுத்துகள், இலக்கங்கள், _ மற்றும் - ஆகியவற்றை மட்டும் பயன்படுத்தவும்</translation>
+    </message>
+    <message>
+        <source>Another node is called “%1”.</source>
+        <extracomment>A refused node name: “fade” is the name another node has</extracomment>
+        <translation>“%1” என்ற பெயரில் வேறொரு கணு ஏற்கெனவே உள்ளது.</translation>
     </message>
     <message>
         <source>New seed</source>
@@ -13263,20 +14008,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Inputs</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Outputs</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>to %1</source>
-        <extracomment>An output&apos;s wires in the inspector: &quot;to fade › tags, emit › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>On line %1, from the last run</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13293,19 +14025,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Timing</source>
-        <translation type="unfinished">நேரமிடல்</translation>
+        <translation type="obsolete">நேரமிடல்</translation>
     </message>
     <message numerus="yes">
         <source>Wrote %n lines in %1 on the last run</source>
-        <extracomment>A node&apos;s timing: &quot;Last run 0.42 ms on line 12&quot;; an Emit adds how many lines it wrote</extracomment>
+        <extracomment>A node&apos;s timing beside &quot;On line 46&quot;: &quot;from the last run · 0.3 ms a line&quot;; an Emit says how many lines it wrote</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
         </translation>
-    </message>
-    <message>
-        <source>Last run %1 on line %2</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>1 line</source>
@@ -13335,6 +14063,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">வரி %1 இல் முன்னோட்டம்</translation>
     </message>
     <message>
+        <source>Set to %1×%2</source>
+        <extracomment>Writes the PlayRes the preview uses into a file that has none; %1×%2 is the size</extracomment>
+        <translation>%1×%2 ஆக அமை</translation>
+    </message>
+    <message>
         <source>Kept from the last run that worked</source>
         <translation type="unfinished">வேலை செய்த கடைசி இயக்கத்திலிருந்து வைக்கப்பட்டது</translation>
     </message>
@@ -13347,8 +14080,8 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Nothing runs until the file’s Lua is trusted.</source>
-        <translation type="unfinished"></translation>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the notice above.</source>
+        <translation>கோப்பின் Lua-வை நீங்கள் நம்பும் வரை எதுவும் இயங்காது: மேலே உள்ள அறிவிப்பில் முன்னோட்டம் என்பதைத் தேர்வுசெய்யவும்.</translation>
     </message>
     <message>
         <source>No preview: the graph has problems.</source>
@@ -13535,7 +14268,32 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
         <extracomment>Over the video: the node effects&apos; preview of Line %1, %2 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
-        <translation type="unfinished">&lt;b&gt;முன்னோட்டம்&lt;/b&gt; · வரி %1 · %2</translation>
+        <translation type="obsolete">&lt;b&gt;முன்னோட்டம்&lt;/b&gt; · வரி %1 · %2</translation>
+    </message>
+    <message>
+        <source>%1 · no source line here</source>
+        <extracomment>Over the video: the node effects&apos; preview has no source line chosen, or none at the playhead; %1 is &quot;Preview&quot;</extracomment>
+        <translation>%1 · இங்கே மூல வரி இல்லை</translation>
+    </message>
+    <message>
+        <source>%1 off until you trust this file</source>
+        <extracomment>Over the video: the node effects&apos; preview waits until the file&apos;s Lua is trusted; %1 is &quot;Preview&quot;</extracomment>
+        <translation>இந்தக் கோப்பை நீங்கள் நம்பும் வரை %1 முடக்கப்பட்டுள்ளது</translation>
+    </message>
+    <message>
+        <source>%1 · fix the problems to see it</source>
+        <extracomment>Over the video: the graph has problems and no earlier run worked; %1 is &quot;Preview&quot;</extracomment>
+        <translation>%1 · அதைப் பார்க்க சிக்கல்களைச் சரிசெய்யவும்</translation>
+    </message>
+    <message>
+        <source>%1 · no script resolution · Apply sets %2×%3</source>
+        <extracomment>Over the video: the file has no PlayRes, and Apply writes this size with the lines; %1 is &quot;Preview&quot;, %2×%3 the size</extracomment>
+        <translation>%1 · ச்கிரிப்ட் தெளிவுத்திறன் இல்லை · பயன்படுத்து %2×%3 ஆக அமைக்கும்</translation>
+    </message>
+    <message>
+        <source>%1 · line %2 · %3</source>
+        <extracomment>Over the video: %1 is &quot;Preview&quot;, then the node effects&apos; preview of Line %2, %3 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
+        <translation>%1 · வரி %2 · %3</translation>
     </message>
     <message>
         <source>last run that worked</source>
@@ -13752,6 +14510,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>For selected lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Step down</source>
+        <translation>ஒரு படி குறை</translation>
+    </message>
+    <message>
+        <source>Step up</source>
+        <translation>ஒரு படி கூட்டு</translation>
     </message>
 </context>
 <context>
@@ -15027,6 +15793,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>முழுத் திரையிலிருந்து வெளியேறிய பின் தெரியும் வரியைக் கண்டுபிடி</translation>
     </message>
     <message>
+        <source>The symbol that stands for each tag block when tags are replaced.</source>
+        <translation>குறிச்சொற்கள் மாற்றப்படும்போது ஒவ்வொரு குறிச்சொல் தொகுதிக்கும் பதிலாக வரும் குறியீடு.</translation>
+    </message>
+    <message>
+        <source>Mark lines on the current frame</source>
+        <translation>தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி</translation>
+    </message>
+    <message>
+        <source>Tints the lines that show on the current video frame.</source>
+        <translation>தற்போதைய வீடியோ சட்டகத்தில் தெரியும் வரிகளுக்கு வண்ணம் தீட்டுகிறது.</translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>புதிய கோப்புகளுக்கான பாணிகள்</translation>
     </message>
@@ -15352,6 +16130,30 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No settings match “%1”.</source>
         <translation>“%1” உடன் எந்த அமைப்பும் பொருந்தவில்லை.</translation>
+    </message>
+    <message>
+        <source>Backup copies kept</source>
+        <translation>வைத்திருக்கும் காப்பு நகல்கள்</translation>
+    </message>
+    <message>
+        <source>Earlier saves of each file kept in the Recovery folder. Range from 0 to 100</source>
+        <translation>மீட்புக் கோப்புறையில் வைத்திருக்கும் ஒவ்வொரு கோப்பின் முந்தைய சேமிப்புகள். வரம்பு 0 முதல் 100 வரை</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>காட்டு</translation>
+    </message>
+    <message>
+        <source>Replace with symbol</source>
+        <translation>குறியீட்டால் மாற்று</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>மறை</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid</source>
+        <translation>கட்டத்தில் குறிச்சொற்கள்</translation>
     </message>
     <message>
         <source>The wheel zooms around the pointer. Zoom video shows a frame to drag.</source>
@@ -15763,7 +16565,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Press Apply or Cancel first: the import is added at once</source>
-        <translation>முதலில் பயன்படுத்து அல்லது ரத்துசெய் அழுத்தவும்: இறக்குமதி உடனே சேர்க்கப்படும்</translation>
+        <translation type="vanished">முதலில் பயன்படுத்து அல்லது ரத்துசெய் அழுத்தவும்: இறக்குமதி உடனே சேர்க்கப்படும்</translation>
     </message>
     <message>
         <source>Macro</source>
@@ -16070,6 +16872,26 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>பழைய குறுக்குவிசைகளை இறக்குமதி செய்</translation>
     </message>
     <message>
+        <source>Vector clip smoothing</source>
+        <translation>திசையன் கிளிப் மென்மையாக்கல்</translation>
+    </message>
+    <message>
+        <source>How closely a freehand stroke is followed. Range from 0 to 100</source>
+        <translation>கையால் வரைந்த கோட்டை எவ்வளவு நெருக்கமாகப் பின்பற்றுவது. வரம்பு 0 முதல் 100 வரை</translation>
+    </message>
+    <message>
+        <source>Drawing smoothing</source>
+        <translation>வரைபட மென்மையாக்கல்</translation>
+    </message>
+    <message>
+        <source>Node graph shortcuts</source>
+        <translation>கணு வரைபடக் குறுக்குவிசைகள்</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>கணு வரைபடம்</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>எந்தச் செருகுநிரலுக்கும் அமைப்புகள் இல்லை.</translation>
     </message>
@@ -16095,6 +16917,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Enter a number.</source>
         <translation>ஓர் எண்ணை உள்ளிடவும்.</translation>
+    </message>
+    <message>
+        <source>%1, item %2</source>
+        <translation>%1, உருப்படி %2</translation>
+    </message>
+    <message>
+        <source>Remove item %1</source>
+        <translation>உருப்படி %1 ஐ நீக்கு</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>அமைக்கப்படவில்லை</translation>
     </message>
     <message>
         <source>The file could not be read.</source>
@@ -16805,7 +17639,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Press OK or Apply to turn AI back on.</source>
-        <translation>AI ஐ மீண்டும் இயக்க சரி அல்லது பயன்படுத்து என்பதை அழுத்தவும்.</translation>
+        <translation type="vanished">AI ஐ மீண்டும் இயக்க சரி அல்லது பயன்படுத்து என்பதை அழுத்தவும்.</translation>
     </message>
     <message>
         <source>Providers</source>
@@ -17156,7 +17990,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>The JSON setup needs the address: press OK or Apply to start listening on 127.0.0.1.</source>
-        <translation>JSON அமைப்புக்கு முகவரி தேவை: 127.0.0.1 இல் கேட்கத் தொடங்க சரி அல்லது பயன்படுத்து என்பதை அழுத்தவும்.</translation>
+        <translation type="vanished">JSON அமைப்புக்கு முகவரி தேவை: 127.0.0.1 இல் கேட்கத் தொடங்க சரி அல்லது பயன்படுத்து என்பதை அழுத்தவும்.</translation>
     </message>
     <message>
         <source>The JSON setup is for agents that connect over HTTP, so it needs “Also listen on http://127.0.0.1”.</source>
@@ -17486,10 +18320,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Actions save at once. The other settings here save with OK or Apply.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Requests go only to the providers you add and to %1. The AI component runs in a sandbox and reaches the network only through HikariSub.</source>
         <translation>கோரிக்கைகள் நீங்கள் சேர்க்கும் வழங்குநர்களுக்கும் %1-க்கும் மட்டுமே செல்லும். AI கூறு தனிமைப்படுத்தப்பட்ட சூழலில் இயங்குகிறது, மேலும் HikariSub வழியாக மட்டுமே பிணையத்தை அடைகிறது.</translation>
     </message>
@@ -17623,6 +18453,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The keychain didn’t take the secrets; nothing was saved.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The JSON setup needs the address, which it gets once HikariSub listens on 127.0.0.1.</source>
+        <translation>JSON அமைப்புக்கு முகவரி தேவை; HikariSub 127.0.0.1 இல் கேட்கத் தொடங்கியதும் அது கிடைக்கும்.</translation>
     </message>
     <message>
         <source>MCP servers</source>
@@ -17775,6 +18609,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Replaces HikariSub’s interface icons. Icons a theme doesn’t cover show HikariSub’s own.</source>
         <translation>HikariSub இன் இடைமுகப் படவுருக்களை மாற்றுகிறது. கருப்பொருளில் இல்லாத படவுருக்கள் HikariSub இன் சொந்தப் படவுருக்களாகவே காட்டப்படும்.</translation>
+    </message>
+    <message>
+        <source>This window has no trusted project to keep it in.</source>
+        <translation>இதை வைத்திருக்க இந்தச் சாளரத்துக்கு நம்பகமான திட்டப்பணி இல்லை.</translation>
+    </message>
+    <message>
+        <source>A project can’t set “%1”.</source>
+        <translation>ஒரு திட்டப்பணியால் “%1” ஐ அமைக்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>project.toml can’t be written.</source>
+        <translation>project.toml இல் எழுத முடியாது.</translation>
     </message>
 </context>
 <context>
@@ -18362,6 +19208,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Install updates automatically</source>
         <translation>புதுப்பிப்புகளைத் தானாக நிறுவு</translation>
+    </message>
+    <message>
+        <source>Trust tool marks from %1</source>
+        <translation>%1 இலிருந்து வரும் கருவிக் குறிகளை நம்பு</translation>
+    </message>
+    <message>
+        <source>Its tools that only read then run without asking. Until then, every tool it adds asks first, as a change does.</source>
+        <translation>படிக்க மட்டும் செய்யும் அதன் கருவிகள் அதன் பிறகு கேட்காமல் இயங்கும். அதுவரை அது சேர்க்கும் ஒவ்வொரு கருவியும் ஒரு மாற்றத்தைப் போலவே முதலில் கேட்கும்.</translation>
     </message>
     <message>
         <source>It didn’t start.</source>
@@ -18976,6 +19830,39 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Its manifest now says the id is “%1”. Unload it and load the folder again.</source>
         <translation>அதன் மேனிஃபெச்ட் இப்போது அடையாளம் “%1” என்கிறது. அதன் ஏற்றத்தை நீக்கி, கோப்புறையை மீண்டும் ஏற்றவும்.</translation>
+    </message>
+    <message>
+        <source>%1 stopped: %2</source>
+        <translation>%1 நின்றது: %2</translation>
+    </message>
+    <message>
+        <source>Save a copy as a theme plugin…</source>
+        <translation>கருப்பொருள் செருகுநிரலாக ஒரு நகலைச் சேமி…</translation>
+    </message>
+    <message>
+        <source>Choose where to save the theme plugin</source>
+        <translation>கருப்பொருள் செருகுநிரலைச் சேமிக்கும் இடத்தைத் தேர்வுசெய்</translation>
+    </message>
+    <message>
+        <source>%1 copy</source>
+        <comment>a theme plugin saved from a theme</comment>
+        <translation>%1 நகல்</translation>
+    </message>
+    <message>
+        <source>Can’t write the theme plugin to %1.</source>
+        <translation>கருப்பொருள் செருகுநிரலை %1 இல் எழுத முடியவில்லை.</translation>
+    </message>
+    <message>
+        <source>“%1” takes text</source>
+        <translation>“%1” உரையை ஏற்கிறது</translation>
+    </message>
+    <message>
+        <source>No system keychain to keep it in</source>
+        <translation>இதை வைத்திருக்க கணினி விசைக்கொத்து இல்லை</translation>
+    </message>
+    <message>
+        <source>Couldn’t keep “%1” in the system keychain</source>
+        <translation>“%1” ஐக் கணினி விசைக்கொத்தில் வைத்திருக்க முடியவில்லை</translation>
     </message>
 </context>
 <context>
@@ -19997,8 +20884,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>மேற்கோள்</translation>
     </message>
     <message>
+        <source>Reference · %1</source>
+        <translation>மேற்கோள் · %1</translation>
+    </message>
+    <message>
         <source>Reference: %1</source>
-        <translation>மேற்கோள்: %1</translation>
+        <translation type="vanished">மேற்கோள்: %1</translation>
     </message>
     <message>
         <source>Reference (protected, read-only): %1</source>
@@ -20015,6 +20906,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Follow the editing line</source>
         <translation>திருத்தப்படும் வரியைப் பின்தொடர்</translation>
+    </message>
+    <message>
+        <source>Independent</source>
+        <translation>சுயாதீனம்</translation>
+    </message>
+    <message>
+        <source>Linked</source>
+        <translation>இணைக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Reference navigation</source>
+        <translation>மேற்கோள் வழிசெலுத்தல்</translation>
     </message>
     <message>
         <source>No matching line</source>
@@ -20035,6 +20938,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Reference lines (protected, read-only)</source>
         <translation>மேற்கோள் வரிகள் (பாதுகாக்கப்பட்டவை, படிக்க மட்டும்)</translation>
+    </message>
+    <message>
+        <source>Read-only. Independent: it moves on its own; Linked follows the editing line by time.</source>
+        <translation>படிக்க மட்டும். சுயாதீனம்: அது தானாக நகரும்; இணைக்கப்பட்டது திருத்தப்படும் வரியை நேரப்படி பின்தொடரும்.</translation>
     </message>
     <message>
         <source>Copy</source>
@@ -21491,6 +22398,26 @@ because it was edited.</source>
         <source>Overlapping lines</source>
         <translation>ஒன்றின்மேல் ஒன்று வரும் வரிகள்</translation>
     </message>
+    <message>
+        <source>Contains</source>
+        <translation>கொண்டுள்ளது</translation>
+    </message>
+    <message>
+        <source>Exact match</source>
+        <translation>துல்லியமான பொருத்தம்</translation>
+    </message>
+    <message>
+        <source>Match</source>
+        <translation>பொருத்தம்</translation>
+    </message>
+    <message>
+        <source>Intersect with selection</source>
+        <translation>தேர்வுடன் பொதுவானவற்றை மட்டும் வை</translation>
+    </message>
+    <message>
+        <source>%1 lines removed from selection.</source>
+        <translation>%1 வரிகள் தேர்விலிருந்து நீக்கப்பட்டன.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Session</name>
@@ -21567,6 +22494,10 @@ because it was edited.</source>
         <translation>முந்தைய பதிப்பு</translation>
     </message>
     <message>
+        <source>Earlier save</source>
+        <translation>முந்தைய சேமிப்பு</translation>
+    </message>
+    <message>
         <source>Autosave of the previous version</source>
         <translation>முந்தைய பதிப்பின் தானியங்கு சேமிப்பு</translation>
     </message>
@@ -21591,8 +22522,12 @@ because it was edited.</source>
         <translation>நீக்கு</translation>
     </message>
     <message>
+        <source>Each opens as a new unsaved copy; the original file is not changed. Earlier saves are the file as it was before a save replaced it. Autosaves of the previous version are read only.</source>
+        <translation>ஒவ்வொன்றும் சேமிக்கப்படாத புதிய நகலாகத் திறக்கும்; அசல் கோப்பு மாறாது. முந்தைய சேமிப்புகள் என்பவை ஒரு சேமிப்பு மாற்றுவதற்கு முன்பு இருந்த கோப்பு. முந்தைய பதிப்பின் தானியங்கு சேமிப்புகள் படிக்க மட்டுமே.</translation>
+    </message>
+    <message>
         <source>Each opens as a new unsaved copy; the original file is not changed. Autosaves of the previous version are read only.</source>
-        <translation>ஒவ்வொன்றும் சேமிக்கப்படாத புதிய நகலாகத் திறக்கும்; அசல் கோப்பு மாறாது. முந்தைய பதிப்பின் தானியங்கு சேமிப்புகள் படிக்க மட்டுமே.</translation>
+        <translation type="vanished">ஒவ்வொன்றும் சேமிக்கப்படாத புதிய நகலாகத் திறக்கும்; அசல் கோப்பு மாறாது. முந்தைய பதிப்பின் தானியங்கு சேமிப்புகள் படிக்க மட்டுமே.</translation>
     </message>
     <message>
         <source>Delete older than…</source>
@@ -21747,7 +22682,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video (*.mkv *.mp4 *.avi *.mov *.webm *.ts *.m2ts *.wmv *.y4m)</source>
-        <translation>வீடியோ (*.mkv *.mp4 *.avi *.mov *.webm *.ts *.m2ts *.wmv *.y4m)</translation>
+        <translation type="vanished">வீடியோ (*.mkv *.mp4 *.avi *.mov *.webm *.ts *.m2ts *.wmv *.y4m)</translation>
     </message>
     <message>
         <source>Keyframes file (*.txt *.pass *.stats *.log)</source>
@@ -21780,6 +22715,10 @@ because it was edited.</source>
     <message>
         <source>Could not open %1; nothing was changed.</source>
         <translation>%1 ஐத் திறக்க முடியவில்லை; எதுவும் மாற்றப்படவில்லை.</translation>
+    </message>
+    <message>
+        <source>%1 (earlier save)</source>
+        <translation>%1 (முந்தைய சேமிப்பு)</translation>
     </message>
     <message>
         <source>%1 (recovered)</source>
@@ -22313,7 +23252,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No spelling errors were found</source>
-        <translation>எழுத்துப்பிழைகள் எதுவும் காணப்படவில்லை</translation>
+        <translation type="vanished">எழுத்துப்பிழைகள் எதுவும் காணப்படவில்லை</translation>
     </message>
     <message>
         <source>No suggestions</source>
@@ -22341,15 +23280,15 @@ because it was edited.</source>
     </message>
     <message>
         <source>No dictionaries found</source>
-        <translation>அகராதிகள் எதுவும் கிடைக்கவில்லை</translation>
+        <translation type="vanished">அகராதிகள் எதுவும் கிடைக்கவில்லை</translation>
     </message>
     <message>
         <source>No spelling errors in %1</source>
-        <translation>%1 இல் எழுத்துப்பிழைகள் இல்லை</translation>
+        <translation type="vanished">%1 இல் எழுத்துப்பிழைகள் இல்லை</translation>
     </message>
     <message>
         <source>Spelling settings…</source>
-        <translation>எழுத்துப்பிழை அமைப்புகள்…</translation>
+        <translation type="vanished">எழுத்துப்பிழை அமைப்புகள்…</translation>
     </message>
     <message>
         <source>Check again</source>
@@ -22369,11 +23308,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Checking line %1 of %2…</source>
-        <translation>%2 இல் வரி %1 சரிபார்க்கப்படுகிறது…</translation>
+        <translation type="vanished">%2 இல் வரி %1 சரிபார்க்கப்படுகிறது…</translation>
     </message>
     <message>
         <source>Finding %1 of %2 · %3</source>
-        <translation>%2 இல் கண்டறிவு %1 · %3</translation>
+        <translation type="vanished">%2 இல் கண்டறிவு %1 · %3</translation>
     </message>
     <message numerus="yes">
         <source>%n lines checked</source>
@@ -22381,6 +23320,11 @@ because it was edited.</source>
             <numerusform>%n வரி சரிபார்க்கப்பட்டது</numerusform>
             <numerusform>%n வரிகள் சரிபார்க்கப்பட்டன</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <extracomment>Joins two counts, as in &quot;3 words replaced, 2 ignored&quot;.</extracomment>
+        <translation>%1, %2</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -22400,7 +23344,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No more grammar findings in %1</source>
-        <translation>%1 இல் மேலும் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
+        <translation type="vanished">%1 இல் மேலும் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
     </message>
     <message>
         <source>No more grammar findings</source>
@@ -22408,11 +23352,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>No grammar findings in %1</source>
-        <translation>%1 இல் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
+        <translation type="vanished">%1 இல் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
     </message>
     <message>
         <source>No grammar findings</source>
-        <translation>இலக்கணக் கண்டறிவுகள் இல்லை</translation>
+        <translation type="vanished">இலக்கணக் கண்டறிவுகள் இல்லை</translation>
     </message>
     <message>
         <source>Choose an English in Settings to check grammar with Harper.</source>
@@ -22420,7 +23364,7 @@ because it was edited.</source>
     </message>
     <message numerus="yes">
         <source>%n lines checked.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>%n வரி சரிபார்க்கப்பட்டது.</numerusform>
             <numerusform>%n வரிகள் சரிபார்க்கப்பட்டன.</numerusform>
         </translation>
@@ -22440,6 +23384,81 @@ because it was edited.</source>
     <message>
         <source>Misspelled word: %1</source>
         <translation>தவறாக எழுதப்பட்ட சொல்: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n word(s) replaced</source>
+        <translation>
+            <numerusform>%n சொல் மாற்றப்பட்டது</numerusform>
+            <numerusform>%n சொற்கள் மாற்றப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ignored</source>
+        <extracomment>After &quot;3 words replaced, &quot;: how many misspelled words were ignored.</extracomment>
+        <translation>
+            <numerusform>%n புறக்கணிக்கப்பட்டது</numerusform>
+            <numerusform>%n புறக்கணிக்கப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n added to the dictionary</source>
+        <extracomment>How many words were added to the dictionary.</extracomment>
+        <translation>
+            <numerusform>%n அகராதியில் சேர்க்கப்பட்டது</numerusform>
+            <numerusform>%n அகராதியில் சேர்க்கப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>, </source>
+        <extracomment>Joins &quot;3 words replaced&quot;, &quot;2 ignored&quot; and &quot;1 added to the dictionary&quot;.</extracomment>
+        <translation type="vanished">, </translation>
+    </message>
+    <message numerus="yes">
+        <source>Line %1 of %2 · %n found so far</source>
+        <translation>
+            <numerusform>%2 இல் வரி %1 · இதுவரை %n கண்டறியப்பட்டது</numerusform>
+            <numerusform>%2 இல் வரி %1 · இதுவரை %n கண்டறியப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Dictionary language</source>
+        <translation>அகராதி மொழி</translation>
+    </message>
+    <message>
+        <source>Checking · line %1 of %2</source>
+        <translation>சரிபார்க்கிறது · %2 இல் வரி %1</translation>
+    </message>
+    <message>
+        <source>Spell checking is turned off.</source>
+        <translation>எழுத்துப்பிழை சரிபார்ப்பு முடக்கப்பட்டுள்ளது.</translation>
+    </message>
+    <message>
+        <source>No dictionary for %1 was found, so nothing can be checked.</source>
+        <translation>%1 க்கான அகராதி எதுவும் கிடைக்கவில்லை, எனவே எதையும் சரிபார்க்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>No dictionary was found, so nothing can be checked.</source>
+        <translation>அகராதி எதுவும் கிடைக்கவில்லை, எனவே எதையும் சரிபார்க்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>No more spelling mistakes</source>
+        <translation>மேலும் எழுத்துப்பிழைகள் இல்லை</translation>
+    </message>
+    <message>
+        <source>Dictionaries are .dic and .aff files in “%1”.</source>
+        <translation>அகராதிகள் என்பவை “%1” கோப்புறையில் உள்ள .dic மற்றும் .aff கோப்புகள்.</translation>
+    </message>
+    <message>
+        <source>Choose a language…</source>
+        <translation>ஒரு மொழியைத் தேர்ந்தெடு…</translation>
+    </message>
+    <message>
+        <source>Open Settings…</source>
+        <translation>அமைப்புகளைத் திற…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
     </message>
     <message>
         <source>Line %1</source>
@@ -22503,6 +23522,11 @@ because it was edited.</source>
     <message>
         <source>Failed to initialise the spellchecker.</source>
         <translation>எழுத்துப்பிழை சரிபார்ப்பைத் தொடங்குவதில் தோல்வி.</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <extracomment>A dictionary&apos;s language and region code, as in English (US).</extracomment>
+        <translation>%1 (%2)</translation>
     </message>
     <message>
         <source>The edited line cannot be committed.</source>
@@ -22818,7 +23842,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Save style</source>
-        <translation>பாணியைச் சேமி</translation>
+        <translation type="vanished">பாணியைச் சேமி</translation>
     </message>
     <message>
         <source>Style catalogue</source>
@@ -23075,7 +24099,7 @@ because it was edited.</source>
     </message>
     <message numerus="yes">
         <source>%1, %n line(s)</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>%1, %n வரி</numerusform>
             <numerusform>%1, %n வரிகள்</numerusform>
         </translation>
@@ -23162,7 +24186,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Add to file</source>
-        <translation>கோப்பில் சேர்</translation>
+        <translation type="vanished">கோப்பில் சேர்</translation>
     </message>
     <message>
         <source>Copy the selected catalogue styles into this file</source>
@@ -23170,7 +24194,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Add to catalogue</source>
-        <translation>பட்டியலில் சேர்</translation>
+        <translation type="vanished">பட்டியலில் சேர்</translation>
     </message>
     <message>
         <source>Copy the selected file styles into the catalogue</source>
@@ -23312,11 +24336,23 @@ because it was edited.</source>
     </message>
     <message>
         <source>Preview text</source>
-        <translation>முன்னோட்ட உரை</translation>
+        <translation type="vanished">முன்னோட்ட உரை</translation>
     </message>
     <message>
         <source>Apply</source>
         <translation>பயன்படுத்து</translation>
+    </message>
+    <message>
+        <source>No styles in this file. Make one with + or copy one from the catalogue.</source>
+        <translation>இந்தக் கோப்பில் பாணிகள் இல்லை. + மூலம் ஒன்றை உருவாக்கவும் அல்லது பட்டியலிலிருந்து நகலெடுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Copy to catalogue</source>
+        <translation>பட்டியலுக்கு நகலெடு</translation>
+    </message>
+    <message>
+        <source>Copy to this file</source>
+        <translation>இந்தக் கோப்புக்கு நகலெடு</translation>
     </message>
     <message>
         <source>Yours</source>
@@ -23333,6 +24369,55 @@ because it was edited.</source>
     <message>
         <source>Move to yours</source>
         <translation>உங்களுடையவற்றுக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Finding fonts</source>
+        <translation>எழுத்துருக்களைத் தேடுகிறது</translation>
+    </message>
+    <message>
+        <source>No style chosen</source>
+        <translation>பாணி எதுவும் தேர்ந்தெடுக்கப்படவில்லை</translation>
+    </message>
+    <message>
+        <source>From the catalogue…</source>
+        <translation>பட்டியலிலிருந்து…</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n styles</source>
+        <translation>
+            <numerusform>%n பாணி</numerusform>
+            <numerusform>%n பாணிகள்</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n line(s) use it</source>
+        <translation>
+            <numerusform>%n வரி இதைப் பயன்படுத்துகிறது</numerusform>
+            <numerusform>%n வரிகள் இதைப் பயன்படுத்துகின்றன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>எழுத்துருக்களைத் தேடுகிறது · %n எழுத்துருக் கோப்பைப் படிக்கிறது · %1&#xa0;%</numerusform>
+            <numerusform>எழுத்துருக்களைத் தேடுகிறது · %n எழுத்துருக் கோப்புகளைப் படிக்கிறது · %1&#xa0;%</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Revert style</source>
+        <translation>பாணியைத் திரும்பப்பெறு</translation>
+    </message>
+    <message>
+        <source>Text sample</source>
+        <translation>உரை மாதிரி</translation>
+    </message>
+    <message>
+        <source>Font not installed</source>
+        <translation>எழுத்துரு நிறுவப்படவில்லை</translation>
+    </message>
+    <message>
+        <source>Font not installed: shown in %1</source>
+        <translation>எழுத்துரு நிறுவப்படவில்லை: %1 இல் காட்டப்படுகிறது</translation>
     </message>
     <message>
         <source>Colours and transparency</source>
@@ -23436,7 +24521,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Revert</source>
-        <translation>திரும்பப்பெறு</translation>
+        <translation type="vanished">திரும்பப்பெறு</translation>
     </message>
     <message>
         <source>A catalogue named “%1” already exists.</source>
@@ -23511,11 +24596,11 @@ Styles deleted:
     </message>
     <message>
         <source>Style</source>
-        <translation>பாணி</translation>
+        <translation type="vanished">பாணி</translation>
     </message>
     <message>
         <source>Lines</source>
-        <translation>வரிகள்</translation>
+        <translation type="vanished">வரிகள்</translation>
     </message>
     <message>
         <source>No styles: the file has no ASS styles</source>
@@ -23531,7 +24616,14 @@ Styles deleted:
     </message>
     <message>
         <source>Lines: %1</source>
-        <translation>வரிகள்: %1</translation>
+        <translation type="vanished">வரிகள்: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n line(s)</source>
+        <translation>
+            <numerusform>%n வரி</numerusform>
+            <numerusform>%n வரிகள்</numerusform>
+        </translation>
     </message>
     <message>
         <source>the current line’s style</source>
@@ -23539,7 +24631,7 @@ Styles deleted:
     </message>
     <message>
         <source>Current line’s style</source>
-        <translation>தற்போதைய வரியின் பாணி</translation>
+        <translation type="vanished">தற்போதைய வரியின் பாணி</translation>
     </message>
     <message>
         <source>Apply to the selected lines</source>
@@ -25841,8 +26933,8 @@ Styles deleted:
         <translation>%1 ms</translation>
     </message>
     <message>
-        <source>Rules: lead-in %1 ms, lead-out %2 ms, gaps %3 ms, keyframes %4/%5 and %6/%7 ms</source>
-        <translation type="unfinished"></translation>
+        <source>Back</source>
+        <translation>பின்செல்</translation>
     </message>
     <message>
         <source>The rules need a video.</source>
@@ -25920,13 +27012,28 @@ Styles deleted:
         <source>Open keyframes…</source>
         <translation>கீஃப்ரேம்களைத் திற…</translation>
     </message>
-    <message>
-        <source>Assistant</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n line(s) change</source>
+        <translation>
+            <numerusform>%n வரி மாறும்</numerusform>
+            <numerusform>%n வரிகள் மாறும்</numerusform>
+        </translation>
     </message>
     <message>
-        <source>Mode</source>
-        <translation type="unfinished"></translation>
+        <source>Show changes</source>
+        <translation>மாற்றங்களைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>kf</source>
+        <translation>கீஃப்</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>மாற்றங்கள்</translation>
+    </message>
+    <message>
+        <source>Timing assistant</source>
+        <translation>நேர உதவியாளர்</translation>
     </message>
     <message>
         <source>Snap to keyframes</source>
@@ -26680,6 +27787,19 @@ Styles deleted:
         <translation>அசல் உரை: %1</translation>
     </message>
     <message>
+        <source>AI translation</source>
+        <translation>AI மொழிபெயர்ப்பு</translation>
+    </message>
+    <message>
+        <source>Type the translation. %1 pastes the original.</source>
+        <extracomment>%1 is the keys of Paste all, which copies the Original text into the translation.</extracomment>
+        <translation>மொழிபெயர்ப்பைத் தட்டச்சு செய்யவும். %1 அசல் உரையை ஒட்டும்.</translation>
+    </message>
+    <message>
+        <source>Type the translation.</source>
+        <translation>மொழிபெயர்ப்பைத் தட்டச்சு செய்யவும்.</translation>
+    </message>
+    <message>
         <source>Karaoke line: the tags before its text are carried, the karaoke timing is not.</source>
         <translation>கரோக்கி வரி: அதன் உரைக்கு முன் உள்ள குறிச்சொற்கள் கொண்டுசெல்லப்படும், கரோக்கி நேரமிடல் கொண்டுசெல்லப்படாது.</translation>
     </message>
@@ -26911,6 +28031,29 @@ Styles deleted:
         <source>Shows and saves the original text and the translation of each line</source>
         <translation>ஒவ்வொரு வரியின் அசல் உரையையும் மொழிபெயர்ப்பையும் காட்டிச் சேமிக்கிறது</translation>
     </message>
+    <message>
+        <source>AI translation stopped.</source>
+        <translation>AI மொழிபெயர்ப்பு நின்றுவிட்டது.</translation>
+    </message>
+    <message numerus="yes">
+        <source>AI translation · %1 of %n line(s)</source>
+        <translation>
+            <numerusform>AI மொழிபெயர்ப்பு · %n வரியில் %1</numerusform>
+            <numerusform>AI மொழிபெயர்ப்பு · %n வரிகளில் %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Providers…</source>
+        <translation>வழங்குநர்கள்…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>நிராகரி</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Video</name>
@@ -27104,15 +28247,15 @@ Styles deleted:
     </message>
     <message>
         <source>Video position</source>
-        <translation>வீடியோ நிலை</translation>
+        <translation type="vanished">வீடியோ நிலை</translation>
     </message>
     <message>
         <source>Video times</source>
-        <translation>வீடியோ நேரங்கள்</translation>
+        <translation type="vanished">வீடியோ நேரங்கள்</translation>
     </message>
     <message>
         <source>Frame time; frame number; frames from the line’s start frame; milliseconds from the line’s start and end</source>
-        <translation>சட்டக நேரம்; சட்டக எண்; வரியின் தொடக்கச் சட்டகத்திலிருந்து சட்டகங்கள்; வரியின் தொடக்கம் மற்றும் முடிவிலிருந்து மில்லிவினாடிகள்</translation>
+        <translation type="vanished">சட்டக நேரம்; சட்டக எண்; வரியின் தொடக்கச் சட்டகத்திலிருந்து சட்டகங்கள்; வரியின் தொடக்கம் மற்றும் முடிவிலிருந்து மில்லிவினாடிகள்</translation>
     </message>
     <message>
         <source>Previous file</source>
@@ -27139,12 +28282,21 @@ Styles deleted:
         <translation>நிறுத்து</translation>
     </message>
     <message>
+        <source>Jump to</source>
+        <translation>தாவிச் செல்</translation>
+    </message>
+    <message>
+        <source>%1 frames from line %2’s start · %3 ms from its start · %4 ms from its end</source>
+        <extracomment>The video time&apos;s tooltip: %1 signed frames, %2 the active line&apos;s number, %3 and %4 signed milliseconds</extracomment>
+        <translation>வரி %2 இன் தொடக்கத்திலிருந்து %1 சட்டகங்கள் · அதன் தொடக்கத்திலிருந்து %3 ms · அதன் முடிவிலிருந்து %4 ms</translation>
+    </message>
+    <message>
         <source>Next file</source>
         <translation>அடுத்த கோப்பு</translation>
     </message>
     <message>
         <source>Video (*.mkv *.mp4 *.avi *.mov *.webm *.ts *.m2ts *.wmv *.y4m)</source>
-        <translation>வீடியோ (*.mkv *.mp4 *.avi *.mov *.webm *.ts *.m2ts *.wmv *.y4m)</translation>
+        <translation type="vanished">வீடியோ (*.mkv *.mp4 *.avi *.mov *.webm *.ts *.m2ts *.wmv *.y4m)</translation>
     </message>
     <message>
         <source>Choose keyframes file</source>
@@ -27161,6 +28313,15 @@ Styles deleted:
     <message>
         <source>All files (*)</source>
         <translation>எல்லா கோப்புகளும் (*)</translation>
+    </message>
+    <message>
+        <source>frame %1 / %2</source>
+        <extracomment>The video&apos;s frame readout: %1 the shown frame, %2 how many frames the video has</extracomment>
+        <translation>சட்டகம் %1 / %2</translation>
+    </message>
+    <message>
+        <source>Video (%1)</source>
+        <translation>வீடியோ (%1)</translation>
     </message>
     <message>
         <source>Keyframes file (*.txt *.pass *.stats *.log)</source>
@@ -27290,6 +28451,10 @@ Styles deleted:
     <message>
         <source>Reset zoom and pan</source>
         <translation>பெரிதாக்கத்தையும் நகர்த்தலையும் மீட்டமை</translation>
+    </message>
+    <message>
+        <source>Zoom level</source>
+        <translation>பெரிதாக்கம்</translation>
     </message>
     <message>
         <source>Unload video</source>
@@ -28043,6 +29208,48 @@ or codecs or a splitter may be missing</source>
     <message>
         <source>Could not save the keyframes file %1</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not a time or frame: %1. Try %2 or a frame number.</source>
+        <extracomment>Jump to&apos;s bad input: %1 what was typed, %2 the time shown now</extracomment>
+        <translation>நேரமோ சட்டகமோ அல்ல: %1. %2 அல்லது ஒரு சட்டக எண்ணை முயலவும்.</translation>
+    </message>
+    <message>
+        <source>Video time, %1, editable</source>
+        <translation>வீடியோ நேரம், %1, திருத்தக்கூடியது</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <extracomment>The video zoom readout while the whole frame fits the panel</extracomment>
+        <translation>பொருத்தம்</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>The video zoom readout: %1 the zoom as a whole percentage, as in &quot;200 %&quot;</extracomment>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>Video zoom, %1</source>
+        <translation>வீடியோ பெரிதாக்கம், %1</translation>
+    </message>
+    <message>
+        <source>Video zoom</source>
+        <translation>வீடியோ பெரிதாக்கம்</translation>
+    </message>
+    <message>
+        <source>50 %</source>
+        <extracomment>A zoom level in the video zoom readout&apos;s menu</extracomment>
+        <translation>50 %</translation>
+    </message>
+    <message>
+        <source>100 %</source>
+        <extracomment>A zoom level in the video zoom readout&apos;s menu</extracomment>
+        <translation>100 %</translation>
+    </message>
+    <message>
+        <source>200 %</source>
+        <extracomment>A zoom level in the video zoom readout&apos;s menu</extracomment>
+        <translation>200 %</translation>
     </message>
 </context>
 <context>
@@ -29331,8 +30538,40 @@ or codecs or a splitter may be missing</source>
         <translation>நகர்வு முடிவு</translation>
     </message>
     <message>
-        <source>Clip and drawing</source>
-        <translation>கிளிப்பும் வரைபடமும்</translation>
+        <source>Clip</source>
+        <translation>கிளிப்</translation>
+    </message>
+    <message>
+        <source>Target rectangle</source>
+        <translation>இலக்குச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>Original rectangle</source>
+        <translation>மூலச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>First point</source>
+        <translation>முதல் புள்ளி</translation>
+    </message>
+    <message>
+        <source>Second point</source>
+        <translation>இரண்டாவது புள்ளி</translation>
+    </message>
+    <message>
+        <source>Shape rectangle</source>
+        <translation>வடிவச் செவ்வகம்</translation>
+    </message>
+    <message>
+        <source>Slider knob</source>
+        <translation>நகர்த்தியின் குமிழ்</translation>
+    </message>
+    <message>
+        <source>Slider track</source>
+        <translation>நகர்த்தியின் தடம்</translation>
+    </message>
+    <message>
+        <source>Helper cross</source>
+        <translation>உதவிக் குறுக்குக்குறி</translation>
     </message>
     <message>
         <source>Changed line</source>

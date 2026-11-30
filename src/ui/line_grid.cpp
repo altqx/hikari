@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QCursor>
+#include <QFontDatabase>
 #include <QAbstractProxyModel>
 #include <QAccessible>
 #include <QFontMetricsF>
@@ -112,6 +113,8 @@ void LineGrid::setModel(QAbstractItemModel *model)
                         repaint();
                         if (roles.contains(LineTableModel::ActiveRole) || roles.contains(LineTableModel::SelectedRole))
                             stateChanged();
+                        if (roles.isEmpty() || roles.contains(LineTableModel::OnFrameRole))
+                            updateOnFrameTicks();
                     }),
         };
         if (auto *lines = sourceLines(m_model))
@@ -128,6 +131,26 @@ void LineGrid::modelLayoutChanged()
     updateViewport();
     update();
     stateChanged();
+    updateOnFrameTicks();
+}
+
+void LineGrid::updateOnFrameTicks()
+{
+    QList<qreal> ticks;
+    const auto *lines = m_model ? sourceLines(m_model) : nullptr;
+    if (const int rows = m_model ? m_model->rowCount() : 0; lines && rows > 0) {
+        std::vector<int> marked;
+        for (const auto id : lines->linesOnFrame())
+            if (const int row = rowOfLine(core::LineId{id}); row >= 0)
+                marked.push_back(row);
+        std::ranges::sort(marked);
+        for (const int row : marked)
+            ticks.push_back((row + 0.5) / rows);
+    }
+    if (ticks != m_onFrameTicks) {
+        m_onFrameTicks = std::move(ticks);
+        emit onFrameTicksChanged();
+    }
 }
 
 namespace {
@@ -955,6 +978,13 @@ QColor commentInk(const theme::Roles &roles, const QColor &background)
     return theme::contrastRatio(roles.muted, background) >= 4.5 ? roles.muted : roles.text;
 }
 
+QColor onFrameTint(const theme::Roles &roles, const QColor &row)
+{
+    QColor tint = roles.warning;
+    tint.setAlphaF(0.18f);
+    return QColor(theme::composite(tint, row).rgb());
+}
+
 QColor selectionOver(const QColor &colour, const QColor &selection)
 {
     const int r = selection.red(), g = selection.green(), b = selection.blue(), invA = 0xFF - selection.alpha();
@@ -1074,6 +1104,18 @@ void LineGrid::drawComparisonMarks(QPainter *painter, const QRectF &cell, const 
     painter->restore();
 }
 
+namespace {
+
+QString misspelledWord(const QString &text, int start, int end)
+{
+    QString word = text.mid(start, end - start + 1);
+    while (!word.isEmpty() && word.back().isSpace() && word.back().unicode() < 127)
+        word.chop(1);
+    return word;
+}
+
+}
+
 void LineGrid::drawSpellMarks(QPainter *painter, const QRectF &cell, QString text, const QVariantList &marks) const
 {
     if (marks.size() < 2)
@@ -1089,11 +1131,8 @@ void LineGrid::drawSpellMarks(QPainter *painter, const QRectF &cell, QString tex
     painter->setBrush(Qt::NoBrush);
     for (qsizetype s = 0; s + 1 < marks.size(); s += 2) {
         const int start = marks[s].toInt(), end = marks[s + 1].toInt();
-        QString error = text.mid(start, end - start + 1);
-        while (!error.isEmpty() && error.back().isSpace() && error.back().unicode() < 127)
-            error.chop(1);
         const double left = cell.x() + (start > 0 ? metrics.horizontalAdvance(text.left(start)) : 0);
-        const double right = std::min(left + metrics.horizontalAdvance(error), cell.right());
+        const double right = std::min(left + metrics.horizontalAdvance(misspelledWord(text, start, end)), cell.right());
         if (left >= right)
             continue;
         QPainterPath wave(QPointF(left, y));
@@ -1102,6 +1141,29 @@ void LineGrid::drawSpellMarks(QPainter *painter, const QRectF &cell, QString tex
             wave.lineTo(std::min(x + 3, right), up ? y - 2.5 : y);
         painter->drawPath(wave);
     }
+    painter->restore();
+}
+
+void LineGrid::drawCurrentSpellMark(QPainter *painter, const QRectF &cell, QString text, const QVariantList &mark) const
+{
+    if (mark.size() < 2)
+        return;
+    text.replace(QLatin1Char('\t'), QLatin1Char(' '));
+    const QFontMetricsF metrics(painter->font());
+    const int start = mark[0].toInt(), end = mark[1].toInt();
+    const double left = cell.x() + (start > 0 ? metrics.horizontalAdvance(text.left(start)) : 0);
+    const double right = std::min(left + metrics.horizontalAdvance(misspelledWord(text, start, end)), cell.right());
+    if (left >= right)
+        return;
+    const auto &state = theme::current();
+    const bool ringed = themes::isHighContrast(state.type);
+    const double top = cell.top() + (cell.height() - metrics.height()) / 2;
+    painter->save();
+    painter->setClipRect(cell, Qt::IntersectClip);
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(ringed ? QPen(state.roles.danger, 1) : QPen(Qt::NoPen));
+    painter->setBrush(theme::tintFill(state, state.roles.danger, 0.18F));
+    painter->drawRoundedRect(QRectF(left - 1, top, right - left + 2, metrics.height()).adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
     painter->restore();
 }
 
@@ -1164,6 +1226,8 @@ void LineGrid::paint(QPainter *painter)
     const QVariantList labelColours =
         m_model ? m_model->headerData(0, Qt::Horizontal, LineTableModel::LabelColoursRole).toList() : QVariantList();
     const bool numberShown = columns > 0 && modelColumn(0) == LineTableModel::NumberColumn;
+    QFont monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    monoFont.setPointSizeF(std::max(painter->font().pointSizeF() * 12 / 13, 8.0));
     painter->save();
     painter->setClipRect(QRectF(0, m_geometry.headerHeight, viewWidth, m_viewport.height() - m_geometry.headerHeight));
     for (int row = first; row < first + count; ++row) {
@@ -1179,6 +1243,8 @@ void LineGrid::paint(QPainter *painter)
             background = selected ? selectionOver(content.gridComment, content.comparisonSelection) : content.gridComment;
         else if (selected)
             background = roles.select;
+        else if (idx.data(LineTableModel::OnFrameRole).toBool())
+            background = onFrameTint(roles, background);
         const int comparison = idx.data(LineTableModel::ComparisonRole).toInt();
         painter->fillRect(QRectF(0, top, viewWidth, rh), background);
         const auto compared =
@@ -1243,11 +1309,24 @@ void LineGrid::paint(QPainter *painter)
                 foldIndent + (mc == LineTableModel::TextColumn
                                   ? kGroupIndent * idx.data(LineTableModel::GroupDepthRole).toInt()
                                   : 0) + (mc == LineTableModel::NumberColumn ? numberIndent() : 0);
+            const bool untranslated =
+                mc == LineTableModel::TextColumn && idx.data(LineTableModel::UntranslatedRole).toBool();
+            const bool quiet = m_mutedNumberAndStart &&
+                               (mc == LineTableModel::NumberColumn || mc == LineTableModel::StartColumn);
+            if (untranslated || quiet) {
+                painter->save();
+                QFont font = quiet ? monoFont : painter->font();
+                font.setItalic(untranslated);
+                painter->setFont(font);
+                painter->setPen(commentInk(roles, compared.value_or(background)));
+            }
             if (mc == LineTableModel::TextColumn) {
                 drawReviewMarks(painter, QRectF(x + 4 + indent, top, widths[c] - 8 - indent, rh), text,
                                 idx.data(LineTableModel::ReviewMarksRole).toList());
                 drawSpellMarks(painter, QRectF(x + 4 + indent, top, widths[c] - 8 - indent, rh), text,
                                idx.data(LineTableModel::SpellMarksRole).toList());
+                drawCurrentSpellMark(painter, QRectF(x + 4 + indent, top, widths[c] - 8 - indent, rh), text,
+                                     idx.data(LineTableModel::CurrentSpellMarkRole).toList());
                 if (comparison == 2 && !comparisonColours.isEmpty())
                     drawComparisonMarks(painter, QRectF(x + 4 + indent, top, widths[c] - 8 - indent, rh), text,
                                         idx.data(LineTableModel::ComparisonMarksRole).toList(),
@@ -1271,6 +1350,8 @@ void LineGrid::paint(QPainter *painter)
             painter->drawText(QRectF(x + 4 + indent, top, room, rh), Qt::AlignVCenter | Qt::TextSingleLine,
                               QFontMetricsF(painter->font()).elidedText(text, Qt::ElideRight, room));
             if (onLabel || count)
+                painter->restore();
+            if (untranslated || quiet)
                 painter->restore();
             if (mc == LineTableModel::TextColumn && idx.data(LineTableModel::UnplacedRunsRole).toBool()) {
                 const double right = x + widths[c] - 1;

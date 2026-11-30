@@ -69,7 +69,8 @@ TEST(PluginManifest, EveryFieldReads)
     json["contributes"] = *Json::parse(R"({"commands": [{"id": "greet", "title": "Greet"}],
         "panels": [{"id": "board", "title": "Board"}, {"id": "notes", "title": "Notes", "area": "bottom"}],
         "settings": [{"id": "loud", "title": "Loud", "type": "boolean", "default": false},
-                     {"id": "mode", "title": "Mode", "type": "choice", "options": ["a", "b"], "default": "b"},
+                     {"id": "mode", "title": "Mode", "type": "choice",
+                      "options": [{"value": "a", "title": "A"}, {"value": "b", "title": "B"}], "default": "b"},
                      {"id": "count", "title": "Count", "type": "integer", "default": 3, "minimum": 1}]})");
     const auto m = parse(json);
     ASSERT_TRUE(m) << m.error().at << " " << m.error().detail;
@@ -294,8 +295,14 @@ TEST(PluginManifest, RepeatedIdsAndBadDefaultsAreRefused)
     EXPECT_EQ(repeated.kind, Kind::DuplicateId);
     EXPECT_EQ(repeated.at, "/contributes/commands/1/id");
 
-    json["contributes"] = *Json::parse(R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": ["a"], "default": "z"}]})");
+    json["contributes"] = *Json::parse(
+        R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": [{"value": "a", "title": "A"}], "default": "z"}]})");
     EXPECT_EQ(problem(json).kind, Kind::BadDefault);
+    json["contributes"] = *Json::parse(
+        R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": [{"value": "a", "title": "A"}], "default": "A"}]})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
+    json["contributes"] = *Json::parse(R"({"settings": [{"id": "m", "title": "M", "type": "choice", "options": ["a"], "default": "a"}]})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
     json["contributes"] = *Json::parse(R"({"settings": [{"id": "n", "title": "N", "type": "number", "default": 0.5, "minimum": 1}]})");
     EXPECT_EQ(problem(json).at, "/contributes/settings/0/default");
     json["contributes"] = *Json::parse(R"({"settings": [{"id": "n", "title": "N", "type": "integer", "default": 0.5}]})");
@@ -767,6 +774,79 @@ TEST(PluginManifest, AnMcpServerNamesADeclaredProgramWithoutTheApi)
     EXPECT_EQ(problem(json).detail, "an MCP server's program can't have \"api\": true");
     server["program"] = Json(std::string("srv"));
     json["contributes"]["mcpServers"].push(*Json::parse(R"({"id": "tools", "title": "Again", "program": "srv"})"));
+    EXPECT_EQ(problem(json).kind, ManifestProblem::Kind::DuplicateId);
+}
+
+TEST(PluginManifest, AnAiToolNamesADeclaredCommandOnceWithSchemasInTheSubset)
+{
+    Json json = minimal();
+    json["contributes"] = *Json::parse(R"({"commands": [{"id": "count", "title": "Count"}, {"id": "fix", "title": "Fix"}],
+        "aiTools": [{"command": "count", "description": "Counts words", "mark": "read",
+            "parameters": {"type": "object", "properties": {"line": {"type": "integer"}}, "additionalProperties": false},
+            "result": {"type": "object", "properties": {"words": {"type": "integer"}}}},
+            {"command": "fix", "description": "Fixes", "mark": "write",
+            "parameters": {"type": "object", "additionalProperties": false}}]})");
+    const auto parsed = parse(json);
+    ASSERT_TRUE(parsed) << parsed.error().at << " " << parsed.error().detail;
+    ASSERT_EQ(parsed->aiTools.size(), 2u);
+    EXPECT_EQ(parsed->aiTools[0].command, "count");
+    EXPECT_EQ(parsed->aiTools[0].description, "Counts words");
+    EXPECT_TRUE(parsed->aiTools[0].read);
+    EXPECT_EQ(parsed->aiTools[0].parameters.find("properties")->find("line")->find("type")->asString(), "integer");
+    EXPECT_TRUE(parsed->aiTools[0].result.isObject());
+    EXPECT_FALSE(parsed->aiTools[1].read);
+    EXPECT_TRUE(parsed->aiTools[1].result.isNull());
+
+    Json &tool = json["contributes"]["aiTools"].asArray()[1];
+    tool["command"] = Json(std::string("nope"));
+    EXPECT_EQ(problem(json).kind, Kind::UnknownCommand);
+    tool["command"] = Json(std::string("count"));
+    EXPECT_EQ(problem(json).kind, Kind::DuplicateId);
+    tool["command"] = Json(std::string("fix"));
+    tool["parameters"] = *Json::parse(R"({"type": "object", "additionalProperties": true})");
+    EXPECT_EQ(problem(json).kind, Kind::Schema);
+    tool["parameters"] = *Json::parse(R"({"type": "object", "additionalProperties": false, "if": {}})");
+    EXPECT_EQ(problem(json).at, "/contributes/aiTools/1/parameters");
+    tool["parameters"] = *Json::parse(R"({"type": "object", "additionalProperties": false})");
+    tool["result"] = *Json::parse(R"({"type": "thing"})");
+    EXPECT_EQ(problem(json).at, "/contributes/aiTools/1/result");
+}
+
+TEST(PluginManifest, ALanguageServerNamesADeclaredProgramWithoutTheApiAndKeepsItsDefaults)
+{
+    Json json = minimal();
+    json["permissions"] = *Json::parse(R"({"programs": "Checks prose"})");
+    json["contributes"] = *Json::parse(R"({"programs": [{"id": "core", "title": "Core", "api": true,
+        "platforms": {"linux-x64": {"path": "bin/core"}}}, {"id": "ls", "title": "Server", "platforms": {"linux-x64": {"path": "bin/ls"}}}],
+        "languageServers": [{"id": "prose", "title": "Prose", "program": "ls"},
+            {"id": "lines", "title": "Lines", "program": "ls", "scope": "line", "fields": ["translation"], "tags": "keep",
+             "languageId": "markdown", "initializationOptions": {"level": 2}}]})");
+    const auto parsed = parse(json);
+    ASSERT_TRUE(parsed) << parsed.error().at << " " << parsed.error().detail;
+    ASSERT_EQ(parsed->languageServers.size(), 2u);
+    const LanguageServer &prose = parsed->languageServers[0];
+    EXPECT_EQ(prose.id, "prose");
+    EXPECT_EQ(prose.title, "Prose");
+    EXPECT_EQ(prose.program, "ls");
+    EXPECT_EQ(prose.scope, LanguageServer::Scope::Document);
+    EXPECT_EQ(prose.fields, std::vector<std::string>{"text"});
+    EXPECT_EQ(prose.tags, LanguageServer::Tags::Blank);
+    EXPECT_EQ(prose.languageId, "plaintext");
+    EXPECT_TRUE(prose.initializationOptions.isNull());
+    const LanguageServer &lines = parsed->languageServers[1];
+    EXPECT_EQ(lines.scope, LanguageServer::Scope::Line);
+    EXPECT_EQ(lines.fields, std::vector<std::string>{"translation"});
+    EXPECT_EQ(lines.tags, LanguageServer::Tags::Keep);
+    EXPECT_EQ(lines.languageId, "markdown");
+    EXPECT_EQ(lines.initializationOptions.dump(), R"({"level":2})");
+
+    Json &server = json["contributes"]["languageServers"].asArray()[0];
+    server["program"] = Json(std::string("nope"));
+    EXPECT_EQ(problem(json).at, "/contributes/languageServers/0/program");
+    server["program"] = Json(std::string("core"));
+    EXPECT_EQ(problem(json).detail, "a language server's program can't have \"api\": true");
+    server["program"] = Json(std::string("ls"));
+    json["contributes"]["languageServers"].push(*Json::parse(R"({"id": "prose", "title": "Again", "program": "ls"})"));
     EXPECT_EQ(problem(json).kind, ManifestProblem::Kind::DuplicateId);
 }
 

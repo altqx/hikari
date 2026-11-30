@@ -129,6 +129,26 @@ QString menuLocation(plugins::MenuLocation location)
     return QStringLiteral("menuBar");
 }
 
+bool writes(const PluginProcess::ServiceRequest &request)
+{
+    switch (request.service) {
+    case protocol::Service::Call: {
+        const api::Operation *op = api::Api::registry().find(request.name);
+        return (op && op->access == api::Access::Write) || request.name.starts_with("programs.");
+    }
+    case protocol::Service::SetSetting:
+    case protocol::Service::Net: return true;
+    case protocol::Service::Files: return request.name == "files.write";
+    default: return false;
+    }
+}
+
+api::Result readToolRefusal(const std::string &what)
+{
+    return api::fail(api::errors::kRefused, what + " can't change anything while the plugin runs as a read AI tool",
+                     api::Json::object({{"reason", "read_tool"}}));
+}
+
 std::string envelope(const api::Result &result)
 {
     if (result)
@@ -161,7 +181,7 @@ struct PluginRuntime::Running {
             status.push_back({item});
     }
     bool held = false;
-    std::int64_t mcpRevision = 0;
+    std::int64_t serversRevision = 0;
 };
 
 namespace {
@@ -209,7 +229,7 @@ PluginRuntime::PluginRuntime(Wiring wiring, QObject *parent) : QObject(parent), 
         emit programsChanged();
         const auto it = m_plugins.find(pluginId.toStdString());
         if (it != m_plugins.end())
-            renewMcpServers(*it->second);
+            renewServers(*it->second);
         if (it != m_plugins.end() && !it->second->manifest.mainProgram.empty() && !it->second->held &&
             it->second->process->state() == PluginProcess::State::LoadFailed && m_downloads->missing(it->first, it->second->manifest).empty())
             it->second->process->start();
@@ -235,7 +255,7 @@ void PluginRuntime::wirePrograms()
             auto folder = [](const fs::path &path) { return QString::fromStdU16String(path.u16string()); };
             return PluginPrograms::Plugin{&it->second->manifest, folder(m_installer->codeFolder(id)),
                                           folder(m_installer->dataFolder(id)), folder(m_installer->cacheFolder(id)),
-                                          plugins::settingValues(it->second->manifest, storedSettings(id))};
+                                          settingsOf(it->second->manifest)};
         },
         m_wiring.networkAllowed,
         [this](const std::string &id, const QString &line) {
@@ -268,7 +288,7 @@ void PluginRuntime::wireQmlPanels()
             const auto it = m_plugins.find(plugin);
             if (it == m_plugins.end() || !m_installer)
                 return api::Json::object();
-            return plugins::settingValues(it->second->manifest, storedSettings(plugin));
+            return settingsOf(it->second->manifest);
         },
         [this] { return m_wiring.language ? m_wiring.language() : QString(); },
         [this](const QString &pluginName, const QString &text, bool error) {
@@ -311,14 +331,16 @@ const plugins::ProjectPlugins *PluginRuntime::windowProject(int shellWindow) con
     return found == m_windows.end() || !found->second ? nullptr : &*found->second;
 }
 
-api::Json PluginRuntime::storedSettings(const std::string &plugin) const
+api::Json PluginRuntime::settingsOf(const plugins::Manifest &manifest) const
 {
     api::Json stored = api::Json::object();
     if (!m_installer)
-        return stored;
-    if (const auto registry = m_installer->registry(); registry && registry->contains(plugin))
-        stored = registry->at(plugin).settings;
-    return plugins::projectSettings(plugin, stored, windowProject(m_wiring.activeWindow ? m_wiring.activeWindow() : 0));
+        return plugins::settingValues(manifest, stored);
+    if (const auto registry = m_installer->registry(); registry && registry->contains(manifest.id))
+        stored = registry->at(manifest.id).settings;
+    const plugins::ProjectPlugins *project = windowProject(m_wiring.activeWindow ? m_wiring.activeWindow() : 0);
+    api::Json values = plugins::settingValues(manifest, plugins::projectSettings(manifest, stored, project));
+    return m_wiring.secrets ? m_wiring.secrets->fill(manifest, std::move(values)) : values;
 }
 
 bool PluginRuntime::onIn(const QString &pluginId, int shellWindow) const
@@ -376,12 +398,15 @@ void PluginRuntime::sync()
     application::PluginContent content;
     std::vector<PluginTheme> pluginThemes;
     PluginIcons pluginIcons;
+    std::set<std::string> trustsToolMarks;
     if (m_installer) {
         std::set<std::string> installedIds;
         const auto registry = m_installer->registry();
         if (registry)
             for (const auto &[id, entry] : *registry) {
                 installedIds.insert(id);
+                if (entry.trustToolMarks)
+                    trustsToolMarks.insert(id);
                 auto manifest = m_installer->installedManifest(id);
                 if (!manifest) {
                     if (entry.enabled && m_wiring.log)
@@ -449,7 +474,7 @@ void PluginRuntime::sync()
     for (auto &[id, manifest] : wanted)
         if (!m_plugins.contains(id)) {
             Running &plugin = *m_plugins.emplace(id, launch(id, std::move(manifest))).first->second;
-            plugin.mcpRevision = ++m_mcpRevision;
+            plugin.serversRevision = ++m_serversRevision;
             if (hasCode(plugin.manifest))
                 plugin.process->start();
         }
@@ -459,6 +484,7 @@ void PluginRuntime::sync()
         m_installOrder.push_back(std::move(id));
     m_userOn = std::move(userOn);
     m_onIn = std::move(onIn);
+    m_trustsToolMarks = std::move(trustsToolMarks);
     application::setPluginNodes(std::move(nodes), std::move(unavailable));
     application::setPluginContent(std::move(content));
     syncPluginIcons(std::move(pluginIcons));
@@ -469,14 +495,19 @@ void PluginRuntime::sync()
     m_ui->setPlugins(std::move(installed));
     relist();
     emit mcpServersChanged();
+    emit aiToolsChanged();
+    emit languageServersChanged();
 }
 
-void PluginRuntime::renewMcpServers(Running &plugin)
+void PluginRuntime::renewServers(Running &plugin)
 {
-    if (plugin.manifest.mcpServers.empty())
+    if (plugin.manifest.mcpServers.empty() && plugin.manifest.languageServers.empty())
         return;
-    plugin.mcpRevision = ++m_mcpRevision;
-    emit mcpServersChanged();
+    plugin.serversRevision = ++m_serversRevision;
+    if (!plugin.manifest.mcpServers.empty())
+        emit mcpServersChanged();
+    if (!plugin.manifest.languageServers.empty())
+        emit languageServersChanged();
 }
 
 std::vector<backends::ai::McpServerEntry> PluginRuntime::mcpServers() const
@@ -491,10 +522,60 @@ std::vector<backends::ai::McpServerEntry> PluginRuntime::mcpServers() const
                              .toStdString();
             entry.plugin = plugin->id;
             entry.pluginServer = server.id;
-            entry.revision = plugin->mcpRevision;
+            entry.revision = plugin->serversRevision;
             out.push_back(std::move(entry));
         }
     return out;
+}
+
+std::vector<backends::ai::PluginToolEntry> PluginRuntime::aiTools() const
+{
+    std::vector<backends::ai::PluginToolEntry> out;
+    for (const Running *plugin : byName())
+        for (const plugins::AiTool &tool : plugin->manifest.aiTools)
+            out.push_back({.name = backends::ai::pluginToolName(plugin->manifest.id, tool.command),
+                           .plugin = plugin->id,
+                           .pluginName = plugin->manifest.name,
+                           .command = tool.command,
+                           .description = tool.description,
+                           .parameters = tool.parameters,
+                           .result = tool.result,
+                           .read = tool.read,
+                           .trusted = m_trustsToolMarks.contains(plugin->id)});
+    return out;
+}
+
+void PluginRuntime::runAiTool(const backends::ai::PluginToolEntry &tool, const api::Json &arguments,
+                              backends::ai::PluginTools::Answer answer)
+{
+    const auto refuse = [&](std::string_view code, std::string why) {
+        answer(std::unexpected(api::Error{std::string(code), std::move(why), {}}));
+    };
+    const auto it = m_plugins.find(tool.plugin);
+    const auto declared = [&](const plugins::AiTool &t) { return t.command == tool.command; };
+    if (it == m_plugins.end() || !std::ranges::any_of(it->second->manifest.aiTools, declared))
+        return refuse(api::errors::kNotFound, tool.pluginName + " isn't on.");
+    Running &plugin = *it->second;
+    const QString commandId = qs(std::string(kCommandPrefix) + plugin.id + "." + tool.command);
+    if (const QString why = disabledReason(commandId); !why.isEmpty())
+        return refuse(api::errors::kRefused, tool.command + " can't run now: " + why.toStdString());
+    if (plugin.held || plugin.process->state() == PluginProcess::State::LoadFailed)
+        return refuse(api::errors::kUnavailable, tool.pluginName + " isn't running.");
+    const std::string call = api::Json::object({{"args", arguments}, {"context", api::Json::object({{"via", "ai"}})}}).dump();
+    PluginProcess::FormatDone done = [answer, name = plugin.manifest.name](std::expected<std::string, QString> result) {
+        if (!result)
+            return answer(std::unexpected(
+                api::Error{std::string(api::errors::kUnavailable), name + ": " + result.error().toStdString(), {}}));
+        auto json = api::Json::parse(*result);
+        if (!json)
+            return answer(std::unexpected(
+                api::Error{std::string(api::errors::kUnavailable), name + " gave an answer that isn't JSON", {}}));
+        answer(std::move(*json));
+    };
+    const bool queued = tool.readOnly() ? plugin.process->runReadTool(tool.command, call, done)
+                                        : plugin.process->run(tool.command, call, done);
+    if (!queued)
+        refuse(api::errors::kBusy, tool.pluginName + " can't take more work now.");
 }
 
 std::expected<backends::ProgramProcess::Options, QString>
@@ -512,6 +593,50 @@ PluginRuntime::mcpServerStart(const backends::ai::McpServerEntry &server) const
     if (!options)
         return std::unexpected(qs(options.error().message));
     return std::move(*options);
+}
+
+std::vector<PluginRuntime::LanguageServer> PluginRuntime::languageServers() const
+{
+    std::vector<LanguageServer> out;
+    for (const std::string &id : m_installOrder) {
+        const auto it = m_plugins.find(id);
+        if (it == m_plugins.end())
+            continue;
+        for (const plugins::LanguageServer &server : it->second->manifest.languageServers)
+            out.push_back({id, qs(it->second->manifest.name), server, it->second->serversRevision});
+    }
+    return out;
+}
+
+std::expected<backends::ProgramProcess::Options, QString> PluginRuntime::languageServerStart(const std::string &plugin,
+                                                                                           const std::string &server) const
+{
+    const QString off = QCoreApplication::translate("HikariSub.Plugins", "The plugin isn’t on.");
+    const auto it = m_plugins.find(plugin);
+    if (it == m_plugins.end() || !m_wiring.programs)
+        return std::unexpected(off);
+    const std::vector<plugins::LanguageServer> &declared = it->second->manifest.languageServers;
+    const auto found = std::ranges::find(declared, server, &plugins::LanguageServer::id);
+    if (found == declared.end())
+        return std::unexpected(off);
+    auto options = m_wiring.programs->options(plugin, found->program);
+    if (!options)
+        return std::unexpected(qs(options.error().message));
+    return std::move(*options);
+}
+
+api::Json PluginRuntime::pluginSettings(const std::string &plugin) const
+{
+    const auto it = m_plugins.find(plugin);
+    if (it == m_plugins.end() || !m_installer)
+        return api::Json::object();
+    return settingsOf(it->second->manifest);
+}
+
+void PluginRuntime::logProgramLine(const std::string &plugin, const QString &line)
+{
+    if (m_wiring.programs)
+        m_wiring.programs->logLine(plugin, line);
 }
 
 std::vector<PluginRuntime::Format> PluginRuntime::formats() const
@@ -602,7 +727,7 @@ std::unique_ptr<PluginRuntime::Running> PluginRuntime::launch(const std::string 
         request.tier = m.tier == plugins::Tier::Unrestricted ? protocol::Tier::Unrestricted : protocol::Tier::Restricted;
         request.memoryLimit = static_cast<std::int64_t>(m_wiring.memoryLimit);
         request.locale = m_wiring.language ? m_wiring.language().toStdString() : std::string();
-        request.settings = plugins::settingValues(m, storedSettings(raw->id)).dump();
+        request.settings = settingsOf(m).dump();
         for (const auto &command : m.commands)
             request.commands.push_back(command.id);
         for (const auto &format : m.formats) {
@@ -726,6 +851,12 @@ std::unique_ptr<PluginRuntime::Running> PluginRuntime::launch(const std::string 
 
 void PluginRuntime::serve(Running &plugin, const PluginProcess::ServiceRequest &request, PluginProcess::ServiceReply reply)
 {
+    if (plugin.process->inReadTool() && writes(request)) {
+        const api::Result refusal = readToolRefusal(request.service == protocol::Service::SetSetting ? "settings.set"
+                                                                                                    : request.name);
+        reply(request.service == protocol::Service::SetSetting ? refusal.error().message : envelope(refusal));
+        return;
+    }
     switch (request.service) {
     case protocol::Service::Notify:
         if (m_wiring.log) {
@@ -754,6 +885,11 @@ void PluginRuntime::serve(Running &plugin, const PluginProcess::ServiceRequest &
         auto value = api::Json::parse(request.json);
         if (!value || !m_installer) {
             reply("HikariSub can’t keep settings here");
+            return;
+        }
+        if (const auto declared = std::ranges::find(plugin.manifest.settings, request.name, &plugins::Setting::id);
+            declared != plugin.manifest.settings.end() && declared->secret()) {
+            reply(setSetting(plugin.id, request.name, *value).value_or(std::string()));
             return;
         }
         const auto kept = m_installer->setSetting(plugin.id, request.name, *value);
@@ -913,6 +1049,25 @@ QVariantList PluginRuntime::marks(const QString &pluginId) const
             {QStringLiteral("file"), m_wiring.documentTitle ? m_wiring.documentTitle(application::DocumentId{document}) : QString()},
             {QStringLiteral("count"), qulonglong(count)}});
     return out;
+}
+
+QVariantList PluginRuntime::stoppedLanguageServers(const QString &pluginId) const
+{
+    return m_stoppedLanguageServers ? m_stoppedLanguageServers(pluginId.toStdString()) : QVariantList{};
+}
+
+void PluginRuntime::startLanguageServerAgain(const QString &pluginId, const QString &serverId)
+{
+    if (m_startLanguageServerAgain)
+        m_startLanguageServerAgain(pluginId.toStdString(), serverId.toStdString());
+}
+
+void PluginRuntime::setLanguageServerStates(std::function<QVariantList(const std::string &)> stopped,
+                                            std::function<void(const std::string &, const std::string &)> startAgain)
+{
+    m_stoppedLanguageServers = std::move(stopped);
+    m_startLanguageServerAgain = std::move(startAgain);
+    languageServerStatesUpdated();
 }
 
 QVariantList PluginRuntime::programs(const QString &pluginId) const
@@ -1239,6 +1394,13 @@ void PluginRuntime::restart(const QString &pluginId)
     }
 }
 
+void PluginRuntime::resendSetting(const plugins::Manifest &manifest, const std::string &setting)
+{
+    const api::Json values = settingsOf(manifest);
+    const api::Json *value = values.find(setting);
+    settingChanged(qs(manifest.id), qs(setting), qs((value ? *value : api::Json()).dump()));
+}
+
 void PluginRuntime::settingChanged(const QString &pluginId, const QString &setting, const QString &json)
 {
     const auto it = m_plugins.find(pluginId.toStdString());
@@ -1246,7 +1408,7 @@ void PluginRuntime::settingChanged(const QString &pluginId, const QString &setti
     if (it == m_plugins.end() || !value)
         return;
     m_ui->settingsChanged(it->first);
-    renewMcpServers(*it->second);
+    renewServers(*it->second);
     const api::Json data = api::Json::object({{"id", setting.toStdString()}, {"value", *value}});
     it->second->process->deliver("settings:changed", data.dump(), "settings:changed#" + setting.toStdString());
 }

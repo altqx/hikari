@@ -151,6 +151,8 @@ constexpr HotkeyAction kActions[] = {
         {"GRID_COPY_COLUMNS", 4554},
         {"GRID_SET_FPS_FROM_VIDEO", 4555},
         {"GRID_SET_NEW_FPS", 4556},
+        {"GRID_MOVE_UP", 4559},
+        {"GRID_MOVE_DOWN", 4560},
         {"GLOBAL_SAVE_SUBS", 5000},
         {"GLOBAL_SAVE_ALL_SUBS", 5001},
         {"GLOBAL_SAVE_SUBS_AS", 5002},
@@ -447,10 +449,45 @@ constexpr HotkeyAction kActions[] = {
         {"GLOBAL_SAVE_SELECTED_AUDIO", 5349},
         {"GLOBAL_SAVE_KEYFRAMES", 5350},
         {"GLOBAL_CLOSE_KEYFRAMES", 5351},
+        {"GLOBAL_GRID_TAGS_SHOW", 5354},
+        {"GLOBAL_GRID_TAGS_REPLACE", 5355},
+        {"GLOBAL_GRID_TAGS_HIDE", 5356},
+        {"GLOBAL_REMOVE_TEXT_KEEP_TAGS", 5357},
+        {"GLOBAL_GRID_MARK_CURRENT_FRAME", 5358},
+        {"GLOBAL_JUMP_TO", 5361},
+        {"GLOBAL_VIDEO_ZOOM_50", 5362},
+        {"GLOBAL_VIDEO_ZOOM_100", 5363},
+        {"GLOBAL_VIDEO_ZOOM_200", 5364},
+        {"GLOBAL_VIDEO_ZOOM_IN", 5365},
+        {"GLOBAL_VIDEO_ZOOM_OUT", 5366},
+        {"GLOBAL_VIDEO_ZOOM_FIT", 5367},
+        {"GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", 5368},
+        {"GLOBAL_NEXT_SUBTITLE_BOUNDARY", 5369},
+        {"GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY", 5370},
         {"GLOBAL_REOPEN_WITH_ENCODING", 5371},
+        {"GLOBAL_OPEN_ATTACHMENTS", 5372},
         {"GLOBAL_QUICK_FIX", 5373},
         {"GLOBAL_FULL_SCREEN_TYPESETTING", 5374},
         {"GLOBAL_IMPORT_TEXT", 5375},
+        {"NODE_GRAPH_ADD_NODE", 6001},
+        {"NODE_GRAPH_SELECT_ALL", 6006},
+        {"NODE_GRAPH_DELETE", 6008},
+        {"NODE_GRAPH_GROUP", 6011},
+        {"NODE_GRAPH_ENTER_GROUP", 6013},
+        {"NODE_GRAPH_LEAVE_GROUP", 6014},
+        {"NODE_GRAPH_FIT", 6015},
+        {"NODE_GRAPH_FRAME_SELECTION", 6016},
+        {"NODE_GRAPH_ZOOM_100", 6017},
+        {"NODE_GRAPH_ZOOM_IN", 6018},
+        {"NODE_GRAPH_ZOOM_OUT", 6019},
+        {"NODE_GRAPH_SELECT_LEFT", 6020},
+        {"NODE_GRAPH_SELECT_RIGHT", 6021},
+        {"NODE_GRAPH_SELECT_UP", 6022},
+        {"NODE_GRAPH_SELECT_DOWN", 6023},
+        {"NODE_GRAPH_MOVE_LEFT", 6024},
+        {"NODE_GRAPH_MOVE_RIGHT", 6025},
+        {"NODE_GRAPH_MOVE_UP", 6026},
+        {"NODE_GRAPH_MOVE_DOWN", 6027},
 };
 
 struct NameRow {
@@ -576,6 +613,8 @@ constexpr NameRow kNames[] = {
         {4525, "Split lines by wraps"},
         {4557, "Split lines at tag blocks"},
         {4558, "Split lines every N frames or seconds…"},
+        {4559, "Move lines up"},
+        {4560, "Move lines down"},
         {5025, "Script properties"},
         {5114, "Check for updates"},
         {5110, "About"},
@@ -589,7 +628,7 @@ constexpr NameRow kNames[] = {
         {5028, "Font collector"},
         {5112, "User guide"},
         {5111, "Credits"},
-        {5029, "Hide tags in the Grid"},
+        {5029, "Cycle tags in the Grid"},
         {5008, "History"},
         {5152, "Merge with previous line"},
         {5153, "Merge with next line"},
@@ -867,10 +906,45 @@ constexpr NameRow kNames[] = {
         {5349, "Save audio of selected lines…"},
         {5350, "Save keyframes…"},
         {5351, "Close keyframes"},
+        {5354, "Show tags in the Grid"},
+        {5355, "Replace tags in the Grid with a symbol"},
+        {5356, "Hide tags in the Grid"},
+        {5357, "Delete text, keep tags"},
+        {5358, "Mark lines on the current frame"},
+        {5361, "Jump to"},
+        {5362, "Zoom 50 %"},
+        {5363, "Zoom 100 %"},
+        {5364, "Zoom 200 %"},
+        {5365, "Zoom in"},
+        {5366, "Zoom out"},
+        {5367, "Zoom to fit"},
+        {5368, "Zoom to 1:1 device pixels"},
+        {5369, "Next subtitle boundary"},
+        {5370, "Previous subtitle boundary"},
         {5371, "Reopen with encoding…"},
+        {5372, "Attachments…"},
         {5373, "Quick fix"},
         {5374, "Full screen typesetting"},
         {5375, "Import text…"},
+        {6001, "Add node…"},
+        {6006, "Select all"},
+        {6008, "Delete"},
+        {6011, "Group"},
+        {6013, "Go into the group"},
+        {6014, "Go out of the group"},
+        {6015, "Fit the graph"},
+        {6016, "Frame the selection"},
+        {6017, "Zoom to 100 %"},
+        {6018, "Zoom in"},
+        {6019, "Zoom out"},
+        {6020, "Select the nearest node left"},
+        {6021, "Select the nearest node right"},
+        {6022, "Select the nearest node up"},
+        {6023, "Select the nearest node down"},
+        {6024, "Move the selection left"},
+        {6025, "Move the selection right"},
+        {6026, "Move the selection up"},
+        {6027, "Move the selection down"},
 };
 
 struct DefaultRow {
@@ -901,6 +975,11 @@ constexpr DefaultRow kMainDefaults[] = {
         {5156, GlobalHotkey, "Delete line", "Shift-Delete"},
         {5045, GlobalHotkey, "Set start time from video", "Ctrl-Left"},
         {5046, GlobalHotkey, "Set end time from video", "Ctrl-Right"},
+        {5361, GlobalHotkey, "Jump to", "Ctrl-G"},
+        {5365, GlobalHotkey, "Zoom in", "Ctrl-Num +"},
+        {5366, GlobalHotkey, "Zoom out", "Ctrl-Num -"},
+        {5369, GlobalHotkey, "Next subtitle boundary", "Ctrl-Shift-Right"},
+        {5370, GlobalHotkey, "Previous subtitle boundary", "Ctrl-Shift-Left"},
         {5040, GlobalHotkey, "Play or pause", "Alt-Space"},
         {5041, GlobalHotkey, "Go to previous frame", "Left"},
         {5042, GlobalHotkey, "Go to next frame", "Right"},
@@ -926,6 +1005,8 @@ constexpr DefaultRow kMainDefaults[] = {
         {4554, GridHotkey, "Copy columns", "Ctrl-Shift-C"},
         {4553, GridHotkey, "Paste columns", "Ctrl-Shift-V"},
         {4534, GridHotkey, "Show subtitles preview", "Ctrl-Q"},
+        {4559, GridHotkey, "Move lines up", "Alt-Up"},
+        {4560, GridHotkey, "Move lines down", "Alt-Down"},
         {2000, VideoHotkey, "Play or pause", "Space"},
         {2002, VideoHotkey, "5 seconds forward", "L"},
         {2003, VideoHotkey, "5 seconds backward", ";"},
@@ -971,6 +1052,27 @@ constexpr DefaultRow kMainDefaults[] = {
         {3028, EditorHotkey, "Place run 9", "Alt-9"},
         {3010, EditorHotkey, "Apply changes", "Ctrl-Enter"},
         {3011, EditorHotkey, "Apply the changes and go to the next line", "Enter"},
+        {5244, GlobalHotkey, "Node effects", "Ctrl-Shift-E"},
+        {5338, GlobalHotkey, "Typesetting graph…", "Ctrl-Shift-G"},
+        {6001, NodeGraphHotkey, "Add node…", "Shift-A"},
+        {6006, NodeGraphHotkey, "Select all", "Ctrl-A"},
+        {6008, NodeGraphHotkey, "Delete", "Delete"},
+        {6011, NodeGraphHotkey, "Group", "Ctrl-G"},
+        {6013, NodeGraphHotkey, "Go into the group", "Enter"},
+        {6014, NodeGraphHotkey, "Go out of the group", "Backspace"},
+        {6015, NodeGraphHotkey, "Fit the graph", "Home"},
+        {6016, NodeGraphHotkey, "Frame the selection", "F"},
+        {6017, NodeGraphHotkey, "Zoom to 100 %", "Ctrl-0"},
+        {6018, NodeGraphHotkey, "Zoom in", "Ctrl-="},
+        {6019, NodeGraphHotkey, "Zoom out", "Ctrl--"},
+        {6020, NodeGraphHotkey, "Select the nearest node left", "Left"},
+        {6021, NodeGraphHotkey, "Select the nearest node right", "Right"},
+        {6022, NodeGraphHotkey, "Select the nearest node up", "Up"},
+        {6023, NodeGraphHotkey, "Select the nearest node down", "Down"},
+        {6024, NodeGraphHotkey, "Move the selection left", "Ctrl-Left"},
+        {6025, NodeGraphHotkey, "Move the selection right", "Ctrl-Right"},
+        {6026, NodeGraphHotkey, "Move the selection up", "Ctrl-Up"},
+        {6027, NodeGraphHotkey, "Move the selection down", "Ctrl-Down"},
 };
 constexpr DefaultRow kAudioDefaults[] = {
         {1010, AudioHotkey, "Apply changes", "Enter"},
@@ -1003,8 +1105,8 @@ constexpr DefaultRow kAudioDefaults[] = {
         {1032, AudioHotkey, "Faster", "]"},
 };
 
-constexpr std::string_view kWindowNames[] = {"Global", "Subtitles", "Editor", "Video", "Audio"};
-constexpr std::string_view kWindowLetters = "GSEVA";
+constexpr std::string_view kWindowNames[] = {"Global", "Subtitles", "Editor", "Video", "Audio", "Node graph"};
+constexpr std::string_view kWindowLetters = "GSEVAN";
 
 std::string trim(std::string_view s)
 {
@@ -1109,6 +1211,11 @@ bool inVideoPlayRange(int id)
     return id >= kVideoPlayPause && id <= kVideo5SecondsBackward;
 }
 
+bool videoOrAudio(int type)
+{
+    return type == VideoHotkey || type == AudioHotkey;
+}
+
 std::string reportName(const HotkeyId &key, const Hotkey &hotkey)
 {
     auto name = hotkeyName(key.id);
@@ -1206,6 +1313,8 @@ int hotkeyType(int id)
         return EditorHotkey;
     if (id < kGlobalFirst)
         return GridHotkey;
+    if (id >= kNodeGraphFirst && id <= kNodeGraphLast)
+        return NodeGraphHotkey;
     return GlobalHotkey;
 }
 
@@ -1525,19 +1634,24 @@ void HotkeyList::append(std::string text, std::string name, std::string accel, H
 void HotkeyList::build(const HotkeyMap &live, const std::function<bool(int id)> &hidden)
 {
     HotkeyMap mapped = live;
-    const auto &names = hotkeyNames();
+    const auto &named = hotkeyNames();
+    std::vector<std::pair<int, std::string>> names(named.begin(), named.end());
+    std::ranges::sort(names, [](const auto &a, const auto &b) {
+        const int ta = hotkeyType(a.first), tb = hotkeyType(b.first);
+        return ta != tb ? ta < tb : a.first > b.first;
+    });
     int lastType = -1;
-    for (auto cur = names.rbegin(); cur != names.rend(); ++cur) {
+    for (auto cur = names.begin(); cur != names.end(); ++cur) {
         const int htype = hotkeyType(cur->first);
         auto next = cur;
-        if ((lastType != htype && lastType != -1) || ++next == names.rend()) {
+        if ((lastType != htype && lastType != -1) || ++next == names.end()) {
             std::size_t done = 0;
             for (auto it = mapped.begin(); it != mapped.end(); ++it) {
                 if (lastType != it->first.type)
                     break;
                 ++done;
-                const auto named = names.find(it->first.id);
-                const std::string name = named != names.end() ? named->second : it->second.name;
+                const auto found = named.find(it->first.id);
+                const std::string name = found != named.end() ? found->second : it->second.name;
                 append(std::string(hotkeyWindowName(it->first.type)) + " " + name, name, it->second.accel, it->first);
             }
             for (std::size_t i = 0; i < done; ++i)
@@ -1583,6 +1697,7 @@ bool shownByFilter(int mode, const HotkeyList::Row &r)
     case 4: return r.key.type == EditorHotkey;
     case 5: return r.key.type == VideoHotkey;
     case 6: return r.key.type == AudioHotkey;
+    case 9: return r.key.type == NodeGraphHotkey;
     case 7: return r.key.id >= kFirstScriptHotkey && !isPluginCommand(r.name);
     case 8: return r.key.id >= kFirstScriptHotkey && isPluginCommand(r.name);
     default: return true;
@@ -1893,7 +2008,7 @@ std::optional<HotkeyConflict> HotkeyList::mapConflict(int index, const std::stri
     ConflictScan scan;
     for (const auto &k : found) {
         // MUST KILL: Video/Audio, and video play/seek ids, count as one window
-        if (k.type == type || (k.type >= VideoHotkey && type >= VideoHotkey) ||
+        if (k.type == type || (videoOrAudio(k.type) && videoOrAudio(type)) ||
             ((inVideoPlayRange(id) || inVideoPlayRange(k.id)) && (k.type >= GridHotkey || type >= GridHotkey))) {
             scan.doubled = true;
             scan.names = reportName(k, m_copy.at(k));

@@ -2,7 +2,7 @@
 
 How the node effects mode looks in Quiet ([#1205](https://github.com/altqx/hikari/issues/1205)). What the mode does (switching, the docks, the canvas, wiring, Add node, the keyboard, the preview, presets) is [node-effects.md](../node-effects.md#the-node-effects-mode)'s (NE2); this document says how it looks. The Template editor looks as [the Karaoke layout](karaoke-layout.md#the-template-editor) says. While either is open, Discord shows Effects ([Discord presence settings](discord-presence.md#modes)).
 
-The owner chose this design from the mode gate board on 2026-11-17 ("Lgtm", Q730–Q734; see [Decisions](#decisions)). The app doesn't change until the code card lands after the beta.4 tag.
+The owner chose this design from the mode gate board on 2026-11-17 ("Lgtm", Q730–Q734; see [Decisions](#decisions)). It is built with the [node editor](node-editor.md) parts in beta.6 ([#1436](https://github.com/altqx/hikari/issues/1436)), which also change the Node panel, the Source lines and the canvas; where the two differ, node-editor.md wins.
 
 ## The window
 
@@ -41,7 +41,7 @@ Apply is disabled with no graph and while a run is applying.
 Q732.
 
 - **The pill.** "No problems" on `raised` when the graph validates; "2 problems" with the `notice-warning` glyph, `danger` text and a 1-unit `danger` edge when it doesn't.
-- **The list.** The pill opens a popover (`panel`, radius 6, the popup shadow) headed in `muted` "2 problems · Apply waits until they're fixed". Each row is the `notice-warning` glyph in `danger`, the node id in semibold and its port or field ("sweep · at"), and under it in `muted` what's wrong. Choosing a row selects and centres the node.
+- **The list.** The pill opens a popover (`panel`, radius 6, the popup shadow) headed in `muted` "2 problems · Apply waits until they're fixed". Each row starts with the glyph of its severity: `notice-error` in `danger` for an error, `notice-warning` in `warning` for a warning (a problem with no severity is a warning), and `notice-info` in `accent` for information. Then come the node id in semibold and its port or field ("sweep · at"), and under it in `muted` what's wrong. Choosing a row selects and centres the node.
 - **On the canvas.** A node with a problem has a 2-unit `danger` edge and the `notice-warning` glyph in `danger` before its title.
 - **In the Node panel.** A Problems section lists the node's own problems the same way.
 
@@ -67,7 +67,7 @@ From the top: the node's title in semibold with its id in a monospace field at t
 
 | State | Shown |
 | --- | --- |
-| No graph | In the Graph: the `node-editor` glyph, "This file has no node effects yet" in semibold, "A graph turns karaoke lines into new lines. It is saved in the file as a Comment line, and the lines it writes are marked fx with its name." in `muted`, then **New graph** (primary), **From a preset…** and **From the library…** (quiet). Source lines: "Pick or add a graph to see the karaoke lines it applies to." |
+| No graph | In the Graph: the `node-editor` glyph, "This file has no node effects yet" in semibold, "A graph turns karaoke lines into new lines. It is saved in the file as a Comment line, and the lines it writes are marked fx with its name." in `muted`, then **New graph** (primary), **From a preset…** and **From the library** (quiet). Source lines: "Pick or add a graph to see the karaoke lines it applies to." |
 | Applying | Under the Graph's header: "Applying node effect · 212 of 412 karaoke lines" with **Stop** (quiet) over a 2-unit `accent` progress line |
 | Problems | See [Problems](#problems) |
 | Lua not trusted | See [Lua trust](#lua-trust) |

@@ -33,9 +33,11 @@
 #include "hikari/app/automation_shell.h"
 #include "hikari/app/lua_export_filters.h"
 #include "hikari/app/plugin_manager.h"
+#include "hikari/app/plugin_secrets.h"
 #include "hikari/app/plugin_marketplace.h"
 #include "hikari/app/plugin_runtime.h"
 #include "hikari/app/language_providers.h"
+#include "hikari/app/language_servers.h"
 #include "hikari/app/user_folder.h"
 #include "hikari/app/automation_reset_notice.h"
 #include "hikari/app/project_windows.h"
@@ -148,6 +150,7 @@ signals:
     // Also when a save failed or another review took the quit review's place.
     void quitCancelled();
     void saveWithVideoNameChanged();
+    void markCurrentFrameChanged();
     void askForBadResolutionChanged();
     // The video's size differs from the target's PlayRes:
     // {subsWidth, subsHeight, videoWidth, videoHeight}.
@@ -283,6 +286,7 @@ public:
         DiscordPresence::Config presence;
         // Unset: the keychain and <userFolder>/ai.
         std::optional<AiFeatures::Ports> aiPorts;
+        std::function<std::unique_ptr<application::ai::KeyStore>()> pluginKeychain;
         /// False: the default AI ports never look for, ask or start the Claude Code and Codex CLIs.
         bool externalAgents = true;
         StarPrompt::Config starPrompt;
@@ -365,6 +369,12 @@ public:
     Q_INVOKABLE QStringList projectWaitsForTrust(int shellWindow) const;
     // Writes each value that differs from the window's to project.toml and removes `cleared` from it; false when a write failed.
     Q_INVOKABLE bool applyProjectSettings(int shellWindow, const QVariantMap &values, const QStringList &cleared);
+    // The Project tab's plugin pages: the plugin manager's rows of the plugins that are on, each with only its projectable
+    // settings, and each setting with `project`: the Project's value, missing when it has none.
+    Q_INVOKABLE QVariantList projectPluginSettings(int shellWindow) const;
+    // Sets a plugin setting in project.toml; "null" removes it. Why it was refused, or "".
+    Q_INVOKABLE QString setProjectPluginSetting(int shellWindow, const QString &plugin, const QString &setting,
+                                                const QString &json);
     // The Project is untrusted and holds scripts (.hikari/automation/), a [plugins] table or AI keys it names.
     Q_INVOKABLE bool projectNeedsTrust(int shellWindow) const;
     // Why projectNeedsTrust: "scripts" (scripts or plugin settings) and "keys".
@@ -422,6 +432,7 @@ public:
     Q_INVOKABLE bool reloadTarget();
     Q_PROPERTY(QString encodingSuggestion READ encodingSuggestion NOTIFY encodingSuggestionChanged)
     Q_PROPERTY(bool canReopenWithEncoding READ canReopenWithEncoding NOTIFY encodingSuggestionChanged)
+    Q_PROPERTY(bool canAttach READ canAttach NOTIFY attachmentsChanged)
     bool canReopenWithEncoding() const;
     // The label of the legacy encoding the target's file looks like it is in; empty for UTF-8 and once dismissed.
     QString encodingSuggestion() const;
@@ -431,6 +442,23 @@ public:
     // Reads the target's file as `name` (an ICU name) into UTF-8; the Document starts modified, so the next save
     // writes UTF-8. A file that is not text in `name` keeps the Document as it is.
     Q_INVOKABLE bool reopenWithEncoding(const QString &name);
+
+    // An ASS editing target that takes edits.
+    bool canAttach() const;
+    // {name, font, size (decoded bytes)} for the editing target's attachments, in file order.
+    Q_INVOKABLE QVariantList attachmentRows() const;
+    // What to confirm before attaching `files`: one over 10 MB, a total over 50 MB, a font whose licence
+    // restricts embedding.
+    Q_INVOKABLE QStringList attachmentWarnings(bool fonts, const QList<QUrl> &files) const;
+    // One undo step ("Attach fonts" or "Attach graphics"); fonts are named as Aegisub names them ("_0").
+    // Nothing is attached when a file cannot be read.
+    Q_INVOKABLE bool attachFiles(bool fonts, const QList<QUrl> &files);
+    // One undo step ("Remove attachment"); rows as attachmentRows lists them.
+    Q_INVOKABLE bool removeAttachments(QList<int> rows);
+    // Where `row` extracts to in `folder`: its name without any folder part; empty when it has none.
+    Q_INVOKABLE QUrl attachmentFile(const QUrl &folder, int row) const;
+    // "written", "failed", or "exists" when `file` exists and `replace` is false.
+    Q_INVOKABLE QString extractAttachment(int row, const QUrl &file, bool replace);
     // id 0: the editing target. Its next save writes over the change on disk.
     Q_INVOKABLE bool acceptFileOnDisk(qulonglong id);
     // Opens the file on disk as the read-only reference and compares the two; false
@@ -487,6 +515,9 @@ public:
     Q_PROPERTY(bool saveWithVideoName READ saveWithVideoName WRITE setSaveWithVideoName NOTIFY saveWithVideoNameChanged)
     bool saveWithVideoName() const { return m_settings->boolean("subtitles.saveWithVideoName"); }
     void setSaveWithVideoName(bool on);
+    Q_PROPERTY(bool markCurrentFrame READ markCurrentFrame WRITE setMarkCurrentFrame NOTIFY markCurrentFrameChanged)
+    bool markCurrentFrame() const { return m_settings->boolean("grid.markCurrentFrame"); }
+    void setMarkCurrentFrame(bool on);
     Q_INVOKABLE void openWebsite();
     // kind: "panel" or "window" (guide_links.h); anything else opens the guide's home.
     Q_INVOKABLE void openUserGuide(const QString &kind, const QString &id);
@@ -517,15 +548,20 @@ public:
     Q_INVOKABLE bool duplicateLines();
     Q_INVOKABLE bool deleteLines();
     Q_INVOKABLE bool deleteText();
+    Q_INVOKABLE bool deleteTextKeepTags();
     // AU20 text commands on the shown selection, one undo step each. command: "balancedBreak",
     // "breakLeft", "breakRight", "removeBreaks", "wrapAtBreaksOnly", "lowercase", "uppercase",
     // "titleCase", "sentenceCase", "fullWidth", "halfWidth", "swapAlternatives".
     Q_INVOKABLE bool textCommand(const QString &command);
     Q_INVOKABLE bool selectionWrapsAtBreaksOnly() const;
-    Q_INVOKABLE void toggleHideTags();
+    // mode: 0 Show, 1 Replace with symbol, 2 Hide (application::GridTagsMode).
+    Q_INVOKABLE void setGridTagsMode(int mode);
+    Q_INVOKABLE void cycleGridTagsMode();
     // kind: "join", "previous", "next", "first", "last".
     Q_INVOKABLE bool joinLines(const QString &kind);
     Q_INVOKABLE bool swapLines();
+    Q_INVOKABLE bool moveLines(bool up);
+    Q_INVOKABLE bool canMoveLines(bool up) const;
     Q_INVOKABLE bool makeContinuous(bool withPrevious);
     Q_INVOKABLE bool setNewFps(const QString &oldFps, const QString &newFps);
     Q_INVOKABLE bool setFpsFromVideo();
@@ -544,6 +580,10 @@ public:
     // Opens a new unsaved copy with its draft pending; the bundle stays until dismissed.
     Q_INVOKABLE bool recoverBundle(const QString &key, qulonglong generation);
     Q_INVOKABLE void dismissBundle(const QString &key);
+    // Files as they were before a save replaced them; the recoveryBundles shape.
+    Q_INVOKABLE QVariantList earlierSaves();
+    Q_INVOKABLE bool openEarlierSave(const QString &key, qulonglong generation);
+    Q_INVOKABLE void deleteEarlierSaves(const QString &key);
     // All when date is invalid; a running session's work is never touched. Returns the
     // count removed.
     Q_INVOKABLE int removeAutosavesOlderThan(const QDate &date);
@@ -691,9 +731,12 @@ public:
     Q_INVOKABLE bool addEditorWord(const QString &word, bool project = false);
     // options: {ignoreComments, ignoreUpperCase, project (Add to dictionary's tier)}. Each returns {found, available, line,
     // before, after, word, suggestions, replacement, changed, problem, unchanged,
-    // restarted}: found false: no errors; available false: no dictionary; line: the
-    // Grid's number; unchanged: the action did nothing; restarted: the Line changed since
-    // the word was shown, so the walk started again from it.
+    // restarted, lines, checked, tally, language, folder}: found false: no errors; available false: no
+    // dictionary; line: the Grid's number; unchanged: the action did nothing; restarted: the Line changed
+    // since the word was shown, so the walk started again from it; lines: the document's; checked: the
+    // lines walked; tally: {found, replaced, ignored, added}; language: the dictionary's name; folder:
+    // where dictionaries are looked for; from, to: the word in the Line editor's field, -1 when not shown;
+    // off: spelling is turned off in Settings, not missing a dictionary.
     Q_INVOKABLE QVariantMap openSpellChecker(const QVariantMap &options, int shellWindow);
     Q_INVOKABLE QVariantMap spellCheckerActivated(const QVariantMap &options);
     Q_INVOKABLE QVariantMap spellCheckerReplace(const QString &replacement, const QVariantMap &options);
@@ -703,6 +746,10 @@ public:
     Q_INVOKABLE QVariantMap spellCheckerIgnoreAll(const QString &word, const QVariantMap &options);
     Q_INVOKABLE QVariantMap spellCheckerAddWord(const QString &word, const QVariantMap &options);
     Q_INVOKABLE void closeSpellChecker(int shellWindow);
+    // [{symbol, name}]: the installed dictionaries, then the plugins'.
+    Q_INVOKABLE QVariantList dictionaryChoices() const;
+    // Into project.toml when the window's Project sets the language, else the user's settings.
+    Q_INVOKABLE void chooseDictionaryLanguage(const QString &symbol, int shellWindow);
     Q_INVOKABLE QStringList addedDictionaryWords() const;
     Q_INVOKABLE bool removeDictionaryWords(const QStringList &words);
     Q_PROPERTY(bool grammarOn READ grammarOn NOTIFY grammarChanged)
@@ -889,9 +936,9 @@ public:
     Q_INVOKABLE QString sampleFrame(int renderer, int width, int height);
     // device: an index into the opening's list.
     Q_INVOKABLE void playTestSound(int device);
-    // The controls' state at the defaults; nothing is stored until OK or Apply.
+    // The controls' state at the defaults; nothing is stored until applySettings.
     Q_INVOKABLE QVariantMap resetSettings(const QVariantMap &values);
-    // page: an OptionsPage id ("general", "appearance", ...); stored only at OK or Apply.
+    // page: an OptionsPage id ("general", "appearance", ...); stored only by applySettings.
     Q_INVOKABLE QVariantMap resetSettingsPage(const QVariantMap &values, const QString &page);
     // The conversion catalog's Styles.
     Q_INVOKABLE QStringList settingsStyles() const;
@@ -910,6 +957,8 @@ public:
     Q_INVOKABLE QVariantList recentKeyframes();
     Q_INVOKABLE QString openKeyframesFile(const QString &path);
     Q_INVOKABLE QUrl videoDialogFolder() const;
+    // "*.mkv *.mp4 …": every video extension, for open-dialog filters.
+    Q_INVOKABLE QString videoFilePatterns() const;
     Q_INVOKABLE QUrl keyframesDialogFolder() const;
     // Empty: loaded; else the message.
     Q_INVOKABLE QString openTimecodesFile(const QString &path);
@@ -1062,6 +1111,7 @@ public:
     Q_PROPERTY(hikari::app::PluginRuntime *pluginRuntime READ pluginRuntime CONSTANT)
     PluginRuntime *pluginRuntime() const { return m_pluginRuntime.get(); }
     LanguageProviders *languageProviders() const { return m_languageProviders.get(); }
+    LanguageServers *languageServers() const { return m_languageServers.get(); }
     QVariantMap qmlProperties(int shellWindow = 0);
     // A further shell window on the engine of the first (ADR 0025); MW2 gives it the user-facing moves.
     QQuickWindow *openShellWindow(QQmlEngine &engine);
@@ -1250,10 +1300,12 @@ signals:
     void filesForwarded();
     void timecodesChanged();
     void encodingSuggestionChanged();
+    void attachmentsChanged();
     void keyframesChanged();
 
 private:
     struct WindowMedia;
+    application::GridTagsMode gridTagsMode() const;
     std::optional<application::DocumentId> open(const QString &path, bool asReference = false);
     std::optional<application::DocumentId> publish(application::StagedOpen staged, const QString &path, bool asReference);
     static QString openProblem(const QString &path, const application::StageFailure &failure);
@@ -1519,11 +1571,13 @@ private:
     std::unique_ptr<AgentController> m_agent;
     std::unique_ptr<SkillsSettings> m_skillsSettings;
     std::unique_ptr<InlineAiController> m_inlineAi;
+    std::unique_ptr<PluginSecrets> m_pluginSecrets;
     std::unique_ptr<PluginManager> m_pluginManager;
     std::unique_ptr<PluginMarketplace> m_pluginMarketplace;
     std::unique_ptr<PluginPrograms> m_pluginPrograms;
     std::unique_ptr<PluginRuntime> m_pluginRuntime;
     std::unique_ptr<LanguageProviders> m_languageProviders;
+    std::unique_ptr<LanguageServers> m_languageServers;
     std::unique_ptr<UpdateChecker> m_updates;
     std::unique_ptr<Analytics> m_analytics;
     std::unique_ptr<CrashReports> m_crashReports;
@@ -1678,6 +1732,10 @@ private:
     bool runFilter(const std::function<std::expected<void, application::CommandRefusal>(application::EditSession &)> &command);
     std::uint64_t m_seenGroupBreaks = 0;
     std::unique_ptr<application::RecoveryStore> m_recovery;
+    std::unique_ptr<application::RecoveryStore> m_earlierSaves;
+    std::uint64_t m_earlierSaveWrites = 0;
+    void keepEarlierSave(const application::DestinationKey &destination, std::vector<std::byte> previous);
+    bool openRecovered(const application::RecoveryContent &content, const QString &titleFormat);
     std::unique_ptr<QLockFile> m_sessionLock;
     QString m_recoveryDir;
     QString m_sessionId;
@@ -1698,6 +1756,8 @@ private:
     QTimer *m_editRefresh = nullptr;
     std::optional<core::LineId> m_leftEditedLine;
     void trackVideoFollow(WindowMedia &media);
+    std::vector<core::LineId> linesVisibleOnVideo(application::EditSession &session, const application::ShownLine &shown);
+    void refreshFrameMarks();
     void followActiveLine(bool rowChanged, bool edited, std::optional<core::LineId> left);
     void followEditOn(const application::FollowedLine &line);
     void followShownLine(bool rowChanged, LineChangeOrigin origin);
@@ -1764,12 +1824,14 @@ private:
     void syncReadingProblems();
     std::optional<std::u16string> windowLineRaw(int shellWindow, int role) const;
     QVariantMap spellCheckState(int shellWindow, bool changed, const QString &problem = {});
+    bool spellingTurnedOff(int shellWindow) const;
     std::optional<QVariantMap> restartStaleSpellCheck(application::EditSession &session, const QVariantMap &options);
     void showSpellCheckWord(int shellWindow);
     struct SpellSlot {
         std::unique_ptr<application::SpellChecker> checker;
         // MUST KILL: set on first use even with spelling off; turning spelling on doesn't reset it.
         bool started = false;
+        bool failed = false;
     };
     // By dictionary language and Project folder; windows on both the same share a checker.
     std::map<QString, SpellSlot> m_spellCheckers;

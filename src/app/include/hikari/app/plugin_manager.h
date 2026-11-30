@@ -20,6 +20,8 @@ class QTimer;
 
 namespace hikari::app {
 
+class PluginSecrets;
+
 // The plugin manager's permission lines, as the install question lists them.
 QStringList permissionLines(bool unrestricted, const plugins::Permissions &permissions, bool qmlPanels = false,
                             const std::vector<plugins::Program> &programs = {},
@@ -47,9 +49,12 @@ public:
     const QString &registryFile() const { return m_registryFile; }
     const plugins::OfficialAuthor &officialAuthor() const { return m_official; }
     void setOfficialAuthor(plugins::OfficialAuthor official);
+    void setSecrets(PluginSecrets *secrets);
+    std::optional<plugins::Manifest> manifest(const std::string &id) const;
     // Rows {id, name, version, description, enabled, keyId ("" when unsigned), source ("file", "marketplace" or "dev"),
     // unrestricted, official (signed by officialAuthor() under its handle), icon (a file URL, or empty), authors, homepage, permissions: [text], adds: [text], settings: [the
-    // manifest's setting with its value], folders: [{id, title, path, writable}] remembered for it, autoUpdate,
+    // manifest's setting with its value], folders: [{id, title, path, writable}] remembered for it, autoUpdate, aiTools (it
+    // contributes AI tools), trustToolMarks,
     // previous (the version Roll back returns to, or ""), held (a newer version waiting for consent, or ""),
     // revoked, revokedReason, lastGood (the version to offer instead of a revoked one, or ""), path (a dev plugin's
     // folder, else ""), folder (path as a file URL), overrides (the installed version a dev plugin stands in for, or ""), devProblem (why its last
@@ -86,12 +91,15 @@ public:
     // Installs what review() last accepted; "" on success, else the problem.
     Q_INVOKABLE QString install(bool retrusted);
     Q_INVOKABLE QString setAutoUpdate(const QString &id, bool on);
+    Q_INVOKABLE QString setTrustToolMarks(const QString &id, bool on);
     // Returns to the version kept by the last update, which automatic updates then pass over.
     Q_INVOKABLE QString rollBack(const QString &id);
     // Takes back rollBack(): the version left returns and is no longer passed over.
     Q_INVOKABLE QString undoRollBack(const QString &id);
     // review() for a folder run in place as a dev plugin. Adds {dev: true, path}.
     Q_INVOKABLE QVariantMap reviewDev(const QUrl &folder);
+    // Writes the theme being shown as a new theme plugin folder in `parent`, then reviewDev() on it.
+    Q_INVOKABLE QVariantMap saveThemeCopy(const QUrl &parent);
     Q_INVOKABLE void cancelReview() { m_review.reset(); }
     // review() for a package that must have the id `id`.
     Q_INVOKABLE QVariantMap reviewUpdate(const QUrl &file, const QString &id);
@@ -128,6 +136,7 @@ private:
     void reloadDev(const QString &id);
 
     std::optional<plugins::Installer> m_installer;
+    PluginSecrets *m_secrets = nullptr;
     std::optional<plugins::InstallReview> m_review;
     std::filesystem::path m_reviewedFolder;
     QFileSystemWatcher *m_devWatcher = nullptr;
