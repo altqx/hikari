@@ -61,6 +61,8 @@ void Application::languageSwitched()
     }
     if (m_hotkeys)
         m_hotkeys->retranslate();
+    if (m_pluginManager)
+        m_pluginManager->setLanguage(m_localisation ? m_localisation->language() : QString());
     emit tabsChanged();
     if (m_optionsLists.dictionarySymbols.empty() && !m_optionsLists.dictionaryNames.empty()) {
         m_optionsLists.dictionaryNames = {

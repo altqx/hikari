@@ -7,6 +7,7 @@
 #include "hikari/api/api.h"
 #include "plugin_variant.h"
 #include "hikari/backends/desktop_handoff.h"
+#include "hikari/plugins/manifest_text.h"
 #include "hikari/plugins/project_plugins.h"
 
 #include <QBuffer>
@@ -165,6 +166,9 @@ QString packageMessage(const PackageProblem &problem)
     case PackageProblem::Kind::BadContent:
         return QCoreApplication::translate("HikariSub.Plugins", "The package’s content file %1 can’t be read: it %2.")
             .arg(text(problem.path), text(problem.detail));
+    case PackageProblem::Kind::MissingText:
+        return QCoreApplication::translate("HikariSub.Plugins", "%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.")
+            .arg(text(problem.path), text("%" + problem.detail + "%"), text(problem.at));
     case PackageProblem::Kind::Manifest:
         break;
     }
@@ -447,6 +451,14 @@ PluginManager::PluginManager(Folders folders, QObject *parent)
     refresh();
 }
 
+void PluginManager::setLanguage(const QString &language)
+{
+    if (!m_installer || m_installer->locale() == language.toStdString())
+        return;
+    m_installer->setLocale(language.toStdString());
+    refresh();
+}
+
 void PluginManager::setOfficialAuthor(plugins::OfficialAuthor official)
 {
     m_official = std::move(official);
@@ -471,8 +483,10 @@ void PluginManager::refresh()
                 if (file.open(QIODevice::ReadOnly)) {
                     const QByteArray data = file.read(1024 * 1024);
                     if (auto parsed = plugins::parseManifest(std::string_view(data.constData(), std::size_t(data.size())),
-                                                             std::numeric_limits<std::int64_t>::max()))
+                                                             std::numeric_limits<std::int64_t>::max())) {
+                        plugins::localizeIn(*parsed, m_installer->codeFolder(id), m_installer->locale());
                         manifest = std::move(*parsed);
+                    }
                 }
                 if (manifest && m_secrets)
                     m_secrets->load(*manifest);
@@ -620,7 +634,12 @@ QVariantMap PluginManager::reviewed(std::expected<plugins::InstallReview, plugin
 
 QVariantMap PluginManager::describe(const plugins::InstallReview &review) const
 {
-    const plugins::Manifest &m = review.package.manifest;
+    plugins::Manifest m = review.package.manifest;
+    const std::string locale = m_installer ? m_installer->locale() : std::string();
+    const auto catalog = plugins::catalogIn(review.package.files, locale);
+    const auto english = plugins::catalogIn(review.package.files, "");
+    if (catalog && english)
+        plugins::localize(m, *catalog, *english);
     QVariantMap out{
         {QStringLiteral("ok"), true},
         {QStringLiteral("id"), text(m.id)},
