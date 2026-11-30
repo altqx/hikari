@@ -215,7 +215,7 @@ DialogWindow {
                     }
                     Label {
                         text: card.modelData.text
-                        color: Theme.muted
+                        color: card.isChosen ? Theme.text : Theme.muted
                         font: question.fontAt(12)
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true

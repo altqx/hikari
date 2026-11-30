@@ -4,26 +4,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Hikari.Ui
 
-Rectangle {
+ColumnLayout {
     id: recent
     required property HomePage page
-    required property string prefix
-    required property string title
-    required property string emptyText
-    required property string noMatchText
-    required property string filterName
-    required property string removeMissingText
-    required property string iconRole
-    required property string openIconRole
-    property var rows: []
+    readonly property string prefix: "home"
+    readonly property bool hasProjects: page.projectRows.length > 0
+    readonly property bool projects: hasProjects && page.recentTab === "projects"
+    readonly property var rows: projects ? page.projectRows : page.rows
     property alias list: recentList
-    property alias listFocus: recentList.focus
-    readonly property real naturalHeight: header.implicitHeight + recentList.contentHeight + 4
-                                          + (recentList.visible ? 0 : noRecent.implicitHeight + 24)
-
-    signal chosen(var row)
-    signal removeRequested(string path)
-    signal removeMissingRequested()
+    property alias filter: filterField
 
     readonly property var shownRows: {
         const query = filterField.text.trim().toLocaleLowerCase()
@@ -34,87 +23,148 @@ Rectangle {
     readonly property bool anyMissing: rows.some(r => r.missing)
 
     function open(row) {
-        if (row && !row.missing)
-            recent.chosen(row)
+        if (!row || row.missing)
+            return
+        if (projects)
+            page.projectChosen(row.path)
+        else
+            page.recentChosen(row.path)
     }
     function remove(row) {
         if (!row)
             return
         const index = recentList.currentIndex
-        recent.removeRequested(row.path)
+        if (projects)
+            page.app.removeRecentProject(row.path)
+        else
+            page.app.removeRecent(row.path)
         recentList.currentIndex = Math.min(index, recentList.count - 1)
+    }
+    function removeMissing() {
+        if (projects)
+            page.app.removeMissingRecentProjects()
+        else
+            page.app.removeMissingRecent()
+    }
+    function folderOf(path) {
+        const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+        return cut > 0 ? path.slice(0, cut) : path
     }
 
     objectName: prefix + "Recent"
-    color: Theme.panel
-    border.color: Theme.line
+    spacing: 8
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 1
-        spacing: 0
+    RowLayout {
+        spacing: 12
+        Layout.fillWidth: true
+        Layout.minimumHeight: Theme.controlHeight
+        Label {
+            text: qsTr("Recent")
+            font: recent.page.headingFont
+            Accessible.role: Accessible.Heading
+        }
+        SegmentedButtons {
+            objectName: recent.prefix + "RecentTab"
+            visible: recent.hasProjects && recent.page.rows.length + recent.page.projectRows.length > 0
+            choices: [{ text: qsTr("Files"), name: recent.prefix + "RecentFiles" },
+                      { text: qsTr("Projects"), name: recent.prefix + "RecentProjects" }]
+            currentIndex: recent.projects ? 1 : 0
+            onActivated: index => recent.page.setRecentTab(index === 1 ? "projects" : "files")
+        }
+        Item { Layout.fillWidth: true }
+        TextField {
+            id: filterField
+            objectName: recent.prefix + "Filter"
+            visible: recent.rows.length > 0
+            Layout.preferredWidth: 200
+            placeholderText: qsTr("Filter")
+            Accessible.name: recent.projects ? qsTr("Filter recent projects") : qsTr("Filter recent files")
+            Keys.onDownPressed: recentList.forceActiveFocus(Qt.TabFocusReason)
+            Keys.onEscapePressed: event => {
+                if (text.length > 0)
+                    clear()
+                else
+                    recentList.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+    }
+
+    Rectangle {
+        objectName: recent.prefix + "RecentBox"
+        readonly property bool framed: recent.rows.length > 0
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.minimumHeight: 120
+        color: framed ? Theme.panel : "transparent"
+        border.color: Theme.line
+        border.width: framed ? 1 : 0
+        radius: Theme.popupRadius
+
         ColumnLayout {
-            id: header
-            spacing: 0
-            Layout.fillWidth: true
-            RowLayout {
+            objectName: recent.prefix + "NoRecent"
+            visible: recent.rows.length === 0
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 24, implicitWidth)
+            spacing: 8
+            Icon {
+                iconRole: "recent-subtitles"
+                size: 32
+                color: Theme.muted
+                Layout.alignment: Qt.AlignHCenter
+            }
+            Label {
+                text: qsTr("Files and projects you open show here.")
+                font: recent.page.bodyFont
+                color: Theme.muted
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
                 Layout.fillWidth: true
-                Layout.minimumHeight: 40
-                Layout.leftMargin: 12
-                Layout.rightMargin: 12
-                spacing: 12
-                Icon { iconRole: recent.iconRole; size: 20 }
-                Label {
-                    text: recent.title
-                    font.bold: true
-                    Layout.fillWidth: true
+            }
+            RowLayout {
+                spacing: 8
+                Layout.alignment: Qt.AlignHCenter
+                Button {
+                    objectName: recent.prefix + "EmptyImportText"
+                    flat: true
+                    font: recent.page.bodyFont
+                    text: qsTranslate("HikariSub.MainWindow", "Import text…")
+                    onClicked: recent.page.commandRequested("GLOBAL_IMPORT_TEXT")
                 }
-                TextField {
-                    id: filterField
-                    objectName: recent.prefix + "Filter"
-                    visible: recent.rows.length > 0
-                    Layout.preferredWidth: 220
-                    placeholderText: qsTr("Filter")
-                    Accessible.name: recent.filterName
-                    Keys.onDownPressed: recentList.forceActiveFocus(Qt.TabFocusReason)
+                Button {
+                    objectName: recent.prefix + "EmptyImportSettings"
+                    flat: true
+                    font: recent.page.bodyFont
+                    text: qsTranslate("HikariSub.Hotkeys", "Import settings…")
+                    onClicked: recent.page.commandRequested("GLOBAL_IMPORT_LEGACY_SETTINGS")
                 }
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
-            RowLayout {
-                visible: recent.rows.length > 0
-                Layout.fillWidth: true
-                Layout.leftMargin: 15
-                Layout.rightMargin: 12
-                Layout.topMargin: 3
-                Layout.bottomMargin: 3
-                Label { text: qsTr("Name"); color: Theme.muted; font: recent.page.smallFont; Layout.fillWidth: true }
-                Label { text: qsTr("Last opened"); color: Theme.muted; font: recent.page.smallFont }
-            }
-            Rectangle { visible: recent.rows.length > 0; Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
         }
         Label {
-            id: noRecent
-            objectName: recent.prefix + "NoRecent"
-            visible: recent.shownRows.length === 0
-            Layout.margins: 12
+            objectName: recent.prefix + "NoMatch"
+            visible: recent.rows.length > 0 && recent.shownRows.length === 0
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 24, implicitWidth)
+            elide: Text.ElideRight
+            font: recent.page.bodyFont
             color: Theme.muted
-            text: recent.rows.length === 0 ? recent.emptyText : recent.noMatchText
+            text: qsTr("Nothing matches “%1”.").arg(filterField.text.trim())
         }
-        Item { visible: !recentList.visible; Layout.fillHeight: true }
+
         ListView {
             id: recentList
             objectName: recent.prefix + "RecentList"
             visible: count > 0
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.fill: parent
+            anchors.margins: 1
             clip: true
+            focus: true
             activeFocusOnTab: true
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: true
             highlightMoveDuration: 0
             model: recent.shownRows
             Accessible.role: Accessible.List
-            Accessible.name: recent.title
+            Accessible.name: recent.projects ? qsTr("Recent projects") : qsTr("Recent files")
             ScrollBar.vertical: ScrollBar { policy: recentList.contentHeight > recentList.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
             property bool keyboardFocus: false
             onActiveFocusChanged: {
@@ -152,7 +202,7 @@ Rectangle {
                 readonly property bool current: ListView.isCurrentItem
                 objectName: recent.prefix + "RecentRow" + index
                 width: ListView.view.width
-                implicitHeight: rowContent.implicitHeight + 10
+                implicitHeight: rowContent.implicitHeight + 12
                 Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.name + ", " + modelData.path
                                  + (whenLabel.text.length > 0 ? ", " + qsTr("last opened %1").arg(whenLabel.text) : "")
@@ -162,19 +212,18 @@ Rectangle {
                 Rectangle {
                     anchors.fill: parent
                     color: row.current && recentList.activeFocus ? Theme.select
-                         : hover.hovered ? Theme.raised : "transparent"
-                }
-                Rectangle {
-                    visible: row.current && recentList.activeFocus
-                    width: 3
-                    height: parent.height
-                    color: Theme.accent
+                         : hover.hovered ? Theme.hover : "transparent"
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom
-                    width: parent.width
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
                     height: 1
-                    color: Theme.highContrast ? Theme.line : Theme.raised
+                    visible: row.index < recentList.count - 1
+                    color: Theme.line
+                    opacity: Theme.highContrast ? 1 : 0.5
                 }
                 Rectangle {
                     objectName: recent.prefix + "RowFocus"
@@ -206,18 +255,25 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.leftMargin: 15
+                    anchors.leftMargin: 12
                     anchors.rightMargin: 12
-                    spacing: 12
+                    spacing: 10
+                    Icon {
+                        iconRole: recent.projects ? "project" : "file-subtitles"
+                        size: 16
+                        color: Theme.muted
+                        accentColor: Theme.muted
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                     ColumnLayout {
-                        spacing: 0
+                        spacing: 1
                         Layout.fillWidth: true
                         RowLayout {
                             spacing: 8
                             Layout.fillWidth: true
                             Label {
                                 text: row.modelData.name
-                                font.bold: !row.modelData.missing
+                                font: recent.page.nameFont
                                 color: row.modelData.missing ? Theme.muted : Theme.text
                                 elide: Text.ElideRight
                                 Layout.maximumWidth: Math.max(80, rowContent.width - 220)
@@ -228,20 +284,13 @@ Rectangle {
                                 text: qsTr("Missing")
                                 color: Theme.warning
                                 font: recent.page.smallFont
-                                leftPadding: 5
-                                rightPadding: 5
-                                background: Rectangle {
-                                    color: "transparent"
-                                    border.color: Theme.warning
-                                    radius: 3
-                                }
                             }
                             Item { Layout.fillWidth: true }
                         }
                         Label {
-                            text: row.modelData.path
+                            text: recent.folderOf(row.modelData.path)
                             color: Theme.muted
-                            font: recent.page.smallFont
+                            font: recent.page.monoSmallFont
                             elide: Text.ElideMiddle
                             Layout.fillWidth: true
                         }
@@ -250,6 +299,7 @@ Rectangle {
                         iconRole: "remove"
                         objectName: recent.prefix + "Remove" + row.index
                         visible: row.modelData.missing
+                        flat: true
                         text: qsTr("Remove")
                         focusPolicy: Qt.NoFocus
                         Accessible.description: row.modelData.name
@@ -269,9 +319,9 @@ Rectangle {
                         objectName: recent.prefix + "Opened" + row.index
                         text: recent.page.openedText(row.modelData.opened)
                         color: Theme.muted
-                        font.features: { "tnum": 1 }
+                        font: recent.page.bodyFont
                         horizontalAlignment: Text.AlignRight
-                        Layout.preferredWidth: Math.max(implicitWidth, 120)
+                        Layout.preferredWidth: Math.max(implicitWidth, 110)
                     }
                 }
             }
@@ -288,7 +338,7 @@ Rectangle {
         }
         ShellMenuItem {
             objectName: recent.prefix + "MenuOpen"
-            iconRole: recent.openIconRole
+            iconRole: recent.projects ? "open-project" : "open-subtitles"
             text: qsTr("Open")
             shortcutText: ShellMenus.keyText("Enter")
             enabled: rowMenu.row !== null && !rowMenu.row.missing
@@ -317,9 +367,9 @@ Rectangle {
         ShellMenuItem {
             objectName: recent.prefix + "MenuRemoveMissing"
             iconRole: "remove"
-            text: recent.removeMissingText
+            text: recent.projects ? qsTr("Remove missing folders") : qsTr("Remove missing files")
             enabled: recent.anyMissing
-            onTriggered: recent.removeMissingRequested()
+            onTriggered: recent.removeMissing()
         }
     }
 }

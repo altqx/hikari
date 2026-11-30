@@ -11,7 +11,9 @@
 #include "hikari/application/typesetting_graphs.h"
 #include "hikari/core/ass_load.h"
 
+#include <QClipboard>
 #include <QFile>
+#include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -268,6 +270,48 @@ private slots:
         QCOMPARE(inputNamed(nodeNamed(controller(), calc), QStringLiteral("b")).value(QStringLiteral("fallback")).toString(), QStringLiteral("0"));
         controller().resetField(calc, QStringLiteral("b"));
         QVERIFY(!inputNamed(nodeNamed(controller(), calc), QStringLiteral("b")).value(QStringLiteral("changed")).toBool());
+    }
+
+    void copyCutPasteAndDuplicateGoThroughTheClipboard()
+    {
+        QVERIFY(controller().newGraph());
+        QGuiApplication::clipboard()->setText(QStringLiteral("not a graph"));
+        QVERIFY(!controller().canPaste());
+        QVERIFY(controller().paste(0, 0).isEmpty());
+
+        const QString number = controller().addNode(QStringLiteral("values.number"), 100, 200);
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 400, 200);
+        QCOMPARE(controller().connectPorts(number, QStringLiteral("value"), calc, QStringLiteral("a")), QString());
+        const QString lone = controller().addNode(QStringLiteral("math.random"), 400, 500);
+        controller().setSelection({number, calc});
+        QSignalSpy clipboardChanged(&controller(), &NodeEffectsController::clipboardChanged);
+        QVERIFY(controller().copySelection());
+        QVERIFY(!clipboardChanged.isEmpty());
+        QVERIFY(controller().canPaste());
+
+        const QStringList pasted = controller().paste(1000, 2000);
+        QCOMPARE(pasted, (QStringList{number + "_2", calc + "_2"}));
+        QCOMPARE(controller().selection(), pasted);
+        QCOMPARE(nodeNamed(controller(), pasted[0]).value(QStringLiteral("x")).toDouble(), 1000.0);
+        QCOMPARE(nodeNamed(controller(), pasted[0]).value(QStringLiteral("y")).toDouble(), 2000.0);
+        QCOMPARE(nodeNamed(controller(), pasted[1]).value(QStringLiteral("x")).toDouble(), 1300.0);
+        QVERIFY(hasWire(controller(), pasted[0], QStringLiteral("value"), pasted[1], QStringLiteral("a")));
+
+        const QStringList copies = controller().duplicateSelection();
+        QCOMPARE(copies, (QStringList{number + "_3", calc + "_3"}));
+        QCOMPARE(nodeNamed(controller(), copies[0]).value(QStringLiteral("x")).toDouble(), 1020.0);
+        QCOMPARE(nodeNamed(controller(), copies[0]).value(QStringLiteral("y")).toDouble(), 2020.0);
+        QVERIFY(hasWire(controller(), copies[0], QStringLiteral("value"), copies[1], QStringLiteral("a")));
+
+        controller().setSelection({lone});
+        QVERIFY(controller().cutSelection());
+        QVERIFY(nodeNamed(controller(), lone).isEmpty());
+        QCOMPARE(controller().paste(0, 0), QStringList{lone});
+
+        controller().moveNodes({number, calc}, 20, -40);
+        QCOMPARE(nodeNamed(controller(), number).value(QStringLiteral("x")).toDouble(), 120.0);
+        QCOMPARE(nodeNamed(controller(), calc).value(QStringLiteral("y")).toDouble(), 160.0);
+        QCOMPARE(nodeNamed(controller(), lone).value(QStringLiteral("x")).toDouble(), 0.0);
     }
 
     void aboutOpensTheNodesGuideSection()

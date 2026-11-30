@@ -1,5 +1,5 @@
 qt_add_library(hikari_ui STATIC line_table_model.cpp line_table_model.h line_grid.cpp line_grid.h line_grid_accessible.cpp line_grid_accessible.h
-    shell_controller.cpp shell_controller.h line_editor_controller.cpp line_editor_controller.h
+    shell_controller.cpp shell_controller.h line_editor_controller.cpp line_editor_controller.h diff_html.cpp diff_html.h
     automation_dialog_controller.cpp automation_dialog_controller.h script_dialog_memory.cpp script_dialog_memory.h video_presenter.cpp video_presenter.h
     automation_manager_controller.cpp automation_manager_controller.h template_editor_controller.cpp template_editor_controller.h node_effects_controller.cpp node_effects_controller.h node_effects_controller_form.cpp node_effects_controller_canvas.cpp node_field_values.cpp node_field_values.h node_catalogue_text.cpp node_catalogue_text.h
     automation_services_qt.cpp automation_services_qt.h video_controller.cpp video_controller.h
@@ -19,18 +19,18 @@ target_include_directories(hikari_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 qt_add_qml_module(hikari_ui
     URI Hikari.Ui
     VERSION 1.0
-    QML_FILES Main.qml ShellMenu.qml ShellMenuItem.qml MenuContent.qml MacroMenuEntries.qml PluginMenuEntries.qml AutomationDialog.qml AutomationManager.qml TemplateEditor.qml AutomationFilePicker.qml FontPicker.qml ScriptPropertiesDialog.qml SelectLinesDialog.qml StyleManager.qml HistoryWindow.qml ColumnsWindow.qml TranslationShiftWindow.qml SpellCheckerPanel.qml SettingsDialog.qml SearchTool.qml DockTitleBar.qml DockTabBar.qml
+    QML_FILES Main.qml ShellMenu.qml ShellMenuItem.qml MenuContent.qml MacroMenuEntries.qml PluginMenuEntries.qml AutomationDialog.qml AutomationManager.qml TemplateEditor.qml AutomationFilePicker.qml FontPicker.qml ScriptPropertiesDialog.qml SelectLinesDialog.qml StyleManager.qml HistoryPanel.qml ColumnsWindow.qml TranslationShiftWindow.qml SpellCheckerPanel.qml SettingsDialog.qml SearchTool.qml DockTitleBar.qml DockTabBar.qml
         DocumentTabBar.qml SessionWindows.qml)
 list(APPEND hikari_ui_qml_files ShiftTimesPanel.qml TimingPostprocessorPanel.qml TimingAssistantView.qml ShiftPresetBar.qml ShiftPreview.qml
     ShiftLines.qml ShiftNeed.qml FormSection.qml SegmentedButtons.qml PrimaryButton.qml)
-list(APPEND hikari_ui_qml_files HomePage.qml RecentList.qml)
+list(APPEND hikari_ui_qml_files HomePage.qml RecentList.qml HomeCard.qml HomeContinueCard.qml HomePluginsCard.qml HomeAiCard.qml)
 list(APPEND hikari_ui_qml_files GridFilterField.qml)
 list(APPEND hikari_ui_qml_files StylesPanel.qml StyleRow.qml StyleFontCheck.qml StyleStepper.qml StylePickerPopover.qml)
 list(APPEND hikari_ui_qml_files QuickPick.qml QuickPickRow.qml QuickOpen.qml InputBox.qml PluginQuickInput.qml AppQuickInput.qml)
 list(APPEND hikari_ui_qml_files ChangeAlignmentMenu.qml AlignDistributeMenu.qml PhantomMenu.qml CycleValuesPage.qml)
 list(APPEND hikari_ui_qml_files TagListPopup.qml EditorTagList.qml)
 list(APPEND hikari_ui_qml_files TagButton.qml TagButtonEditor.qml)
-list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
+list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeMinimap.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
     NodeSourceLines.qml NodeModeBar.qml NodePresetMenu.qml NodeLibraryMenu.qml)
 target_link_libraries(hikari_ui PUBLIC hikari_application hikari_themes Qt6::Quick PRIVATE Qt6::QuickControls2 KDAB::kddockwidgets)
 find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS ShaderTools)
@@ -66,7 +66,7 @@ list(APPEND hikari_ui_qml_files AlignToVideoDialog.qml)
 list(APPEND hikari_ui_qml_files TrackColourDialog.qml FindFadeDialog.qml VideoPointPicker.qml)
 list(APPEND hikari_ui_qml_files LyricsImportDialog.qml)
 list(APPEND hikari_ui_qml_files TextImportDialog.qml)
-list(APPEND hikari_ui_qml_files ExportDialog.qml)
+list(APPEND hikari_ui_qml_files ExportDialog.qml ExportReport.qml RunCard.qml)
 list(APPEND hikari_ui_qml_files SettingsImportDialog.qml SettingsImportReview.qml)
 list(APPEND hikari_ui_qml_files GettingStartedDialog.qml)
 list(APPEND hikari_ui_qml_files FontCatalogBar.qml FontCatalogWindow.qml FontsFromSubtitlesDialog.qml)
@@ -102,6 +102,8 @@ list(APPEND hikari_ui_qml_resources icons/manifest.json ${hikari_icon_files})
 target_sources(hikari_ui PRIVATE theme.cpp theme.h)
 set(hikari_builtin_themes themes/light.json themes/dark.json themes/highContrastWhite.json themes/highContrastBlack.json)
 qt_add_resources(hikari_ui "hikari_builtin_themes" PREFIX "/hikari/ui" FILES ${hikari_builtin_themes})
+target_sources(hikari_ui PRIVATE whats_new_content.cpp whats_new_content.h)
+qt_add_resources(hikari_ui "hikari_whats_new" PREFIX "/hikari/ui" FILES whats-new/0.1.0-beta.6.toml whats-new/0.1.0-beta.6.jpg)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/themes/dark.json" HIKARI_FALLBACK_DARK)
 configure_file(themes/fallback_dark.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/fallback_dark.cpp" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/themes/dark.json")

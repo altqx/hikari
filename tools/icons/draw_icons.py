@@ -745,6 +745,10 @@ icon("frame-snapshot", "Save frame as PNG", [], [VIDEOMENU],
      + accent(circle(8, 8.5, 2.5)))
 icon("zoom-reset", "Reset zoom and pan", [], [VIDEO],
      magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M5 5l3 3M8 5L5 8")))
+icon("zoom-in", "Zoom in", [], ["node-editor"],
+     magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M6.5 4.5v4M4.5 6.5h4")))
+icon("zoom-out", "Zoom out", [], ["node-editor"],
+     magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M4.5 6.5h4")))
 icon("volume", "Volume", [], [TRANSPORT, FULLSCREEN, AUDIOBOX],
      stroke("M1.5 6h2.5l3.5-3v10L4 10H1.5z") + accent(stroke("M10 5.5a3.5 3.5 0 0 1 0 5M12 3.5a6.25 6.25 0 0 1 0 9")))
 icon("volume-muted", "Unmute", [], [FULLSCREEN, TRANSPORT],
@@ -967,17 +971,10 @@ icon("compare-off", "Turn off comparison", [], [TABMENU],
 icon("language", "Language", [], ["settings-dialog"],
      circle(8, 8, 6.5) + stroke("M8 1.5c-2 1.75-3 4-3 6.5s1 4.75 3 6.5c2-1.75 3-4 3-6.5s-1-4.75-3-6.5z")
      + accent(stroke("M1.5 8h13")))
-icon("ui-font", "Program font", [], ["settings-dialog"],
-     stroke("M1.5 13.5L5 2.5h1l3.5 11M3 9.5h5") + accent(circle(11.5, 11.5, 2), stroke("M13.5 9.5v4")))
 icon("video-seek", "Video seeking method", [], ["settings-dialog"],
      stroke("M1.5 12.5h13") + stroke("M2.5 7.5h5M5.5 5.5l2 2-2 2") + accent(stroke("M10.5 4.5v8"), solid("M9 2.5h3l-1.5 2z")))
 icon("theme", "Theme", [], ["settings-dialog"],
      stroke("M13.5 10A6 6 0 1 1 6 2.5a5 5 0 0 0 7.5 7.5z") + accent(stroke("M11.5 1.5v2M10.5 2.5h2")))
-icon("accent-colour", "Accent color", [], ["settings-dialog"],
-     stroke("M8 1.5c2.5 3.5 5 6 5 8.5a5 5 0 0 1-10 0C3 7.5 5.5 5 8 1.5z") + accent(fill("M4.5 10a3.5 3.5 0 0 0 7 0z")))
-icon("ui-colours", "UI colors", [], ["settings-dialog"],
-     rect(1.5, 2.5, 4, 4, 0.5) + rect(1.5, 9.5, 4, 4, 0.5) + stroke("M8 4.5h6.5M8 11.5h6.5")
-     + accent(frect(2, 3, 3, 3), frect(2, 10, 3, 3)), mirror=True)
 icon("restore-default", "Restore default", [], ["kanji-timer", "settings-dialog"],
      RELOAD_CCW + accent(dot(8, 8, 1.5)), mirror=True)
 icon("settings-grid", "Subtitle grid", [], ["settings-dialog"],
@@ -1061,8 +1058,6 @@ icon("end-later-shift-following", "Lengthen and shift what follows", [], [TIMING
      rect(1.5, 8.5, 5, 5, 1) + rect(10.5, 8.5, 4, 5, 1) + accent(stroke("M3.5 4.5h9M11 3l1.5 1.5L11 6")))
 icon("end-earlier-shift-following", "Shorten and shift what follows", [], [TIMING],
      rect(1.5, 8.5, 5, 5, 1) + rect(10.5, 8.5, 4, 5, 1) + accent(stroke("M12.5 4.5h-9M5 3L3.5 4.5 5 6")))
-icon("preview-text", "Preview text", [], ["settings-dialog"],
-     rect(1.5, 2.5, 13, 11, 1) + accent(letters("T", 4, 6)) + stroke("M9.5 6.5h2.5M9.5 9.5h2.5"), mirror=True)
 icon("resolution-from-video", "Use video resolution", [], ["script-properties", "script-resolution"],
      video_film() + accent(stroke("M14.5 10v4.5H10M14.5 14.5l-4-4")))
 icon("select-all", "Select all", [], ["choose-styles", "columns", SEARCH, "settings-import"],
@@ -1120,7 +1115,6 @@ icon("plugin-turn-on", "Turn on", [], ["plugin-panel"], PUZZLE_CUT + accent(soli
 icon("test-connection", "Test connection", [], ["settings-dialog"], stroke("M1.5 8.5h3l1.5-4 3 7 1.5-3h4"))
 
 icon("open-project", "Open folder", [], [FILE, "home"], FOLDER_CUT + plus_badge())
-icon("recent-projects", "Recent projects", [], [FILE, "home"], FOLDER_CUT + clock_badge())
 icon("close-project", "Close project", [], [FILE], FOLDER_CUT + cross_badge())
 icon("project", "Project", [], ["title-bar", "home", "tier-chips"], FOLDER + accent(stroke("M4 8.5h8M4 10.5h5")))
 icon("mine", "Mine", [], ["tier-chips"], circle(8, 5, 3) + stroke("M2.5 14.5a5.5 5.5 0 0 1 11 0"))

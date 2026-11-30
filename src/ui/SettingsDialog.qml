@@ -25,6 +25,7 @@ DialogWindow {
     modal: true
     resizable: true
     flush: true
+    footerMargin: 12
     defaultButton: closeButton
     initialFocus: searchField
     property var values: ({})
@@ -897,7 +898,7 @@ DialogWindow {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 960
-        Layout.preferredHeight: 560
+        Layout.preferredHeight: 596
         Layout.minimumWidth: 720
         Layout.minimumHeight: 360
 
@@ -1402,6 +1403,7 @@ DialogWindow {
                         ruled: false
                         SettingCheck { setting: "editor.hideTags" }
                         SettingCheck { setting: "editor.timesToFramesSwitch" }
+                        SettingCheck { setting: "editor.showAsItWas" }
                     }
                     Section {
                         key: "lineEditor.editing"
@@ -1759,7 +1761,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "video.fullscreenBarPosition"
-                            iconRole: "fullscreen"
                             SettingChoice {
                                 setting: "video.fullscreenBarPosition"
                                 model: [qsTr("Below the picture (letterbox)"), qsTr("Over the picture")]
@@ -1769,7 +1770,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "video.fullscreenBar"
-                            iconRole: "show-toolbar"
                             SettingChoice {
                                 setting: "video.fullscreenBar"
                                 model: [qsTr("Auto-hide"), qsTr("Always"), qsTr("Never")]
@@ -3092,6 +3092,7 @@ DialogWindow {
 
     Loader {
         id: questionLoader
+        visible: false
         active: false
         sourceComponent: Component {
             MessageBox {

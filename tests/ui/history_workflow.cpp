@@ -46,14 +46,14 @@ protected:
             edit(" two");
             observed.push_back(text());
             enterKey("mainWindow/lineText", Qt::Key_H, spix::KeyModifiers::Control | spix::KeyModifiers::Shift);
-            if (waitForItem("historyWindow/historyGo", 5s)) {
-                observed.push_back(getStringProperty("historyWindow", "title"));
-                observed.push_back(getStringProperty("historyWindow/historyList", "currentIndex"));
-                invokeMethod("historyWindow/historyList", "forceActiveFocus", {});
-                enterKey("historyWindow/historyList", Qt::Key_Up, spix::KeyModifiers::None);
-                enterKey("historyWindow/historyList", Qt::Key_Up, spix::KeyModifiers::None);
+            if (waitForItem("mainWindow/historyGo", 5s)) {
+                observed.push_back(getStringProperty("mainWindow/historyPanel", "title"));
+                observed.push_back(getStringProperty("mainWindow/historyList", "currentIndex"));
+                invokeMethod("mainWindow/historyList", "forceActiveFocus", {});
+                enterKey("mainWindow/historyList", Qt::Key_Up, spix::KeyModifiers::None);
+                enterKey("mainWindow/historyList", Qt::Key_Up, spix::KeyModifiers::None);
                 wait(200ms);
-                mouseClick("historyWindow/historyGo");
+                mouseClick("mainWindow/historyGo");
                 wait(500ms);
                 observed.push_back(text());
             }
@@ -108,7 +108,7 @@ int main(int argc, char **argv)
     expect(o.size() == 4, "every step observed");
     if (o.size() == 4) {
         expect(o[0] == "Gate one two", "two committed edits");
-        expect(o[1] == "History", "the window is titled History (PU2-history)");
+        expect(o[1] == "History", "the panel is titled History (PU2-history)");
         expect(o[2] == "2", "the current step is selected");
         expect(o[3] == "Gate", "Go to step on the first step returns to the opened text");
     }
