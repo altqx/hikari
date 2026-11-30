@@ -23,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
 #include <set>
 
@@ -655,26 +656,58 @@ private slots:
         applyPreset("Karaoke");
         verifyKaraokeArrangement();
         QVERIFY(QMetaObject::invokeMethod(application.get(), "toggleFold", Q_ARG(qulonglong, lineId(11).value)));
-        application->clickLine(lineId(5).value, Qt::NoModifier);
         QCOMPARE(fold(11), 2);
-        for (const auto code : ui::theme::kCodes) {
-            const QString theme = ui::theme::codeName(code);
-            settings.setValue(QStringLiteral("appearance.theme"), theme);
-            auto *controls = window()->property("palette").value<QObject *>();
-            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
-            QVERIFY(QMetaObject::invokeMethod(grid(), "scrollToTopRow", Q_ARG(int, gridRowOf(4))));
-            QTest::qWait(300);
-            const QImage image = window()->grabWindow();
-            const auto save = [&](const QString &part, const QImage &shot) {
-                QVERIFY(shot.save(out + QStringLiteral("/karaoke-") + part + QLatin1Char('-') + theme
-                                  + QStringLiteral(".png")));
-            };
-            save(QStringLiteral("arrangement"), image);
-            const QRectF gridRect = sceneRect("gridPanel");
-            const qreal dpr = image.devicePixelRatio();
-            const QRect part = QRectF(gridRect.left(), gridRect.top() - 32, gridRect.width(), gridRect.height() + 32)
-                                   .toAlignedRect() & QRect(QPoint(), window()->size());
-            save(QStringLiteral("grid"), image.copy(QRectF(part.topLeft() * dpr, part.size() * dpr).toAlignedRect()));
+        audio().openAudio(QStringLiteral(HIKARI_MEDIA_FIXTURES "/audioonly.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(audio().ready(), 20000);
+        QVERIFY(audio().karaoke());
+        application->selectLine(lineId(kSong).value);
+        QTRY_VERIFY(audio().karaokeModel().count() > 1);
+        auto *display = item("audioDisplay");
+        QVERIFY(display);
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800)}) {
+            window()->resize(size);
+            QTRY_COMPARE(window()->size(), size);
+            const QString sized = QStringLiteral("-%1x%2-").arg(size.width()).arg(size.height());
+            for (const auto code : ui::theme::kCodes) {
+                const QString theme = ui::theme::codeName(code);
+                settings.setValue(QStringLiteral("appearance.theme"), theme);
+                auto *controls = window()->property("palette").value<QObject *>();
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QVERIFY(QMetaObject::invokeMethod(grid(), "scrollToTopRow", Q_ARG(int, gridRowOf(4))));
+                QTest::qWait(300);
+                const auto save = [&](const QString &part, const QImage &shot) {
+                    const QString file = out + QStringLiteral("/karaoke-") + part + sized + theme + QStringLiteral(".png");
+                    QVERIFY(shot.save(file));
+                };
+                QImage image = window()->grabWindow();
+                save(QStringLiteral("arrangement"), image);
+                const QRectF gridRect = sceneRect("gridPanel");
+                const qreal dpr = image.devicePixelRatio();
+                const QRect part = QRectF(gridRect.left(), gridRect.top() - 32, gridRect.width(), gridRect.height() + 32)
+                                       .toAlignedRect() & QRect(QPoint(), window()->size());
+                save(QStringLiteral("grid"), image.copy(QRectF(part.topLeft() * dpr, part.size() * dpr).toAlignedRect()));
+
+                const auto &karaoke = audio().karaokeModel();
+                audio().playLine();
+                QTRY_VERIFY(audio().playing());
+                QTest::qWait(std::max(250, karaoke.times().at(0) - audio().selectionStart() + 200));
+                save(QStringLiteral("playing"), window()->grabWindow());
+                audio().stopPlayback();
+                QTRY_VERIFY(!audio().playing());
+
+                if (theme != QLatin1String("light") && theme != QLatin1String("highContrastBlack"))
+                    continue;
+                int split = -1;
+                for (int x = 1; x < int(display->width()) && split < 0; ++x) {
+                    QTest::mouseMove(window(), display->mapToScene(QPointF(x, 8)).toPoint());
+                    if (karaoke.hover == karaoke.current && karaoke.character == 1)
+                        split = x;
+                }
+                QVERIFY2(split > 0, "no letter of the current syllable under the pointer");
+                QTest::qWait(200);
+                save(QStringLiteral("split"), window()->grabWindow());
+                QTest::mouseMove(window(), display->mapToScene(QPointF(split, display->height() - 4)).toPoint());
+            }
         }
         stop();
     }
