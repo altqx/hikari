@@ -9766,6 +9766,14 @@ Failed to copy %2 fonts.</source>
         <translation>선택 항목을 아래로 이동</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>이름 바꾸기…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>이 노드 정보</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>전역</translation>
     </message>
@@ -13412,6 +13420,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>이 노드는 이 연결선에 맞지 않습니다.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13422,6 +13434,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
@@ -13450,6 +13463,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>노드 이름</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13466,6 +13483,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>여기에 노드 삽입</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13617,12 +13638,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>선택 항목</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>모든 연결 끊기</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>그룹으로 묶기</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>“%1” 정보</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>노드 추가…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>그래프 맞춤</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>100%로 확대/축소</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>여기에 노드 삽입…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>다음에 연결…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>다음에서 연결…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>%1(으)로 재설정</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>입력 검색</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>출력 검색</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>이 출력을 받을 수 있는 입력이 없습니다.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>이 입력에 연결할 수 있는 출력이 없습니다.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>

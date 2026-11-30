@@ -9845,6 +9845,14 @@ Failed to copy %2 fonts.</source>
         <translation>தேர்வைக் கீழே நகர்த்து</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>மறுபெயரிடு…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>இந்தக் கணுவைப் பற்றி</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>உலகளாவிய</translation>
     </message>
@@ -13529,6 +13537,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>அந்தக் கணு இந்த இணைப்புக் கம்பியில் பொருந்தாது.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13539,6 +13551,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
@@ -13569,6 +13582,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>கணுவின் பெயர்</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13586,6 +13603,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>இங்கே ஒரு கணுவைச் செருகு</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13738,12 +13759,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>தேர்வு</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>அனைத்தையும் துண்டி</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>குழுவாக்கு</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>“%1” பற்றி</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>நீக்கு</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>கணுவைச் சேர்…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>அனைத்தையும் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>வரைபடத்தைப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>பெரிதாக்கம் 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>இங்கே ஒரு கணுவைச் செருகு…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>இதனுடன் இணை…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>இதிலிருந்து இணை…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>%1 க்கு மீட்டமை</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>உள்ளீடுகளைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>வெளியீடுகளைத் தேடு</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>இந்த வெளியீட்டை எந்த உள்ளீடும் ஏற்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>இந்த உள்ளீட்டுக்கு எந்த வெளியீடும் தர முடியாது.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
