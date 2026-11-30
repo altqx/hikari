@@ -128,9 +128,9 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 
 `tags.move` gets `mode`: `line` (today's `\move`) or `pieces`, for a built Line.
 
-- In `pieces` mode each piece is placed and moved on its own through its shadow: the body and the border are hidden (`\1a&HFF&\3a&HFF&\bord0`), the shadow takes the piece's colour (`\4c`, `\4a`), and `\xshad`/`\yshad` carry it. The engine subtracts the piece's place in the Line's layout, measured as karaskel measures text (the Style's font through the same text extents the templater uses; a drawing piece by its bounding box at its `\p` scale), so the offsets are where the piece really is and the exported template can measure the same.
+- In `pieces` mode each piece is placed and moved on its own through its shadow: the body and the border are hidden (`\1a&HFF&\3a&HFF&\bord0`), the shadow takes the piece's colour (`\4c`, `\4a`), and `\xshad`/`\yshad` carry it. The engine subtracts the piece's place in the Line's layout, measured as karaskel measures text (the Style's font through `aegisub.text_extents`; a drawing piece by its bounding box at its `\p` scale), so the offsets are where the piece really is and the exported template can measure the same. This is how the engine places pieces, not only how the export does. It applies only inside a Build: graphs without one keep today's output, and the preset goldens with `NodeEffects.GraphsWithoutBuildKeepTheirOutput` pin that.
 - A piece's path is a list of points, `x1, y1, x2, y2, …` (the `path` field, at least two points), or a Lua expression (`path_expression`, Q823).
-- **The Lua expression** gives `x, y`, two values (`u.x + 120 * t, u.y - 40 * math.sin(t * math.pi)`). It reads `t` (0 to 1 through the piece's time), `index` and `count` (the piece's), and `u`, a table of the unit's values under Unit info's names (`u.x`, `u.y`, `u.left`, `u.width`, `u.start`, `u.duration`, `u.i`, `u.text` and the rest), with Lua's `math` library. It is Lua 5.1, as the templater runs it. A Move with an expression is a Lua node: it runs only once the file's Lua is trusted, under the Lua trust bar of part 1d ([#1532](https://github.com/altqx/hikari/pull/1532)), and shows the trust prompt as `lua.code` does. The Node panel checks only that it compiles; an error while it runs, or a result that isn't two numbers, is a problem at the node. The exported template uses the same text.
+- **The Lua expression** gives `x, y`, two values (`u.x + 120 * t, u.y - 40 * math.sin(t * math.pi)`). It reads `t` (0 to 1 through the piece's time), `index` and `count` (the piece's), and `u`, a table of the unit's values under Unit info's names (`u.x`, `u.y`, `u.left`, `u.width`, `u.start`, `u.duration`, `u.i`, `u.text` and the rest), with Lua's `math` library. It is Lua 5.1 with the libraries the node Lua state opens: base, `string` (without `dump`), `table`, `math` and `bit`. That is all both the engine and the exported template can count on. A Move with an expression is a Lua node: it runs only once the file's Lua is trusted, under the Lua trust bar of part 1d ([#1532](https://github.com/altqx/hikari/pull/1532)), and shows the trust prompt as `lua.code` does. The Node panel checks only that it compiles; an error while it runs, or a result that isn't two numbers, is a problem at the node. The exported template uses the same text.
 - Each step between two points is one `\t`; the steps share the piece's time by their length (`timing` `by_length`, the default) or evenly (`even`).
 - A piece that sets a border, a shadow of its own or `\blur` above 0 can't move this way; the run has a problem at the Move node ("moves pieces through their shadow, so a piece can't have its own border or shadow").
 - **Template form:** yes, with Build ([Exporting part 6](#exporting-part-6)).
@@ -212,11 +212,13 @@ Build's `seed` is mixed into every Random and Particles under it, whatever their
 
 ### Exporting part 6
 
-Q822. Build and moving pieces compile into templater code that builds each Line's text, so they export like the rest of the graph. Graphs exported this way run in both formats (karaOK and Aegisub 3.2.2), since both run LuaJIT.
+Q822. Build and moving pieces compile into templater code that builds each Line's text, so they export like the rest of the graph. Graphs exported this way run in both formats (karaOK and Aegisub 3.2.2).
+
+- **Which Lua.** HikariSub's built-in templater and 3.2.2's `kara-templater.lua` both run on LuaJIT; the engine's Lua nodes run in the node Lua state, also LuaJIT, with base, `string`, `table`, `math` and `bit` only. The runtime uses only those: no `ffi`, no 64-bit literals.
 
 - **The runtime.** The export writes one `code once` Line first, holding the functions the compiled code calls, each named `hk_…` so they can't clash with a file's own code:
   - rounding: times to centiseconds half up, places as the Document's mode rounds them;
-  - the seeded generator: the engine's seed mixing, in LuaJIT's 64-bit integers, so Random, Particles and Build's seed give the engine's numbers;
+  - the seeded generator: the engine's 64-bit seed mixing done in two 32-bit halves with `bit`, so Random, Particles and Build's seed give the engine's numbers;
   - text width: `aegisub.text_extents` with the Line's Style, as karaskel measures;
   - a drawing's bounding box at its `\p` scale;
   - the math set's operations;
@@ -236,9 +238,11 @@ Q822. Build and moving pieces compile into templater code that builds each Line'
   - Build per Line and per unit, with text and drawing pieces;
   - pieces moving along a point list and along a Lua path;
   - Random under each Build scope, and Particles;
+  - a Random graph and a Particles graph outside any Build, each with a seed other than 0;
   - the new math operations and Several tags.
 
-  The export runs through the unchanged 3.2.2 `kara-templater.lua` and the built-in templater, in a 3.2.2 Document and in a karaOK Document. The Lines must match the engine's byte for byte.
+  The export runs through the unchanged 3.2.2 `kara-templater.lua` and the built-in templater, in a 3.2.2 Document and in a karaOK Document. The Lines must match the engine's byte for byte. Both sides measure text with HikariSub's own `aegisub.text_extents`.
+- **In Aegisub itself.** Aegisub measures text with its own font backend, so in Aegisub 3.2.2 a built Line's pieces may sit a little differently. The export popup says so under its list when the graph has a Build: “Text is measured with HikariSub's fonts. In Aegisub, pieces may sit slightly differently.”
 
 ## Validation
 
