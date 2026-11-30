@@ -4,7 +4,9 @@
 #include "hikari/api/file_names.h"
 
 #include "hikari/plugins/archive.h"
+#include "hikari/plugins/manifest_text.h"
 #include "hikari/plugins/qml_imports.h"
+#include "hikari/plugins/text.h"
 #include "hikari/themes/theme.h"
 
 #include <algorithm>
@@ -67,7 +69,8 @@ std::optional<PackageProblem> dictionaryProblem(const std::vector<Dictionary> &d
 }
 
 
-std::optional<PackageProblem> themeProblem(const std::vector<ColourTheme> &themes, const std::vector<PackageFile> &files)
+std::optional<PackageProblem> themeProblem(const std::vector<ColourTheme> &themes, const std::vector<PackageFile> &files,
+                                           const api::Json &english)
 {
     using Kind = PackageProblem::Kind;
     for (const ColourTheme &theme : themes) {
@@ -82,7 +85,27 @@ std::optional<PackageProblem> themeProblem(const std::vector<ColourTheme> &theme
         if (const std::string_view type = themes::typeName(loaded->type); type != theme.type)
             return PackageProblem{Kind::BadContent, theme.path, {},
                                   "is a " + std::string(type) + " theme, and hikari-plugin.json lists it as " + theme.type};
+        for (std::size_t i = 0; i < loaded->accents.size(); ++i)
+            if (const auto key = textKey(loaded->accents[i].title); key && !english.find(*key))
+                return PackageProblem{Kind::MissingText, theme.path, {}, std::string(*key),
+                                      kMaxPackageBytes, "/accents/" + std::to_string(i) + "/title"};
     }
+    return std::nullopt;
+}
+
+std::optional<PackageProblem> textProblem(const Manifest &manifest, const std::vector<PackageFile> &files,
+                                          const api::Json &english)
+{
+    using Kind = PackageProblem::Kind;
+    for (const PackageFile &file : files)
+        if (file.path.starts_with("i18n/") && file.path.ends_with(".json")) {
+            api::Json ignored = api::Json::object();
+            if (auto merged = mergeCatalog(ignored, {reinterpret_cast<const char *>(file.data.data()), file.data.size()}, file.path); !merged)
+                return PackageProblem{Kind::BadContent, file.path, {}, "isn't a JSON object of strings"};
+        }
+    if (auto missing = missingText(manifest, english))
+        return PackageProblem{Kind::MissingText, std::string(kManifestName), {}, std::move(missing->second), kMaxPackageBytes,
+                              std::move(missing->first)};
     return std::nullopt;
 }
 
@@ -171,9 +194,16 @@ std::expected<Package, PackageProblem> openPackage(std::vector<PackageFile> file
                          dictionaryProblem(manifest->dictionaries, checks, files),
                          contentProblem(manifest->graphs, checks.graph, files),
                          contentProblem(manifest->layouts, checks.layout, files),
-                         themeProblem(manifest->themes, files), interfaceIconsProblem(*manifest, checks.iconRoles, files)})
+                         interfaceIconsProblem(*manifest, checks.iconRoles, files)})
         if (problem)
             return std::unexpected(std::move(*problem));
+    const auto english = catalogIn(files, "");
+    if (!english)
+        return std::unexpected(PackageProblem{Kind::BadContent, "i18n/en.json", {}, "isn't a JSON object of strings"});
+    if (auto problem = textProblem(*manifest, files, *english))
+        return std::unexpected(std::move(*problem));
+    if (auto problem = themeProblem(manifest->themes, files, *english))
+        return std::unexpected(std::move(*problem));
     return Package{std::move(*manifest), std::move(files)};
 }
 

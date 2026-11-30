@@ -625,7 +625,7 @@ ApplicationWindow {
         else if (dock === referenceDock && gridDock.isOpen)
             dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, gridDock, Qt.size(0, 160))
         else
-            dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, null, Qt.size(0, 180))
+            dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, null, Qt.size(0, dock === spellDock ? 200 : 180))
     }
     function openSpellChecker() {
         const checking = spellTool.checking
@@ -2367,6 +2367,17 @@ ApplicationWindow {
         id: titleBar
         frame: windowFrame
         menus: appMenus
+        tabs: DocumentTabBar {
+            id: documentTabBar
+            app: root.app
+            review: root.review
+            shellWindow: root.shellWindow
+            onCloseRequested: index => root.closeTab(index)
+            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
+            onSaveRequested: id => root.saveSubtitles(id)
+            onSaveAllRequested: root.saveAllTabs()
+            onCloseAllRequested: tabCommands.confirmCloseAll()
+        }
         switcher: LayoutSwitcher {
             id: layoutSwitcher
             layouts: root.workspaceLayout
@@ -2519,7 +2530,7 @@ ApplicationWindow {
         Action {
             id: removeTemporaryAction
             text: qsTr("Delete old autosaves…")
-            onTriggered: if (!root.hotkeyGesture("GLOBAL_DELETE_TEMPORARY_FILES")) autosaves.show(true)
+            onTriggered: if (!root.hotkeyGesture("GLOBAL_DELETE_TEMPORARY_FILES")) autosaves.showDeleting()
         }
         Action {
             id: loadLastSessionAction
@@ -4467,7 +4478,7 @@ ApplicationWindow {
                     }
                     ShellMenuItem {
                         command: "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS"
-                        iconRole: "preview-resolution"
+                        iconRole: "zoom"
                         objectName: "videoZoomDevicePixelsMenuItem"
                         action: videoZoomDevicePixelsAction
                     }
@@ -5518,6 +5529,33 @@ ApplicationWindow {
                 }
             }
         }
+        Repeater {
+            objectName: field.objectName + "CurrentMisspell"
+            model: {
+                const state = spellTool.current
+                if (!field.spelled || !spellTool.checking || spellTool.grammarMode || state.found !== true
+                        || state.line !== root.shell.activeLineNumber || (state.from ?? -1) < 0 || state.to > field.length || state.to <= state.from)
+                    return []
+                field.text
+                field.width
+                field.font
+                const first = field.positionToRectangle(state.from)
+                return field.underlineRows(first, field.positionToRectangle(state.to))
+                    .filter(r => r.width > 0).map(r => Qt.rect(r.x - 1, r.y - first.height, r.width + 2, first.height))
+            }
+            Rectangle {
+                required property rect modelData
+                x: modelData.x
+                y: modelData.y
+                width: modelData.width
+                height: modelData.height
+                z: -0.5
+                radius: 2
+                color: Theme.dangerFill
+                border.width: Theme.highContrast ? 1 : 0
+                border.color: Theme.danger
+            }
+        }
         EditorHighlighter {
             id: spellMarks
             objectName: field.objectName + "Highlighter"
@@ -5738,6 +5776,44 @@ ApplicationWindow {
                 shellRoot: root
                 prefix: field.objectName
                 enabled: !field.readOnly && root.editor.hasLine
+            }
+            ShellMenu {
+                id: splitHereMenu
+                property bool canSplit: false
+                objectName: field.objectName + "SplitHereMenu"
+                iconRole: "split-lines"
+                title: qsTranslate("HikariSub.Editor", "Split here")
+                shown: field.role === 0
+                enabled: !field.readOnly && root.editor.hasLine
+                onAboutToShow: canSplit = root.app.canSplitAtCursor(field.role, field.selectionStart)
+                function run(symbol, times) {
+                    if (!root.hotkeyGesture(symbol))
+                        root.app.splitAtCursor(times, field.role, field.selectionStart)
+                }
+                ShellMenuItem {
+                    command: "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE"
+                    iconRole: "split-characters"
+                    objectName: field.objectName + "SplitEstimate"
+                    text: qsTranslate("HikariSub.Editor", "Estimate times")
+                    enabled: splitHereMenu.canSplit
+                    onTriggered: splitHereMenu.run(command, "estimate")
+                }
+                ShellMenuItem {
+                    command: "EDITBOX_SPLIT_AT_CURSOR_KEEP"
+                    iconRole: "split-lines"
+                    objectName: field.objectName + "SplitKeep"
+                    text: qsTranslate("HikariSub.Editor", "Keep times")
+                    enabled: splitHereMenu.canSplit
+                    onTriggered: splitHereMenu.run(command, "keep")
+                }
+                ShellMenuItem {
+                    command: "EDITBOX_SPLIT_AT_CURSOR_VIDEO"
+                    iconRole: "split-at-video"
+                    objectName: field.objectName + "SplitVideo"
+                    text: qsTranslate("HikariSub.Editor", "At the video frame")
+                    enabled: splitHereMenu.canSplit && root.video.hasVideo
+                    onTriggered: splitHereMenu.run(command, "video")
+                }
             }
             ChangeCaseMenu {
                 shellRoot: root
@@ -6047,7 +6123,6 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
-        spaceAbove: documentTabBar.height
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -8534,12 +8609,16 @@ ApplicationWindow {
                             ShellMenuItem { command: "GRID_JOIN_LINES"; iconRole: "join-lines"; objectName: "joinLines"; text: qsTranslate("HikariSub.Grid", "Join"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_LINES")) root.app.joinLines("join") }
                             ShellMenuItem { command: "GRID_JOIN_TO_FIRST_LINE"; iconRole: "join-keep-first"; objectName: "joinFirst"; text: qsTranslate("HikariSub.Grid", "Keep first"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_FIRST_LINE")) root.app.joinLines("first") }
                             ShellMenuItem { command: "GRID_JOIN_TO_LAST_LINE"; iconRole: "join-keep-last"; objectName: "joinLast"; text: qsTranslate("HikariSub.Grid", "Keep last"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_LAST_LINE")) root.app.joinLines("last") }
+                            ShellMenuItem { command: "GLOBAL_JOIN_AS_KARAOKE"; iconRole: "karaoke"; objectName: "joinAsKaraoke"; text: qsTranslate("HikariSub.Grid", "As karaoke"); onTriggered: if (!root.gridGesture(this, "GLOBAL_JOIN_AS_KARAOKE")) root.app.joinLines("karaoke") }
                         }
                         ShellMenu {
                             objectName: "gridSplitMenu"
                             iconRole: "split-lines"
                             title: qsTranslate("HikariSub.Grid", "Split")
-                            onAboutToShow: bakeAnimationsItem.checked = root.app.settings.value("grid.splitFramesBakeAnimations")
+                            onAboutToShow: {
+                                bakeAnimationsItem.checked = root.app.settings.value("grid.splitFramesBakeAnimations")
+                                karaokeKeepLayoutItem.checked = root.app.settings.value("grid.splitKaraokeKeepLayout")
+                            }
                             ShellMenuItem {
                                 command: "GRID_SPLIT_BY_VIDEO_TIME"
                                 iconRole: "split-at-video"
@@ -8591,6 +8670,20 @@ ApplicationWindow {
                                 objectName: "splitAtTagBlocks"
                                 text: qsTranslate("HikariSub.Grid", "At tag blocks")
                                 onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_AT_TAG_BLOCKS")) root.app.splitLines("tagBlocks")
+                            }
+                            ShellMenuItem {
+                                command: "GLOBAL_SPLIT_BY_KARAOKE"
+                                iconRole: "karaoke-split"
+                                objectName: "splitByKaraoke"
+                                text: qsTranslate("HikariSub.Grid", "By karaoke syllables")
+                                onTriggered: if (!root.gridGesture(this, "GLOBAL_SPLIT_BY_KARAOKE")) root.app.splitLines("karaoke")
+                            }
+                            ShellMenuItem {
+                                id: karaokeKeepLayoutItem
+                                objectName: "splitKaraokeKeepLayout"
+                                text: qsTranslate("HikariSub.Grid", "Keep layout")
+                                checkable: true
+                                onTriggered: root.app.settings.setValue("grid.splitKaraokeKeepLayout", checked)
                             }
                             MenuSeparator {}
                             ShellMenuItem {
@@ -9160,8 +9253,8 @@ ApplicationWindow {
                     app: root.app
                     shellWindow: root.shellWindow
                     notices: root.notices
-                    documentName: root.shell.editingTitle
                     onSettingsRequested: root.openSettings("spelling")
+                    onSettingRequested: setting => root.openSettingLink(setting, false)
                 }
             }
         }
@@ -9244,10 +9337,12 @@ ApplicationWindow {
                 title: root.nodeEffects.hasGraph ? qsTranslate("HikariSub.NodeEffects", "Graph: %1").arg(root.nodeEffects.name)
                                                  : qsTranslate("HikariSub.NodeEffects", "Graph")
                 accessibleName: qsTranslate("HikariSub.NodeEffects", "Graph")
+                keyTarget: nodeGraphTool.keyTarget
                 NodeGraphCanvas {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
+                    hotkeys: root.hotkeys
                 }
             }
         }
@@ -9357,7 +9452,7 @@ ApplicationWindow {
             Docking.setPanelHeader(root.engineName("Reference"), true, referenceTray.toolbar)
             Docking.setPanelHeader(root.engineName("Search"), true, null)
             Docking.setPanelHeader(root.engineName("Log"), true, null)
-            Docking.setPanelHeader(root.engineName("Spellchecker"), true, null)
+            Docking.setPanelHeader(root.engineName("Spellchecker"), true, spellTool.toolbar)
             Docking.setPanelHeader(root.engineName("Original"), true, originalTools)
             Docking.setPanelHeader(root.engineName("Styles"), true, stylesTool.toolbar)
             Docking.setPanelHeader(root.engineName("Template"), false, templateTool.toolbar)
@@ -9404,18 +9499,6 @@ ApplicationWindow {
     header: ColumnLayout {
         objectName: "windowTop"
         spacing: 0
-        DocumentTabBar {
-            id: documentTabBar
-            app: root.app
-            review: root.review
-            shellWindow: root.shellWindow
-            Layout.fillWidth: true
-            onCloseRequested: index => root.closeTab(index)
-            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
-            onSaveRequested: id => root.saveSubtitles(id)
-            onSaveAllRequested: root.saveAllTabs()
-            onCloseAllRequested: tabCommands.confirmCloseAll()
-        }
         Pane {
             id: layoutNotice
             objectName: "layoutNotice"
@@ -12146,6 +12229,8 @@ ApplicationWindow {
             return root.runEditorHotkey(symbol, field)
         if (symbol.startsWith("GRID_"))
             return root.runGridHotkey(symbol)
+        if (symbol.startsWith("NODE_GRAPH_"))
+            return nodeGraphTool.runHotkey(symbol)
         const menuSelected1 = ["GLOBAL_OPEN_SUBS", "GLOBAL_OPEN_VIDEO", "GLOBAL_OPEN_KEYFRAMES", "GLOBAL_OPEN_DUMMY_VIDEO",
                                "GLOBAL_OPEN_TIMECODES", "GLOBAL_SAVE_TIMECODES", "GLOBAL_SAVE_KEYFRAMES",
                                "GLOBAL_OPEN_AUTO_SAVE", "GLOBAL_DELETE_TEMPORARY_FILES",
@@ -12241,6 +12326,8 @@ ApplicationWindow {
         case "GLOBAL_NEXT_LINE": if (editing) root.editor.nextLine(1); return true
         case "GLOBAL_REMOVE_TEXT": if (editing) root.app.deleteText(); return true
         case "GLOBAL_REMOVE_TEXT_KEEP_TAGS": if (editing) root.app.deleteTextKeepTags(); return true
+        case "GLOBAL_SPLIT_BY_KARAOKE": if (editing) root.app.splitLines("karaoke"); return true
+        case "GLOBAL_JOIN_AS_KARAOKE": if (editing) root.app.joinLines("karaoke"); return true
         case "GLOBAL_TEXT_INSERT_BALANCED_BREAK": if (editing) root.app.textCommand("balancedBreak"); return true
         case "GLOBAL_TEXT_MOVE_BREAK_LEFT": if (editing) root.app.textCommand("breakLeft"); return true
         case "GLOBAL_TEXT_MOVE_BREAK_RIGHT": if (editing) root.app.textCommand("breakRight"); return true
@@ -12292,6 +12379,9 @@ ApplicationWindow {
         case "EDITBOX_COMMIT_GO_NEXT_LINE": root.app.commitAndAdvance(); return true
         case "EDITBOX_COMMIT": root.editor.applyChanges(); return true
         case "EDITBOX_SPLIT_LINE": root.editor.splitLine(field.role, field.selectionStart, field.selectionEnd); return true
+        case "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE": root.app.splitAtCursor("estimate", field.role, field.selectionStart); return true
+        case "EDITBOX_SPLIT_AT_CURSOR_KEEP": root.app.splitAtCursor("keep", field.role, field.selectionStart); return true
+        case "EDITBOX_SPLIT_AT_CURSOR_VIDEO": if (root.video.hasVideo) root.app.splitAtCursor("video", field.role, field.selectionStart); return true
         case "EDITBOX_SET_DOUBTFUL": root.editor.toggleUnconfirmedAndAdvance(); return true
         case "EDITBOX_TRIGGER_COMPLETION":
             root.editor.tagList.trigger(field.text, field.cursorPosition, field.role)

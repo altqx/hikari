@@ -557,7 +557,7 @@ public:
     // mode: 0 Show, 1 Replace with symbol, 2 Hide (application::GridTagsMode).
     Q_INVOKABLE void setGridTagsMode(int mode);
     Q_INVOKABLE void cycleGridTagsMode();
-    // kind: "join", "previous", "next", "first", "last".
+    // kind: "join", "previous", "next", "first", "last", "karaoke".
     Q_INVOKABLE bool joinLines(const QString &kind);
     Q_INVOKABLE bool swapLines();
     Q_INVOKABLE bool moveLines(bool up);
@@ -591,10 +591,15 @@ public:
     ui::FileWriteQueue &recoveryWrites() { return m_recoveryWrites; }
     bool autosavePending(application::DocumentId document) const;
     int autosaveIntervalMs() const;
-    // kind: "videoTime", "frames", "chars", "words", "wraps" or "tagBlocks".
+    // kind: "videoTime", "frames", "chars", "words", "wraps", "tagBlocks" or "karaoke".
     Q_INVOKABLE bool splitLines(const QString &kind);
     // Each selected Line in pieces of `count` frames, or seconds; frames need video.
     Q_INVOKABLE bool splitEvery(int count, bool seconds);
+    // The active Line split at the Line editor's caret (`position` in the Original text field, role 0,
+    // as it shows); times: "estimate", "keep" or "video". Commits the draft first; a refusal goes to the
+    // status bar.
+    Q_INVOKABLE bool splitAtCursor(const QString &times, int role, int position);
+    Q_INVOKABLE bool canSplitAtCursor(int role, int position) const;
     Q_INVOKABLE bool canPasteTranslation() const;
     Q_INVOKABLE QUrl targetFolder() const;
     Q_INVOKABLE bool pasteTranslationFile(const QUrl &file);
@@ -731,9 +736,12 @@ public:
     Q_INVOKABLE bool addEditorWord(const QString &word, bool project = false);
     // options: {ignoreComments, ignoreUpperCase, project (Add to dictionary's tier)}. Each returns {found, available, line,
     // before, after, word, suggestions, replacement, changed, problem, unchanged,
-    // restarted}: found false: no errors; available false: no dictionary; line: the
-    // Grid's number; unchanged: the action did nothing; restarted: the Line changed since
-    // the word was shown, so the walk started again from it.
+    // restarted, lines, checked, tally, language, folder}: found false: no errors; available false: no
+    // dictionary; line: the Grid's number; unchanged: the action did nothing; restarted: the Line changed
+    // since the word was shown, so the walk started again from it; lines: the document's; checked: the
+    // lines walked; tally: {found, replaced, ignored, added}; language: the dictionary's name; folder:
+    // where dictionaries are looked for; from, to: the word in the Line editor's field, -1 when not shown;
+    // off: spelling is turned off in Settings, not missing a dictionary.
     Q_INVOKABLE QVariantMap openSpellChecker(const QVariantMap &options, int shellWindow);
     Q_INVOKABLE QVariantMap spellCheckerActivated(const QVariantMap &options);
     Q_INVOKABLE QVariantMap spellCheckerReplace(const QString &replacement, const QVariantMap &options);
@@ -743,6 +751,10 @@ public:
     Q_INVOKABLE QVariantMap spellCheckerIgnoreAll(const QString &word, const QVariantMap &options);
     Q_INVOKABLE QVariantMap spellCheckerAddWord(const QString &word, const QVariantMap &options);
     Q_INVOKABLE void closeSpellChecker(int shellWindow);
+    // [{symbol, name}]: the installed dictionaries, then the plugins'.
+    Q_INVOKABLE QVariantList dictionaryChoices() const;
+    // Into project.toml when the window's Project sets the language, else the user's settings.
+    Q_INVOKABLE void chooseDictionaryLanguage(const QString &symbol, int shellWindow);
     Q_INVOKABLE QStringList addedDictionaryWords() const;
     Q_INVOKABLE bool removeDictionaryWords(const QStringList &words);
     Q_PROPERTY(bool grammarOn READ grammarOn NOTIFY grammarChanged)
@@ -1350,6 +1362,7 @@ private:
                                                        const std::set<core::LineId> &selection) const;
     void recordFileTime(application::DocumentId document);
     application::EditSession *targetSession() const;
+    std::optional<std::pair<core::LineRecord, std::size_t>> lineAtCursor(int role, int position) const;
     application::LineVisible shownLines() const;
     QString exportKey(application::DocumentId document) const;
     application::LineVisible actionLines(const application::EditSession &session) const;
@@ -1817,12 +1830,14 @@ private:
     void syncReadingProblems();
     std::optional<std::u16string> windowLineRaw(int shellWindow, int role) const;
     QVariantMap spellCheckState(int shellWindow, bool changed, const QString &problem = {});
+    bool spellingTurnedOff(int shellWindow) const;
     std::optional<QVariantMap> restartStaleSpellCheck(application::EditSession &session, const QVariantMap &options);
     void showSpellCheckWord(int shellWindow);
     struct SpellSlot {
         std::unique_ptr<application::SpellChecker> checker;
         // MUST KILL: set on first use even with spelling off; turning spelling on doesn't reset it.
         bool started = false;
+        bool failed = false;
     };
     // By dictionary language and Project folder; windows on both the same share a checker.
     std::map<QString, SpellSlot> m_spellCheckers;

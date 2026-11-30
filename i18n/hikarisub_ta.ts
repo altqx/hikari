@@ -4718,6 +4718,26 @@ Output device: %2</source>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>நொடிக்கு எழுத்துகள். அதை %1 அல்லது அதற்குக் குறைவாக வைக்கவும்.</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>இங்கே பிரி</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>நேரங்களை மதிப்பிடு</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>நேரங்களை வைத்திரு</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>வீடியோ சட்டகத்தில்</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>பிரிக்க எதுவும் இல்லை: இரு பாதிகளிலும் உரை தேவை.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -7971,6 +7991,18 @@ Failed to copy %2 fonts.</source>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>கட்டத்தில் குறிச்சொற்கள்: மறை</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>கரோக்கியாக</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>கரோக்கி அசைகளின்படி</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>தளவமைப்பை வைத்திரு</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -8159,6 +8191,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio shortcut</source>
         <translation>ஆடியோ குறுக்குவிசை</translation>
+    </message>
+    <message>
+        <source>Node graph shortcut</source>
+        <translation>கணு வரைபடக் குறுக்குவிசை</translation>
     </message>
     <message>
         <source>Press the keys</source>
@@ -9773,6 +9809,74 @@ Failed to copy %2 fonts.</source>
         <translation>இணைப்புகள்…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>கணுவைச் சேர்…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>அனைத்தையும் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>நீக்கு</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>குழுவாக்கு</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>குழுவுக்குள் செல்</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>குழுவிலிருந்து வெளியே செல்</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>வரைபடத்தைப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>தேர்வைப் பொருத்து</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>பெரிதாக்கம் 100 %</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>இடப்பக்கம் அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>வலப்பக்கம் அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>மேலே அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>கீழே அருகிலுள்ள கணுவைத் தெரிவுசெய்</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>தேர்வை இடப்பக்கம் நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>தேர்வை வலப்பக்கம் நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>தேர்வை மேலே நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>தேர்வைக் கீழே நகர்த்து</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>உலகளாவிய</translation>
     </message>
@@ -9791,6 +9895,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>ஆடியோ</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>கணு வரைபடம்</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -10027,6 +10135,26 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Move lines down</source>
         <translation>வரிகளைக் கீழே நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>கர்சரில் பிரி, நேரங்களை மதிப்பிடு</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>கர்சரில் பிரி, நேரங்களை வைத்திரு</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>கர்சரில் பிரி, வீடியோ சட்டகத்தில்</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>கரோக்கி அசைகளின்படி பிரி</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>கரோக்கியாக இணை</translation>
     </message>
 </context>
 <context>
@@ -10300,10 +10428,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>வரி %1 தோல்வியடைந்தது: %2.</numerusform>
+            <numerusform>வரிகள் %1 தோல்வியடைந்தன: %2.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -10710,6 +10838,10 @@ Failed to copy %2 fonts.</source>
         <translation>இரண்டு வெவ்வேறு பாணிகளைத் தேர்வுசெய்யவும்.</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>ரோமாஜி மற்றும் காஞ்சி வரிகளின் இணைகள் இங்கே தோன்றும்.</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>“%1” இல் கரோக்கி வரிகள் இல்லை</translation>
     </message>
@@ -10744,6 +10876,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%2 குழுக்களில் %1</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>ஒரு இணையின் அசைகளும் அவற்றின் காஞ்சியும் இங்கே தோன்றும்.</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -16680,6 +16816,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>வரைபட மென்மையாக்கல்</translation>
     </message>
     <message>
+        <source>Node graph shortcuts</source>
+        <translation>கணு வரைபடக் குறுக்குவிசைகள்</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>கணு வரைபடம்</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>எந்தச் செருகுநிரலுக்கும் அமைப்புகள் இல்லை.</translation>
     </message>
@@ -18410,6 +18554,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>project.toml இல் எழுத முடியாது.</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>கரோக்கி அசைகளின்படி பிரிக்கும்போது தளவமைப்பை வைத்திரு</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18476,6 +18624,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1, %3 இல் உள்ள %2 உரையைக் குறிப்பிடுகிறது, ஆனால் i18n/en.json இல் அது இல்லை.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -22230,6 +22382,10 @@ because it was edited.</source>
         <translation>தானியங்கு சேமிப்புகள்</translation>
     </message>
     <message>
+        <source>Delete old autosaves</source>
+        <translation>பழைய தானியங்கு சேமிப்புகளை நீக்கு</translation>
+    </message>
+    <message>
         <source>Search autosaves</source>
         <translation>தானியங்கு சேமிப்புகளைத் தேடு</translation>
     </message>
@@ -23040,7 +23196,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No spelling errors were found</source>
-        <translation>எழுத்துப்பிழைகள் எதுவும் காணப்படவில்லை</translation>
+        <translation type="vanished">எழுத்துப்பிழைகள் எதுவும் காணப்படவில்லை</translation>
     </message>
     <message>
         <source>No suggestions</source>
@@ -23068,15 +23224,15 @@ because it was edited.</source>
     </message>
     <message>
         <source>No dictionaries found</source>
-        <translation>அகராதிகள் எதுவும் கிடைக்கவில்லை</translation>
+        <translation type="vanished">அகராதிகள் எதுவும் கிடைக்கவில்லை</translation>
     </message>
     <message>
         <source>No spelling errors in %1</source>
-        <translation>%1 இல் எழுத்துப்பிழைகள் இல்லை</translation>
+        <translation type="vanished">%1 இல் எழுத்துப்பிழைகள் இல்லை</translation>
     </message>
     <message>
         <source>Spelling settings…</source>
-        <translation>எழுத்துப்பிழை அமைப்புகள்…</translation>
+        <translation type="vanished">எழுத்துப்பிழை அமைப்புகள்…</translation>
     </message>
     <message>
         <source>Check again</source>
@@ -23096,11 +23252,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Checking line %1 of %2…</source>
-        <translation>%2 இல் வரி %1 சரிபார்க்கப்படுகிறது…</translation>
+        <translation type="vanished">%2 இல் வரி %1 சரிபார்க்கப்படுகிறது…</translation>
     </message>
     <message>
         <source>Finding %1 of %2 · %3</source>
-        <translation>%2 இல் கண்டறிவு %1 · %3</translation>
+        <translation type="vanished">%2 இல் கண்டறிவு %1 · %3</translation>
     </message>
     <message numerus="yes">
         <source>%n lines checked</source>
@@ -23108,6 +23264,11 @@ because it was edited.</source>
             <numerusform>%n வரி சரிபார்க்கப்பட்டது</numerusform>
             <numerusform>%n வரிகள் சரிபார்க்கப்பட்டன</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <extracomment>Joins two counts, as in &quot;3 words replaced, 2 ignored&quot;.</extracomment>
+        <translation>%1, %2</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -23127,7 +23288,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No more grammar findings in %1</source>
-        <translation>%1 இல் மேலும் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
+        <translation type="vanished">%1 இல் மேலும் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
     </message>
     <message>
         <source>No more grammar findings</source>
@@ -23135,11 +23296,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>No grammar findings in %1</source>
-        <translation>%1 இல் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
+        <translation type="vanished">%1 இல் இலக்கணக் கண்டறிவுகள் இல்லை</translation>
     </message>
     <message>
         <source>No grammar findings</source>
-        <translation>இலக்கணக் கண்டறிவுகள் இல்லை</translation>
+        <translation type="vanished">இலக்கணக் கண்டறிவுகள் இல்லை</translation>
     </message>
     <message>
         <source>Choose an English in Settings to check grammar with Harper.</source>
@@ -23147,7 +23308,7 @@ because it was edited.</source>
     </message>
     <message numerus="yes">
         <source>%n lines checked.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>%n வரி சரிபார்க்கப்பட்டது.</numerusform>
             <numerusform>%n வரிகள் சரிபார்க்கப்பட்டன.</numerusform>
         </translation>
@@ -23167,6 +23328,81 @@ because it was edited.</source>
     <message>
         <source>Misspelled word: %1</source>
         <translation>தவறாக எழுதப்பட்ட சொல்: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n word(s) replaced</source>
+        <translation>
+            <numerusform>%n சொல் மாற்றப்பட்டது</numerusform>
+            <numerusform>%n சொற்கள் மாற்றப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ignored</source>
+        <extracomment>After &quot;3 words replaced, &quot;: how many misspelled words were ignored.</extracomment>
+        <translation>
+            <numerusform>%n புறக்கணிக்கப்பட்டது</numerusform>
+            <numerusform>%n புறக்கணிக்கப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n added to the dictionary</source>
+        <extracomment>How many words were added to the dictionary.</extracomment>
+        <translation>
+            <numerusform>%n அகராதியில் சேர்க்கப்பட்டது</numerusform>
+            <numerusform>%n அகராதியில் சேர்க்கப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>, </source>
+        <extracomment>Joins &quot;3 words replaced&quot;, &quot;2 ignored&quot; and &quot;1 added to the dictionary&quot;.</extracomment>
+        <translation type="vanished">, </translation>
+    </message>
+    <message numerus="yes">
+        <source>Line %1 of %2 · %n found so far</source>
+        <translation>
+            <numerusform>%2 இல் வரி %1 · இதுவரை %n கண்டறியப்பட்டது</numerusform>
+            <numerusform>%2 இல் வரி %1 · இதுவரை %n கண்டறியப்பட்டன</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Dictionary language</source>
+        <translation>அகராதி மொழி</translation>
+    </message>
+    <message>
+        <source>Checking · line %1 of %2</source>
+        <translation>சரிபார்க்கிறது · %2 இல் வரி %1</translation>
+    </message>
+    <message>
+        <source>Spell checking is turned off.</source>
+        <translation>எழுத்துப்பிழை சரிபார்ப்பு முடக்கப்பட்டுள்ளது.</translation>
+    </message>
+    <message>
+        <source>No dictionary for %1 was found, so nothing can be checked.</source>
+        <translation>%1 க்கான அகராதி எதுவும் கிடைக்கவில்லை, எனவே எதையும் சரிபார்க்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>No dictionary was found, so nothing can be checked.</source>
+        <translation>அகராதி எதுவும் கிடைக்கவில்லை, எனவே எதையும் சரிபார்க்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>No more spelling mistakes</source>
+        <translation>மேலும் எழுத்துப்பிழைகள் இல்லை</translation>
+    </message>
+    <message>
+        <source>Dictionaries are .dic and .aff files in “%1”.</source>
+        <translation>அகராதிகள் என்பவை “%1” கோப்புறையில் உள்ள .dic மற்றும் .aff கோப்புகள்.</translation>
+    </message>
+    <message>
+        <source>Choose a language…</source>
+        <translation>ஒரு மொழியைத் தேர்ந்தெடு…</translation>
+    </message>
+    <message>
+        <source>Open Settings…</source>
+        <translation>அமைப்புகளைத் திற…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
     </message>
     <message>
         <source>Line %1</source>
@@ -23230,6 +23466,11 @@ because it was edited.</source>
     <message>
         <source>Failed to initialise the spellchecker.</source>
         <translation>எழுத்துப்பிழை சரிபார்ப்பைத் தொடங்குவதில் தோல்வி.</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <extracomment>A dictionary&apos;s language and region code, as in English (US).</extracomment>
+        <translation>%1 (%2)</translation>
     </message>
     <message>
         <source>The edited line cannot be committed.</source>
@@ -29845,6 +30086,30 @@ or codecs or a splitter may be missing</source>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>கையால் வரைதல்: அழுத்திப் பிடித்து வரையவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>சீரமைப்பின்படி வரியை வைக்க ஒரு பெட்டியை இழுக்கவும். அளவை மாற்ற அதன் ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>வரி பின்தொடரும் ஒரு புள்ளியைச் சொடுக்கி, வீடியோவை முன்னே நகர்த்தி, அதே புள்ளியை மீண்டும் சொடுக்கவும். சரிசெய்ய எந்தப் புள்ளியையும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>உரை பொருந்த வேண்டிய பெட்டியை இழுக்கவும்; இப்போதுள்ள உரையைச் சுற்றி ஒரு பெட்டியை வலது பொத்தானால் இழுக்கவும். அளவை மாற்ற ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>உரை பொருந்த வேண்டிய பெட்டியை இழுக்கவும். அளவை மாற்ற அதன் ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>படத்தில் ஒரு விளிம்பின் வழியே இரண்டு புள்ளிகளைச் சொடுக்கவும்; உரை அதற்கேற்பச் சுழலும். சரிசெய்ய எந்தப் புள்ளியையும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>வடிவத்தை வரைய ஒரு பெட்டியை இழுக்கவும். அளவை மாற்ற அதன் ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
