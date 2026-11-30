@@ -9956,6 +9956,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Przenieś zaznaczenie w dół</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>Zmień nazwę…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>O tym węźle</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>Globalne</translation>
     </message>
@@ -13706,6 +13714,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>Ten węzeł nie pasuje do tego połączenia.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13716,6 +13728,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
@@ -13748,6 +13761,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>Nazwa węzła</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13766,6 +13783,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>Wstaw tu węzeł</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13919,12 +13940,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Zaznaczenie</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>Rozłącz wszystko</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>Grupuj</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>O węźle „%1”</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>Dodaj węzeł…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Zaznacz wszystko</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>Dopasuj graf</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>Powiększenie 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>Wstaw tu węzeł…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>Połącz z…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>Połącz od…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>Przywróć %1</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>Szukaj wejść</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>Szukaj wyjść</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>Żadne wejście nie przyjmie tego wyjścia.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>Żadne wyjście nie zasili tego wejścia.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>

@@ -9798,6 +9798,14 @@ Failed to copy %2 fonts.</source>
         <translation>ย้ายส่วนที่เลือกลง</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>เปลี่ยนชื่อ…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>เกี่ยวกับโหนดนี้</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>ส่วนกลาง</translation>
     </message>
@@ -13472,6 +13480,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>โหนดนั้นใส่ลงในเส้นเชื่อมนี้ไม่ได้</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13482,6 +13494,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
@@ -13510,6 +13523,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>ชื่อโหนด</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13526,6 +13543,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>แทรกโหนดที่นี่</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13677,12 +13698,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>การเลือก</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>จัดกลุ่ม</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>เกี่ยวกับ “%1”</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>ซูมให้พอดีกับกราฟ</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>ซูม 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>แทรกโหนดที่นี่…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>เชื่อมต่อไปยัง…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>เชื่อมต่อจาก…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>รีเซ็ตเป็น %1</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>ค้นหาอินพุต</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>ค้นหาเอาต์พุต</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>ไม่มีอินพุตใดรับเอาต์พุตนี้ได้</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>ไม่มีเอาต์พุตใดป้อนให้อินพุตนี้ได้</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>

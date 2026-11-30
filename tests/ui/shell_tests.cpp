@@ -18346,6 +18346,118 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphWiresAndMenusScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_MENUS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_MENUS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1b-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1b.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 1.0);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        effects.setSelection({});
+
+        QVariantMap wire;
+        for (const QVariant &w : effects.wires())
+            if (w.toMap().value(QStringLiteral("toNode")).toString() == "palette")
+                wire = w.toMap();
+        QVERIFY(!wire.isEmpty());
+        QVariantMap index;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == "palette")
+                for (const QVariant &p : n.toMap().value(QStringLiteral("inputs")).toList())
+                    if (p.toMap().value(QStringLiteral("name")).toString() == "index")
+                        index = p.toMap();
+        QVERIFY(!index.isEmpty());
+        const auto middle = [&] {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "wireMiddle", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, wire));
+            return at.toPointF();
+        };
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        const auto shown = [&](const char *name, const QString &shot) {
+            auto *popup = item<QObject>(name);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            save(shot);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+
+            canvas->setProperty("hoveredWire", wire);
+            save(QStringLiteral("wire-hover-") + code);
+            canvas->setProperty("hoveredWire", QVariant());
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectWire", Q_ARG(QVariant, wire)));
+            QVERIFY(QMetaObject::invokeMethod(menus, "openWire", Q_ARG(QVariant, wire), Q_ARG(QVariant, middle())));
+            shown("nodeWireMenu", QStringLiteral("wire-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectWire", Q_ARG(QVariant, QVariant())));
+
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("node-menu-") + code);
+            effects.setSelection({QStringLiteral("palette"), QStringLiteral("place")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, effects.selection()),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("nodes-menu-") + code);
+            effects.setSelection({});
+
+            QVERIFY(QMetaObject::invokeMethod(menus, "openPort", Q_ARG(QVariant, QStringLiteral("palette")), Q_ARG(QVariant, index),
+                                              Q_ARG(QVariant, true), Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodePortMenu", QStringLiteral("port-menu-") + code);
+            auto *connect = item<QObject>("nodeConnectPopup");
+            QVariantMap port{{QStringLiteral("node"), QStringLiteral("palette")}, {QStringLiteral("name"), QStringLiteral("index")},
+                             {QStringLiteral("input"), true}};
+            QVERIFY(QMetaObject::invokeMethod(connect, "openFor", Q_ARG(QVariant, port), Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeConnectPopup", QStringLiteral("connect-") + code);
+
+            QVERIFY(QMetaObject::invokeMethod(canvas, "startRename", Q_ARG(QVariant, QStringLiteral("palette"))));
+            QQuickItem *field = nullptr;
+            QTRY_VERIFY((field = visualItem("nodeRenameField")) != nullptr);
+            field->setProperty("text", QStringLiteral("place"));
+            save(QStringLiteral("rename-taken-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "cancelRename"));
+            QTRY_VERIFY(visualItem("nodeRenameField") == nullptr);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();

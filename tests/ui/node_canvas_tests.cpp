@@ -104,6 +104,50 @@ class NodeCanvasTests : public QObject {
         return probe.isAccepted();
     }
 
+    QVariantMap wireInto(const QString &node, const QString &port) const
+    {
+        for (const QVariant &w : m_controller->wires())
+            if (w.toMap().value(QStringLiteral("toNode")).toString() == node && w.toMap().value(QStringLiteral("toPort")).toString() == port)
+                return w.toMap();
+        return {};
+    }
+
+    QPointF onScreen(const QPointF &world) const
+    {
+        const double zoom = canvas()->property("zoom").toDouble();
+        return {world.x() * zoom + canvas()->property("panX").toDouble(), world.y() * zoom + canvas()->property("panY").toDouble()};
+    }
+
+    QPointF alongWire(const QVariantMap &wire, double t) const
+    {
+        QVariant ends, point;
+        QMetaObject::invokeMethod(canvas(), "wireEnds", Q_RETURN_ARG(QVariant, ends), Q_ARG(QVariant, wire));
+        QMetaObject::invokeMethod(canvas(), "wirePoint", Q_RETURN_ARG(QVariant, point), Q_ARG(QVariant, ends), Q_ARG(QVariant, t));
+        return onScreen(point.toPointF());
+    }
+
+    QObject *popup(const QString &name) const { return m_view->rootObject()->findChild<QObject *>(name); }
+
+    void wireTwoNodes(QString &from, QString &to)
+    {
+        from = controller().addNode(QStringLiteral("values.number"), 4500, 5000);
+        to = controller().addNode(QStringLiteral("math.calculate"), 5000, 5000);
+        QCOMPARE(controller().connectPorts(from, QStringLiteral("value"), to, QStringLiteral("a")), QString());
+        controller().commit();
+        showCanvas();
+        QTRY_VERIFY(canvas()->property("zoom").toDouble() < 1.0);
+        QTest::qWait(100);
+        canvas()->setProperty("zoom", 1.0);
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "centreOn", Q_ARG(QVariant, to)));
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY((card = named(m_view->contentItem(), QStringLiteral("node_") + to)) != nullptr);
+        const QPointF scene = card->mapToScene(QPointF(0, 0));
+        QVERIFY2(QLineF(scene, onScreen(positionOf(to))).length() < 1,
+                 qPrintable(QStringLiteral("card at %1,%2, expected %3,%4, zoom %5")
+                                .arg(scene.x()).arg(scene.y()).arg(onScreen(positionOf(to)).x()).arg(onScreen(positionOf(to)).y())
+                                .arg(canvas()->property("zoom").toDouble())));
+    }
+
     QPointF positionOf(const QString &id) const
     {
         for (const QVariant &n : m_controller->nodes())
@@ -204,6 +248,150 @@ private slots:
         controller().setSelection({a});
         press(Qt::Key_F);
         QCOMPARE(canvas()->property("zoom").toDouble(), 1.0);
+    }
+
+    void aClickedWireIsSelectedAndDeleteDisconnectsIt()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, alongWire(wireInto(to, QStringLiteral("a")), 0.15).toPoint());
+        QTRY_VERIFY(!canvas()->property("selectedWire").isNull());
+        QVERIFY(controller().selection().isEmpty());
+        press(Qt::Key_Delete);
+        QTRY_VERIFY(wireInto(to, QStringLiteral("a")).isEmpty());
+        QVERIFY(positionOf(from) != QPointF(-1, -1));
+    }
+
+    void thePlusOnAWirePutsTheChosenNodeInIt()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        auto *plus = named(m_view->contentItem(), QStringLiteral("nodeWireInsert"));
+        QVERIFY(plus);
+        canvas()->setProperty("zoom", 0.15);
+        canvas()->setProperty("hoveredWire", wireInto(to, QStringLiteral("a")));
+        QVERIFY(!plus->isVisible());
+        canvas()->setProperty("zoom", 1.0);
+        QVERIFY(plus->isVisible());
+        canvas()->setProperty("hoveredWire", QVariant::fromValue(nullptr));
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "centreOn", Q_ARG(QVariant, to)));
+
+        const QPoint middle = alongWire(wireInto(to, QStringLiteral("a")), 0.5).toPoint();
+        QTest::mouseMove(m_view.get(), middle - QPoint(0, 1));
+        QTest::mouseMove(m_view.get(), middle);
+        QTRY_VERIFY(plus->isVisible());
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, middle);
+        QObject *add = popup(QStringLiteral("nodeAddPopup"));
+        QTRY_VERIFY(add->property("visible").toBool());
+        QVERIFY(!add->property("into").isNull());
+        QVariant added;
+        QMetaObject::invokeMethod(canvas(), "addAt", Q_RETURN_ARG(QVariant, added), Q_ARG(QVariant, QStringLiteral("math.calculate")));
+        const QString calc = added.toString();
+        QVERIFY(!calc.isEmpty());
+        QCOMPARE(wireInto(calc, QStringLiteral("a")).value(QStringLiteral("fromNode")).toString(), from);
+        QCOMPARE(wireInto(to, QStringLiteral("a")).value(QStringLiteral("fromNode")).toString(), calc);
+    }
+
+    void aNodeDroppedOnAWireGoesIntoIt()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 4850, 5300);
+        controller().commit();
+        QTRY_VERIFY(named(m_view->contentItem(), QStringLiteral("node_") + calc));
+        const QPointF target = alongWire(wireInto(to, QStringLiteral("a")), 0.5);
+        const QPoint grab = onScreen(QPointF(4850 + 78, 5300 + 15)).toPoint();
+        QTest::mousePress(m_view.get(), Qt::LeftButton, {}, grab);
+        for (int i = 1; i <= 10; ++i)
+            QTest::mouseMove(m_view.get(), (QPointF(grab) + (target - QPointF(grab)) * (i / 10.0)).toPoint());
+        QQuickItem *card = named(m_view->contentItem(), QStringLiteral("node_") + calc);
+        const QPointF header = card->mapToScene(QPointF(78, 15));
+        const QPoint last = (target + (target - header)).toPoint();
+        QTest::mouseMove(m_view.get(), last);
+        QTRY_VERIFY(!canvas()->property("landingWire").isNull());
+        QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, last);
+        QTRY_COMPARE(wireInto(to, QStringLiteral("a")).value(QStringLiteral("fromNode")).toString(), calc);
+        QCOMPARE(wireInto(calc, QStringLiteral("a")).value(QStringLiteral("fromNode")).toString(), from);
+    }
+
+    void rightClickOpensTheNodeMenuAndF2RenamesInPlace()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        const QPoint card = onScreen(QPointF(5000 + 78, 5000 + 15)).toPoint();
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, card);
+        QObject *menu = popup(QStringLiteral("nodeMenu"));
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QCOMPARE(controller().selection(), QStringList{to});
+        press(Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        keyTarget()->forceActiveFocus();
+        press(Qt::Key_F2);
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = named(m_view->contentItem(), QStringLiteral("nodeRenameField"))) && field->hasActiveFocus());
+        field->setProperty("text", from);
+        QTRY_VERIFY(!named(m_view->contentItem(), QStringLiteral("nodeRenameProblem"))->property("text").toString().isEmpty());
+        press(Qt::Key_Return);
+        QCOMPARE(canvas()->property("renaming").toString(), to);
+        field->setProperty("text", QStringLiteral("sum"));
+        press(Qt::Key_Return);
+        QTRY_COMPARE(canvas()->property("renaming").toString(), QString());
+        QVERIFY(positionOf(QStringLiteral("sum")) != QPointF(-1, -1));
+        QCOMPARE(wireInto(QStringLiteral("sum"), QStringLiteral("a")).value(QStringLiteral("fromNode")).toString(), from);
+        QTRY_VERIFY(keyTarget()->hasActiveFocus());
+
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, card);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QQuickItem *rename = named(m_view->contentItem(), QStringLiteral("nodeMenuRename"));
+        QVERIFY(rename);
+        QTRY_VERIFY(rename->isVisible() && rename->height() > 0);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, rename->mapToScene(QPointF(rename->width() / 2, rename->height() / 2)).toPoint());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY((field = named(m_view->contentItem(), QStringLiteral("nodeRenameField"))) && field->hasActiveFocus());
+        QCOMPARE(canvas()->property("renaming").toString(), QStringLiteral("sum"));
+        press(Qt::Key_Escape);
+        QTRY_COMPARE(canvas()->property("renaming").toString(), QString());
+        QVERIFY(positionOf(QStringLiteral("sum")) != QPointF(-1, -1));
+    }
+
+    void theMenuKeyOpensTheMenuForWhatIsSelected()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({});
+        press(Qt::Key_Menu);
+        QObject *canvasMenu = popup(QStringLiteral("nodeCanvasMenu"));
+        QTRY_VERIFY(canvasMenu->property("visible").toBool());
+        press(Qt::Key_Escape);
+        QTRY_VERIFY(!canvasMenu->property("visible").toBool());
+        keyTarget()->forceActiveFocus();
+        controller().setSelection({to});
+        press(Qt::Key_F10, Qt::ShiftModifier);
+        QObject *nodeMenu = popup(QStringLiteral("nodeMenu"));
+        QTRY_VERIFY(nodeMenu->property("visible").toBool());
+    }
+
+    void aboutOpensTheGuideAtTheNode()
+    {
+        QString opened;
+        controller().setUrlOpener([&](const QUrl &url) {
+            opened = url.fragment();
+            return true;
+        });
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({});
+        QVERIFY(!claims(Qt::Key_F1, Qt::NoModifier));
+        QVERIFY(!claims(Qt::Key_F2, Qt::NoModifier));
+        controller().setSelection({from, to});
+        QVERIFY(!claims(Qt::Key_F1, Qt::NoModifier));
+        QVERIFY(!claims(Qt::Key_F2, Qt::NoModifier));
+        controller().setSelection({to});
+        QVERIFY(claims(Qt::Key_F1, Qt::NoModifier));
+        QVERIFY(claims(Qt::Key_F2, Qt::NoModifier));
+        press(Qt::Key_F1);
+        QCOMPARE(opened, QStringLiteral("node-math-calculate"));
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

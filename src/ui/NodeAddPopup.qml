@@ -11,6 +11,7 @@ Popup {
     required property NodeEffectsController controller
     property var at: null
     property var from: null
+    property var into: null
     property var openCategories: ({})
     signal chosen(string type)
     width: 320
@@ -25,9 +26,16 @@ Popup {
         Point: qsTr("Point"), Tags: qsTr("Tags"), Drawing: qsTr("Drawing"), Bool: qsTr("Yes or no"), Units: qsTr("Units")
     })
 
+    function openForInsert(point, wire) {
+        openWith(point, null, wire, "")
+    }
     function openAt(point, wire, text) {
+        openWith(point, wire, null, text)
+    }
+    function openWith(point, wire, insertInto, text) {
         at = point
         from = wire
+        into = insertInto
         openCategories = ({})
         const host = parent
         x = point ? Math.max(0, Math.min(host.width - width, point.x)) : (host.width - width) / 2
@@ -46,7 +54,8 @@ Popup {
     }
     readonly property var rows: {
         const all = entries()
-        const allowed = from ? controller.nodeTypesTaking(from.type) : null
+        const feeding = from ?? into
+        const allowed = feeding ? controller.nodeTypesTaking(feeding.type) : null
         const query = search.text.trim().toLowerCase()
         const out = []
         if (query !== "" || allowed) {
@@ -131,18 +140,19 @@ Popup {
         }
         Label {
             objectName: "nodeAddFilter"
-            visible: popup.from !== null
+            readonly property var feeding: popup.from ?? popup.into
+            visible: feeding !== null
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             color: Theme.muted
             textFormat: Text.PlainText
             //: Over the Add node list after a wire is dropped in empty space: "Nodes with a Tags input, for fade › tags"
-            text: popup.from ? qsTr("Nodes with a %1 input, for %2 › %3")
-                               .arg(popup.typeTitles[popup.from.type] ?? popup.from.type, popup.from.fromNode, popup.from.fromPort) : ""
+            text: feeding ? qsTr("Nodes with a %1 input, for %2 › %3")
+                            .arg(popup.typeTitles[feeding.type] ?? feeding.type, feeding.fromNode, feeding.fromPort) : ""
         }
         Flow {
             objectName: "nodeAddRecent"
-            visible: search.text === "" && popup.from === null && popup.controller.recent.length > 0
+            visible: search.text === "" && popup.from === null && popup.into === null && popup.controller.recent.length > 0
             Layout.fillWidth: true
             spacing: 4
             Label {
