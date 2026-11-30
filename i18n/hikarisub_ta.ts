@@ -9813,6 +9813,22 @@ Failed to copy %2 fonts.</source>
         <translation>கணுவைச் சேர்…</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>நகலெடு</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>வெட்டு</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>ஒட்டு</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>நகலாக்கு</translation>
+    </message>
+    <message>
         <source>Select all</source>
         <translation>அனைத்தையும் தெரிவுசெய்</translation>
     </message>
@@ -13572,6 +13588,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>சிறு வரைபடம்</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13636,6 +13656,14 @@ Failed to copy %2 fonts.</source>
         <source>%1 %</source>
         <extracomment>The canvas zoom: &quot;100 %&quot;</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>சிறிதாக்கு</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>பெரிதாக்கு</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -13824,6 +13852,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 › %2</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>நகலெடு</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>வெட்டு</translation>
+    </message>
+    <message>
         <source>Disconnect all</source>
         <translation>அனைத்தையும் துண்டி</translation>
     </message>
@@ -13843,6 +13879,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Add node…</source>
         <translation>கணுவைச் சேர்…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>ஒட்டு</translation>
     </message>
     <message>
         <source>Select all</source>

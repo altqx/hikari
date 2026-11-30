@@ -9734,6 +9734,22 @@ Failed to copy %2 fonts.</source>
         <translation>เพิ่มโหนด…</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>คัดลอก</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>ตัด</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>วาง</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>ทำสำเนา</translation>
+    </message>
+    <message>
         <source>Select all</source>
         <translation>เลือกทั้งหมด</translation>
     </message>
@@ -13455,6 +13471,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>แผนที่ย่อ</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13517,6 +13537,14 @@ Failed to copy %2 fonts.</source>
         <source>%1 %</source>
         <extracomment>The canvas zoom: &quot;100 %&quot;</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>ซูมออก</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>ซูมเข้า</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -13703,6 +13731,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 › %2</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>คัดลอก</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>ตัด</translation>
+    </message>
+    <message>
         <source>Disconnect all</source>
         <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
     </message>
@@ -13722,6 +13758,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Add node…</source>
         <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>วาง</translation>
     </message>
     <message>
         <source>Select all</source>
