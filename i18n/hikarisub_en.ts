@@ -452,6 +452,13 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>%n font already attached to “%1”.</numerusform>
+            <numerusform>%n fonts already attached to “%1”.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n font files already exist in “%1”.</source>
         <translation>
             <numerusform>%n font file already exists in “%1”.</numerusform>
@@ -519,6 +526,13 @@
         <translation>
             <numerusform>Copy to a folder copies %n file.</numerusform>
             <numerusform>Copy to a folder copies %n files.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>Attach to subtitles adds %n file.</numerusform>
+            <numerusform>Attach to subtitles adds %n files.</numerusform>
         </translation>
     </message>
     <message numerus="yes">

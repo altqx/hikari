@@ -6272,6 +6272,12 @@ Output device: %2</source>
             <numerusform>คัดลอกไปยังโฟลเดอร์จะคัดลอก %n ไฟล์</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>แนบกับคำบรรยายจะเพิ่ม %n ไฟล์</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>กำลังรวบรวมแบบอักษร</translation>
@@ -6305,6 +6311,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>ไฟล์บีบอัด</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>แนบกับคำบรรยาย</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6399,8 +6409,22 @@ Output device: %2</source>
         <translation>เริ่มต้น</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>เพิ่มไฟล์แบบอักษรทุกไฟล์ที่คำบรรยายใช้ลงในส่วน [Fonts] ของคำบรรยาย ในขั้นตอนเดียวที่เลิกทำได้</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>มีแบบอักษร %n แบบแนบอยู่แล้วใน “%1”</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>ตัวหนาเอียง</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>ใช้กับแนบกับคำบรรยายไม่ได้: แบบอักษรในไฟล์ MKV ไปพร้อมกับวิดีโออยู่แล้ว</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6425,6 +6449,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>หยุด</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>พร้อมแนบกับ %1</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>แนบทั้งที่ไม่ครบ</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>แนบแบบอักษร</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6703,6 +6739,14 @@ Output device: %2</source>
         <translation>ลิงก์แบบอักษร “%1” แล้ว</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>แนบแบบอักษร “%1” แล้ว</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>ไม่สามารถแนบแบบอักษร “%1” ได้</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>ลิงก์แบบอักษร “%1” ไม่ได้ เปิดโหมดนักพัฒนา หรือใช้โฟลเดอร์บนไดรฟ์เดียวกับแบบอักษร</translation>
     </message>
@@ -6713,6 +6757,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>สไตล์: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>ไฟล์แนบต้องใช้คำบรรยาย ASS</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6810,6 +6858,10 @@ Output device: %2</source>
         <translation>พบ</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>แนบแล้ว</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>คัดลอกแล้ว</translation>
     </message>
@@ -6834,8 +6886,16 @@ Output device: %2</source>
         <translation>ไม่สามารถลิงก์ %1 ได้</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>ไม่สามารถแนบ %1 ได้</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>ไม่สามารถคัดลอก %1 ได้</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>ไม่ได้แนบสิ่งใด: “%1” รับไฟล์แนบไม่ได้ในขณะนี้</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6866,6 +6926,10 @@ Output device: %2</source>
         <translation>เสร็จสมบูรณ์ %1 %2</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>เลิกทำจะนำออกจาก “%1” ในขั้นตอนเดียว</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>เสร็จสิ้นใน %1 มิลลิวินาที</translation>
     </message>
@@ -6886,6 +6950,10 @@ Output device: %2</source>
         <translation>อ่านขนาดและชื่อแบบอักษร %1 รายการแล้ว ใช้เวลา %2 มิลลิวินาที</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>พร้อมแนบ %1 กับ “%2”</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>พร้อมเพิ่ม %1 ลงในไฟล์บีบอัด “%2”</translation>
     </message>
@@ -6898,8 +6966,16 @@ Output device: %2</source>
         <translation>พร้อมคัดลอก %1 ไปยัง “%2”</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>การรวบรวมนี้ไม่ครบ ระบบจะแนบก็ต่อเมื่อคุณรับทราบ</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>การรวบรวมนี้ไม่ครบ ระบบจะเขียนก็ต่อเมื่อคุณรับทราบ และผลลัพธ์จะถูกระบุว่าไม่ครบ</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” แนบอยู่แล้ว จึงเก็บไว้ตามเดิม</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>

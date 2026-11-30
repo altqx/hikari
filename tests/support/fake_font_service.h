@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,6 +33,7 @@ struct Face {
     std::u32string glyphs; // empty: every character
     std::string postscript;
     bool stream = false;    // handed over as bytes with no path (DirectWrite)
+    bool readsFile = false; // the bytes are the file at path's, as a real renderer's are
     std::string postscriptName() const { return postscript.empty() ? family + "-PS" : postscript; }
 };
 
@@ -62,6 +65,12 @@ public:
     {
         return std::make_shared<std::vector<std::byte>>(bytes("font:" + path));
     }
+    static std::shared_ptr<const std::vector<std::byte>> fileBytes(const std::string &path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return std::make_shared<std::vector<std::byte>>(
+            bytes(std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>())));
+    }
     static void add(FontCollection &c, const Face &f, SelectionStage stage, std::uint32_t code, const std::string &request,
                     NameMatch match)
     {
@@ -77,7 +86,7 @@ public:
         if (std::none_of(c.fonts.begin(), c.fonts.end(), [&](const CollectedFont &x) { return x.sha256 == r.sha256; })) {
             CollectedFont font;
             font.sha256 = r.sha256;
-            font.bytes = fontBytes(f.path);
+            font.bytes = f.readsFile ? fileBytes(f.path) : fontBytes(f.path);
             font.name = f.stream ? f.postscriptName() : f.path.substr(f.path.find_last_of('/') + 1);
             font.path = r.path;
             font.faces = {0};

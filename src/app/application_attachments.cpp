@@ -1,4 +1,5 @@
 #include "hikari/app/application.h"
+#include "hikari/app/attachment_files.h"
 
 #include "hikari/core/ass_attachments.h"
 
@@ -19,12 +20,7 @@ namespace {
 constexpr qint64 kLargeAttachment = 10ll * 1024 * 1024;
 constexpr qint64 kLargeTotal = 50ll * 1024 * 1024;
 
-struct ReadFile {
-    QString fileName;
-    std::vector<std::byte> bytes;
-};
-
-std::optional<ReadFile> readFile(const QUrl &url)
+std::optional<AttachmentFile> readFile(const QUrl &url)
 {
     QFile file(url.toLocalFile());
     if (!file.open(QIODevice::ReadOnly))
@@ -33,7 +29,8 @@ std::optional<ReadFile> readFile(const QUrl &url)
     if (file.error() != QFileDevice::NoError)
         return std::nullopt;
     const auto *begin = reinterpret_cast<const std::byte *>(data.constData());
-    return ReadFile{QFileInfo(file.fileName()).fileName(), std::vector<std::byte>(begin, begin + data.size())};
+    return AttachmentFile{QFileInfo(file.fileName()).fileName(),
+                          std::make_shared<const std::vector<std::byte>>(begin, begin + data.size())};
 }
 
 core::AttachmentKind kindOf(bool fonts)
@@ -41,11 +38,43 @@ core::AttachmentKind kindOf(bool fonts)
     return fonts ? core::AttachmentKind::Font : core::AttachmentKind::Graphic;
 }
 
+void removeNamed(core::Document &document, core::AttachmentKind kind, const std::u8string &name)
+{
+    const std::string wanted(name.begin(), name.end());
+    const auto listed = core::attachments(document);
+    for (std::size_t i = listed.size(); i-- > 0;)
+        if (listed[i].kind == kind && listed[i].name == wanted)
+            document.removeAttachment(i);
+}
+
 QString megabytes(qint64 bytes)
 {
     return QLocale().toString(double(bytes) / (1024 * 1024), 'f', 1);
 }
 
+}
+
+QStringList attachmentWarnings(bool fonts, qint64 attachedBytes, const std::vector<AttachmentFile> &files)
+{
+    QStringList warnings;
+    qint64 total = attachedBytes;
+    for (const auto &file : files) {
+        if (!file.bytes)
+            continue;
+        const auto size = qint64(file.bytes->size());
+        total += size;
+        if (size > kLargeAttachment)
+            warnings << QCoreApplication::translate("HikariSub.Attachments", "“%1” is %2 MB, over 10 MB.")
+                            .arg(file.name, megabytes(size));
+        if (fonts && core::embeddingRestricted(*file.bytes))
+            warnings << QCoreApplication::translate("HikariSub.Attachments",
+                                                    "The licence of “%1” restricts embedding it in other files.")
+                            .arg(file.name);
+    }
+    if (total > kLargeTotal)
+        warnings << QCoreApplication::translate("HikariSub.Attachments", "The attachments would total %1 MB, over 50 MB.")
+                        .arg(megabytes(total));
+    return warnings;
 }
 
 bool Application::canAttach() const
@@ -72,34 +101,20 @@ QVariantList Application::attachmentRows() const
 
 QStringList Application::attachmentWarnings(bool fonts, const QList<QUrl> &files) const
 {
-    QStringList warnings;
-    qint64 total = 0;
+    qint64 attached = 0;
     for (const auto &row : attachmentRows())
-        total += row.toMap().value(QStringLiteral("size")).toLongLong();
-    for (const QUrl &url : files) {
-        const auto file = readFile(url);
-        if (!file)
-            continue;
-        const auto size = qint64(file->bytes.size());
-        total += size;
-        if (size > kLargeAttachment)
-            warnings << QCoreApplication::translate("HikariSub.Attachments", "“%1” is %2 MB, over 10 MB.")
-                            .arg(file->fileName, megabytes(size));
-        if (fonts && core::embeddingRestricted(file->bytes))
-            warnings << QCoreApplication::translate("HikariSub.Attachments",
-                                                    "The licence of “%1” restricts embedding it in other files.")
-                            .arg(file->fileName);
-    }
-    if (total > kLargeTotal)
-        warnings << QCoreApplication::translate("HikariSub.Attachments", "The attachments would total %1 MB, over 50 MB.")
-                        .arg(megabytes(total));
-    return warnings;
+        attached += row.toMap().value(QStringLiteral("size")).toLongLong();
+    std::vector<AttachmentFile> read;
+    for (const QUrl &url : files)
+        if (auto file = readFile(url))
+            read.push_back(std::move(*file));
+    return app::attachmentWarnings(fonts, attached, read);
 }
 
 bool Application::attachFiles(bool fonts, const QList<QUrl> &files)
 {
     const QString title = QCoreApplication::translate("HikariSub.Attachments", "Attachments");
-    std::vector<ReadFile> read;
+    std::vector<AttachmentFile> read;
     for (const QUrl &url : files) {
         auto file = readFile(url);
         if (!file) {
@@ -110,18 +125,39 @@ bool Application::attachFiles(bool fonts, const QList<QUrl> &files)
         }
         read.push_back(std::move(*file));
     }
-    if (read.empty() || !canAttach())
+    return attach(kindOf(fonts), read, false);
+}
+
+bool Application::attachFonts(int tab, const std::vector<AttachmentFile> &files)
+{
+    const auto all = m_workspace.allTabs();
+    if (tab < 0 || tab >= int(all.size()))
         return false;
-    const auto kind = kindOf(fonts);
+    const auto collected = all[std::size_t(tab)];
+    const auto shown = m_workspace.tabs();
+    if (const auto it = std::ranges::find(shown, collected); it != shown.end())
+        selectTab(int(it - shown.begin()));
+    return m_workspace.editingTarget() == collected && attach(core::AttachmentKind::Font, files, true);
+}
+
+bool Application::attach(core::AttachmentKind kind, const std::vector<AttachmentFile> &files, bool replaceSameName)
+{
+    if (files.empty() || !canAttach())
+        return false;
+    const bool fonts = kind == core::AttachmentKind::Font;
     return runFilter([&](application::EditSession &s) -> std::expected<void, application::CommandRefusal> {
         return s.run(application::Command{fonts ? "Attach fonts" : "Attach graphics", s.revision(), {},
                                           [&](core::Document &d) {
-                                              for (const auto &file : read) {
-                                                  const QByteArray name = file.fileName.toUtf8();
-                                                  const std::u8string_view utf8(
-                                                      reinterpret_cast<const char8_t *>(name.constData()),
-                                                      std::size_t(name.size()));
-                                                  if (!d.addAttachment(kind, core::attachmentName(kind, utf8), file.bytes))
+                                              for (const auto &file : files) {
+                                                  if (!file.bytes)
+                                                      return false;
+                                                  const QByteArray utf8 = file.name.toUtf8();
+                                                  const std::u8string name = core::attachmentName(
+                                                      kind, std::u8string_view(reinterpret_cast<const char8_t *>(utf8.constData()),
+                                                                               std::size_t(utf8.size())));
+                                                  if (replaceSameName)
+                                                      removeNamed(d, kind, name);
+                                                  if (!d.addAttachment(kind, name, *file.bytes))
                                                       return false;
                                               }
                                               return true;
