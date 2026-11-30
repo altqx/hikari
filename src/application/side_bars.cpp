@@ -121,7 +121,7 @@ SideBars defaultSideBars(SideBarStart start)
 {
     SideBars bars;
     bars.first = {{"Agent", "Review"}, "Agent", kSideBarStartWidth, false};
-    bars.second = {{"Explorer", "Search", "Timing", "Postprocessor", "Styles", "QcNotes"},
+    bars.second = {{"Explorer", "Search", "Timing", "Postprocessor", "History", "Styles", "QcNotes"},
                    start.project ? "Explorer" : "Search", kSideBarStartWidth, false};
     return bars;
 }

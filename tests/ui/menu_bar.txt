@@ -255,6 +255,7 @@ View > Panels > Reference >
 View > Panels > -
 View > Panels > Shift times >
 View > Panels > Timing postprocessor >
+View > Panels > History >
 View > Panels > Find >
 View > Panels > Spellchecker >
 View > Panels > Styles >

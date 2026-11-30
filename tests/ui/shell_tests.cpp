@@ -923,6 +923,20 @@ class ShellTest : public QObject {
         return buildMenus() ? named(name) : nullptr;
     }
     QQuickWindow *lazyWindow(const char *name) const { return qobject_cast<QQuickWindow *>(named(name)); }
+    bool panelShown(const char *dock) const
+    {
+        QVariant result;
+        return QMetaObject::invokeMethod(engine->rootObjects().first(), "panelShown", Q_RETURN_ARG(QVariant, result),
+                                         Q_ARG(QVariant, QVariant::fromValue(named(dock))))
+               && result.toBool();
+    }
+    QString sideBars() const { return engine->rootObjects().first()->property("sideBarsJson").toString(); }
+    void restoreSideBars(const QString &json) const
+    {
+        QObject *root = engine->rootObjects().first();
+        QVERIFY(QMetaObject::invokeMethod(root, "setSideBars", Q_ARG(QVariant, json)));
+        QVERIFY(QMetaObject::invokeMethod(root, "placeSideBarPanels"));
+    }
     QQuickItem *stylesFilter()
     {
         if (!QMetaObject::invokeMethod(named("panelShowStyles"), "triggered"))
@@ -3724,7 +3738,7 @@ private slots:
         QVERIFY(selected({0, 1}));
     }
 
-    void historyWindowJumpsBetweenSteps()
+    void historyPanelJumpsBetweenSteps()
     {
         const QString path = writeFile(dir, "history.ass",
                                        "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,first\n"
@@ -3752,32 +3766,37 @@ private slots:
         QCOMPARE(editor.historyCursor(), 2);
         QVERIFY(editor.canUndoToLastSave());
 
+        const QString bars = sideBars();
+        QVERIFY(!panelShown("historyDock"));
         press(Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history);
-        QTRY_VERIFY(history->isVisible());
-        auto *list = history->findChild<QQuickItem *>(QStringLiteral("historyList"));
-        QVERIFY(list);
+        QTRY_VERIFY(panelShown("historyDock"));
+        auto *history = item("historyTool");
+        auto *list = item("historyList");
+        auto *go = item<QObject>("historyGo");
         QCOMPARE(list->property("currentIndex").toInt(), 2);
-        QCOMPARE(history->title(), QStringLiteral("History"));
-        QCOMPARE(history->findChild<QObject *>(QStringLiteral("historyCount"))->property("text").toString(),
+        QCOMPARE(item<QObject>("historyPanel")->property("title").toString(), QStringLiteral("History"));
+        QCOMPARE(item<QObject>("historyCount")->property("text").toString(),
                  QStringLiteral("3 steps. Steps after the current one can be redone."));
-        QCOMPARE(history->modality(), Qt::NonModal);
-        QVERIFY(history->property("resizable").toBool());
         QTRY_VERIFY(list->hasActiveFocus());
-        list->setProperty("currentIndex", 0);
-        QTest::keyClick(history, Qt::Key_Return);
+        QVERIFY(!go->property("enabled").toBool());
+        press(Qt::Key_Return);
+        QCOMPARE(editor.historyCursor(), 2);
+        press(Qt::Key_Up);
+        press(Qt::Key_Up);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QVERIFY(go->property("enabled").toBool());
+        press(Qt::Key_Return);
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
-        QVERIFY(history->isVisible());
+        QVERIFY(panelShown("historyDock"));
         QCOMPARE(editor.historyCursor(), 0);
         list->setProperty("currentIndex", 2);
-        QVERIFY(QMetaObject::invokeMethod(history->findChild<QObject *>(QStringLiteral("historyGo")), "click"));
+        QVERIFY(QMetaObject::invokeMethod(go, "click"));
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first12"));
         list->setProperty("currentIndex", 0);
-        QVERIFY(QMetaObject::invokeMethod(history->findChild<QObject *>(QStringLiteral("historyGo")), "click"));
+        QVERIFY(QMetaObject::invokeMethod(go, "click"));
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
-        QVERIFY(history->isVisible());
-        auto *documentLabel = history->findChild<QObject *>(QStringLiteral("historyDocument"));
+        QVERIFY(panelShown("historyDock"));
+        auto *documentLabel = item<QObject>("historyDocument");
         QVERIFY(documentLabel);
         QVERIFY(documentLabel->property("text").toString().contains(QStringLiteral("history.ass")));
         const int historyTab = application->currentTab();
@@ -3790,8 +3809,10 @@ private slots:
         application->selectTab(historyTab);
         QTRY_VERIFY(documentLabel->property("text").toString().contains(QStringLiteral("history.ass")));
         QCOMPARE(editor.historyCursor(), 0);
-        QTest::keyClick(history, Qt::Key_Escape);
-        QTRY_VERIFY(!history->isVisible());
+        history->forceActiveFocus();
+        press(Qt::Key_Escape);
+        QTRY_VERIFY(item("editingGrid")->hasActiveFocus());
+        restoreSideBars(bars);
 
         QVERIFY(editor.undoToLastSave());
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first1"));
@@ -3799,6 +3820,89 @@ private slots:
         QVERIFY(!editor.canUndoToLastSave());
         QVERIFY(editor.redo());
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first12"));
+    }
+
+    void editHistoryOpensHistoryBesideThePostprocessorAndFocusesTheCurrentStep()
+    {
+        QObject *root = engine->rootObjects().first();
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        const QString bars = sideBars();
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(writeFile(dir, "history-menu.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n")));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        QTRY_VERIFY(application->editor().hasLine());
+        application->editor().setActorText(QStringLiteral("b"));
+        QVERIFY(application->editor().commit());
+        QTRY_COMPARE(application->editor().historyCursor(), 1);
+        QVERIFY(!panelShown("historyDock"));
+        QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(panelShown("historyDock"));
+        QVERIFY(!panelShown("postprocessorDock"));
+        QQuickItem *list = nullptr;
+        QTRY_VERIFY((list = visualItem("historyList")));
+        QTRY_VERIFY(list->hasActiveFocus());
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        QVERIFY(!visualItem("historyGo")->property("enabled").toBool());
+        const QJsonObject json = QJsonDocument::fromJson(sideBars().toUtf8()).object();
+        const QVariantList panels = json.value(QStringLiteral("second")).toObject().value(QStringLiteral("panels")).toArray().toVariantList();
+        QCOMPARE(panels.indexOf(QStringLiteral("History")), panels.indexOf(QStringLiteral("Postprocessor")) + 1);
+        restoreSideBars(bars);
+    }
+
+    void historyPanelScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QObject *root = engine->rootObjects().first();
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        const QString bars = sideBars();
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(episode));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        QTRY_VERIFY(application->editor().hasLine());
+        for (const char *text : {"first", "second", "third"}) {
+            application->editor().setActorText(QString::fromLatin1(text));
+            QVERIFY(application->editor().commit());
+        }
+        const QString tag = qEnvironmentVariable("HIKARI_SURFACE_SHOT_TAG");
+        const auto shoot = [&](const QString &what, const QSize size) {
+            for (const auto code : ui::theme::kCodes) {
+                settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                auto *controls = root->property("palette").value<QObject *>();
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QTest::qWait(300);
+                QVERIFY(window->grabWindow().save(out + QStringLiteral("/history-%1-%2x%3-%4%5.png")
+                                                  .arg(what).arg(size.width()).arg(size.height())
+                                                  .arg(ui::theme::codeName(code), tag)));
+            }
+        };
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800)}) {
+            window->resize(size);
+            QTRY_COMPARE(window->size(), size);
+            QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+            QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Timing")));
+            QVERIFY(application->workspaceLayout().resetCurrentLayout());
+            QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+            QTRY_VERIFY(panelShown("historyDock"));
+            shoot(QStringLiteral("timing"), size);
+            QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+            QVERIFY(application->workspaceLayout().resetCurrentLayout());
+            QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+            QTRY_VERIFY(root->property("arrangementSettled").toBool());
+            QTRY_VERIFY(!item<QObject>("explorerDock")->property("isOpen").toBool());
+            QTest::qWait(300);
+            QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+            QTRY_VERIFY2(panelShown("historyDock"), qPrintable(sideBars()));
+            shoot(QStringLiteral("editing-menu"), size);
+        }
+        restoreSideBars(bars);
     }
 
     void gridMenuInsertsDuplicatesAndDeletes()
@@ -7514,11 +7618,11 @@ private slots:
                                               : QStringLiteral("nothing"))));
         }
         QTRY_VERIFY(root->property("floatingPanelActive").toBool());
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history && !history->isVisible());
+        const QString bars = sideBars();
+        QVERIFY(!panelShown("historyDock"));
         QTest::keyClick(floating, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
     }
 
     static QString plainLabel(QString text)
@@ -17241,7 +17345,6 @@ private slots:
         };
         using Buttons = std::vector<std::pair<const char *, Role>>;
         const std::vector<Buttons> footers{
-            {{"historyGo", Accept}, {"historyClose", Reject}},
             {{"automationReassignOk", Accept}, {"automationReassignKeepBoth", Action}, {"automationReassignCancel", Reject}},
             {{"fpsOk", Accept}, {"fpsCancel", Reject}},
             {{"columnsOk", Accept}, {"columnsCancel", Reject}},
@@ -17307,7 +17410,7 @@ private slots:
         };
         for (const char *name : pu6Windows)
             QVERIFY2(pu6Window(name), name);
-        for (const char *lazy : {"historyWindow", "tapCalibrationWindow", "selectLinesDialog", "columnsWindow",
+        for (const char *lazy : {"tapCalibrationWindow", "selectLinesDialog", "columnsWindow",
                                  "translationShiftWindow", "saveLayoutDialog", "manageLayoutsDialog", "aboutDialog",
                                  "creditsDialog", "whatsNewDialog", "reportIssue", "updateAvailable", "styleManager"})
             named(lazy);
@@ -17347,12 +17450,12 @@ private slots:
             QTRY_VERIFY(!pu6->isVisible());
         }
 
-        auto *history = qobject_cast<QQuickWindow *>(item<QObject>("historyWindow"));
-        QVERIFY(history);
-        QVERIFY(QMetaObject::invokeMethod(history, "open"));
-        QVERIFY(QTest::qWaitForWindowExposed(history));
-        auto *go = findItem(history->contentItem(), QStringLiteral("historyGo"));
-        auto *close = findItem(history->contentItem(), QStringLiteral("historyClose"));
+        auto *selectLines = qobject_cast<QQuickWindow *>(item<QObject>("selectLinesDialog"));
+        QVERIFY(selectLines);
+        QVERIFY(QMetaObject::invokeMethod(selectLines, "openDialog"));
+        QVERIFY(QTest::qWaitForWindowExposed(selectLines));
+        auto *go = findItem(selectLines->contentItem(), QStringLiteral("selectRun"));
+        auto *close = findItem(selectLines->contentItem(), QStringLiteral("selectClose"));
         QVERIFY(go && close);
         auto *box = boxOf(go);
         const auto left = [&](QQuickItem *item) { return item->mapToItem(box, QPointF()).x(); };
@@ -17370,17 +17473,17 @@ private slots:
         const QVariant platformLayout = box->property("buttonLayout");
         {
             auto restoreLayout = qScopeGuard([&] { box->setProperty("buttonLayout", platformLayout); });
-            QTRY_COMPARE(order(0), (QStringList{"Go to step", "Close"}));
-            QTRY_COMPARE(order(2), (QStringList{"Go to step", "Close"}));
-            QTRY_COMPARE(order(3), (QStringList{"Close", "Go to step"}));
+            QTRY_COMPARE(order(0), (QStringList{"Select", "Close"}));
+            QTRY_COMPARE(order(2), (QStringList{"Select", "Close"}));
+            QTRY_COMPARE(order(3), (QStringList{"Close", "Select"}));
         }
         qreal right = 0;
         for (QQuickItem *b : {go, close})
             right = std::max(right, left(b) + b->width());
         QTRY_COMPARE(right, box->width());
-        const QPointF boxRight = box->mapToItem(history->contentItem(), QPointF(box->width(), 0));
-        QVERIFY(boxRight.x() > history->width() - 30);
-        history->close();
+        const QPointF boxRight = box->mapToItem(selectLines->contentItem(), QPointF(box->width(), 0));
+        QVERIFY(boxRight.x() > selectLines->width() - 30);
+        selectLines->close();
 
         QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(item<QObject>("searchDock")))));
         QObject *question = nullptr;
@@ -19368,7 +19471,6 @@ private slots:
             });
         };
         showAndShoot("selectLinesDialog", "openDialog", {}, QStringLiteral("select-lines"));
-        showAndShoot("historyWindow", "open", {}, QStringLiteral("history"));
         showAndShoot("columnsWindow", "choose", {false}, QStringLiteral("copy-columns"));
         showAndShoot("translationShiftWindow", "open", {}, QStringLiteral("translation-matching"));
 
@@ -26352,16 +26454,15 @@ private slots:
         QCOMPARE(installedKeys("global").value(QStringLiteral("GLOBAL_HISTORY")).toString(), QStringLiteral("Ctrl+Shift+K"));
         QVERIFY(application->hotkeys().globalShortcuts().contains(
             QVariantMap{{QStringLiteral("symbol"), QStringLiteral("GLOBAL_HISTORY")}, {QStringLiteral("keys"), QStringLiteral("Ctrl+Shift+K")}}));
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history);
+        const QString bars = sideBars();
         item<QQuickItem>("editingGrid")->forceActiveFocus();
         press(Qt::Key_Home);
         QTRY_VERIFY(application->editor().hasLine());
         press(Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
-        QVERIFY(!history->isVisible());
+        QVERIFY(!panelShown("historyDock"));
         press(Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
         app::HotkeysController again(application->automationHotkeys(), settings);
         QCOMPARE(again.accelOf(QStringLiteral("GLOBAL_HISTORY"), 0), QStringLiteral("Ctrl-Shift-K"));
         QCOMPARE(again.accelOf(QStringLiteral("AUDIO_COMMIT"), 4), QStringLiteral("Enter"));
@@ -26821,15 +26922,14 @@ private slots:
         press(Qt::Key_I, Qt::ControlModifier);
         QVERIFY(!timingDock->property("isOpen").toBool());
         application->editor().discard();
-        auto *history = lazyWindow("historyWindow");
-        QVERIFY(history);
+        const QString bars = sideBars();
         item("startField")->forceActiveFocus();
         press(Qt::Key_H, Qt::ControlModifier | Qt::AltModifier);
-        QVERIFY(!history->isVisible());
+        QVERIFY(!panelShown("historyDock"));
         item("editingGrid")->forceActiveFocus();
         press(Qt::Key_H, Qt::ControlModifier | Qt::AltModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
         auto *styles = lazyWindow("styleManager");
@@ -26906,12 +27006,12 @@ private slots:
         QTRY_COMPARE(lines(), 5);
         press(Qt::Key_5);
         QCOMPARE(lines(), 5);
-        auto *history = lazyWindow("historyWindow");
+        const QString bars = sideBars();
         press(Qt::Key_Slash);
-        QVERIFY(!history->isVisible());
+        QVERIFY(!panelShown("historyDock"));
         press(Qt::Key_Slash, Qt::KeypadModifier);
-        QTRY_VERIFY(history->isVisible());
-        history->close();
+        QTRY_VERIFY(panelShown("historyDock"));
+        restoreSideBars(bars);
     }
 
     void hotkeyGestureOnMenus()
@@ -35481,10 +35581,8 @@ private slots:
         QVERIFY(pageIcon && pageIcon->property("valid").toBool());
         QCOMPARE(pageIcon->property("iconRole").toString(), QStringLiteral("settings"));
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
-        for (const char *w : {"historyWindow", "styleManager"}) {
-            auto *shown = lazyWindow(w);
-            QVERIFY2(shown && !shown->icon().isNull(), w);
-        }
+        auto *styles = lazyWindow("styleManager");
+        QVERIFY(styles && !styles->icon().isNull());
     }
 
     void surfaceScreenshots()

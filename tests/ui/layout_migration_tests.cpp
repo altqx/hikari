@@ -360,6 +360,33 @@ class LayoutMigrationTest : public QObject {
         return QStringLiteral(HIKARI_LAYOUT_FIXTURES "/%1/%2").arg(engineDir, name);
     }
 
+    QVariant call(const char *function, QObject *dock)
+    {
+        QVariant result;
+        if (!QMetaObject::invokeMethod(window(), function, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, QVariant::fromValue(dock))))
+            return {};
+        return result;
+    }
+    QObject *dockItem(const char *name) const { return window()->findChild<QObject *>(QLatin1String(name)); }
+    QJsonArray sideBarPanels(const char *bar) const
+    {
+        const QJsonObject bars = QJsonDocument::fromJson(window()->property("sideBarsJson").toString().toUtf8()).object();
+        return bars.value(QLatin1String(bar)).toObject().value(QStringLiteral("panels")).toArray();
+    }
+    void setToolsSideBar(const QStringList &panels)
+    {
+        const QJsonObject bar{{QStringLiteral("panels"), QJsonArray::fromStringList(panels)},
+                              {QStringLiteral("shown"), panels.first()},
+                              {QStringLiteral("width"), 320},
+                              {QStringLiteral("hidden"), false}};
+        const QJsonObject bars{{QStringLiteral("first"), QJsonObject{{QStringLiteral("panels"), QJsonArray()}, {QStringLiteral("hidden"), true}}},
+                               {QStringLiteral("second"), bar}};
+        const QString json = QString::fromUtf8(QJsonDocument(bars).toJson(QJsonDocument::Compact));
+        QVERIFY(QMetaObject::invokeMethod(window(), "setSideBars", Q_ARG(QVariant, json)));
+        QVERIFY(QMetaObject::invokeMethod(window(), "placeSideBarPanels"));
+    }
+    static QStringList toolsBefore19() { return {"Search", "Timing", "Postprocessor", "Styles"}; }
+
 private slots:
     void cleanup()
     {
@@ -511,6 +538,79 @@ private slots:
             QVERIFY(!panel(qPrintable(closed))->isOpen());
         stop();
         QVERIFY(!readAll(path(QStringLiteral("layout.json"))).contains("FixMinorErrors"));
+    }
+
+    void aLayoutFromBeforeHistoryRestoresAndTimingPutsHistoryBesideThePostprocessor_data()
+    {
+        QTest::addColumn<bool>("sideBars");
+        QTest::newRow("docked") << false;
+        QTest::newRow("side bars saved before History") << true;
+    }
+    void aLayoutFromBeforeHistoryRestoresAndTimingPutsHistoryBesideThePostprocessor()
+    {
+        QFETCH(bool, sideBars);
+        const QByteArray file = readAll(fixture(QStringLiteral("kddw-2.4.1"), QStringLiteral("layout-editing.json")));
+        QVERIFY(QJsonDocument::fromJson(file).object().value(QStringLiteral("panelRegistry")).toInt() < 19);
+        QVERIFY(writeAll(path(QStringLiteral("layout.json")), file));
+        start();
+        QVERIFY2(layouts().notice().isEmpty(), qPrintable(layouts().notice()));
+        QTRY_VERIFY(window()->property("sideBarsLoaded").toBool());
+        if (sideBars)
+            setToolsSideBar(toolsBefore19());
+        QObject *history = dockItem("historyDock");
+        QVERIFY(history);
+        QVERIFY(!panel("History")->isOpen());
+        QVERIFY(!call("inSideBar", history).toBool());
+        applyPreset(QStringLiteral("Timing"));
+        QTRY_VERIFY(call("panelShown", dockItem("postprocessorDock")).toBool());
+        if (sideBars) {
+            QVERIFY(!call("panelShown", history).toBool());
+            QTRY_VERIFY(call("inSideBar", history).toBool());
+            const QJsonArray panels = sideBarPanels("second");
+            const qsizetype postprocessor = panels.toVariantList().indexOf(QStringLiteral("Postprocessor"));
+            QVERIFY(postprocessor >= 0);
+            QCOMPARE(panels.at(postprocessor + 1).toString(), QStringLiteral("History"));
+        } else {
+            QTRY_VERIFY(panel("History")->isOpen());
+            bool together = false;
+            for (const auto *group : DockRegistry::self()->groups())
+                together = together || (group->dockWidgets().contains(panel("Postprocessor"))
+                                        && group->dockWidgets().contains(panel("History")));
+            QVERIFY(together);
+            QVERIFY(panel("Postprocessor")->isCurrentTab());
+        }
+        stop();
+    }
+
+    void leavingTimingTreatsHistoryAsThePostprocessor_data()
+    {
+        QTest::addColumn<bool>("sideBars");
+        QTest::newRow("docked") << false;
+        QTest::newRow("in the side bar") << true;
+    }
+    void leavingTimingTreatsHistoryAsThePostprocessor()
+    {
+        QFETCH(bool, sideBars);
+        start();
+        QTRY_VERIFY(window()->property("sideBarsLoaded").toBool());
+        QObject *history = dockItem("historyDock");
+        QObject *postprocessor = dockItem("postprocessorDock");
+        const auto state = [&](QObject *dock) {
+            return QStringLiteral("side bar %1, open %2")
+                .arg(int(call("inSideBar", dock).toBool()))
+                .arg(int(dock->property("isOpen").toBool()));
+        };
+        for (const bool oldSideBars : {false, true}) {
+            applyPreset(QStringLiteral("Editing"));
+            if (sideBars)
+                setToolsSideBar(oldSideBars ? toolsBefore19() : QStringList{"Search", "Timing", "Postprocessor", "History", "Styles"});
+            applyPreset(QStringLiteral("Timing"));
+            QTRY_VERIFY(call("panelShown", postprocessor).toBool());
+            QTRY_COMPARE(call("inSideBar", history).toBool(), sideBars);
+            applyPreset(QStringLiteral("Editing"));
+            QTRY_COMPARE(state(history), state(postprocessor));
+        }
+        stop();
     }
 
     void anOlderEnginesSavedLayoutsApply_data()
