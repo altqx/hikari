@@ -664,7 +664,7 @@ private slots:
         verifyKaraokeArrangement();
         QVERIFY(QMetaObject::invokeMethod(application.get(), "toggleFold", Q_ARG(qulonglong, lineId(11).value)));
         QCOMPARE(fold(11), 2);
-        audio().openAudio(QStringLiteral(HIKARI_MEDIA_FIXTURES "/audioonly.mkv"));
+        audio().openAudio(QStringLiteral(HIKARI_MEDIA_FIXTURES "/longaudio.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(audio().ready(), 20000);
         QVERIFY(audio().karaoke());
         application->selectLine(lineId(kSong).value);
@@ -681,6 +681,7 @@ private slots:
                 auto *controls = window()->property("palette").value<QObject *>();
                 QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
                 QVERIFY(QMetaObject::invokeMethod(grid(), "scrollToTopRow", Q_ARG(int, gridRowOf(4))));
+                QTest::mouseMove(window(), QPoint(window()->width() / 2, window()->height() - 4));
                 QTest::qWait(300);
                 const auto save = [&](const QString &part, const QImage &shot) {
                     const QString file = out + QStringLiteral("/karaoke-") + part + sized + theme + QStringLiteral(".png");
@@ -695,24 +696,34 @@ private slots:
                 save(QStringLiteral("grid"), image.copy(QRectF(part.topLeft() * dpr, part.size() * dpr).toAlignedRect()));
 
                 const auto &karaoke = audio().karaokeModel();
-                audio().playLine();
-                QTRY_VERIFY(audio().playing());
-                QTest::qWait(std::max(250, karaoke.times().at(0) - audio().selectionStart() + 200));
+                const int pastFirst = karaoke.times().at(0) - audio().selectionStart() + 100;
+                const auto playIntoTheSecondSyllable = [&] {
+                    audio().playLine();
+                    QTRY_VERIFY(audio().playing());
+                    QTest::qWait(pastFirst);
+                };
+                playIntoTheSecondSyllable();
                 save(QStringLiteral("playing"), window()->grabWindow());
                 audio().stopPlayback();
                 QTRY_VERIFY(!audio().playing());
 
                 if (theme != QLatin1String("light") && theme != QLatin1String("highContrastBlack"))
                     continue;
+                const auto [from, to] = karaoke.syllableTimes(karaoke.current, audio().selectionStart());
+                const auto &view = audio().view();
+                playIntoTheSecondSyllable();
                 int split = -1;
-                for (int x = 1; x < int(display->width()) && split < 0; ++x) {
+                for (int x = int(view.xAtMs(from)); x < int(view.xAtMs(to)) && split < 0; ++x) {
                     QTest::mouseMove(window(), display->mapToScene(QPointF(x, 8)).toPoint());
                     if (karaoke.hover == karaoke.current && karaoke.character == 1)
                         split = x;
                 }
                 QVERIFY2(split > 0, "no letter of the current syllable under the pointer");
-                QTest::qWait(200);
+                if (!audio().playing())
+                    qWarning("the split shot was taken after the line stopped playing");
                 save(QStringLiteral("split"), window()->grabWindow());
+                audio().stopPlayback();
+                QTRY_VERIFY(!audio().playing());
                 QTest::mouseMove(window(), display->mapToScene(QPointF(split, display->height() - 4)).toPoint());
             }
         }
