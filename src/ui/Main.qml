@@ -600,7 +600,7 @@ ApplicationWindow {
         else if (dock === referenceDock && gridDock.isOpen)
             dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, gridDock, Qt.size(0, 160))
         else
-            dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, null, Qt.size(0, 180))
+            dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, null, Qt.size(0, dock === spellDock ? 200 : 180))
     }
     function openSpellChecker() {
         const checking = spellTool.checking
@@ -2340,6 +2340,17 @@ ApplicationWindow {
         id: titleBar
         frame: windowFrame
         menus: appMenus
+        tabs: DocumentTabBar {
+            id: documentTabBar
+            app: root.app
+            review: root.review
+            shellWindow: root.shellWindow
+            onCloseRequested: index => root.closeTab(index)
+            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
+            onSaveRequested: id => root.saveSubtitles(id)
+            onSaveAllRequested: root.saveAllTabs()
+            onCloseAllRequested: tabCommands.confirmCloseAll()
+        }
         switcher: LayoutSwitcher {
             id: layoutSwitcher
             layouts: root.workspaceLayout
@@ -2492,7 +2503,7 @@ ApplicationWindow {
         Action {
             id: removeTemporaryAction
             text: qsTr("Delete old autosaves…")
-            onTriggered: if (!root.hotkeyGesture("GLOBAL_DELETE_TEMPORARY_FILES")) autosaves.show(true)
+            onTriggered: if (!root.hotkeyGesture("GLOBAL_DELETE_TEMPORARY_FILES")) autosaves.showDeleting()
         }
         Action {
             id: loadLastSessionAction
@@ -4440,7 +4451,7 @@ ApplicationWindow {
                     }
                     ShellMenuItem {
                         command: "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS"
-                        iconRole: "preview-resolution"
+                        iconRole: "zoom"
                         objectName: "videoZoomDevicePixelsMenuItem"
                         action: videoZoomDevicePixelsAction
                     }
@@ -5491,6 +5502,33 @@ ApplicationWindow {
                 }
             }
         }
+        Repeater {
+            objectName: field.objectName + "CurrentMisspell"
+            model: {
+                const state = spellTool.current
+                if (!field.spelled || !spellTool.checking || spellTool.grammarMode || state.found !== true
+                        || state.line !== root.shell.activeLineNumber || (state.from ?? -1) < 0 || state.to > field.length || state.to <= state.from)
+                    return []
+                field.text
+                field.width
+                field.font
+                const first = field.positionToRectangle(state.from)
+                return field.underlineRows(first, field.positionToRectangle(state.to))
+                    .filter(r => r.width > 0).map(r => Qt.rect(r.x - 1, r.y - first.height, r.width + 2, first.height))
+            }
+            Rectangle {
+                required property rect modelData
+                x: modelData.x
+                y: modelData.y
+                width: modelData.width
+                height: modelData.height
+                z: -0.5
+                radius: 2
+                color: Theme.dangerFill
+                border.width: Theme.highContrast ? 1 : 0
+                border.color: Theme.danger
+            }
+        }
         EditorHighlighter {
             id: spellMarks
             objectName: field.objectName + "Highlighter"
@@ -6020,7 +6058,6 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
-        spaceAbove: documentTabBar.height
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -9103,8 +9140,8 @@ ApplicationWindow {
                     app: root.app
                     shellWindow: root.shellWindow
                     notices: root.notices
-                    documentName: root.shell.editingTitle
                     onSettingsRequested: root.openSettings("spelling")
+                    onSettingRequested: setting => root.openSettingLink(setting, false)
                 }
             }
         }
@@ -9187,11 +9224,13 @@ ApplicationWindow {
                 title: root.nodeEffects.hasGraph ? qsTranslate("HikariSub.NodeEffects", "Graph: %1").arg(root.nodeEffects.name)
                                                  : qsTranslate("HikariSub.NodeEffects", "Graph")
                 accessibleName: qsTranslate("HikariSub.NodeEffects", "Graph")
+                keyTarget: nodeGraphTool.keyTarget
                 NodeGraphCanvas {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
                     onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
+                    hotkeys: root.hotkeys
                 }
             }
         }
@@ -9301,7 +9340,7 @@ ApplicationWindow {
             Docking.setPanelHeader(root.engineName("Reference"), true, referenceTray.toolbar)
             Docking.setPanelHeader(root.engineName("Search"), true, null)
             Docking.setPanelHeader(root.engineName("Log"), true, null)
-            Docking.setPanelHeader(root.engineName("Spellchecker"), true, null)
+            Docking.setPanelHeader(root.engineName("Spellchecker"), true, spellTool.toolbar)
             Docking.setPanelHeader(root.engineName("Original"), true, originalTools)
             Docking.setPanelHeader(root.engineName("Styles"), true, stylesTool.toolbar)
             Docking.setPanelHeader(root.engineName("Template"), false, templateTool.toolbar)
@@ -9348,18 +9387,6 @@ ApplicationWindow {
     header: ColumnLayout {
         objectName: "windowTop"
         spacing: 0
-        DocumentTabBar {
-            id: documentTabBar
-            app: root.app
-            review: root.review
-            shellWindow: root.shellWindow
-            Layout.fillWidth: true
-            onCloseRequested: index => root.closeTab(index)
-            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
-            onSaveRequested: id => root.saveSubtitles(id)
-            onSaveAllRequested: root.saveAllTabs()
-            onCloseAllRequested: tabCommands.confirmCloseAll()
-        }
         Pane {
             id: layoutNotice
             objectName: "layoutNotice"
@@ -12129,6 +12156,8 @@ ApplicationWindow {
             return root.runEditorHotkey(symbol, field)
         if (symbol.startsWith("GRID_"))
             return root.runGridHotkey(symbol)
+        if (symbol.startsWith("NODE_GRAPH_"))
+            return nodeGraphTool.runHotkey(symbol)
         const menuSelected1 = ["GLOBAL_OPEN_SUBS", "GLOBAL_OPEN_VIDEO", "GLOBAL_OPEN_KEYFRAMES", "GLOBAL_OPEN_DUMMY_VIDEO",
                                "GLOBAL_OPEN_TIMECODES", "GLOBAL_SAVE_TIMECODES", "GLOBAL_SAVE_KEYFRAMES",
                                "GLOBAL_OPEN_AUTO_SAVE", "GLOBAL_DELETE_TEMPORARY_FILES",

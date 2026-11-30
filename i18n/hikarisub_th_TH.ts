@@ -8082,6 +8082,10 @@ Failed to copy %2 fonts.</source>
         <translation>ปุ่มลัดของเสียง</translation>
     </message>
     <message>
+        <source>Node graph shortcut</source>
+        <translation>ปุ่มลัดของกราฟโหนด</translation>
+    </message>
+    <message>
         <source>Press the keys</source>
         <translation>กดปุ่ม</translation>
     </message>
@@ -9694,6 +9698,74 @@ Failed to copy %2 fonts.</source>
         <translation>ไฟล์แนบ…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>จัดกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>เข้าไปในกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>ออกจากกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>ซูมให้พอดีกับกราฟ</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>ซูมให้พอดีกับส่วนที่เลือก</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>ซูม 100 %</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดทางซ้าย</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดทางขวา</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดด้านบน</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดด้านล่าง</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>ย้ายส่วนที่เลือกไปทางซ้าย</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>ย้ายส่วนที่เลือกไปทางขวา</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>ย้ายส่วนที่เลือกขึ้น</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>ย้ายส่วนที่เลือกลง</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>ส่วนกลาง</translation>
     </message>
@@ -9712,6 +9784,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>เสียง</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>กราฟโหนด</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -10205,9 +10281,9 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>บรรทัด %1 ล้มเหลว: %2</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -10607,6 +10683,10 @@ Failed to copy %2 fonts.</source>
         <translation>เลือกสไตล์สองแบบที่ต่างกัน</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>คู่บรรทัดโรมาจิและคันจิจะแสดงที่นี่</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>ไม่มีบรรทัดคาราโอเกะใน “%1”</translation>
     </message>
@@ -10641,6 +10721,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%1 จาก %2 กลุ่ม</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>พยางค์ของคู่และคันจิของพยางค์จะแสดงที่นี่</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -16728,6 +16812,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>การปรับให้เรียบของภาพวาด</translation>
     </message>
     <message>
+        <source>Node graph shortcuts</source>
+        <translation>ปุ่มลัดกราฟโหนด</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>กราฟโหนด</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>ไม่มีปลั๊กอินที่มีการตั้งค่า</translation>
     </message>
@@ -22223,6 +22315,10 @@ because it was edited.</source>
         <translation>ไฟล์บันทึกอัตโนมัติ</translation>
     </message>
     <message>
+        <source>Delete old autosaves</source>
+        <translation>ลบไฟล์บันทึกอัตโนมัติเก่า</translation>
+    </message>
+    <message>
         <source>Search autosaves</source>
         <translation>ค้นหาไฟล์บันทึกอัตโนมัติ</translation>
     </message>
@@ -23025,7 +23121,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No spelling errors were found</source>
-        <translation>ไม่พบคำสะกดผิด</translation>
+        <translation type="vanished">ไม่พบคำสะกดผิด</translation>
     </message>
     <message>
         <source>No suggestions</source>
@@ -23053,15 +23149,15 @@ because it was edited.</source>
     </message>
     <message>
         <source>No dictionaries found</source>
-        <translation>ไม่พบพจนานุกรม</translation>
+        <translation type="vanished">ไม่พบพจนานุกรม</translation>
     </message>
     <message>
         <source>No spelling errors in %1</source>
-        <translation>ไม่พบคำสะกดผิดใน %1</translation>
+        <translation type="vanished">ไม่พบคำสะกดผิดใน %1</translation>
     </message>
     <message>
         <source>Spelling settings…</source>
-        <translation>การตั้งค่าการสะกด…</translation>
+        <translation type="vanished">การตั้งค่าการสะกด…</translation>
     </message>
     <message>
         <source>Check again</source>
@@ -23081,17 +23177,22 @@ because it was edited.</source>
     </message>
     <message>
         <source>Checking line %1 of %2…</source>
-        <translation>กำลังตรวจบรรทัด %1 จาก %2…</translation>
+        <translation type="vanished">กำลังตรวจบรรทัด %1 จาก %2…</translation>
     </message>
     <message>
         <source>Finding %1 of %2 · %3</source>
-        <translation>ปัญหา %1 จาก %2 · %3</translation>
+        <translation type="vanished">ปัญหา %1 จาก %2 · %3</translation>
     </message>
     <message numerus="yes">
         <source>%n lines checked</source>
         <translation>
             <numerusform>ตรวจแล้ว %n บรรทัด</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <extracomment>Joins two counts, as in &quot;3 words replaced, 2 ignored&quot;.</extracomment>
+        <translation>%1 %2</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -23111,7 +23212,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>No more grammar findings in %1</source>
-        <translation>ไม่พบปัญหาไวยากรณ์เพิ่มเติมใน %1</translation>
+        <translation type="vanished">ไม่พบปัญหาไวยากรณ์เพิ่มเติมใน %1</translation>
     </message>
     <message>
         <source>No more grammar findings</source>
@@ -23119,11 +23220,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>No grammar findings in %1</source>
-        <translation>ไม่พบปัญหาไวยากรณ์ใน %1</translation>
+        <translation type="vanished">ไม่พบปัญหาไวยากรณ์ใน %1</translation>
     </message>
     <message>
         <source>No grammar findings</source>
-        <translation>ไม่พบปัญหาไวยากรณ์</translation>
+        <translation type="vanished">ไม่พบปัญหาไวยากรณ์</translation>
     </message>
     <message>
         <source>Choose an English in Settings to check grammar with Harper.</source>
@@ -23131,7 +23232,7 @@ because it was edited.</source>
     </message>
     <message numerus="yes">
         <source>%n lines checked.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>ตรวจแล้ว %n บรรทัด</numerusform>
         </translation>
     </message>
@@ -23150,6 +23251,77 @@ because it was edited.</source>
     <message>
         <source>Misspelled word: %1</source>
         <translation>คำสะกดผิด: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n word(s) replaced</source>
+        <translation>
+            <numerusform>แทนที่แล้ว %n คำ</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ignored</source>
+        <extracomment>After &quot;3 words replaced, &quot;: how many misspelled words were ignored.</extracomment>
+        <translation>
+            <numerusform>ละเว้นแล้ว %n คำ</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n added to the dictionary</source>
+        <extracomment>How many words were added to the dictionary.</extracomment>
+        <translation>
+            <numerusform>เพิ่มลงในพจนานุกรมแล้ว %n คำ</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>, </source>
+        <extracomment>Joins &quot;3 words replaced&quot;, &quot;2 ignored&quot; and &quot;1 added to the dictionary&quot;.</extracomment>
+        <translation type="vanished"> </translation>
+    </message>
+    <message numerus="yes">
+        <source>Line %1 of %2 · %n found so far</source>
+        <translation>
+            <numerusform>บรรทัด %1 จาก %2 · พบแล้ว %n คำ</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Dictionary language</source>
+        <translation>ภาษาของพจนานุกรม</translation>
+    </message>
+    <message>
+        <source>Checking · line %1 of %2</source>
+        <translation>กำลังตรวจ · บรรทัด %1 จาก %2</translation>
+    </message>
+    <message>
+        <source>Spell checking is turned off.</source>
+        <translation>การตรวจการสะกดปิดอยู่</translation>
+    </message>
+    <message>
+        <source>No dictionary for %1 was found, so nothing can be checked.</source>
+        <translation>ไม่พบพจนานุกรมสำหรับ %1 จึงตรวจการสะกดไม่ได้</translation>
+    </message>
+    <message>
+        <source>No dictionary was found, so nothing can be checked.</source>
+        <translation>ไม่พบพจนานุกรม จึงตรวจการสะกดไม่ได้</translation>
+    </message>
+    <message>
+        <source>No more spelling mistakes</source>
+        <translation>ไม่พบคำสะกดผิดเพิ่มเติม</translation>
+    </message>
+    <message>
+        <source>Dictionaries are .dic and .aff files in “%1”.</source>
+        <translation>พจนานุกรมคือไฟล์ .dic และ .aff ในโฟลเดอร์ “%1”</translation>
+    </message>
+    <message>
+        <source>Choose a language…</source>
+        <translation>เลือกภาษา…</translation>
+    </message>
+    <message>
+        <source>Open Settings…</source>
+        <translation>เปิดการตั้งค่า…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>รายละเอียด</translation>
     </message>
     <message>
         <source>Line %1</source>
@@ -23212,6 +23384,11 @@ because it was edited.</source>
     <message>
         <source>Failed to initialise the spellchecker.</source>
         <translation>ไม่สามารถเริ่มตัวตรวจการสะกดได้</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <extracomment>A dictionary&apos;s language and region code, as in English (US).</extracomment>
+        <translation>%1 (%2)</translation>
     </message>
     <message>
         <source>The edited line cannot be committed.</source>
@@ -29763,6 +29940,30 @@ or codecs or a splitter may be missing</source>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>วาดมือเปล่า: กดค้างแล้ววาด</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวางบรรทัดตามการจัดแนว ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>คลิกจุดที่บรรทัดจะเคลื่อนตาม เลื่อนวิดีโอไปข้างหน้า แล้วคลิกจุดเดิมอีกครั้ง ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากด้วยปุ่มขวาเพื่อสร้างกรอบรอบข้อความตามที่เป็นอยู่ ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>คลิกสองจุดตามแนวขอบในภาพ ข้อความจะหมุนให้ตรงกัน ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวาดรูปทรง ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
