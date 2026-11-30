@@ -4,6 +4,8 @@
 #include "hikari/application/hotkeys.h"
 #include "hikari/core/ass_load.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QQmlExtensionPlugin>
@@ -12,6 +14,7 @@
 #include <QtTest>
 
 #include <cstring>
+#include <functional>
 #include <optional>
 
 Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
@@ -146,6 +149,41 @@ class NodeCanvasTests : public QObject {
                  qPrintable(QStringLiteral("card at %1,%2, expected %3,%4, zoom %5")
                                 .arg(scene.x()).arg(scene.y()).arg(onScreen(positionOf(to)).x()).arg(onScreen(positionOf(to)).y())
                                 .arg(canvas()->property("zoom").toDouble())));
+    }
+
+    void showAtFullSize(const QString &centre)
+    {
+        showCanvas();
+        QTRY_VERIFY(canvas()->property("zoom").toDouble() < 1.0);
+        QTest::qWait(100);
+        canvas()->setProperty("zoom", 1.0);
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "centreOn", Q_ARG(QVariant, centre)));
+    }
+
+    void drag(QPointF from, QPointF to, Qt::MouseButton button, Qt::KeyboardModifiers modifiers = {},
+              const std::function<void()> &during = {})
+    {
+        QTest::mousePress(m_view.get(), button, modifiers, from.toPoint());
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(m_view.get(), (from + (to - from) * (i / 8.0)).toPoint());
+        if (during)
+            during();
+        QTest::mouseRelease(m_view.get(), button, modifiers, to.toPoint());
+    }
+
+    static QStringList sorted(QStringList ids)
+    {
+        ids.sort();
+        return ids;
+    }
+
+    static bool near(QPointF a, QPointF b) { return QLineF(a, b).length() <= 1.5; }
+
+    QPointF pastePoint() const
+    {
+        QVariant point;
+        QMetaObject::invokeMethod(canvas(), "pastePoint", Q_RETURN_ARG(QVariant, point));
+        return point.toPointF();
     }
 
     QPointF positionOf(const QString &id) const
@@ -392,6 +430,164 @@ private slots:
         QVERIFY(claims(Qt::Key_F2, Qt::NoModifier));
         press(Qt::Key_F1);
         QCOMPARE(opened, QStringLiteral("node-math-calculate"));
+    }
+
+    void aBoxSelectsWhatItTouchesShiftAddsAndCtrlToggles()
+    {
+        const QString a = controller().addNode(QStringLiteral("math.random"), 5000, 5000);
+        const QString b = controller().addNode(QStringLiteral("math.random"), 5300, 5000);
+        const QString c = controller().addNode(QStringLiteral("math.random"), 5000, 5200);
+        controller().commit();
+        showAtFullSize(b);
+        const QPointF panBefore(canvas()->property("panX").toDouble(), canvas()->property("panY").toDouble());
+
+        drag(onScreen({4980, 4980}), onScreen({5310, 5010}), Qt::LeftButton, {}, [&] {
+            QQuickItem *box = named(m_view->contentItem(), QStringLiteral("nodeSelectionBox"));
+            QVERIFY(box && box->isVisible());
+        });
+        QCOMPARE(sorted(controller().selection()), sorted({a, b}));
+        QCOMPARE(QPointF(canvas()->property("panX").toDouble(), canvas()->property("panY").toDouble()), panBefore);
+
+        drag(onScreen({5290, 4980}), onScreen({5310, 5010}), Qt::LeftButton, Qt::ControlModifier);
+        QCOMPARE(controller().selection(), QStringList{a});
+        drag(onScreen({4980, 5190}), onScreen({5010, 5210}), Qt::LeftButton, Qt::ShiftModifier);
+        QCOMPARE(sorted(controller().selection()), sorted({a, c}));
+        QVERIFY(!named(m_view->contentItem(), QStringLiteral("nodeSelectionBox"))->isVisible());
+    }
+
+    void middleDragAndSpaceDragPan()
+    {
+        const QString a = controller().addNode(QStringLiteral("math.random"), 5000, 5000);
+        controller().commit();
+        showAtFullSize(a);
+        const double x = canvas()->property("panX").toDouble();
+        drag(onScreen({4900, 4900}), onScreen({4900, 4900}) + QPointF(60, 0), Qt::MiddleButton);
+        QCOMPARE(canvas()->property("panX").toDouble(), x + 60);
+
+        QTest::keyPress(m_view.get(), Qt::Key_Space);
+        QVERIFY(canvas()->property("spaceHeld").toBool());
+        drag(QPointF(20, 20), QPointF(60, 20), Qt::LeftButton);
+        QTest::keyRelease(m_view.get(), Qt::Key_Space);
+        QVERIFY(!canvas()->property("spaceHeld").toBool());
+        QCOMPARE(canvas()->property("panX").toDouble(), x + 100);
+        QVERIFY(claims(Qt::Key_Space, Qt::NoModifier));
+    }
+
+    void draggingASelectedNodeMovesTheSelection()
+    {
+        const QString a = controller().addNode(QStringLiteral("math.random"), 5000, 5000);
+        const QString b = controller().addNode(QStringLiteral("math.random"), 5300, 5000);
+        const QString c = controller().addNode(QStringLiteral("math.random"), 5000, 5400);
+        controller().commit();
+        showAtFullSize(b);
+        controller().setSelection({a, b});
+        const QPoint grab = onScreen({5078, 5015}).toPoint();
+        QTest::mousePress(m_view.get(), Qt::LeftButton, {}, grab);
+        QTest::mouseMove(m_view.get(), grab + QPoint(0, 6));
+        for (int i = 1; i <= 4; ++i)
+            QTest::mouseMove(m_view.get(), grab + QPoint(0, 6) + QPoint(10 * i, 15 * i));
+        QTRY_VERIFY(!canvas()->property("dragBy").isNull());
+        QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, grab + QPoint(40, 66));
+        QTRY_COMPARE(positionOf(a), QPointF(5040, 5060));
+        QCOMPARE(positionOf(b), QPointF(5340, 5060));
+        QCOMPARE(positionOf(c), QPointF(5000, 5400));
+        QCOMPARE(sorted(controller().selection()), sorted({a, b}));
+
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, onScreen({5118, 5075}).toPoint());
+        QCOMPARE(controller().selection(), QStringList{a});
+
+        controller().setSelection({a, c});
+        press(Qt::Key_Right, Qt::ControlModifier);
+        QTRY_COMPARE(positionOf(a), QPointF(5060, 5060));
+        QCOMPARE(positionOf(c), QPointF(5020, 5400));
+    }
+
+    void copyPasteAtThePointerAndDuplicate()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        QGuiApplication::clipboard()->setText(QStringLiteral("plain text"));
+        QVERIFY(!claims(Qt::Key_V, Qt::ControlModifier));
+        controller().setSelection({});
+        QVERIFY(!claims(Qt::Key_C, Qt::ControlModifier));
+
+        controller().setSelection({from, to});
+        QVERIFY(claims(Qt::Key_C, Qt::ControlModifier));
+        press(Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(controller().canPaste());
+        QVERIFY(claims(Qt::Key_V, Qt::ControlModifier));
+
+        const QPoint pointer = onScreen({5300, 5250}).toPoint();
+        QTest::mouseMove(m_view.get(), pointer);
+        QTRY_VERIFY(near(pastePoint(), pointer));
+        press(Qt::Key_V, Qt::ControlModifier);
+        const QStringList pasted{from + "_2", to + "_2"};
+        QTRY_COMPARE(controller().selection(), pasted);
+        QVERIFY(near(positionOf(pasted[0]), {5300, 5250}));
+        QCOMPARE(positionOf(pasted[1]) - positionOf(pasted[0]), QPointF(500, 0));
+        QCOMPARE(wireInto(pasted[1], QStringLiteral("a")).value(QStringLiteral("fromNode")).toString(), pasted[0]);
+
+        press(Qt::Key_D, Qt::ControlModifier);
+        QTRY_COMPARE(controller().selection(), (QStringList{from + "_3", to + "_3"}));
+        QCOMPARE(positionOf(from + "_3"), positionOf(pasted[0]) + QPointF(20, 20));
+
+        press(Qt::Key_X, Qt::ControlModifier);
+        QTRY_COMPARE(positionOf(from + "_3"), QPointF(-1, -1));
+    }
+
+    void theNodeAndCanvasMenusCopyAndPaste()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({to});
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, onScreen(positionOf(to) + QPointF(78, 15)).toPoint());
+        QObject *nodeMenu = popup(QStringLiteral("nodeMenu"));
+        QTRY_VERIFY(nodeMenu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeMenuCopy")), "triggered"));
+        QTRY_VERIFY(controller().canPaste());
+        QMetaObject::invokeMethod(nodeMenu, "close");
+
+        const QPointF empty = onScreen({5250, 5250});
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, empty.toPoint());
+        QObject *canvasMenu = popup(QStringLiteral("nodeCanvasMenu"));
+        QTRY_VERIFY(canvasMenu->property("visible").toBool());
+        QObject *paste = popup(QStringLiteral("nodeCanvasMenuPaste"));
+        QVERIFY(paste->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(paste, "triggered"));
+        QTRY_COMPARE(controller().selection(), QStringList{to + "_2"});
+        QVERIFY(near(positionOf(to + "_2"), {5250, 5250}));
+    }
+
+    void theHeaderZoomsAndTheMinimapPans()
+    {
+        const QString a = controller().addNode(QStringLiteral("math.random"), 5000, 5000);
+        controller().addNode(QStringLiteral("math.random"), 6000, 5600);
+        controller().commit();
+        showAtFullSize(a);
+        QCOMPARE(popup(QStringLiteral("nodeGraphZoomIn"))->property("iconRole").toString(), QStringLiteral("zoom-in"));
+        QCOMPARE(popup(QStringLiteral("nodeGraphZoomOut"))->property("iconRole").toString(), QStringLiteral("zoom-out"));
+        QVERIFY(popup(QStringLiteral("nodeGraphZoomIn"))->property("tip").toString().startsWith(QStringLiteral("Zoom in")));
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeGraphZoomIn")), "clicked"));
+        QCOMPARE(canvas()->property("zoom").toDouble(), 1.25);
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeGraphZoomOut")), "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeGraphZoomOut")), "clicked"));
+        QCOMPARE(canvas()->property("zoom").toDouble(), 0.8);
+        QCOMPARE(popup(QStringLiteral("nodeGraphZoom"))->property("text").toString(), QStringLiteral("80 %"));
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeGraphZoom")), "clicked"));
+        QCOMPARE(canvas()->property("zoom").toDouble(), 1.0);
+
+        auto *minimap = qobject_cast<QQuickItem *>(popup(QStringLiteral("nodeMinimap")));
+        QVERIFY(minimap);
+        QVERIFY(!minimap->isVisible());
+        canvas()->setProperty("minimapShown", true);
+        QTRY_VERIFY(minimap->isVisible());
+        QCOMPARE(minimap->size(), QSizeF(180, 120));
+        const QPointF inside = minimap->mapToScene(QPointF(150, 90));
+        const QPointF offset = minimap->property("offset").toPointF();
+        const double factor = minimap->property("factor").toDouble();
+        const QPointF world((150 - offset.x()) / factor, (90 - offset.y()) / factor);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, inside.toPoint());
+        QTRY_VERIFY(QLineF(onScreen(world), QPointF(keyTarget()->width() / 2, keyTarget()->height() / 2)).length() < 2);
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

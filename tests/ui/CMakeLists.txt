@@ -693,6 +693,11 @@ hikari_add_qttest(hikari_ui_dialog_frame_tests SOURCES dialog_frame_tests.cpp
     LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2)
 hikari_add_qttest(hikari_ui_association_offer_tests SOURCES association_offer_tests.cpp
     LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2 Qt6::QuickTest)
+hikari_add_qttest(hikari_ui_home_page_tests SOURCES home_page_tests.cpp
+    LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2 Qt6::QuickTest)
+target_compile_definitions(hikari_ui_home_page_tests PRIVATE HIKARI_WHATS_NEW_DIR="${PROJECT_SOURCE_DIR}/src/ui/whats-new"
+    HIKARI_EN_CATALOG="${CMAKE_BINARY_DIR}/i18n/qm/hikarisub_en.qm")
+add_dependencies(hikari_ui_home_page_tests hikari_lrelease)
 hikari_add_qttest(hikari_ui_popup_kit_tests SOURCES popup_kit_tests.cpp
     LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2 Qt6::QuickTest)
 hikari_add_qttest(hikari_ui_qml_engine_tests SOURCES qml_engine_tests.cpp LIBRARIES hikari_composition)
