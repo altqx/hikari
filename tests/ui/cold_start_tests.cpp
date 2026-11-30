@@ -214,9 +214,13 @@ private slots:
         for (QObject *object : everything)
             if (isMenuRow(object) && inUnopenedMenu(object))
                 waiting << object;
-        QVERIFY2(waiting.size() > 300, qPrintable(QString::number(waiting.size())));
+        QVERIFY2(waiting.size() > 100, qPrintable(QString::number(waiting.size())));
         for (QObject *row : waiting)
             QVERIFY2(!drawn(row), qPrintable(row->property("text").toString()));
+        for (const char *name : {"gridMenu", "videoContextMenu", "audioMoreMenu", "lineTextMenu"}) {
+            auto *lazy = window->findChild<QObject *>(QLatin1StringView(name));
+            QVERIFY2(lazy && lazy->property("count").toInt() == 0, name);
+        }
 
         auto *menu = window->findChild<QObject *>(QStringLiteral("gridMenu"));
         QVERIFY(menu && menu->property("hasOpened") == false);
@@ -225,9 +229,14 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(menu, "open"));
         qInfo("gridMenu's first open held the window for %lld ms", static_cast<long long>(opening.elapsed()));
         QTRY_VERIFY(menu->property("opened").toBool());
-        for (QObject *row : waiting)
-            if (row->property("menu").value<QObject *>() == menu)
+        const int rows = menu->property("count").toInt();
+        QVERIFY2(rows > 50, qPrintable(QString::number(rows)));
+        for (int i = 0; i < rows; ++i) {
+            QQuickItem *row = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
+            if (row && isMenuRow(row))
                 QVERIFY2(drawn(row), qPrintable(row->property("text").toString()));
+        }
         QVERIFY(QMetaObject::invokeMethod(menu, "close"));
     }
 };
