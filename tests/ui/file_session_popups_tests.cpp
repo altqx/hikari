@@ -706,7 +706,7 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(closeAll, "answer", Q_ARG(QVariant, QStringLiteral("cancel"))));
             QTRY_VERIFY(!closeAll->isVisible());
             QObject *autosaves = named("autosaves");
-            QVERIFY(QMetaObject::invokeMethod(autosaves, "show", Q_ARG(QVariant, false)));
+            QVERIFY(QMetaObject::invokeMethod(autosaves, "show"));
             const QDateTime now = QDateTime::currentDateTime();
             const auto row = [](const char *kind, const char *name, const QString &path, const QDateTime &when, int versions) {
                 QVariantList list;
