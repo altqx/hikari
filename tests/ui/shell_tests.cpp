@@ -39804,7 +39804,7 @@ private slots:
         });
         int reports = 0;
         double shown = -1;
-        const auto counter = connect(&video, &hikari::ui::VideoController::changed, this, [&] {
+        const auto counter = connect(&video, &hikari::ui::VideoController::indexingProgressChanged, this, [&] {
             if (video.indexing() && video.indexingProgress() != shown) {
                 shown = video.indexingProgress();
                 ++reports;
