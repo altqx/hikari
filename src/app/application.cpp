@@ -37,6 +37,7 @@
 #include "hikari/application/spell_checker.h"
 #include "hikari/application/legacy_dir.h"
 #include "hikari/application/video_matrix.h"
+#include "hikari/application/ycbcr_frame.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/video_properties.h"
 #include "hikari/application/tiers.h"
@@ -1155,6 +1156,21 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         hooks.lastCatalog = [this] { return m_settings->text("styles.lastCatalog"); };
         hooks.catalogChosen = [this](const QString &name) { m_settings->set("styles.lastCatalog", name); };
         hooks.projectRoot = [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); };
+        hooks.videoStill = [this]() -> std::optional<StyleManagerController::VideoStill> {
+            if (videoState() == application::VideoState::None)
+                return std::nullopt;
+            const auto &video = activeMedia().video->session();
+            auto frame = video.state() == application::VideoSession::State::Ready ? video.lastFrame() : nullptr;
+            if (!frame)
+                return std::nullopt;
+            const auto time = video.frameStart(frame->index).value_or(core::DocumentTime(0));
+            if (frame->stride > 0)
+                return StyleManagerController::VideoStill{std::move(frame), time};
+            auto converted = std::make_shared<application::IndexedFrame>();
+            if (!application::ycbcrToBgra(*frame, *converted))
+                return std::nullopt;
+            return StyleManagerController::VideoStill{std::move(converted), time};
+        };
         m_styleManager = std::make_unique<StyleManagerController>(std::filesystem::path(catalogDir.toStdU16String()), std::move(hooks));
         m_files->setNewFileStyles([this]() -> std::optional<application::NewFileStyles> {
             const auto &window = views(m_workspace.activeWindow());

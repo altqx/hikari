@@ -4653,6 +4653,160 @@ private slots:
                  QStringLiteral("Verdana"));
     }
 
+    void stylePreviewDrawsTheTextOnTheDimmedFrame()
+    {
+        application::IndexedFrame frame;
+        frame.width = 320;
+        frame.height = 240;
+        frame.stride = frame.width * 4;
+        frame.bgra.resize(std::size_t(frame.stride) * frame.height);
+        for (std::size_t i = 0; i < frame.bgra.size(); i += 4) {
+            frame.bgra[i] = std::byte{100};
+            frame.bgra[i + 1] = std::byte{150};
+            frame.bgra[i + 2] = std::byte{200};
+            frame.bgra[i + 3] = std::byte{255};
+        }
+        const QRgb dimmed = qRgb(160, 120, 80);
+        backends::LibassRenderer renderer;
+        auto style = application::defaultStyle();
+        const std::vector<std::pair<std::u8string, std::u8string>> playRes{{u8"PlayResX", u8"320"}, {u8"PlayResY", u8"240"}};
+
+        QRectF textBox(1, 1, 1, 1);
+        const QImage empty = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QString(), {}, 1, &textBox);
+        QCOMPARE(empty.size(), QSize(200, 116));
+        QVERIFY(textBox.isEmpty());
+        for (const QPoint at : {QPoint(0, 0), QPoint(100, 58), QPoint(199, 115)})
+            QCOMPARE(empty.pixel(at), dimmed);
+
+        style.alignment = u8"7";
+        style.primary = core::Colour{255, 255, 255, 0};
+        const QImage topLeft =
+            app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 1, &textBox);
+        QCOMPARE(topLeft.size(), QSize(200, 116));
+        QVERIFY(!textBox.isEmpty());
+        QVERIFY2(QRectF(0, 0, 200, 116).contains(textBox) && textBox.left() < 40 && textBox.top() < 40,
+                 qPrintable(QDebug::toString(textBox)));
+        int lit = 0;
+        for (int y = 0; y < 40; ++y)
+            for (int x = 0; x < 100; ++x)
+                lit += topLeft.pixel(x, y) != dimmed;
+        QVERIFY(lit > 20);
+        QCOMPARE(topLeft.pixel(199, 115), dimmed);
+
+        const QImage noPlayRes = app::renderStyleOnFrame(renderer, style, frame, {}, 200, 116, QStringLiteral("Wafer"));
+        QVERIFY(noPlayRes != topLeft);
+
+        const QRectF single = textBox;
+        const QImage doubled =
+            app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 2, &textBox);
+        QCOMPARE(textBox, QRectF((single.x() + 40) / 2, single.y() / 2, single.width() / 2, single.height() / 2));
+        QCOMPARE(doubled.size(), QSize(400, 232));
+        QCOMPARE(doubled.devicePixelRatio(), 2.0);
+        QCOMPARE(doubled.pixel(39, 0), qRgb(0, 0, 0));
+        QCOMPARE(doubled.pixel(40, 231), dimmed);
+        QCOMPARE(doubled.pixel(360, 0), qRgb(0, 0, 0));
+    }
+
+    void stylePreviewShowsTheVideoFrameAndItsLine()
+    {
+        const QString path = dir.filePath(QStringLiteral("style-video.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[V4+ Styles]\nFormat: Name, Fontname, "
+                    "Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                    "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, "
+                    "Encoding\nStyle: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,"
+                    "1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one\n"
+                    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,two\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        auto *manager = lazyWindow("styleManager");
+        QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(manager));
+        QVERIFY(QMetaObject::invokeMethod(manager, "beginEditing", Q_ARG(QVariant, styles.beginEdit(false, 0)),
+                                          Q_ARG(QVariant, false)));
+        auto *chip = findItem(manager->contentItem(), QStringLiteral("stylePreviewChip"));
+        QVERIFY(chip);
+        QTRY_VERIFY(styles.previewKey() > 0);
+        QCOMPARE(styles.previewChip(), QString());
+        QVERIFY(!chip->isVisible());
+
+        auto &session = application->video().session();
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(session.lastFrame(), 20000);
+        const auto chipAt = [&] {
+            const auto frame = session.lastFrame();
+            const auto start = frame ? session.frameStart(frame->index) : std::nullopt;
+            if (!start)
+                return QString();
+            const std::u8string clock = core::legacy::assTimeText(start->microseconds() / 1000);
+            return QStringLiteral("Line 1 · ") + QString::fromUtf8(reinterpret_cast<const char *>(clock.data()), qsizetype(clock.size()));
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(styles.previewChip(), chipAt(), 5000);
+        QVERIFY(chip->isVisible());
+        QCOMPARE(chip->property("text").toString(), styles.previewChip());
+        const auto *preview = findItem(manager->contentItem(), QStringLiteral("stylePreview"));
+        QCOMPARE(styles.preview().size(), (preview->size() * styles.previewScale()).toSize());
+
+        const QString before = styles.previewChip();
+        session.seekTo(core::DocumentTime(1'500'000));
+        QTRY_VERIFY_WITH_TIMEOUT(styles.previewChip() != before, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(styles.previewChip(), chipAt(), 5000);
+    }
+
+    void stylePreviewChipMovesAboveTheText()
+    {
+        const QString path = dir.filePath(QStringLiteral("style-chip.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, "
+                    "Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                    "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, "
+                    "Encoding\nStyle: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,"
+                    "1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().session().lastFrame(), 20000);
+        auto *manager = lazyWindow("styleManager");
+        QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(manager));
+        QVariantMap values = styles.beginEdit(false, 0);
+        QVERIFY(QMetaObject::invokeMethod(manager, "beginEditing", Q_ARG(QVariant, values), Q_ARG(QVariant, false)));
+        auto *chip = findItem(manager->contentItem(), QStringLiteral("stylePreviewChip"));
+        auto *preview = findItem(manager->contentItem(), QStringLiteral("stylePreview"));
+        QVERIFY(chip && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(chip->isVisible(), 5000);
+        const auto draw = [&](const QString &alignment) {
+            values.insert(QStringLiteral("alignment"), alignment);
+            const int key = styles.previewKey();
+            styles.renderPreview(values, int(preview->width()), int(preview->height()), QStringLiteral("Wafer"),
+                                 styles.previewScale());
+            QCOMPARE(styles.previewKey(), key + 1);
+        };
+        draw(QStringLiteral("2"));
+        QTRY_VERIFY(!chip->property("overText").toBool());
+        QVERIFY2(chip->y() > preview->height() / 2, qPrintable(QString::number(chip->y())));
+        draw(QStringLiteral("3"));
+        QTRY_VERIFY(chip->property("overText").toBool());
+        QVERIFY2(chip->y() < preview->height() / 2, qPrintable(QString::number(chip->y())));
+        QCOMPARE(chip->x() + chip->width(), preview->width() - 6);
+    }
+
     void fontPopupsResolveThePreviewTextsCharacters()
     {
         usePickerFonts();
@@ -35538,6 +35692,57 @@ private slots:
         }
         QVERIFY(QMetaObject::invokeMethod(manager, "closeManager"));
         application->editor().discard();
+    }
+
+    void stylePreviewOnTheVideoScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        const QString path = dir.filePath(QStringLiteral("sy1-video.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+                    "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                    "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Sign - Station,DejaVu Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
+                    "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,first\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,Sign - Station,,0,0,0,,sign\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().session().lastFrame(), 20000);
+        auto *root = engine->rootObjects().first();
+        auto *manager = lazyWindow("styleManager");
+        for (const QString style : {QStringLiteral("Default"), QStringLiteral("Sign - Station")}) {
+            QVERIFY(QMetaObject::invokeMethod(manager, "showFor", Q_ARG(QVariant, style)));
+            QTRY_VERIFY(manager->isVisible());
+            QVERIFY(QTest::qWaitForWindowExposed(manager));
+            QTRY_VERIFY_WITH_TIMEOUT(styles.previewChip().startsWith(QStringLiteral("Line 1")), 5000);
+            for (const auto code : ui::theme::kCodes) {
+                const QString theme = ui::theme::codeName(code);
+                settings.setValue(QStringLiteral("appearance.theme"), theme);
+                auto *controls = root->property("palette").value<QObject *>();
+                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                // MUST KILL: fixed 250 ms wait before the grab
+                QTest::qWait(250);
+                const QString name = style == QStringLiteral("Default") ? QStringLiteral("bottom") : QStringLiteral("sign");
+                QVERIFY(manager->grabWindow().save(out + QStringLiteral("/sy1-video-") + name + QLatin1Char('-') + theme +
+                                                   QStringLiteral(".png")));
+            }
+        }
     }
 
     void colourAndFontScreenshots()

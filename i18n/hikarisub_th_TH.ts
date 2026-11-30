@@ -24398,6 +24398,10 @@ Styles deleted:
 %2</translation>
     </message>
     <message>
+        <source>Line %1 · %2</source>
+        <translation>บรรทัด %1 · %2</translation>
+    </message>
+    <message>
         <source>Styles</source>
         <translation>สไตล์</translation>
     </message>

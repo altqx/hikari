@@ -24824,6 +24824,10 @@ Usunięte style:
 %2</translation>
     </message>
     <message>
+        <source>Line %1 · %2</source>
+        <translation>Linijka %1 · %2</translation>
+    </message>
+    <message>
         <source>Styles</source>
         <translation>Style</translation>
     </message>

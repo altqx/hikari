@@ -24402,6 +24402,10 @@ Styles deleted:
 %2</translation>
     </message>
     <message>
+        <source>Line %1 · %2</source>
+        <translation>%1번 줄 · %2</translation>
+    </message>
+    <message>
         <source>Styles</source>
         <translation>스타일</translation>
     </message>
