@@ -9,6 +9,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace hikari::application {
 
@@ -44,6 +46,21 @@ std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from,
 // default applies, when `value` is nothing.
 NodeGraph withFieldOnNodes(NodeGraph graph, std::span<const std::string> nodes, std::string_view field,
                            const std::optional<json::Json> &value);
+
+// The `nodes`, each with a canvas position, and the wires between them, as a graph of their own.
+NodeGraph copiedNodes(const NodeGraph &graph, std::span<const std::string> nodes);
+
+struct PastedNodes {
+    NodeGraph graph;
+    std::vector<std::string> ids; // the pasted nodes, in `clip`'s order
+};
+
+// `graph` with `clip`'s nodes and wires added, the top left of the nodes at `at`. A pasted id
+// that is taken becomes "fade_2", "fade_3", ... and its wires follow.
+PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double, double> at);
+
+// The graph with each of `nodes` moved by `dx` and `dy` on the canvas.
+NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy);
 
 // A node id not yet in the graph, from the type's last part: "random", "random2", ...
 std::string freeNodeId(const NodeGraph &graph, std::string_view type);

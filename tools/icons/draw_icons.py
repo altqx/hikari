@@ -745,6 +745,10 @@ icon("frame-snapshot", "Save frame as PNG", [], [VIDEOMENU],
      + accent(circle(8, 8.5, 2.5)))
 icon("zoom-reset", "Reset zoom and pan", [], [VIDEO],
      magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M5 5l3 3M8 5L5 8")))
+icon("zoom-in", "Zoom in", [], ["node-editor"],
+     magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M6.5 4.5v4M4.5 6.5h4")))
+icon("zoom-out", "Zoom out", [], ["node-editor"],
+     magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M4.5 6.5h4")))
 icon("volume", "Volume", [], [TRANSPORT, FULLSCREEN, AUDIOBOX],
      stroke("M1.5 6h2.5l3.5-3v10L4 10H1.5z") + accent(stroke("M10 5.5a3.5 3.5 0 0 1 0 5M12 3.5a6.25 6.25 0 0 1 0 9")))
 icon("volume-muted", "Unmute", [], [FULLSCREEN, TRANSPORT],

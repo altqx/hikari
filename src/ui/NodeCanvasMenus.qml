@@ -60,6 +60,29 @@ Item {
             enabled: menus.editable
             onTriggered: menus.canvas.startRename(menus.nodes[0])
         }
+        ShellMenuItem {
+            objectName: "nodeMenuDuplicate"
+            iconRole: "duplicate"
+            text: qsTr("Duplicate")
+            command: "NODE_GRAPH_DUPLICATE"
+            enabled: menus.editable
+            onTriggered: menus.controller.duplicateSelection()
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuCopy"
+            iconRole: "edit-copy"
+            text: qsTr("Copy")
+            command: "NODE_GRAPH_COPY"
+            onTriggered: menus.controller.copySelection()
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuCut"
+            iconRole: "edit-cut"
+            text: qsTr("Cut")
+            command: "NODE_GRAPH_CUT"
+            enabled: menus.editable
+            onTriggered: menus.controller.cutSelection()
+        }
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuDisconnect"
@@ -112,6 +135,14 @@ Item {
             command: "NODE_GRAPH_ADD_NODE"
             enabled: menus.editable
             onTriggered: menus.canvas.openAdd(menus.at)
+        }
+        ShellMenuItem {
+            objectName: "nodeCanvasMenuPaste"
+            iconRole: "edit-paste"
+            text: qsTr("Paste")
+            command: "NODE_GRAPH_PASTE"
+            enabled: menus.editable && menus.controller.canPaste
+            onTriggered: menus.canvas.pasteAt(menus.at)
         }
         MenuSeparator {}
         ShellMenuItem {

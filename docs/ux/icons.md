@@ -54,6 +54,8 @@ The CX7 menu bar PR drew ten more for the main menus: chevron-up (Edit › Revie
 
 KE1 ([#283](https://github.com/altqx/hikari/issues/283)) drew render-cost for "Show / hide render cost" in the Video menu and the video's context menu: a stopwatch whose accent hand marks the time the frame's subtitles took to draw.
 
+The node editor's part 1c ([#1436](https://github.com/altqx/hikari/issues/1436)) drew zoom-in and zoom-out for the Graph header's zoom buttons, either side of its "100 %" button: zoom-reset's magnifier with an accent plus or minus, so that the header's only plus is Add node's.
+
 ## Geometry
 
 - **Grid.** A 16 × 16 `viewBox` (`0 0 16 16`). Every coordinate, length and radius is a multiple of 0.25 unit.
