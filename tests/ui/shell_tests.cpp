@@ -1758,9 +1758,9 @@ private slots:
     void statusBarFieldsWithoutAndWithMedia()
     {
         restartWithoutSound();
-        static const char *const middle[] = {"statusVideoScale", "statusVideoZoom", "statusVideoDuration",
-                                             "statusFramesPerSecond", "statusVideoResolution", "statusAspectRatio",
-                                             "statusSubtitlesResolution"};
+        static const char *const middle[] = {"statusVideoZoom",           "statusVideoResolution",
+                                             "statusSubtitlesResolution", "statusFramesPerSecond",
+                                             "statusVideoDuration",       "statusVideoName"};
         for (const char *name : middle) {
             QQuickItem *f = visualItem(name);
             QVERIFY2(f && !f->isVisible(), name);
@@ -1775,49 +1775,53 @@ private slots:
         QVERIFY(strip && strip->isVisible());
         QTRY_COMPARE(qRound(strip->mapToScene(QPointF(0, strip->height())).y()), qRound(window->contentItem()->height()));
         QVERIFY(visualItem("statusText")->isVisible());
-        QVERIFY(visualItem("statusVideoName")->isVisible());
         QCOMPARE(statusField("statusVideoName"), QString());
 
         const QString script = scriptWithoutPlayRes();
         QVERIFY(application->openFile(script));
-        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
+        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 384 \u00D7 288"));
         QCOMPARE(statusField("statusVideoResolution"), QString());
         QCOMPARE(statusField("statusVideoName"), QString());
 
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
         closeMismatchQuestion();
-        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("320 x 240"));
+        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("Video 320 \u00D7 240"));
         const auto &view = application->visualTools().videoView();
-        const auto scale = [&] {
-            return QString::number(static_cast<int>((static_cast<float>(view.clientWidth()) / 320.f) * 100)) +
-                   QLatin1Char('%');
+        const auto videoTip = [&] {
+            return QStringLiteral("Video resolution, aspect ratio 4 : 3, shown at %1 %")
+                .arg(static_cast<int>((static_cast<float>(view.clientWidth()) / 320.f) * 100));
         };
+        const auto tip = [&](const char *name) { return visualItem(name)->property("tip").toString(); };
         QVERIFY(view.clientWidth() > 0);
-        QCOMPARE(statusField("statusVideoScale"), scale());
-        QCOMPARE(statusField("statusVideoZoom"), QStringLiteral("100%"));
-        QCOMPARE(statusField("statusVideoDuration"), QStringLiteral("00:00:01,960"));
-        QCOMPARE(statusField("statusFramesPerSecond"), QStringLiteral("23.976 FPS"));
-        QCOMPARE(statusField("statusAspectRatio"), QStringLiteral("4 : 3"));
+        QTRY_COMPARE(tip("statusVideoResolution"), videoTip());
+        QCOMPARE(statusField("statusVideoZoom"), QStringLiteral("Zoom 100 %"));
+        QCOMPARE(statusField("statusVideoDuration"), QStringLiteral("Length 00:00:01,960"));
+        QCOMPARE(statusField("statusFramesPerSecond"), QStringLiteral("23.976 fps"));
         QCOMPARE(statusField("statusVideoName"), QStringLiteral("cfr.mkv"));
-        QCOMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
+        QCOMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 384 \u00D7 288"));
+        const char *const order[] = {"statusText",          "statusVideoZoom",       "statusVideoResolution",
+                                     "statusSubtitlesResolution", "statusFramesPerSecond", "statusVideoDuration",
+                                     "statusVideoName"};
+        for (std::size_t i = 1; i < std::size(order); ++i)
+            QVERIFY2(visualItem(order[i - 1])->mapToScene(QPointF()).x() < visualItem(order[i])->mapToScene(QPointF()).x(),
+                     order[i]);
         QVERIFY(!statusField("statusText").contains(QLatin1String("status.ass")));
 
         QQuickItem *bar = visualItem("statusBar");
         QVERIFY(bar);
         const QColor warning = bar->property("warningColour").value<QColor>();
         const auto colour = [&](const char *name) { return visualItem(name)->property("color").value<QColor>(); };
-        QCOMPARE(colour("statusVideoResolution"), warning);
+        QVERIFY(colour("statusVideoResolution") != warning);
         QCOMPARE(colour("statusSubtitlesResolution"), warning);
         QVERIFY(colour("statusFramesPerSecond") != warning);
-        QCOMPARE(visualItem("statusVideoResolution")->property("tip").toString(), QStringLiteral("Video resolution"));
-        QCOMPARE(visualItem("statusVideoName")->property("tip").toString(), QStringLiteral("Video file name"));
-        QCOMPARE(visualItem("statusText")->property("tip").toString(), QString());
+        QCOMPARE(tip("statusVideoName"), QStringLiteral("Video file name"));
+        QCOMPARE(tip("statusText"), QString());
 
-        const QString before = statusField("statusVideoScale");
+        const QString before = tip("statusVideoResolution");
         window->resize(window->width() + 400, window->height());
-        QTRY_VERIFY(statusField("statusVideoScale") != before);
-        QCOMPARE(statusField("statusVideoScale"), scale());
+        QTRY_VERIFY(tip("statusVideoResolution") != before);
+        QCOMPARE(tip("statusVideoResolution"), videoTip());
 
         QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(bar);
         QVERIFY(iface);
@@ -1826,11 +1830,13 @@ private slots:
         collectAccessible(iface, fields);
         QAccessibleInterface *resolution = nullptr;
         for (QAccessibleInterface *f : fields)
-            if (f->text(QAccessible::Name) == QLatin1String("320 x 240"))
+            if (f->text(QAccessible::Name) == QStringLiteral("Video 320 \u00D7 240"))
                 resolution = f;
         QVERIFY(resolution);
         QCOMPARE(resolution->role(), QAccessible::StaticText);
-        QCOMPARE(resolution->text(QAccessible::Description), QStringLiteral("Video resolution"));
+        QCOMPARE(resolution->text(QAccessible::Description), videoTip());
+        for (QAccessibleInterface *f : fields)
+            QVERIFY2(f->text(QAccessible::Name) != QStringLiteral("320 \u00D7 240"), "the value is read once, with its label");
         QVERIFY(!bar->findChild<QQuickItem *>(QStringLiteral("layoutSwitcher")));
         std::function<void(QQuickItem *)> noTabStop = [&](QQuickItem *item) {
             for (QQuickItem *f : item->childItems()) {
@@ -1841,7 +1847,7 @@ private slots:
         noTabStop(bar);
 
         QVERIFY(application->resample(1280, 720, 320, 240, false));
-        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("320 x 240"));
+        QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 320 \u00D7 240"));
         QVERIFY(colour("statusVideoResolution") != warning);
         QVERIFY(colour("statusSubtitlesResolution") != warning);
     }
@@ -1853,9 +1859,64 @@ private slots:
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/sar.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
         closeMismatchQuestion();
-        QTRY_COMPARE(statusField("statusAspectRatio"), QStringLiteral("379 : 240"));
-        QCOMPARE(statusField("statusVideoResolution"), QStringLiteral("320 x 240"));
+        QTRY_VERIFY(visualItem("statusVideoResolution")->property("tip").toString().contains(QLatin1String("aspect ratio 379 : 240,")));
+        QCOMPARE(statusField("statusVideoResolution"), QStringLiteral("Video 320 \u00D7 240"));
         QCOMPARE(statusField("statusVideoName"), QStringLiteral("sar.mkv"));
+    }
+
+    void statusBarEllipsisScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_STATUS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_STATUS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        restartWithoutSound();
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        QTemporaryDir folder;
+        const QString video =
+            folder.filePath(QStringLiteral("Sprite Fright - episode 01, the long cut with director's commentary (1080p).mkv"));
+        QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"), video));
+        QVERIFY(application->openFile(scriptWithoutPlayRes()));
+        application->video().openVideo(video);
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        window->resize(1366, 768);
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+        QQuickItem *bar = visualItem("statusBar");
+        QVERIFY(bar);
+        const QVariantList plugins{
+            QVariantMap{{QStringLiteral("key"), QStringLiteral("demo.git")}, {QStringLiteral("plugin"), QStringLiteral("demo")},
+                        {QStringLiteral("pluginName"), QStringLiteral("Git line marks")}, {QStringLiteral("title"), QStringLiteral("Branch")},
+                        {QStringLiteral("text"), QStringLiteral("main")}, {QStringLiteral("icon"), QString()},
+                        {QStringLiteral("tooltip"), QString()}, {QStringLiteral("command"), QString()}, {QStringLiteral("tone"), QString()}},
+            QVariantMap{{QStringLiteral("key"), QStringLiteral("demo.cps")}, {QStringLiteral("plugin"), QStringLiteral("demo")},
+                        {QStringLiteral("pluginName"), QStringLiteral("Reading speed")}, {QStringLiteral("title"), QStringLiteral("CPS")},
+                        {QStringLiteral("text"), QStringLiteral("3 lines over 17 CPS")}, {QStringLiteral("icon"), QString()},
+                        {QStringLiteral("tooltip"), QString()}, {QStringLiteral("command"), QString()},
+                        {QStringLiteral("tone"), QStringLiteral("warning")}}};
+        const QVariant noPlugins = bar->property("pluginItems");
+        const QString help = QStringLiteral("Opens the Styles manager for the current file and the storage");
+        for (const auto code : ui::theme::kCodes) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            for (const bool withPlugins : {false, true}) {
+                bar->setProperty("pluginItems", withPlugins ? QVariant(plugins) : noPlugins);
+                application->shell().setStatusText(help);
+                QTest::qWait(300);
+                const qreal dpr = window->devicePixelRatio();
+                const QPointF at = bar->mapToScene(QPointF());
+                const QImage shot = window->grabWindow().copy(
+                    QRectF(at.x() * dpr, (at.y() - 40) * dpr, bar->width() * dpr, (bar->height() + 40) * dpr).toRect());
+                QVERIFY(shot.save(QStringLiteral("%1/status-1366-%2-%3.png")
+                                      .arg(out, withPlugins ? QStringLiteral("plugins") : QStringLiteral("long"),
+                                           ui::theme::codeName(code))));
+            }
+        }
+        bar->setProperty("pluginItems", noPlugins);
+        application->shell().setStatusText(QString());
     }
 
     void menuHelpShowsInTheStatusBar()
@@ -1963,7 +2024,7 @@ private slots:
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
         closeMismatchQuestion();
-        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("320 x 240"));
+        QTRY_COMPARE(statusField("statusVideoResolution"), QStringLiteral("Video 320 \u00D7 240"));
         auto *root = engine->rootObjects().first();
         QQuickItem *bar = visualItem("statusBar");
         const auto crop = [](QQuickItem *item) {
@@ -1984,11 +2045,11 @@ private slots:
             QVERIFY(shot.copy(crop(bar)).save(out + QStringLiteral("/status-bar") + suffix));
             application->shell().setStatusText(QString());
             QVERIFY(application->resample(384, 288, 320, 240, false));
-            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("320 x 240"));
+            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 320 \u00D7 240"));
             QTest::qWait(200);
             QVERIFY(window->grabWindow().copy(crop(bar)).save(out + QStringLiteral("/status-bar-matching") + suffix));
             application->editor().undo();
-            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("384 x 288"));
+            QTRY_COMPARE(statusField("statusSubtitlesResolution"), QStringLiteral("Subtitles 384 \u00D7 288"));
         }
         restartWithoutSound();
         window->resize(1600, 900);
@@ -35520,7 +35581,7 @@ private slots:
         QCOMPARE(application->openTimecodesFile(QUrl::fromLocalFile(timecodes).toString()), QString());
         QCOMPARE(application->timecodesFile(), QDir::toNativeSeparators(timecodes));
         QTRY_VERIFY(close->property("enabled").toBool());
-        QCOMPARE(application->statusBar().fields()[ui::StatusBarController::FramesPerSecond], QStringLiteral("10 FPS"));
+        QCOMPARE(application->statusBar().fields()[ui::StatusBarController::FramesPerSecond], QStringLiteral("10"));
         QCOMPARE(application->statusBar().tooltips()[ui::StatusBarController::FramesPerSecond],
                  QStringLiteral("Frames per second, average of the timecodes file fa21-timecodes.txt"));
 

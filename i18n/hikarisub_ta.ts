@@ -23493,7 +23493,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>வீடியோ அளவீடு</translation>
+        <translation type="vanished">வீடியோ அளவீடு</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23513,11 +23513,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>வீடியோ தெளிவுத்திறன்</translation>
+        <translation type="vanished">வீடியோ தெளிவுத்திறன்</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>வீடியோ தோற்ற விகிதம்</translation>
+        <translation type="vanished">வீடியோ தோற்ற விகிதம்</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23534,6 +23534,41 @@ because it was edited.</source>
             <numerusform></numerusform>
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>பெரிதாக்கம் %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>வீடியோ %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>வீடியோ தெளிவுத்திறன், தோற்ற விகிதம் %1, %2 % அளவில் காட்டப்படுகிறது</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>வசனம் %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>நீளம் %1</translation>
     </message>
     <message>
         <source>Plugins working</source>

@@ -29,6 +29,13 @@ Rectangle {
 
     // Qt.application.font is read once; a Label's font follows the program font live.
     readonly property font statusFont: TypeRoles.sized(fontSource.font, 11, Font.Normal)
+    readonly property font valueFont: TypeRoles.sized(fontSource.font, 11, Font.Medium)
+    readonly property font tabularFont: {
+        const f = TypeRoles.sized(fontSource.font, 11, Font.Medium)
+        f.features = { "tnum": 1 }
+        return f
+    }
+    readonly property var fields: fieldsController.fields
 
     implicitHeight: Math.max(Theme.statusBarHeight, row.implicitHeight)
     color: Theme.background
@@ -49,24 +56,75 @@ Rectangle {
     component Field: Label {
         id: field
         property string tip
-        property int stretch: 0
-        property bool warning: false
-        visible: stretch > 0 || text.length > 0
+        property bool fills: false
+        visible: fills || text.length > 0
         font: bar.statusFont
-        color: warning ? bar.warningColour : Theme.muted
+        color: Theme.muted
         elide: Text.ElideRight
         maximumLineCount: 1
         verticalAlignment: Text.AlignVCenter
         Layout.fillHeight: true
-        Layout.fillWidth: stretch > 0
-        Layout.preferredWidth: stretch > 0 ? 0 : implicitWidth
-        Layout.minimumWidth: stretch > 0 ? 0 : implicitWidth
+        Layout.fillWidth: fills
+        Layout.preferredWidth: fills ? 0 : implicitWidth
+        Layout.minimumWidth: fills ? 0 : implicitWidth
         Accessible.role: Accessible.StaticText
         Accessible.name: text
         Accessible.description: tip
         Accessible.ignored: text.length === 0
         HoverHandler { id: hover }
         ToolTip.visible: hover.hovered && tip.length > 0 && text.length > 0
+        ToolTip.text: tip
+    }
+
+    component LabelledField: RowLayout {
+        id: labelled
+        property string value
+        property string format
+        property string tip
+        property bool warning: false
+        property bool tabular: false
+        readonly property string text: value.length > 0 ? format.arg(value) : ""
+        readonly property color color: warning ? bar.warningColour : Theme.muted
+        readonly property var parts: format.split("%1")
+        visible: value.length > 0
+        spacing: 4
+        Layout.fillHeight: true
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+        Accessible.description: tip
+        Accessible.ignored: !visible
+        Icon {
+            iconRole: "notice-warning"
+            size: 14
+            visible: labelled.warning
+            color: bar.warningColour
+            Layout.alignment: Qt.AlignVCenter
+        }
+        Label {
+            text: labelled.parts[0].trim()
+            visible: text.length > 0
+            font: bar.statusFont
+            color: labelled.color
+            Accessible.ignored: true
+            Layout.alignment: Qt.AlignVCenter
+        }
+        Label {
+            text: labelled.value
+            font: labelled.tabular ? bar.tabularFont : bar.valueFont
+            color: labelled.warning ? bar.warningColour : Theme.text
+            Accessible.ignored: true
+            Layout.alignment: Qt.AlignVCenter
+        }
+        Label {
+            text: (labelled.parts[1] ?? "").trim()
+            visible: text.length > 0
+            font: bar.statusFont
+            color: labelled.color
+            Accessible.ignored: true
+            Layout.alignment: Qt.AlignVCenter
+        }
+        HoverHandler { id: labelledHover }
+        ToolTip.visible: labelledHover.hovered && tip.length > 0
         ToolTip.text: tip
     }
 
@@ -105,15 +163,10 @@ Rectangle {
             onClicked: workingPopover.openAt(pluginsWorking)
         }
         Field {
-            objectName: "statusText"
-            text: bar.shell.statusText
-            tip: truncated ? text : ""
-            stretch: 12
-            Layout.horizontalStretchFactor: 12
-        }
-        Field {
             objectName: "selectionStatus"
             text: bar.selectionText
+            font: bar.valueFont
+            color: Theme.text
         }
         Field {
             objectName: "saveStatus"
@@ -125,30 +178,60 @@ Rectangle {
             tip: qsTranslate("HikariSub.Review", "Show the Review panel")
             TapHandler { onTapped: bar.reviewClicked() }
         }
-        Repeater {
-            model: [
-                {name: "statusVideoScale", field: 1},
-                {name: "statusVideoZoom", field: 2},
-                {name: "statusVideoDuration", field: 3},
-                {name: "statusFramesPerSecond", field: 4},
-                {name: "statusVideoResolution", field: 5},
-                {name: "statusAspectRatio", field: 6},
-                {name: "statusSubtitlesResolution", field: 7}
-            ]
-            delegate: Field {
-                required property var modelData
-                objectName: modelData.name
-                text: bar.fieldsController.fields[modelData.field] ?? ""
-                tip: bar.fieldsController.tooltips[modelData.field] ?? ""
-                warning: (modelData.field === 5 || modelData.field === 7) && bar.fieldsController.resolutionMismatch
-            }
+        Field {
+            objectName: "statusText"
+            text: bar.shell.statusText
+            tip: truncated ? text : ""
+            fills: true
+        }
+        LabelledField {
+            objectName: "statusVideoZoom"
+            //: The status bar's video zoom; %1 is the percentage
+            format: qsTr("Zoom %1")
+            //: A percentage in the status bar; %1 is a number
+            value: bar.fields[2] ? qsTr("%1 %").arg(bar.fields[2]) : ""
+            tip: bar.fieldsController.tooltips[2] ?? ""
+        }
+        LabelledField {
+            objectName: "statusVideoResolution"
+            //: The status bar's video size; %1 is the width × height
+            format: qsTr("Video %1")
+            value: bar.fields[5] ?? ""
+            //: The status bar's video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage
+            tip: qsTr("Video resolution, aspect ratio %1, shown at %2 %").arg(bar.fields[6] ?? "").arg(bar.fields[1] ?? "")
+        }
+        LabelledField {
+            objectName: "statusSubtitlesResolution"
+            //: The status bar's subtitles size (PlayResX × PlayResY); %1 is the width × height
+            format: qsTr("Subtitles %1")
+            value: bar.fields[7] ?? ""
+            tip: bar.fieldsController.tooltips[7] ?? ""
+            warning: bar.fieldsController.resolutionMismatch
+        }
+        LabelledField {
+            objectName: "statusFramesPerSecond"
+            //: The status bar's frame rate; %1 is a number
+            format: qsTr("%1 fps")
+            value: bar.fields[4] ?? ""
+            tip: bar.fieldsController.tooltips[4] ?? ""
+        }
+        LabelledField {
+            objectName: "statusVideoDuration"
+            //: The status bar's video length; %1 is a time
+            format: qsTr("Length %1")
+            value: bar.fields[3] ?? ""
+            tip: bar.fieldsController.tooltips[3] ?? ""
+            tabular: true
         }
         Field {
             objectName: "statusVideoName"
-            text: bar.fieldsController.fields[8] ?? ""
-            tip: bar.fieldsController.tooltips[8] ?? ""
-            stretch: 22
-            Layout.horizontalStretchFactor: 22
+            text: bar.fields[8] ?? ""
+            visible: text.length > 0
+            tip: truncated ? text : (bar.fieldsController.tooltips[8] ?? "")
+            Layout.minimumWidth: Math.min(implicitWidth, 80)
+            Layout.preferredWidth: implicitWidth
+            Layout.maximumWidth: implicitWidth
+            fills: true
         }
         Row {
             id: trailingItems
