@@ -4443,12 +4443,28 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Efekt linijki. Służy do oznaczania linijek, na których zastosowane ma być karaoke bądź efekty VSFilter</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>Linijka sprzed zmian</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>Dodaj słowo do słownika</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>Słowo “%1” nie zostało dodane do słownika.</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>Cofnij zmiany linijki</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>Wstaw linijkę sprzed zmian</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>Pokaż linijkę sprzed zmian</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4714,6 +4730,10 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>Nie można teraz zapisać dokumentu.</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>Nie ma nic do cofnięcia: linijka jest bez zmian.</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -9462,6 +9482,18 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Change aspect ratio…</source>
         <translation>Zmień proporcje obrazu…</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>Pokaż linijkę sprzed zmian</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>Cofnij zmiany linijki</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>Wstaw linijkę sprzed zmian</translation>
     </message>
     <message>
         <source>Vector clip: freehand</source>
@@ -15835,6 +15867,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>Pokazuj linijkę sprzed zmian</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>Nad tekstem, ze zmianami wprowadzonymi od chwili, gdy linijka stała się aktywna.</translation>
     </message>
     <message>
         <source>Glossary</source>

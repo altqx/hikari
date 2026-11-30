@@ -4363,12 +4363,28 @@ Output device: %2</source>
         <translation>เอฟเฟกต์ของบรรทัด ใช้ระบุบรรทัดที่จะใช้เอฟเฟกต์คาราโอเกะหรือ VSFilter</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>บรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>เพิ่มคำไปยังพจนานุกรม</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>ไม่ได้เพิ่มคำว่า “%1” ลงในพจนานุกรม</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>ย้อนกลับบรรทัด</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>แทรกบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4634,6 +4650,10 @@ Output device: %2</source>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>ไม่สามารถบันทึกเอกสารได้ในขณะนี้</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>ไม่มีอะไรต้องย้อนกลับ: บรรทัดยังเหมือนเดิม</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -9304,6 +9324,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>เปลี่ยนอัตราส่วนภาพ…</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>ย้อนกลับบรรทัด</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>แทรกบรรทัดก่อนแก้ไข</translation>
     </message>
     <message>
         <source>Vector clip: freehand</source>
@@ -15575,6 +15607,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>อยู่เหนือข้อความ พร้อมสิ่งที่คุณแก้ไขตั้งแต่บรรทัดนี้กลายเป็นบรรทัดปัจจุบัน</translation>
     </message>
     <message>
         <source>Glossary</source>
