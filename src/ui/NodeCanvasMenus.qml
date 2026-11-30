@@ -277,9 +277,11 @@ Item {
                     text: menus.portName(modelData.node, modelData.port)
                     Accessible.name: text + ", " + modelData.title
                     contentItem: Label {
+                        readonly property color muted: choice.highlighted ? choice.palette.highlightedText : Theme.muted
                         textFormat: Text.StyledText
                         elide: Text.ElideRight
-                        text: Qt.escapeHtml(choice.text) + " <font color=\"" + Theme.muted + "\">" + Qt.escapeHtml(choice.modelData.title) + "</font>"
+                        color: choice.highlighted ? choice.palette.highlightedText : choice.palette.text
+                        text: Qt.escapeHtml(choice.text) + " <font color=\"" + muted + "\">" + Qt.escapeHtml(choice.modelData.title) + "</font>"
                     }
                     onClicked: connectPopup.choose(index)
                 }
