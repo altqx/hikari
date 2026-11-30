@@ -197,6 +197,15 @@ struct Dictionary {
     std::string dic;
 };
 
+// An ASS tag snippet for the line editor's completion (docs/plugins.md, Content packs).
+struct Snippet {
+    std::string id;
+    std::string title;
+    std::string prefix;
+    std::string insert;
+    std::string description;
+};
+
 struct ColourTheme {
     std::string id;
     std::string title;
@@ -248,6 +257,7 @@ struct Manifest {
     std::vector<Dictionary> dictionaries;
     std::vector<ContentFile> graphs;
     std::vector<ContentFile> layouts;
+    std::vector<Snippet> snippets;
     std::vector<McpServer> mcpServers;
     std::vector<AiTool> aiTools;
     std::vector<LanguageServer> languageServers;
