@@ -626,14 +626,14 @@ Other colours are refused, so the icons follow the theme and high contrast. A ro
 
 ### Content packs
 
-#1223. Every item lands beside its built-in counterpart with the plugin's name, is read-only, and goes when the plugin is turned off or uninstalled. A file that fails its reader refuses the package at install and names the file.
+#1223. Every item lands beside its built-in counterpart with the plugin's name, is read-only, and goes when the plugin is turned off or uninstalled. A file that fails its reader refuses the package at install and names the file, and so does a snippet whose stops don't parse.
 
 | Key | Each entry | Lands in |
 | --- | --- | --- |
 | `styles` | `{id, title, path}`, a `.sty` catalogue of `Style:` lines | The Style manager's catalogue list, as `<title> (<plugin>)`. Copy to my catalogues makes an editable copy. |
 | `karaokePresets` | `{id, path}`, one preset `.ass` in the [preset format](karaoke-presets.md), whose Title and Description show | The Template editor's presets, after the built-in ones. |
 | `graphs` | `{id, title, path}`, a graph `.json` in the [graph format](node-effects.md#the-graph-format) | The node-effect graph library, in a group per plugin. |
-| `snippets` | `{id, title, insert, prefix, description}`. `insert` is ASS text with `$1` to `$9`, `${1:default}` and `$0` tab stops. | The line editor's tag completion, after the built-in tags, when the typed text starts `prefix`, such as `\fad`. Tab moves between stops. |
+| `snippets` | `{id, title, prefix, insert, description}`, written in the manifest itself. `prefix` is a tag such as `\fad`. `insert` is one line of ASS text with `$1` to `$9`, `${1:default}` and `$0` tab stops. `description` is optional. | The line editor's tag completion, inside an override block, after the built-in tags and before providers' completions. A snippet shows while its `prefix` starts with the tag typed so far, with `title`, then `description` and the plugin's name. Choosing it puts in `insert` with the defaults filled in and the caret on the first stop (`$1`, else `$0`, else the end). |
 | `dictionaries` | `{language, title, aff, dic}`, a Hunspell pair such as `en_US` | The spell checker's languages, after the user's and the bundled ones. A plugin dictionary never replaces a language the user already has. |
 | `layouts` | `{id, title, path}`, a `.json` holding one arrangement envelope as in [docking](docking.md) | View › Layout, the layout switcher and Manage layouts, as `<title> (<plugin>)`, after the user's own layouts and in a group per plugin. Applying it works like applying a saved layout, and Reset this layout returns to it. A saved layout of the same name wins. Save layout as… makes an editable copy. |
 

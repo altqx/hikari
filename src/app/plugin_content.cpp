@@ -63,6 +63,9 @@ void addPluginContent(application::PluginContent &into, const std::string &id, c
                                      inPackage(root, dictionary.aff), inPackage(root, dictionary.dic)});
     add(into.graphs, manifest.graphs, id, manifest, root);
     add(into.layouts, manifest.layouts, id, manifest, root);
+    for (const plugins::Snippet &snippet : manifest.snippets)
+        into.snippets.push_back({id, u8(manifest.name), u8(snippet.title), u8(snippet.prefix), u8(snippet.insert),
+                                 u8(snippet.description)});
 }
 
 }

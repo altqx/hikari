@@ -15,7 +15,7 @@
 
 namespace hikari::ui {
 
-// A plugin's completion, below the tag rows. Offsets are UTF-16, into the field's text.
+// A plugin's snippet or completion, below the tag rows. Offsets are UTF-16, into the field's text.
 struct ProviderRow {
     QString label;
     QString insert;
@@ -24,6 +24,7 @@ struct ProviderRow {
     int from = 0;
     int to = 0;
     bool snippet = false;
+    bool operator==(const ProviderRow &) const = default;
 };
 
 struct ProviderHover {
@@ -104,10 +105,14 @@ signals:
 private:
     QString rowText(std::size_t entry) const;
     void ask(int role, const QString &text, int caret, const QString &trigger);
+    bool matchSnippets(const QString &text, int caret);
+    void joinRows();
     bool tagsShown() const;
     core::taglist::Completion m_completion;
     Triggers m_triggers;
     AskProviders m_ask;
+    std::vector<ProviderRow> m_snippets;
+    std::vector<ProviderRow> m_served;
     std::vector<ProviderRow> m_provided;
     int m_providedSelection = -1;
     std::uint64_t m_asked = 0;
