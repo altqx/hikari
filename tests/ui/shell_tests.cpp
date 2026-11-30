@@ -41,6 +41,7 @@
 #include "local_release.h"
 #include "minisign_signer.h"
 #include "fake_font_service.h"
+#include "restricted_font.h"
 #include "gui_thread_clock.h"
 #include "hikari/backends/ffms_matroska.h"
 #include "hikari/core/ass_save.h"
@@ -13106,6 +13107,45 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(fontsDialog, "close"));
             QTRY_VERIFY(!fontsDialog->property("visible").toBool());
         }
+
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile f(dir.filePath(name));
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size())
+                return std::string();
+            return QDir::fromNativeSeparators(f.fileName()).toStdString();
+        };
+        auto attachFonts = std::make_unique<hikari::testing::FakeFonts>();
+        const std::string times = write(QStringLiteral("times.ttf"), hikari::testing::restrictedFont());
+        attachFonts->faces = {{"Arial", 400, false, write(QStringLiteral("arial.ttf"), "arial bytes")},
+                              {"Times", 400, false, times}};
+        for (auto &face : attachFonts->faces)
+            face.readsFile = true;
+        application->fontCollector().setFontService(std::move(attachFonts));
+        auto resetAction = qScopeGuard([&] { settings.setValue(QStringLiteral("fontCollector.action"), 0); });
+        for (const auto code : ui::theme::kCodes) {
+            useTheme(code);
+            QVERIFY(QMetaObject::invokeMethod(root, "openFontCollector"));
+            QObject *fontsDialog = nullptr;
+            QTRY_VERIFY((fontsDialog = root->findChild<QObject *>(QStringLiteral("fontCollectorDialog"))) &&
+                        fontsDialog->property("visible").toBool());
+            QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorOption4"), "click"));
+            grab(fontsDialog, QStringLiteral("fonts-attach-start"));
+            QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
+            QVERIFY(application->fontCollector().waitIdle());
+            QTRY_VERIFY(dialogItem("fontCollectorDialog", "fontCollectorAttachWarnings")->property("visible").toBool());
+            grab(fontsDialog, QStringLiteral("fonts-attach-review"));
+            QVERIFY(dialogItem("fontCollectorDialog", "fontCollectorAcknowledge")->setProperty("checked", true));
+            QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorApply"), "click"));
+            QTRY_COMPARE(application->fontCollector().stage(), int(app::FontCollectorController::Done));
+            grab(fontsDialog, QStringLiteral("fonts-attach-done"));
+            QFile log(out + QStringLiteral("/fonts-attach-done-log.txt"));
+            QVERIFY(log.open(QIODevice::WriteOnly));
+            log.write(application->fontCollector().logText().toUtf8());
+            QVERIFY(application->editor().undo());
+            QVERIFY(application->attachmentRows().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(fontsDialog, "close"));
+            QTRY_VERIFY(!fontsDialog->property("visible").toBool());
+        }
     }
 
     void fontCollectorDemuxesMkvFonts()
@@ -13262,7 +13302,8 @@ private slots:
         for (const QVariant &choice : dialogItem("fontCollectorDialog", "fontCollectorAction")->property("choices").toList())
             segments << choice.toMap().value(QStringLiteral("text")).toString();
         QCOMPARE(segments, (QStringList{QStringLiteral("Check fonts"), QStringLiteral("Copy to a folder"),
-                                        QStringLiteral("Link to a folder"), QStringLiteral("Zip archive")}));
+                                        QStringLiteral("Link to a folder"), QStringLiteral("Zip archive"),
+                                        QStringLiteral("Attach to subtitles")}));
 
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorOption3"), "click"));
         QCOMPARE(application->settingsStore()->integer("fontCollector.action"), 3);
@@ -13303,6 +13344,73 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(named("fontCollectorMenuItem")->property("action").value<QObject *>(), "trigger"));
         QTRY_VERIFY(dialog->property("visible").toBool());
         QVERIFY(dialogItem("fontCollectorDialog", "fontCollectorOption3")->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorOption0"), "click"));
+        QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorClose"), "click"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
+    void fontCollectorAttachesToTheSubtitles()
+    {
+        const QString source = dir.filePath(QStringLiteral("attachsource-arial.ttf"));
+        {
+            QFile f(source);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("arial bytes");
+        }
+        const QString subs = dir.filePath(QStringLiteral("attach.ass"));
+        {
+            QFile f(subs);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, "
+                    "SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, "
+                    "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n"
+                    "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n");
+        }
+        QVERIFY(application->openFile(subs));
+        auto fonts = std::make_unique<hikari::testing::FakeFonts>();
+        fonts->faces = {{"Arial", 400, false, QDir::fromNativeSeparators(source).toStdString()}};
+        auto &collector = application->fontCollector();
+        collector.setFontService(std::move(fonts));
+        QVERIFY(QMetaObject::invokeMethod(named("fontCollectorMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QObject *dialog = nullptr;
+        QTRY_VERIFY((dialog = named("fontCollectorDialog")) && dialog->property("visible").toBool());
+
+        auto *attachOption = dialogItem("fontCollectorDialog", "fontCollectorOption4");
+        QVERIFY(QMetaObject::invokeMethod(attachOption, "click"));
+        QCOMPARE(application->settingsStore()->integer("fontCollector.action"), 4);
+        QTRY_VERIFY(attachOption->width() >= attachOption->implicitWidth());
+        QCOMPARE(dialogItem("fontCollectorDialog", "fontCollectorActionHint")->property("text").toString(),
+                 QStringLiteral("Adds each font file the subtitles use to their [Fonts] section, as one step you can undo."));
+        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorPath")->property("enabled").toBool());
+        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorSubsDirectory")->property("enabled").toBool());
+        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorFromMkv")->property("enabled").toBool());
+        QVERIFY(dialogItem("fontCollectorDialog", "fontCollectorFromMkvHint")->property("visible").toBool());
+        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorSaveFolder")->property("visible").toBool());
+        auto *startOnTabs = dialog->findChild<QObject *>(QStringLiteral("fontCollectorStartOnTabs"));
+        QVERIFY(startOnTabs);
+        QVERIFY(!startOnTabs->property("enabled").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
+        QVERIFY(collector.waitIdle());
+        QCOMPARE(collector.stage(), int(app::FontCollectorController::Review));
+        QCOMPARE(dialogItem("fontCollectorDialog", "fontCollectorReviewText")->property("text").toString(),
+                 QStringLiteral("Ready to attach to attach.ass"));
+        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorAttachWarnings")->property("visible").toBool());
+        QCOMPARE(dialogItem("fontCollectorDialog", "fontCollectorSummary")->property("text").toString(),
+                 QStringLiteral("1 font(s). Attach to subtitles adds 1 file(s)."));
+        auto *apply = dialogItem("fontCollectorDialog", "fontCollectorApply");
+        QCOMPARE(apply->property("text").toString(), QStringLiteral("Attach fonts"));
+        QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+        QTRY_COMPARE(collector.stage(), int(app::FontCollectorController::Done));
+        const QString done = collector.logText();
+        QVERIFY2(done.contains(QStringLiteral("Attached font “attachsource-arial.ttf”.\n")), qPrintable(done));
+        QVERIFY2(done.contains(QStringLiteral("\nCompleted successfully, attached 1 font.\n")), qPrintable(done));
+        QCOMPARE(application->attachmentRows().size(), qsizetype(1));
+        QCOMPARE(application->attachmentRows().first().toMap().value(QStringLiteral("name")).toString(),
+                 QStringLiteral("attachsource-arial_0.ttf"));
+
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorOption0"), "click"));
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorClose"), "click"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
