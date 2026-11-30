@@ -166,7 +166,7 @@ Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)). One key fl
 
 - **Math.** `calculate` shows only the inputs its operation uses, directly under the operation, with their names from [the math set](../node-effects.md#the-math-set), and one `muted` line under the operation on what it does.
 - **Tags.** `tag` shows one editor for the chosen tag, by its kind; a drawing uses part 2's monospace drawing field. `tags` (several tags) is a list in part 2's row pattern: the tag combo and its editor, then Show as input and Remove as icon buttons at the row's trailing edge. A two-field editor (a point, two points) wraps inside its row. + Add a tag sits under the list.
-- **Peaks, Array, Move, Random, Particles, For each.** Their new fields use the part 2 controls: `smoothing` a scrub field in ms, `anchor` segmented, `scope` a combo (its four labels don't fit a segmented control at the panel's widths), `relative` and `keep_tags` checks, and `rotation` and `scale` scrub fields that show only with `relative`, directly under it. Move's `path` is a text field that takes `x1, y1, x2, y2…` and its expression a monospace field; either one, when malformed, shows part 2's problem line under the field.
+- **Peaks, Array, Move, Random, Particles, For each.** Their new fields use the part 2 controls: `smoothing` a scrub field in ms, `anchor` segmented, `scope` a combo (its four labels don't fit a segmented control at the panel's widths), `relative` and `keep_tags` checks, and `rotation` and `scale` scrub fields that show only with `relative`, directly under it. Build's `scope` is a combo like Random's and its `seed` a whole-number field. Move's `path` is a text field that takes `x1, y1, x2, y2…`, and its Lua path a monospace field, dimmed with the trust bar's wording while the file's Lua isn't trusted; either one, when malformed, shows part 2's problem line under the field.
 
 ## Feedback
 
@@ -255,7 +255,7 @@ node-effects.md gets these rows when the code lands.
 
 ## Implementing
 
-Six PR-sized parts for two packs. Pack 1 builds parts 1, 5 then 6a; pack 2 builds parts 2, 3, 4 then 6b. Each pack puts its new `NodeEffectsController` methods in its own source file, so the only file both packs change is `node_effects_controller.h`, with add-only rows. New strings follow [the translations rule](../localisation.md), and RF reviews each part against the gate board.
+Eight PR-sized parts for two packs. Pack 1 builds parts 1, 5 then 6a; pack 2 builds parts 2, 3, 4 then 6b; 6c goes to whichever pack is free first. Each pack puts its new `NodeEffectsController` methods in its own source file, so the only file both packs change is `node_effects_controller.h`, with add-only rows. New strings follow [the translations rule](../localisation.md), and RF reviews each part against the gate board.
 
 | Part | Pack | What | Files |
 | --- | --- | --- | --- |
@@ -264,11 +264,13 @@ Six PR-sized parts for two packs. Pack 1 builds parts 1, 5 then 6a; pack 2 build
 | 3. Adding and the library | 2 | The one Add popup, chips, preview, Shift+Enter, snippets, library tiers, Manage library…, the save confirmations and toasts | `NodeAddPopup.qml`, `NodeLibraryMenu.qml`, new `NodeLibraryDialog.qml`, `node_graph_library.cpp/.h` (rename, tiers), new `node_effects_controller_library.cpp`, `node_graph_library` tests |
 | 4. Source lines | 2 | The picker, filters and keys, Use the Grid's selection, Sources on the mode bar, Apply on the ticked Lines, `sources` and `skip` in the format, the window arrangement, the mode bar, the problems pill and the preview badge | `NodeSourceLines.qml`, `NodeModeBar.qml`, `Main.qml` (`nodeEffectsLayout` and Typesetting graph…), `node_graph.cpp/.h` (the two keys), `node_effects.cpp` (runs on the choice), new `node_effects_controller_sources.cpp`, `node_effects_tests.cpp` |
 | 5. Bypass, collapse, frames and reroutes | 1 | The four features, their menu rows and keys from part 1, `bypass`, `collapsed`, `shown`, `via` and `frames` in the format, the bypass problem, Values on the node | `NodeGraphCanvas.qml`, `NodeCanvasMenus.qml`, `node_graph.cpp/.h` (five keys), `node_effects.cpp` and `node_validation.cpp` (bypass), new `src/app/effects_problems.cpp/.h` (the `effects` problems source), `node_graph_editing.cpp/.h`, `node_effects_controller_canvas.cpp`, `node-effects.md` (the format rows), `node_effects_tests.cpp` |
-| 6. More for the graph | 1, then 2 | 6a (pack 1, after part 5): the math set, peaks controls, relative placement, every tag and Several tags, keep tags and Source tags, rectangle clips and time rounding, scoped randomness, and their template forms. 6b (pack 2, after part 4): Build and Move in `pieces` mode, Compare with the source and its keys, the Node panel for part 6 | 6a: `node_catalogue.cpp`, `node_effects.cpp` (engine and export), `node_validation.cpp`, `src/ui/node_catalogue_text.cpp`, `node_effects_tests.cpp` (with `NodeEffects.PiecesOfOneUnitShareTheirFrames`), the KaraokePresets export tests. 6b: `node_catalogue.cpp` and `node_effects.cpp` (Build, pieces), `typesetting_line.cpp` (piece layout), `NodeFieldEditor.qml` and `NodeInspector.qml`, `NodeModeBar.qml` or the preview badge, `node_effects_controller.cpp/.h` (compare, scrub), `hotkeys.h/.cpp`, `command_names.cpp`, new `tests/ui/node_compare_tests.cpp` |
+| 6a. More for the graph: the engine | 1, after part 5 | The math set, peaks controls, relative placement, every tag and Several tags, keep tags and Source tags, rectangle clips and time rounding, scoped randomness | `node_catalogue.cpp`, `node_effects.cpp`, `node_validation.cpp`, `src/ui/node_catalogue_text.cpp`, `node_effects_tests.cpp` (with `NodeEffects.PiecesOfOneUnitShareTheirFrames`) |
+| 6b. Build, moving pieces and Compare | 2, after part 4, 6a and #1532 | Build with its scope and seed, Move in `pieces` mode with point paths and Lua paths under the trust bar, Compare with the source and its keys, the Node panel for part 6 | `node_catalogue.cpp` and `node_effects.cpp` (Build, pieces, the Lua path through `lua_node_helper`), `typesetting_line.cpp` (piece places), `NodeFieldEditor.qml` and `NodeInspector.qml`, the preview badge, `node_effects_controller.cpp/.h` (compare, scrub), `hotkeys.h/.cpp`, `command_names.cpp`, new `tests/ui/node_compare_tests.cpp` |
+| 6c. The templater compile | whichever pack is free first, after 6b | The export runtime, Build and moving pieces compiled to `code once` functions, Random and Particles through the runtime, the new export problems, and the equality test | `node_effects.cpp` (`exportTemplateLines`), new `src/application/node_export_runtime.lua` (embedded), new `tests/data/node-export/` fixtures, `KaraokePresets` tests (`BuildExportsGiveTheEngineLines`) |
 
 Two files are shared. `node_effects_controller.h` takes add-only rows from both packs. `node_graph.cpp`'s reader and writer get part 5's keys first (pack 1), and part 4 (pack 2) merges them before adding `sources` and `skip`.
 
-Part 6 waits on parts 4 and 5. 6a starts once part 5 is on main, since both change the engine in `node_effects.cpp` (a bypassed Build passes its units through, as [Bypass](#bypass) says). 6b starts once part 4 is on main: Compare uses part 4's preview badge, and the pieces' preview runs on part 4's chosen Lines. 6b merges 6a first, as both add to the catalogue. Neither adds a format key.
+Part 6 waits on parts 4 and 5. 6a starts once part 5 is on main, since both change the engine in `node_effects.cpp` (a bypassed Build passes its units through, as [Bypass](#bypass) says). 6b starts once part 4, 6a and part 1d ([#1532](https://github.com/altqx/hikari/pull/1532), the Lua trust bar its Lua paths run under) are on main: Compare uses part 4's preview badge, and the pieces' preview runs on part 4's chosen Lines. 6c starts once 6b is on main, since it compiles what 6b builds; whichever pack finishes first takes it. None adds a format key.
 
 ## Decisions
 
@@ -281,4 +283,13 @@ The owner picked from the node editor gate board on 2026-11-24 ([#1436](https://
 | Q816 | ne-9 | Left-drag on empty canvas draws a selection box; middle-drag or Space+drag pans |
 | Q817 | ne-1–6, ne-10–14 | Every other recommendation: node and canvas menus (ne-1, ne-2 A), wires and ports as objects (ne-3), the form Node panel (ne-4 A), values on the node by choice (ne-5), editing several nodes (ne-6), the Node graph keys (ne-10), bypass, collapse, frames and reroutes in format 1 (ne-11), toasts with Undo (ne-12), library tiers and Manage library (ne-13), zoom controls and an optional minimap (ne-14) |
 
-Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)) has six questions with the owner (Q822–Q827); the spec follows the recommended answers until they are decided.
+The owner answered the part 6 questions on 2026-12-01 ([More for the graph](../node-effects.md#more-for-the-graph)):
+
+| Q | Decision |
+| --- | --- |
+| Q822 | B: Build and moving pieces compile into templater code, with an equality test against the engine (part 6c) |
+| Q823 | B: a moving piece's path can be a Lua expression, run under the Lua trust bar; the export reuses its text |
+| Q824 | A: peaks smoothing in milliseconds, with “≈ N frames” shown when a video is open |
+| Q825 | A: Several tags rows are constants, each of which can be shown as an input port |
+| Q826 | A: every generated time is rounded once, to centiseconds, half up, at the Emit or Build |
+| Q827 | Build has its own scope and seed |

@@ -111,27 +111,29 @@ Offsets and angles are rounded to thousandths, so Linux and Windows write the sa
 
 ## More for the graph
 
-Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's additions of 2026-11-30). The catalogue only grows and the graph format stays 1: every node, port, field and choice below is new or added to an existing node, and an existing graph gives the same Lines as before. Every new node has `since` 1, as versions stay 1 until the first release. Each item says whether it has a template form for [Export as template lines](#export-as-template-lines). Questions still with the owner are marked **(open: recommended …)**; the spec is written to the recommendation.
+Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's additions of 2026-11-30). The catalogue only grows and the graph format stays 1: every node, port, field and choice below is new or added to an existing node, and an existing graph gives the same Lines as before. Every new node has `since` 1, as versions stay 1 until the first release. Each item says whether it has a template form for [Export as template lines](#export-as-template-lines); [Exporting part 6](#exporting-part-6) says how Build and moving pieces compile. The owner's answers are Q822–Q827 (2026-12-01).
 
 ### One Line from many pieces
 
 `output.build` (new, output) gathers pieces into one Line, so a heavy effect writes far fewer Lines.
 
-- **Inputs.** `units` (the pieces), `tags` (each piece's own tags), `text` and `drawing` (each piece's content; unwired, the unit's text as Emit's `unit_text` gives it). Each piece keeps its `index`, its `count` and its own random values (see [Scoped randomness](#scoped-randomness)).
+- **Inputs.** `units` (the pieces), `tags` (each piece's own tags), `text` and `drawing` (each piece's content; unwired, the unit's text as Emit's `unit_text` gives it). Each piece keeps its `index`, its `count` and its own random values (see [Build's scope](#builds-scope)).
 - **`per`**: what one built Line holds: `line`, every piece from one source Line (the default), or `unit`, the pieces of one unit of the chain's For each.
 - **Output.** `units`, one per built Line, for an Emit. The Emit writes the pieces in order, each as `{tags}text`, after the Emit's own `tags`. A drawing piece opens with `\p` at its scale and closes with `\p0`.
 - **Times.** A built Line spans its pieces: the earliest start to the latest end. A piece that needs its own timing inside the Line uses `\t` in its tags, measured from the built Line's start (`piece_start` and `piece_end` outputs give the offsets).
-- **Template form:** none; it blocks the export, as Text to drawing does. **(open: recommended A, block)**
+- **`scope` and `seed`**: see [Build's scope](#builds-scope).
+- **Template form:** yes, as templater code that builds the string (Q822; see [Exporting part 6](#exporting-part-6)).
 
 ### Pieces that move inside one Line
 
 `tags.move` gets `mode`: `line` (today's `\move`) or `pieces`, for a built Line.
 
-- In `pieces` mode each piece is placed and moved on its own through its shadow: the body and the border are hidden (`\1a&HFF&\3a&HFF&\bord0`), the shadow takes the piece's colour (`\4c`, `\4a`), and `\xshad`/`\yshad` carry it. The engine subtracts the piece's place in the Line's layout (from the same shaping Text to drawing uses), so the offsets are where the piece really is.
-- A piece's path is a list of points, `x1, y1, x2, y2, …` (the `path` field, at least two points), or an expression **(open: recommended A, the built-in expression)**. The expression gives `x` and `y` from `t` (0 to 1 through the piece's time), `index`, `count` and the unit's values, with the functions of [the math set](#the-math-set).
+- In `pieces` mode each piece is placed and moved on its own through its shadow: the body and the border are hidden (`\1a&HFF&\3a&HFF&\bord0`), the shadow takes the piece's colour (`\4c`, `\4a`), and `\xshad`/`\yshad` carry it. The engine subtracts the piece's place in the Line's layout, measured as karaskel measures text (the Style's font through the same text extents the templater uses; a drawing piece by its bounding box at its `\p` scale), so the offsets are where the piece really is and the exported template can measure the same.
+- A piece's path is a list of points, `x1, y1, x2, y2, …` (the `path` field, at least two points), or a Lua expression (`path_expression`, Q823).
+- **The Lua expression** gives `x, y`, two values (`u.x + 120 * t, u.y - 40 * math.sin(t * math.pi)`). It reads `t` (0 to 1 through the piece's time), `index` and `count` (the piece's), and `u`, a table of the unit's values under Unit info's names (`u.x`, `u.y`, `u.left`, `u.width`, `u.start`, `u.duration`, `u.i`, `u.text` and the rest), with Lua's `math` library. It is Lua 5.1, as the templater runs it. A Move with an expression is a Lua node: it runs only once the file's Lua is trusted, under the Lua trust bar of part 1d ([#1532](https://github.com/altqx/hikari/pull/1532)), and shows the trust prompt as `lua.code` does. The Node panel checks only that it compiles; an error while it runs, or a result that isn't two numbers, is a problem at the node. The exported template uses the same text.
 - Each step between two points is one `\t`; the steps share the piece's time by their length (`timing` `by_length`, the default) or evenly (`even`).
 - A piece that sets a border, a shadow of its own or `\blur` above 0 can't move this way; the run has a problem at the Move node ("moves pieces through their shadow, so a piece can't have its own border or shadow").
-- **Template form:** none, as Build has none.
+- **Template form:** yes, with Build ([Exporting part 6](#exporting-part-6)).
 
 ### The math set
 
@@ -153,7 +155,7 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 
 `audio.peaks` gets two fields:
 
-- **`smoothing`**: the level is averaged over a window this long, centred on the reading **(open: recommended A, milliseconds)**. 0, the default, is today's reading.
+- **`smoothing`**: the level is averaged over a window this long, centred on the reading, in milliseconds (Q824). 0, the default, is today's reading. With a video open the Node panel shows the length in frames beside it (“≈ 2 frames”).
 - **`anchor`**: `span` (the whole span, today's reading and the default), `start`, `middle` or `end`. A point anchor reads a window of `smoothing` ms around that moment, at least 10 ms.
 - **Template form:** none, as today.
 
@@ -168,7 +170,7 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 ### Every override tag
 
 - **`tags.tag`** lists every override tag libass renders: today's set plus `kt`, `fe`, `pbo`, `a` (legacy alignment), `fr` (as `frz`), `c` (as `1c`) and `fade` (the seven-value form). Each tag has its own editor in the Node panel by its kind (a number with its unit and range, a point, two points or a drawing in the monospace drawing field, a colour, an alpha, a font name, a Style), instead of every field at once.
-- **`tags.tags`** (new) writes several tags from one node: a list of rows, each a tag and its value. Each row's value can be shown as an input port named after the tag (`frz`, `1c`) **(open: recommended A, rows that can be inputs)**.
+- **`tags.tags`** (new) writes several tags from one node: a list of rows, each a tag and its value. Each row's value is a constant, and any row can be shown as an input port named after the tag (`frz`, `1c`), which a wire then feeds (Q825).
 - **Template form:** yes for both, as `tag` has today.
 
 ### Keep the source Line's tags
@@ -183,16 +185,60 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 ### Tidier output
 
 - **Rectangle clips.** A vector `\clip` or `\iclip` whose drawing is one axis-aligned rectangle with whole-number corners (after its `\p` scale) is written in the rectangle form, `\clip(x1,y1,x2,y2)`. The export writes the same.
-- **Times.** Every generated time is worked out in milliseconds and rounded once, to centiseconds, half up, at the Emit or Build **(open: recommended A, centiseconds only)**. Times inside tags (`\t`, `\move`, `\fad`) are measured from that rounded start. The pieces of one unit that share a span therefore start and end on the same frame. `NodeEffects.PiecesOfOneUnitShareTheirFrames` pins it. The export is unchanged: the templater rounds as it does.
+- **Times.** Every generated time is worked out in milliseconds and rounded once, to centiseconds, half up, at the Emit or Build (Q826). Times inside tags (`\t`, `\move`, `\fad`) are measured from that rounded start. The pieces of one unit that share a span therefore start and end on the same frame. `NodeEffects.PiecesOfOneUnitShareTheirFrames` pins it. The export is unchanged: the templater rounds as it does.
 
 ### Scoped randomness
 
 `math.random`'s `scope` adds `graph`: one value for the whole run, the same on every Line. Its choices read, in the Node panel, **The graph's seed** (`graph`), **Each Line** (`line`), **Each unit** (`unit`) and **Each piece** (`element`, the default as today).
 
 - `units.particles` gets the same `scope`, `line` by default (today's particles).
-- Build has no seed of its own **(open: recommended, the pieces' scope through Random)**. Inside a Build, each piece is an element, so an `element`-scoped value differs between pieces, and a `unit`-scoped one is shared by the pieces of one unit. Two Random nodes never share a value by accident: the node's id is part of its seed, as today.
+- Two Random nodes never share a value by accident: the node's id is part of its seed, as today.
 - Repeated runs give the same output: a value depends only on the graph's seed, the node, the scope's place and the source Line.
-- **Template form:** none, as Random and Particles have none today.
+- **Template form:** yes, through the export runtime's seeded generator ([Exporting part 6](#exporting-part-6)). Random and Particles no longer block the export.
+
+### Build's scope
+
+Q827. `output.build` has `scope`, with Random's four values (**The graph's seed**, **Each Line**, **Each unit**, **Each piece**; `element` by default), and `seed`, added to the graph's seed for everything under it. `scope` says what “Each piece” means for the random values its pieces read:
+
+| Random's scope | Build's scope | One value per |
+| --- | --- | --- |
+| Each piece (`element`) | Each piece | piece (as outside a Build) |
+| Each piece | Each unit | unit: the pieces of one unit share it |
+| Each piece | Each Line | built Line |
+| Each piece | The graph's seed | the whole run |
+| Each unit, Each Line or The graph's seed | any | as Random's own scope says; Build's scope doesn't change it |
+
+Build's `seed` is mixed into every Random and Particles under it, whatever their scope, so two Builds fed by the same Random give different values unless their seeds match. Particles under a Build follow the same table.
+
+### Exporting part 6
+
+Q822. Build and moving pieces compile into templater code that builds each Line's text, so they export like the rest of the graph. Graphs exported this way run in both formats (karaOK and Aegisub 3.2.2), since both run LuaJIT.
+
+- **The runtime.** The export writes one `code once` Line first, holding the functions the compiled code calls, each named `hk_…` so they can't clash with a file's own code:
+  - rounding: times to centiseconds half up, places as the Document's mode rounds them;
+  - the seeded generator: the engine's seed mixing, in LuaJIT's 64-bit integers, so Random, Particles and Build's seed give the engine's numbers;
+  - text width: `aegisub.text_extents` with the Line's Style, as karaskel measures;
+  - a drawing's bounding box at its `\p` scale;
+  - the math set's operations;
+  - the shadow-piece writer: hide the body, colour the shadow, and turn a path into `\t` steps.
+- **Each Build** becomes a `code once` function `hk_build_<graph>_<node>(line, syl)` that walks the chain between the For each and the Build: karaskel's units (`line.kara`, characters, furigana), Repeat and Particles as loops, and every value as Lua. It returns the built Line's text and its span. One template calls it: `template line notext` for `per` `line`, `template syl notext` for `per` `unit`, with the text `!hk_build_…(line, syl)!` and `!retime("abs", …)!` for the span.
+- **What it reads and what it works out.**
+  - Read from karaskel and the Line: each unit's place and size (`left`, `center`, `right`, `top`, `middle`, `bottom`, `width`, `height`), its times, its text, and `line.styleref`.
+  - Worked out in the runtime: each piece's place in the built Line (the widths of the pieces before it), drawing boxes, the shadow offsets, the `\t` steps and their times, random values, and rounding.
+- **A Lua path** is written once as `local function hk_path_<node>(t, index, count, u) return <expression> end`, with the expression's own text, and `u` is filled from karaskel's unit.
+- **Still blocked.** A Build or Move refuses the export when a piece reads a node with no template form. The popup row gives the reason:
+  - Text to drawing: “Text to drawing has no template form: the templater can't draw a font's outlines.”
+  - Combine drawings: “Combine drawings has no template form: the templater can't combine shapes.”
+  - Audio peaks: “Audio peaks has no template form: the templater can't read the audio.”
+  - Source tags, or For each with `keep_tags`: “Keeping the source Line's tags has no template form: the templater doesn't read them back.”
+  - Array, Frames, Clip gradient, Gradient, Lua and plugin nodes, as the list below says.
+- **The equality test.** `KaraokePresets.BuildExportsGiveTheEngineLines` runs fixture graphs (`tests/data/node-export/`) through Apply and through the export. The fixtures cover:
+  - Build per Line and per unit, with text and drawing pieces;
+  - pieces moving along a point list and along a Lua path;
+  - Random under each Build scope, and Particles;
+  - the new math operations and Several tags.
+
+  The export runs through the unchanged 3.2.2 `kara-templater.lua` and the built-in templater, in a 3.2.2 Document and in a karaOK Document. The Lines must match the engine's byte for byte.
 
 ## Validation
 
@@ -376,8 +422,8 @@ NE4 ([#426](https://github.com/altqx/hikari/issues/426)). The mode bar menu's "E
 - **One template per Emit,** in the engine's order. Its class comes from the Emit's units: `syl`, `syl char`, `furi` or `pre-line`, with `noblank` when blank units are left out and `loop N` for a Repeat with a constant count (`j` and `maxj` read its place and count). Highlights becomes `multi`, when it leaves out blank highlights exactly when its For each leaves out blank units, and comes before any Repeat. Inline-fx becomes `fx name`. An empty name becomes a `code syl` (or `code furi`) Line that sets an `fxgroup` for units without an inline-fx, and the template takes `fxgroup`. An Emit on Line units that takes its text from a Join of the Line's syllables becomes a `pre-line <id>` and `line <id>` pair; the id is the graph name and the Emit's id. The Emit's constant Layer is the template's Layer; "All styles" adds `all`.
 - **Times** come from one Retime node as `!retime(mode, start, end)!`, or are the Line's when unwired.
 - **Values** become constants, the templater's `$variables` (Unit info), `orgline.styleref` fields (Style values) or Lua expressions (`math.*`, a table for Choose).
-- **What blocks it.** A node with no template form refuses the export, and a popup lists each one with the reason; choosing one selects it. Random numbers, Lua nodes, plugin nodes, Frames, Clip gradient, Array, Particles, Audio peaks, Gradient, Compare, Style colours, a unit's place from For each, a condition on an Emit, a Layer or Repeat count that is not constant, times from anything but one Retime node, Text to drawing, Combine drawings, a Line timed by a syllable, and text with `!` or `$` all block it, as does every node the compiler does not know yet.
-- **Part 6 nodes.** Build, Move in `pieces` mode, Source tags, `keep_tags` and an Array in either mode block it. The new math operations, Move's relative mode with template values, Tag's new tags, Several tags and rectangle clips have template forms ([More for the graph](#more-for-the-graph)).
+- **What blocks it.** A node with no template form refuses the export, and a popup lists each one with the reason; choosing one selects it. Lua nodes, plugin nodes, Frames, Clip gradient, Array, Audio peaks, Gradient, Compare, Style colours, a unit's place from For each, a condition on an Emit, a Layer or Repeat count that is not constant, times from anything but one Retime node, Text to drawing, Combine drawings, a Line timed by a syllable, and text with `!` or `$` all block it, as does every node the compiler does not know yet.
+- **Part 6 nodes.** Build, Move in `pieces` mode, Random and Particles export through the runtime ([Exporting part 6](#exporting-part-6)), as do the new math operations, Move's relative mode with template values, Tag's new tags, Several tags and rectangle clips. Source tags, `keep_tags` and Array still block it.
 - **Tests.** `KaraokePresets.ExportedPresetGraphsGiveTheGoldensThroughTheStockTemplater` exports the ten preset graphs and runs them through the unchanged 3.2.2 `kara-templater.lua` and the built-in templater; the generated Lines equal the goldens.
 - **Tests, karaOK.** `KaraokePresets.KaraOKExportsGiveTheNodeEngineLinesOfAKaraOKFile` exports every graph that has a template form in karaOK syntax and runs it through the built-in templater in a karaOK Document; the Lines equal the node engine's on the same Document.
 
