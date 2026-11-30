@@ -301,24 +301,23 @@
           "maxItems": 512,
           "items": {
             "type": "object",
-            "required": ["id", "title", "insert"],
+            "required": ["id", "title", "prefix", "insert"],
             "additionalProperties": false,
             "properties": {
               "id": {"$ref": "#/$defs/LocalId"},
               "title": {"$ref": "#/$defs/Title"},
               "description": {"$ref": "#/$defs/Summary"},
               "prefix": {
-                "description": "What the user types for the line editor to offer the snippet, such as \\fad.",
+                "description": "The tag the user types for the line editor to offer the snippet, such as \\fad.",
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[^\\s{}]+$"
+                "pattern": "^\\\\[A-Za-z0-9]{1,31}$"
               },
               "insert": {
-                "description": "ASS text with $1 to $9, ${1:default} and $0 stops.",
+                "description": "One line of ASS text with $1 to $9, ${1:default} and $0 stops.",
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 2000
+                "maxLength": 2000,
+                "pattern": "^[^\\u0000-\\u001F\\u007F]+$"
               }
             }
           }

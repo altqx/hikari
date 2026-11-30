@@ -163,6 +163,16 @@ std::vector<Dictionary> dictionaries(const Json *list)
     return out;
 }
 
+std::vector<Snippet> snippets(const Json *list)
+{
+    std::vector<Snippet> out;
+    if (list && list->isArray())
+        for (const Json &item : list->asArray())
+            out.push_back({text(item, "id"), text(item, "title"), text(item, "prefix"), text(item, "insert"),
+                           text(item, "description")});
+    return out;
+}
+
 std::vector<ColourTheme> colourThemes(const Json *list)
 {
     std::vector<ColourTheme> out;
@@ -430,6 +440,44 @@ std::optional<ManifestProblem> badLanguageServer(const Manifest &m, std::size_t 
     return std::nullopt;
 }
 
+std::optional<std::string> badStops(std::string_view insert)
+{
+    for (std::size_t i = 0; i < insert.size(); ++i) {
+        if (insert[i] == '\\' && i + 1 < insert.size() && (insert[i + 1] == '$' || insert[i + 1] == '}')) {
+            ++i;
+            continue;
+        }
+        if (insert[i] != '$' || i + 1 >= insert.size())
+            continue;
+        const bool braced = insert[i + 1] == '{';
+        std::size_t j = i + (braced ? 2 : 1);
+        if (j >= insert.size() || !std::isdigit(static_cast<unsigned char>(insert[j]))) {
+            if (braced)
+                return "\"${\" needs a stop number from 0 to 9";
+            continue;
+        }
+        if (++j < insert.size() && std::isdigit(static_cast<unsigned char>(insert[j])))
+            return "stops run from $0 to $9";
+        if (!braced) {
+            i = j - 1;
+            continue;
+        }
+        if (j < insert.size() && insert[j] == ':')
+            j = insert.find('}', j);
+        if (j >= insert.size() || insert[j] != '}')
+            return "\"${\" has no closing \"}\"";
+        i = j;
+    }
+    return std::nullopt;
+}
+
+std::optional<ManifestProblem> badSnippet(const Manifest &m, std::size_t index)
+{
+    if (auto problem = badStops(m.snippets[index].insert))
+        return ManifestProblem{Kind::Schema, "/contributes/snippets/" + std::to_string(index) + "/insert", *problem, 0};
+    return std::nullopt;
+}
+
 std::optional<ManifestProblem> badMcpServer(const Manifest &m, std::size_t index)
 {
     const std::string at = "/contributes/mcpServers/" + std::to_string(index) + "/program";
@@ -628,6 +676,7 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
         m.dictionaries = dictionaries(contributes->find("dictionaries"));
         m.graphs = contentFiles(contributes->find("graphs"));
         m.layouts = contentFiles(contributes->find("layouts"));
+        m.snippets = snippets(contributes->find("snippets"));
         m.themes = colourThemes(contributes->find("themes"));
         m.iconThemes = iconThemes(contributes->find("iconThemes"));
         m.icons = ownIcons(contributes->find("icons"));
@@ -647,6 +696,7 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
                          repeated(m.dictionaries, "/contributes/dictionaries", &Dictionary::language, "language"),
                          repeated(m.graphs, "/contributes/graphs"),
                          repeated(m.layouts, "/contributes/layouts"),
+                         repeated(m.snippets, "/contributes/snippets"),
                          repeated(m.mcpServers, "/contributes/mcpServers"),
                          repeated(m.aiTools, "/contributes/aiTools", &AiTool::command, "command"),
                          repeated(m.languageServers, "/contributes/languageServers"),
@@ -678,6 +728,9 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
             return std::unexpected(*problem);
     for (std::size_t i = 0; i < m.languageServers.size(); ++i)
         if (auto problem = badLanguageServer(m, i))
+            return std::unexpected(*problem);
+    for (std::size_t i = 0; i < m.snippets.size(); ++i)
+        if (auto problem = badSnippet(m, i))
             return std::unexpected(*problem);
     if (!m.mainProgram.empty()) {
         const Program *program = m.program(m.mainProgram);
