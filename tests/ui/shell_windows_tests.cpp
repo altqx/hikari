@@ -6,6 +6,7 @@
 #include "hikari/app/hotkeys_controller.h"
 
 #include "docking.h"
+#include "fake_font_service.h"
 #include "log_controller.h"
 #include "qtest_parts.h"
 #include "audio_controller.h"
@@ -1770,6 +1771,52 @@ private slots:
             QTest::qWait(250);
         }
         QCOMPARE(wiring->take(), QStringList());
+    }
+
+    void collectFontsChecksTheActiveWindowsTabAndGoesToItsLineInItsWindow()
+    {
+        const auto openWith = [&](int window, const char *name, const char *font) -> std::optional<application::DocumentId> {
+            focus(window);
+            const QByteArray more = QByteArray("Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\fn") + font + "}b\n";
+            const QString path = writeSubtitles(dir.filePath(QLatin1String(name) + u".ass"), name, 640, more.constData());
+            if (!application->openFile(path))
+                return std::nullopt;
+            const QVariantList tabs = application->windowTabs(window);
+            for (int i = 0; i < tabs.size(); ++i)
+                if (tabs[i].toMap().value(QStringLiteral("title")).toString() == QLatin1String(name) + u".ass") {
+                    application->selectTab(i);
+                    return application::DocumentId{tabs[i].toMap().value(QStringLiteral("id")).toULongLong()};
+                }
+            return std::nullopt;
+        };
+        QVERIFY(openWith(0, "collect-one", "FirstOnly"));
+        const auto two = openWith(1, "collect-two", "SecondOnly");
+        QVERIFY(two);
+        QVERIFY(target() == two);
+        auto fonts = std::make_unique<testing::FakeFonts>();
+        fonts->faces = {{"Arial"}, {"FirstOnly"}, {"SecondOnly"}};
+        auto &collector = application->fontCollector();
+        collector.setFontService(std::move(fonts));
+        collector.open();
+        collector.changeOptions(int(application::CollectorAction::Check), false);
+        QVERIFY(collector.start(QString(), false).isEmpty());
+        QVERIFY(collector.waitIdle());
+        QStringList families;
+        for (const QVariant &row : collector.rows())
+            families << row.toMap().value(QStringLiteral("family")).toString();
+        const int secondOnly = int(families.indexOf(QStringLiteral("SecondOnly")));
+        QVERIFY2(families.size() == 2 && secondOnly >= 0 && families.contains(QStringLiteral("Arial")),
+                 qPrintable(families.join(u',')));
+
+        focus(0);
+        collector.chooseRow(secondOnly);
+        QTRY_COMPARE(application->workspace().activeWindow(), 1);
+        QVERIFY(target() == two);
+        QTRY_COMPARE(QGuiApplication::focusWindow(), second.data());
+        const auto *session = application->files().session(*two);
+        QVERIFY(session);
+        QCOMPARE(session->selection().active, session->document().lines()[1]->id);
+        collector.close();
     }
 };
 

@@ -4,6 +4,7 @@
 #include "hikari/application/font_collector.h"
 #include "hikari/application/matroska.h"
 #include "hikari/application/subtitle_render.h"
+#include "hikari/application/write_coordinator.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -58,6 +59,7 @@ public:
     Q_ENUM(Stage)
 
     struct Tab {
+        application::DocumentId id;
         std::shared_ptr<const core::Document> document;
         // Empty when unsaved.
         QString path;
@@ -66,9 +68,11 @@ public:
     };
     struct Hooks {
         std::function<std::vector<Tab>()> tabs;
-        std::function<int()> currentTab;
-        std::function<void(int tab, int line)> goToLine;
-        std::function<void(int tab, const QString &style)> goToStyle;
+        // The active window's editing target.
+        std::function<std::optional<application::DocumentId>()> currentTab;
+        // Bring the tab's window forward and select the tab first.
+        std::function<void(application::DocumentId tab, int line)> goToLine;
+        std::function<void(application::DocumentId tab, const QString &style)> goToStyle;
         // Null: the platform's file manager.
         std::function<void(const QString &path)> reveal;
         // The window's first Project font folder, the folder the collector starts in; empty for none.
@@ -76,7 +80,7 @@ public:
         // The window's Project fonts, then the Fonts folder's, as rendering orders them.
         std::function<std::vector<application::FontLease>()> folderFonts;
         // One undo step on the tab: each font under its "_0" name, replacing a font of that name.
-        std::function<bool(int tab, const std::vector<AttachmentFile> &files)> attach;
+        std::function<bool(application::DocumentId tab, const std::vector<AttachmentFile> &files)> attach;
     };
 
     FontCollectorController(ui::SettingsStore &settings, Hooks hooks, QObject *parent = nullptr);
@@ -176,6 +180,7 @@ private:
     void logMkvTab(std::size_t index);
     void clearRows();
     QStringList attachedFiles() const;
+    std::optional<application::DocumentId> runTab(int tab) const;
 
     ui::SettingsStore &m_settings;
     Hooks m_hooks;
@@ -194,6 +199,7 @@ private:
     QString m_removeArchive;
     QStringList m_kept;
     std::vector<application::CollectorDocument> m_documents;
+    std::vector<application::DocumentId> m_runTabs; // by CollectorDocument::tab
     application::CollectorAction m_runAction = application::CollectorAction::Check;
     std::optional<application::CollectorReview> m_review;
     std::thread m_worker;

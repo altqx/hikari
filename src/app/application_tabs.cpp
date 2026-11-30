@@ -161,6 +161,23 @@ void Application::activateShellWindow(int shellWindow)
     }
 }
 
+bool Application::bringTabForward(application::DocumentId tab)
+{
+    const auto window = m_workspace.window(tab);
+    if (!window)
+        return false;
+    activateShellWindow(*window);
+    if (m_workspace.activeWindow() != *window)
+        return false;
+    if (m_workspace.editingTarget() != tab) {
+        if (!m_workspace.setEditingTarget(tab))
+            return false;
+        refreshViews();
+    }
+    emit shellWindowRaiseRequested(*window);
+    return true;
+}
+
 qulonglong Application::editingDocument() const
 {
     const auto target = m_workspace.editingTarget();

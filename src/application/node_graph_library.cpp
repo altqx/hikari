@@ -6,6 +6,11 @@
 
 namespace hikari::application {
 
+std::filesystem::path projectNodeGraphFolder(const std::filesystem::path &project)
+{
+    return project / ".hikari" / std::string(kNodeGraphFolder);
+}
+
 NodeGraphLibrary::NodeGraphLibrary(std::filesystem::path folder) : m_folder(std::move(folder)) {}
 
 std::filesystem::path NodeGraphLibrary::fileOf(std::u8string_view name) const
@@ -60,6 +65,36 @@ bool NodeGraphLibrary::remove(std::u8string_view name) const
 {
     std::error_code ec;
     return isGraphName(name) && std::filesystem::remove(fileOf(name), ec);
+}
+
+bool NodeGraphLibrary::contains(std::u8string_view name) const
+{
+    std::error_code ec;
+    return isGraphName(name) && std::filesystem::is_regular_file(fileOf(name), ec);
+}
+
+bool NodeGraphLibrary::rename(std::u8string_view from, std::u8string_view to) const
+{
+    if (!contains(from) || !isGraphName(to))
+        return false;
+    std::error_code ec;
+    const bool sameFile = std::filesystem::equivalent(fileOf(from), fileOf(to), ec);
+    if (contains(to) && !sameFile)
+        return false;
+    std::filesystem::rename(fileOf(from), fileOf(to), ec);
+    return !ec;
+}
+
+bool NodeGraphLibrary::moveTo(std::u8string_view name, const NodeGraphLibrary &other) const
+{
+    if (!contains(name) || other.contains(name))
+        return false;
+    std::error_code ec;
+    std::filesystem::create_directories(other.m_folder, ec);
+    std::filesystem::copy_file(fileOf(name), other.fileOf(name), ec);
+    if (ec)
+        return false;
+    return std::filesystem::remove(fileOf(name), ec);
 }
 
 }

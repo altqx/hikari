@@ -320,3 +320,23 @@ TEST(NodeGraphEditing, AGroupsGraphIsEditedInPlace)
     const std::vector<std::string> nowhere{"emit"};
     EXPECT_FALSE(graphAt(*grouped, nowhere));
 }
+
+TEST(NodeGraphEditing, ASnippetGoesInAsOneGroupAtThePointer)
+{
+    const NodeGraph snippet = palette();
+    const auto added = withSnippet(palette(), snippet, "Romaji_fade", {300, 120});
+    ASSERT_TRUE(added);
+    EXPECT_FALSE(withSnippet(palette(), snippet, "emit", {0, 0})) << "the id is taken";
+    EXPECT_FALSE(withSnippet(palette(), NodeGraph{}, "empty", {0, 0}));
+    ASSERT_EQ(added->nodes.size(), palette().nodes.size() + 1);
+    const GraphNode &group = added->nodes.back();
+    EXPECT_EQ(group.type, "groups.group");
+    EXPECT_EQ(group.at, std::pair(300.0, 120.0));
+    EXPECT_EQ(added->wires.size(), palette().wires.size());
+    const std::vector<std::string> path{"Romaji_fade"};
+    const auto inner = graphAt(*added, path);
+    ASSERT_TRUE(inner);
+    EXPECT_EQ(inner->nodes.size(), snippet.nodes.size() + 2) << "the snippet's nodes, the Group input and the Group output";
+    EXPECT_EQ(inner->wires.size(), snippet.wires.size());
+    EXPECT_TRUE(validateGraph(*added).empty());
+}

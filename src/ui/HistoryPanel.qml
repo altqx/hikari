@@ -63,9 +63,9 @@ FocusScope {
         }
         Label {
             objectName: "historyCount"
-            text: history.editor.history.length === 1 ? qsTr("1 step. Steps after the current one can be redone.")
-                                                      : qsTr("%n steps. Steps after the current one can be redone.", "",
-                                                             history.editor.history.length)
+            text: history.editor.historySteps.length === 1 ? qsTr("1 step. Steps after the current one can be redone.")
+                                                           : qsTr("%n steps. Steps after the current one can be redone.", "",
+                                                                  history.editor.historySteps.length)
             color: Theme.muted
             wrapMode: Text.Wrap
             Layout.fillWidth: true
@@ -80,7 +80,7 @@ FocusScope {
                 anchors.fill: parent
                 clip: true
                 focus: true
-                model: history.editor.history
+                model: history.editor.historySteps
                 keyNavigationEnabled: true
                 boundsBehavior: Flickable.StopAtBounds
                 Accessible.role: Accessible.List
@@ -89,7 +89,8 @@ FocusScope {
                 delegate: ItemDelegate {
                     id: step
                     required property int index
-                    required property string modelData
+                    required property var modelData
+                    readonly property string label: modelData.touched ? modelData.name + ", " + modelData.touched : modelData.name
                     readonly property bool current: index === history.editor.historyCursor
                     readonly property bool undone: index > history.editor.historyCursor
                     readonly property bool reviewed: history.review !== null && history.review.on
@@ -103,7 +104,7 @@ FocusScope {
                     leftPadding: 8
                     rightPadding: 8
                     Accessible.role: Accessible.ListItem
-                    Accessible.name: current ? qsTr("%1, current").arg(modelData) : modelData
+                    Accessible.name: current ? qsTr("%1, current").arg(label) : label
                     Accessible.selected: highlighted
                     background: Rectangle {
                         color: step.current ? Theme.select : step.highlighted || step.hovered ? Theme.hover : "transparent"
@@ -152,10 +153,16 @@ FocusScope {
                                 Accessible.name: qsTranslate("HikariSub.Review", "AI change")
                             }
                             Label {
-                                text: step.modelData
+                                text: step.modelData.name
                                 color: step.undone ? Theme.disabled : Theme.text
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
+                            }
+                            Label {
+                                objectName: "historyTouched"
+                                text: step.modelData.touched
+                                visible: text.length > 0
+                                color: step.undone ? Theme.disabled : step.current ? Theme.text : Theme.muted
                             }
                         }
                     }
