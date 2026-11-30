@@ -64,6 +64,9 @@ class TemplateEditorController : public QObject {
     Q_PROPERTY(int changedNumber READ changedNumber NOTIFY changed)
     Q_PROPERTY(int changedCount READ changedCount NOTIFY changed)
     Q_PROPERTY(QVariantMap lastApply READ lastApply NOTIFY changed)
+    Q_PROPERTY(bool applying READ applying NOTIFY changed)
+    Q_PROPERTY(QVariantMap outcome READ outcome NOTIFY changed)
+    Q_PROPERTY(QVariantList outcomeRange READ outcomeRange NOTIFY changed)
     Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
     // The built-in presets, then the turned-on plugins'; {title, description, karaOK, file (built-in only), plugin}.
     Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
@@ -91,6 +94,8 @@ public:
     void refresh();
     void hostChanged();
     void applied(const std::string &report, std::optional<DocumentKey> ranOn = std::nullopt);
+    void runStarted(DocumentKey ranOn);
+    void runEnded(const QString &ended, const QString &text, int runId, DocumentKey ranOn);
     void setDelays(int previewMs, int commitMs);
 
     std::optional<core::Document> videoDocument(const core::Document &doc, std::int64_t timeMs, bool playing) const;
@@ -143,6 +148,10 @@ public:
     int changedNumber() const;
     int changedCount() const;
     QVariantMap lastApply() const { return m_lastApply; }
+    bool applying() const;
+    // The last Apply's end when it had problems or stopped: kind ("problems" or "stopped"), text, line, runId.
+    QVariantMap outcome() const;
+    QVariantList outcomeRange() const;
     QVariantMap values() const { return m_values; }
     bool karaOKMode() const;
     bool karaOKPresetsUsable() const;
@@ -300,6 +309,14 @@ private:
     bool m_sourceUnknown = false;
     std::map<DocumentKey, std::string> m_appliedElsewhere;
     QVariantMap m_lastApply;
+    struct Outcome {
+        QString kind, text;
+        std::optional<Issue> issue;
+        int codeLine = 0;
+        int runId = 0;
+    };
+    std::optional<DocumentKey> m_applyingOn;
+    std::optional<Outcome> m_outcome;
     QVariantMap m_values;
 };
 
