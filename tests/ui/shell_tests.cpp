@@ -12666,6 +12666,7 @@ private slots:
         fonts->faces = {{"Arial", 400, false, "/fonts/arial.ttf"}, {"Times", 400, false, "/fonts/times.ttf"}};
         application->fontCollector().setFontService(std::move(fonts));
         auto *root = engine->rootObjects().first();
+        std::optional<qreal> formTop;
         const auto grab = [&](QObject *dialog, const QString &name) {
             auto *w = qobject_cast<QQuickWindow *>(dialog);
             QVERIFY(w);
@@ -12685,6 +12686,10 @@ private slots:
             dialogItem("exportDialog", "exportFormat")->setProperty("currentIndex", 0);
             dialogItem("exportDialog", "exportDestination")->setProperty("text", dir.filePath(QStringLiteral("shots.srt")));
             QFile::remove(dir.filePath(QStringLiteral("shots.srt")));
+            const auto top = [&] { return dialogItem("exportDialog", "exportFormat")->mapToScene({0, 0}).y(); };
+            if (!formTop)
+                formTop = top();
+            QTRY_COMPARE(top(), *formTop);
             grab(exportDialog, QStringLiteral("export-form"));
             QVERIFY(QMetaObject::invokeMethod(dialogItem("exportDialog", "exportRun"), "click"));
             QTRY_VERIFY(exportDialog->property("reported").toBool());

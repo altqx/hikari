@@ -10,6 +10,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -574,6 +575,36 @@ private slots:
         QVERIFY(part("exportChooseFolder")->isVisible());
         QVERIFY(part("exportRun")->isVisible());
         QVERIFY(!dialog()->property("reported").toBool());
+    }
+
+    void reopeningAfterAReportAndAThemeChangePutsTheFormBackAtTheTop()
+    {
+        QVERIFY(!open("episode.ass").isEmpty());
+        openDialog();
+        auto *window = qobject_cast<QQuickWindow *>(dialog());
+        QVERIFY(window);
+        const auto formTop = [&] { return part("exportFormat")->mapToScene({0, 0}).y(); };
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const qreal top = formTop();
+        const int height = window->height();
+        choose("srt", dir.filePath(QStringLiteral("episode.srt")));
+        run();
+        QTRY_VERIFY(dialog()->property("reported").toBool());
+        QTRY_VERIFY(window->height() > height);
+        QVERIFY(QMetaObject::invokeMethod(dialog(), "close"));
+        QTRY_VERIFY(!window->isVisible());
+        auto &settings = *application->settingsStore();
+        const QVariant theme = settings.value(QStringLiteral("appearance.theme"));
+        const QVariant followSystem = settings.value(QStringLiteral("appearance.followSystem"));
+        auto restore = qScopeGuard([&] {
+            settings.setValue(QStringLiteral("appearance.theme"), theme);
+            settings.setValue(QStringLiteral("appearance.followSystem"), followSystem);
+        });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("highContrastBlack"));
+        openDialog();
+        QTRY_COMPARE(window->height(), height);
+        QTRY_COMPARE(formTop(), top);
     }
 
     void nothingLostIsOneSuccessLine()
