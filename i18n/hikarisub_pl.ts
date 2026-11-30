@@ -4759,6 +4759,26 @@ Urządzenie wyjściowe: %2</translation>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>Znaki na sekundę. Wartość powinna wynosić %1 lub mniej.</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>Podziel tutaj</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>Oszacuj czasy</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>Zachowaj czasy</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>Na klatce wideo</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>Nie ma nic do podzielenia: obie części muszą zawierać tekst.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -8049,6 +8069,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>Tagi na liście napisów: Ukryj</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>Jako karaoke</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>Według sylab karaoke</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>Zachowaj układ</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -9924,6 +9956,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Przenieś zaznaczenie w dół</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>Zmień nazwę…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>O tym węźle</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>Globalne</translation>
     </message>
@@ -10182,6 +10222,26 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Move lines down</source>
         <translation>Przenieś linijki w dół</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>Podziel w miejscu kursora, szacując czasy</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>Podziel w miejscu kursora, zachowując czasy</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>Podziel w miejscu kursora, na klatce wideo</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>Podziel według sylab karaoke</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>Złącz jako karaoke</translation>
     </message>
 </context>
 <context>
@@ -13658,6 +13718,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>Ten węzeł nie pasuje do tego połączenia.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13668,6 +13732,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
             <numerusform></numerusform>
@@ -13700,6 +13765,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>Nazwa węzła</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13718,6 +13787,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>Wstaw tu węzeł</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13957,12 +14030,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Zaznaczenie</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>Rozłącz wszystko</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>Grupuj</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>O węźle „%1”</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>Dodaj węzeł…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Zaznacz wszystko</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>Dopasuj graf</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>Powiększenie 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>Wstaw tu węzeł…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>Połącz z…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>Połącz od…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>Przywróć %1</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>Szukaj wejść</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>Szukaj wyjść</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>Żadne wejście nie przyjmie tego wyjścia.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>Żadne wyjście nie zasili tego wejścia.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -18849,6 +18995,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>Nie można zapisać project.toml.</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>Zachowuj układ przy dzieleniu według sylab karaoke</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18915,6 +19065,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1 wskazuje tekst %2 w %3, ale i18n/en.json go nie zawiera.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>

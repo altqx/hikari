@@ -31,6 +31,10 @@ Pane {
     property var target: null
     property string refusal: ""
     property real fittedFor: -1
+    property var hoveredWire: null
+    property var selectedWire: null
+    property var landingWire: null
+    property string renaming: ""
 
     readonly property bool editable: controller.editable && !controller.newerFormat
 
@@ -83,6 +87,129 @@ Pane {
             return { node: n.id, port: row >= 0 && row < n.inputs.length ? n.inputs[row].name : "" }
         }
         return null
+    }
+    function sameWire(a, b) {
+        return !!a && !!b && a.toNode === b.toNode && a.toPort === b.toPort
+               && a.fromNode === b.fromNode && a.fromPort === b.fromPort
+    }
+    function wireEnds(w) {
+        const a = nodeById(w.fromNode), b = nodeById(w.toNode)
+        return a && b ? { a: outputPoint(a, w.fromPort), b: inputPoint(b, w.toPort) } : null
+    }
+    function wirePoint(ends, t) {
+        const dx = Math.max(30, Math.abs(ends.b.x - ends.a.x) / 2)
+        const u = 1 - t
+        const x = u * u * u * ends.a.x + 3 * u * u * t * (ends.a.x + dx) + 3 * u * t * t * (ends.b.x - dx) + t * t * t * ends.b.x
+        const y = u * u * u * ends.a.y + 3 * u * u * t * ends.a.y + 3 * u * t * t * ends.b.y + t * t * t * ends.b.y
+        return Qt.point(x, y)
+    }
+    function wireAt(world, except) {
+        const reach = 6 / zoom
+        let best = null, bestDistance = reach
+        for (const w of controller.wires) {
+            if (except && (w.fromNode === except || w.toNode === except))
+                continue
+            const ends = wireEnds(w)
+            if (!ends)
+                continue
+            let last = ends.a
+            for (let i = 1; i <= 32; ++i) {
+                const next = wirePoint(ends, i / 32)
+                const sx = next.x - last.x, sy = next.y - last.y
+                const length = sx * sx + sy * sy
+                const t = length > 0 ? Math.max(0, Math.min(1, ((world.x - last.x) * sx + (world.y - last.y) * sy) / length)) : 0
+                const d = Math.hypot(world.x - last.x - t * sx, world.y - last.y - t * sy)
+                if (d < bestDistance) {
+                    bestDistance = d
+                    best = w
+                }
+                last = next
+            }
+        }
+        return best
+    }
+    function wireLength(w) {
+        const ends = w ? wireEnds(w) : null
+        if (!ends)
+            return 0
+        let length = 0, last = ends.a
+        for (let i = 1; i <= 16; ++i) {
+            const next = wirePoint(ends, i / 16)
+            length += Math.hypot(next.x - last.x, next.y - last.y)
+            last = next
+        }
+        return length * zoom
+    }
+    function wireMiddle(w) {
+        const ends = w ? wireEnds(w) : null
+        if (!ends)
+            return null
+        const m = wirePoint(ends, 0.5)
+        return Qt.point(m.x * zoom + panX, m.y * zoom + panY)
+    }
+    function selectWire(w) {
+        selectedWire = w
+        if (w)
+            controller.selection = []
+        wires.requestPaint()
+    }
+    function removeWire(w) {
+        if (!w || !editable)
+            return
+        controller.disconnectInput(w.toNode, w.toPort)
+        if (sameWire(w, selectedWire))
+            selectedWire = null
+        if (sameWire(w, hoveredWire))
+            hoveredWire = null
+    }
+    function goTo(id) {
+        select(id, false)
+        centreOn(id)
+    }
+    function openAdd(point) {
+        addPopup.openAt(point, null, "")
+    }
+    function openInsert(w, point) {
+        addPopup.openForInsert(point ?? wireMiddle(w), w)
+    }
+    function startRename(id) {
+        if (editable && nodeById(id))
+            renaming = id
+    }
+    function finishRename(to) {
+        const from = renaming
+        if (from === "" || to === from || controller.nodeNameRefusal(from, to) !== "")
+            return false
+        renaming = ""
+        controller.renameNode(from, to)
+        select(to, false)
+        viewport.forceActiveFocus()
+        return true
+    }
+    function cancelRename() {
+        renaming = ""
+        viewport.forceActiveFocus()
+    }
+    function landing(card) {
+        const middle = Qt.point(card.x + nodeWidth / 2, card.y + headerHeight / 2)
+        const w = wireAt(middle, card.node.id)
+        return w && controller.fitsOnWire(card.node.id, w.fromNode, w.fromPort, w.toNode, w.toPort) ? w : null
+    }
+    function cardPoint(id) {
+        const n = nodeById(id)
+        if (!n)
+            return Qt.point(viewport.width / 2, viewport.height / 2)
+        const p = position(n)
+        return Qt.point(p.x * zoom + panX + 12, p.y * zoom + panY + headerHeight * zoom)
+    }
+    function openMenuFromKeys() {
+        if (selectedWire) {
+            menus.openWire(selectedWire, wireMiddle(selectedWire) ?? Qt.point(viewport.width / 2, viewport.height / 2))
+        } else if (controller.selection.length > 0) {
+            menus.openNode(controller.selection.slice(), cardPoint(controller.selection[0]))
+        } else {
+            menus.openCanvas(Qt.point(viewport.width / 2, viewport.height / 2))
+        }
     }
     function portColour(type) {
         return Theme.ports[type] ?? Theme.muted
@@ -183,17 +310,46 @@ Pane {
     function action(event) {
         return hotkeys ? hotkeys.actionFor(5, event.key, event.modifiers) : ""
     }
+    function describedNode() {
+        const n = controller.selection.length === 1 ? nodeById(controller.selected) : null
+        return n && n.known && !n.type.startsWith("plugin:") ? n : null
+    }
+    function claims(symbol) {
+        switch (symbol) {
+        case "": return false
+        case "NODE_GRAPH_ABOUT": return describedNode() !== null
+        case "NODE_GRAPH_RENAME": return editable && controller.selection.length === 1
+        default: return true
+        }
+    }
     function runHotkey(symbol) {
         if (!controller.hasGraph)
             return false
-        const edits = ["NODE_GRAPH_ADD_NODE", "NODE_GRAPH_DELETE", "NODE_GRAPH_GROUP", "NODE_GRAPH_MOVE_LEFT",
+        const edits = ["NODE_GRAPH_ADD_NODE", "NODE_GRAPH_DELETE", "NODE_GRAPH_GROUP", "NODE_GRAPH_RENAME", "NODE_GRAPH_MOVE_LEFT",
                        "NODE_GRAPH_MOVE_RIGHT", "NODE_GRAPH_MOVE_UP", "NODE_GRAPH_MOVE_DOWN"]
         if (edits.indexOf(symbol) >= 0 && !editable)
             return false
         switch (symbol) {
         case "NODE_GRAPH_ADD_NODE": addPopup.openAt(null, null, ""); break
         case "NODE_GRAPH_SELECT_ALL": controller.selection = controller.nodes.map(n => n.id); break
-        case "NODE_GRAPH_DELETE": controller.removeSelected(); break
+        case "NODE_GRAPH_DELETE":
+            if (selectedWire)
+                removeWire(selectedWire)
+            else
+                controller.removeSelected()
+            break
+        case "NODE_GRAPH_RENAME":
+            if (controller.selection.length !== 1)
+                return false
+            startRename(controller.selection[0])
+            break
+        case "NODE_GRAPH_ABOUT": {
+            const n = describedNode()
+            if (!n)
+                return false
+            controller.openNodeGuide(n.type)
+            break
+        }
         case "NODE_GRAPH_GROUP": controller.groupSelection(); break
         case "NODE_GRAPH_ENTER_GROUP": {
             const n = nodeById(controller.selected)
@@ -305,6 +461,16 @@ Pane {
     function addAt(type) {
         const at = addPopup.at ?? Qt.point(viewport.width / 2, viewport.height / 2)
         const world = toWorld(at)
+        const into = addPopup.into
+        if (into) {
+            const inserted = controller.insertNodeOnWire(type, Math.round(world.x - nodeWidth / 2), Math.round(world.y - headerHeight),
+                                                         into.fromNode, into.fromPort, into.toNode, into.toPort)
+            if (inserted === "")
+                showRefusal(qsTr("That node doesn’t fit into this wire."))
+            selectedWire = null
+            viewport.forceActiveFocus()
+            return inserted
+        }
         const from = addPopup.from
         const id = controller.addNode(type, Math.round(world.x), Math.round(world.y - (from ? headerHeight + rowHeight / 2 : 0)),
                                       from ? from.fromNode : "", from ? from.fromPort : "")
@@ -328,12 +494,19 @@ Pane {
                 Qt.callLater(root.fit)
             }
         }
-        function onSelectionChanged() { wires.requestPaint() }
+        function onSelectionChanged() {
+            if (root.controller.selection.length > 0)
+                root.selectedWire = null
+            wires.requestPaint()
+        }
     }
     onZoomChanged: { grid.requestPaint(); wires.requestPaint() }
     onPanXChanged: { grid.requestPaint(); wires.requestPaint() }
     onPanYChanged: { grid.requestPaint(); wires.requestPaint() }
     onPendingChanged: wires.requestPaint()
+    onHoveredWireChanged: wires.requestPaint()
+    onSelectedWireChanged: wires.requestPaint()
+    onLandingWireChanged: wires.requestPaint()
     Connections {
         target: Theme
         function onChanged() { grid.requestPaint(); wires.requestPaint() }
@@ -410,6 +583,7 @@ Pane {
         activeFocusOnTab: true
         Accessible.role: Accessible.Pane
         Accessible.name: qsTr("Graph")
+        MenuKey.onRequested: root.openMenuFromKeys()
         onWidthChanged: if (root.fittedFor >= 0 && width > 0 && root.zoom === 1 && root.panX === 40) root.fit()
 
         Rectangle {
@@ -436,6 +610,7 @@ Pane {
             id: background
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            hoverEnabled: true
             property point last
             property bool panned: false
             onPressed: mouse => {
@@ -444,14 +619,38 @@ Pane {
                 panned = false
             }
             onPositionChanged: mouse => {
+                if (!pressed) {
+                    root.hoveredWire = root.wireAt(root.toWorld(Qt.point(mouse.x, mouse.y)), "")
+                    return
+                }
                 root.panX += mouse.x - last.x
                 root.panY += mouse.y - last.y
                 panned = panned || Math.abs(mouse.x - last.x) + Math.abs(mouse.y - last.y) > 0
                 last = Qt.point(mouse.x, mouse.y)
             }
             onClicked: mouse => {
-                if (!panned && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
+                if (panned || mouse.button !== Qt.LeftButton)
+                    return
+                const w = root.wireAt(root.toWorld(Qt.point(mouse.x, mouse.y)), "")
+                if (w) {
+                    root.selectWire(w)
+                } else if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                    root.selectWire(null)
                     root.select("", false)
+                }
+            }
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: point => {
+                    viewport.forceActiveFocus()
+                    const w = root.wireAt(root.toWorld(point.position), "")
+                    if (w) {
+                        root.selectWire(w)
+                        menus.openWire(w, point.position)
+                    } else {
+                        menus.openCanvas(point.position)
+                    }
+                }
             }
             onDoubleClicked: mouse => {
                 if (root.editable)
@@ -485,7 +684,10 @@ Pane {
                     if (!a || !b || (p && p.detachNode === w.toNode && p.detachPort === w.toPort))
                         continue
                     const thick = chosen.indexOf(w.fromNode) >= 0 || chosen.indexOf(w.toNode) >= 0
-                    draw(ctx, root.outputPoint(a, w.fromPort), root.inputPoint(b, w.toPort), root.portColour(w.type), thick ? 3 : 1.5)
+                    const marked = root.sameWire(w, root.selectedWire) || root.sameWire(w, root.landingWire)
+                    const width = thick ? 3 : marked || root.sameWire(w, root.hoveredWire) ? 2.4 : 1.5
+                    draw(ctx, root.outputPoint(a, w.fromPort), root.inputPoint(b, w.toPort),
+                         marked ? Theme.accent : root.portColour(w.type), width)
                 }
                 if (p && nodes[p.fromNode]) {
                     const refused = root.target && root.target.problem !== ""
@@ -561,12 +763,29 @@ Pane {
                             if (!card.chosen || mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
                                 root.select(card.node.id, mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
                         }
-                        onPositionChanged: dragged = drag.active
+                        onPositionChanged: {
+                            dragged = drag.active
+                            root.landingWire = dragged && card.chosen && root.controller.selection.length === 1 ? root.landing(card) : null
+                        }
                         onReleased: {
-                            if (dragged)
-                                root.controller.moveNode(card.node.id, Math.round(card.x), Math.round(card.y))
+                            const onto = root.landingWire
+                            root.landingWire = null
+                            if (!dragged)
+                                return
+                            root.controller.moveNode(card.node.id, Math.round(card.x), Math.round(card.y))
+                            if (onto)
+                                root.controller.putNodeOnWire(card.node.id, onto.fromNode, onto.fromPort, onto.toNode, onto.toPort)
                         }
                         onDoubleClicked: if (card.node.group) root.controller.enterGroup(card.node.id)
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: point => {
+                                viewport.forceActiveFocus()
+                                if (!card.chosen)
+                                    root.select(card.node.id, false)
+                                menus.openNode(root.controller.selection.slice(), card.mapToItem(viewport, point.position))
+                            }
+                        }
                     }
                     Column {
                         x: 8
@@ -580,12 +799,77 @@ Pane {
                             textFormat: Text.PlainText
                         }
                         Label {
+                            visible: root.renaming !== card.node.id
                             width: parent.width
                             text: card.node.id
                             font.pixelSize: 11
                             color: Theme.muted
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
+                        }
+                    }
+                    Loader {
+                        active: root.renaming === card.node.id
+                        x: 4
+                        y: 16
+                        z: 2
+                        width: parent.width - 8
+                        sourceComponent: Column {
+                            TextField {
+                                id: renameField
+                                objectName: "nodeRenameField"
+                                width: parent.width
+                                font.pixelSize: 11
+                                text: card.node.id
+                                selectByMouse: true
+                                readonly property string problem: text === card.node.id ? "" : root.controller.nodeNameRefusal(card.node.id, text)
+                                Accessible.name: qsTr("Node name")
+                                Accessible.description: problem
+                                background: Rectangle {
+                                    color: Theme.field
+                                    radius: 2
+                                    border.width: renameField.problem !== "" || renameField.activeFocus ? 2 : 1
+                                    border.color: renameField.problem !== "" ? Theme.danger
+                                                : renameField.activeFocus ? Theme.focus : Theme.line
+                                }
+                                Component.onCompleted: {
+                                    forceActiveFocus()
+                                    selectAll()
+                                }
+                                onAccepted: root.finishRename(text)
+                                onActiveFocusChanged: if (!activeFocus && root.renaming === card.node.id) root.cancelRename()
+                                Keys.onEscapePressed: root.cancelRename()
+                                Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
+                            }
+                            Item {
+                                visible: renameField.problem !== ""
+                                width: parent.width
+                                height: visible ? Math.max(renameProblemIcon.height, renameProblem.implicitHeight) + 12 : 0
+                                PopoverBackground {
+                                    anchors.fill: parent
+                                }
+                                Icon {
+                                    id: renameProblemIcon
+                                    x: 6
+                                    y: 6
+                                    iconRole: "notice-warning"
+                                    size: 14
+                                    color: Theme.danger
+                                    accentColor: Theme.danger
+                                }
+                                Label {
+                                    id: renameProblem
+                                    objectName: "nodeRenameProblem"
+                                    x: renameProblemIcon.x + renameProblemIcon.width + 6
+                                    y: 6
+                                    width: parent.width - x - 6
+                                    wrapMode: Text.Wrap
+                                    font.pixelSize: 11
+                                    color: Theme.text
+                                    textFormat: Text.PlainText
+                                    text: renameField.problem
+                                }
+                            }
                         }
                     }
                     Icon {
@@ -654,6 +938,10 @@ Pane {
                                           + (inputRow.modelData.constant !== ""
                                              ? " <font color=\"" + Theme.muted + "\">" + Qt.escapeHtml(inputRow.modelData.constant) + "</font>" : "")
                                 }
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: point => menus.openPort(card.node.id, inputRow.modelData, true, inputRow.mapToItem(viewport, point.position))
+                                }
                                 MouseArea {
                                     x: -8
                                     width: 18
@@ -691,6 +979,10 @@ Pane {
                                     x: parent.width - width / 2
                                     anchors.verticalCenter: parent.verticalCenter
                                     type: outputRow.modelData.type
+                                }
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: point => menus.openPort(card.node.id, outputRow.modelData, false, outputRow.mapToItem(viewport, point.position))
                                 }
                                 MouseArea {
                                     x: parent.width - 10
@@ -762,8 +1054,30 @@ Pane {
             }
         }
 
-        Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && root.pending !== null)
-                                                          || root.action(event) !== ""
+        RoundButton {
+            id: insertButton
+            objectName: "nodeWireInsert"
+            readonly property var wire: root.hoveredWire ?? root.selectedWire
+            readonly property point middle: wire ? root.wireMiddle(wire) ?? Qt.point(0, 0) : Qt.point(0, 0)
+            visible: wire !== null && root.editable && root.pending === null && root.landingWire === null
+                     && root.wireLength(wire) >= 64
+            x: middle.x - width / 2
+            y: middle.y - height / 2
+            width: 22
+            height: 22
+            padding: 3
+            focusPolicy: Qt.NoFocus
+            icon.source: IconTheme.image("add", IconTheme.normal, IconTheme.accent, false)
+            icon.color: "transparent"
+            Accessible.name: qsTr("Insert a node here")
+            ToolTip.visible: hovered
+            ToolTip.text: Accessible.name
+            onHoveredChanged: if (hovered) root.hoveredWire = wire
+            onClicked: root.openInsert(wire, Qt.point(middle.x, middle.y + height))
+        }
+
+        Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && (root.pending !== null || root.selectedWire !== null))
+                                                          || root.claims(root.action(event))
         Keys.onPressed: event => {
             const symbol = root.action(event)
             if (symbol !== "") {
@@ -773,12 +1087,21 @@ Pane {
                 root.pending = null
                 root.target = null
                 event.accepted = true
+            } else if (event.key === Qt.Key_Escape && root.selectedWire) {
+                root.selectWire(null)
+                event.accepted = true
             } else if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier)) && root.editable && event.text.length === 1
                        && /\S/.test(event.text)) {
                 addPopup.openAt(null, null, event.text)
                 event.accepted = true
             }
         }
+    }
+
+    NodeCanvasMenus {
+        id: menus
+        objectName: "nodeCanvasMenus"
+        canvas: root
     }
 
     NodeAddPopup {

@@ -603,13 +603,19 @@ QVariantList NodeEffectsController::nodes() const
                 const bool hasField = spec && application::fieldSpec(*spec, p.name);
                 inputs << QVariantMap{{QStringLiteral("name"), qstr(p.name)},
                                       {QStringLiteral("type"), qstr(application::portTypeName(p.type))},
+                                      {QStringLiteral("typeTitle"), portTypeTitle(p.type)},
                                       {QStringLiteral("wired"), wired},
                                       {QStringLiteral("constant"),
-                                       wired || !hasField ? QString() : constantText(application::nodeField(n, p.name))}};
+                                       wired || !hasField ? QString() : constantText(application::nodeField(n, p.name))},
+                                      {QStringLiteral("changed"), hasField && n.fields.find(p.name) != nullptr},
+                                      {QStringLiteral("fallback"),
+                                       hasField ? constantText(application::nodeField(GraphNode{n.id, n.type}, p.name))
+                                                : QString()}};
             }
             for (const application::PortSpec &p : ports->outputs)
                 outputs << QVariantMap{{QStringLiteral("name"), qstr(p.name)},
                                        {QStringLiteral("type"), qstr(application::portTypeName(p.type))},
+                                       {QStringLiteral("typeTitle"), portTypeTitle(p.type)},
                                        {QStringLiteral("wired"), feedsOut(*v, n.id, p.name)}};
         } else {
             QStringList seenIn, seenOut;

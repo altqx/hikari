@@ -1,5 +1,7 @@
 #include "hikari/plugins/installer.h"
 
+#include "hikari/plugins/manifest_text.h"
+
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -454,7 +456,13 @@ std::expected<Manifest, std::string> Installer::manifestIn(const fs::path &folde
     auto manifest = parseManifest(text.str(), m_apiVersion);
     if (!manifest || manifest->id != id)
         return std::unexpected("the installed " + std::string(kManifestName) + " of " + std::string(id) + " is broken");
+    localizeIn(*manifest, folder, m_locale);
     return std::move(*manifest);
+}
+
+std::expected<api::Json, std::string> Installer::catalog(std::string_view id) const
+{
+    return catalogIn(codeFolder(id), m_locale);
 }
 
 std::expected<void, std::string> Installer::setSetting(std::string_view id, std::string_view setting,

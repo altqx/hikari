@@ -1,5 +1,7 @@
 #include "tag_list_controller.h"
 
+#include "hikari/application/plugin_content.h"
+
 #include <QCoreApplication>
 #include <QFontMetricsF>
 #include <QPointer>
@@ -157,6 +159,32 @@ Expanded withDefaultsAndCaretAtFirstStop(const QString &insert)
     return out;
 }
 
+QString qs(const std::u8string &s)
+{
+    return QString::fromUtf8(reinterpret_cast<const char *>(s.data()), static_cast<qsizetype>(s.size()));
+}
+
+bool tagWordChar(QChar c)
+{
+    return (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') || (c >= u'0' && c <= u'9');
+}
+
+std::optional<int> backslashOfTagInBlock(const QString &text, int caret)
+{
+    int start = caret;
+    while (start > 0 && tagWordChar(text.at(start - 1)))
+        --start;
+    if (start == 0 || text.at(start - 1) != u'\\')
+        return std::nullopt;
+    for (int i = start - 2; i >= 0; --i) {
+        if (text.at(i) == u'}')
+            return std::nullopt;
+        if (text.at(i) == u'{')
+            return start - 1;
+    }
+    return std::nullopt;
+}
+
 }
 
 TagListController::TagListController(QObject *parent) : QObject(parent) {}
@@ -272,10 +300,33 @@ void TagListController::ask(int role, const QString &text, int caret, const QStr
     m_ask(role, text, caret, trigger, [self = QPointer(this), asked](std::vector<ProviderRow> rows) {
         if (!self || asked != self->m_asked)
             return;
-        self->m_provided = std::move(rows);
-        self->m_providedSelection = self->m_provided.empty() || self->tagsShown() ? -1 : 0;
+        self->m_served = std::move(rows);
+        self->joinRows();
         emit self->changed();
     });
+}
+
+bool TagListController::matchSnippets(const QString &text, int caret)
+{
+    std::vector<ProviderRow> rows;
+    if (const auto from = backslashOfTagInBlock(text, caret)) {
+        const QString typed = text.mid(*from, caret - *from);
+        for (const application::PluginSnippet &snippet : application::pluginContent().snippets)
+            if (const QString prefix = qs(snippet.prefix); prefix.startsWith(typed))
+                rows.push_back({qs(snippet.title), qs(snippet.insert), qs(snippet.description), qs(snippet.pluginName),
+                                *from, caret, true});
+    }
+    if (rows == m_snippets)
+        return false;
+    m_snippets = std::move(rows);
+    return true;
+}
+
+void TagListController::joinRows()
+{
+    m_provided = m_snippets;
+    m_provided.insert(m_provided.end(), m_served.begin(), m_served.end());
+    m_providedSelection = m_provided.empty() || tagsShown() ? -1 : 0;
 }
 
 QString TagListController::selectedAnnouncement() const
@@ -310,13 +361,18 @@ bool TagListController::typed(const QString &text, int caret, const QString &key
         m_options = options;
     const bool acted = m_completion.typed(u16(text), static_cast<std::size_t>(std::max(0, caret)), key.at(0).unicode(),
                                           m_options);
-    const bool asks = m_ask && ((m_triggers && m_triggers(role).contains(key)) || !m_provided.empty());
+    const bool asks = m_ask && ((m_triggers && m_triggers(role).contains(key)) || !m_served.empty());
     if (asks)
-        ask(role, text, caret, m_provided.empty() ? key : QString());
-    if (!acted)
+        ask(role, text, caret, m_served.empty() ? key : QString());
+    const bool snipped = matchSnippets(text, caret);
+    if (snipped)
+        joinRows();
+    if (!acted && !snipped)
         return false;
     if (m_providedSelection >= 0 && tagsShown())
         m_providedSelection = -1;
+    else if (m_providedSelection < 0 && !tagsShown() && !m_provided.empty())
+        m_providedSelection = 0;
     emit changed();
     return true;
 }
@@ -334,10 +390,12 @@ bool TagListController::trigger(const QString &text, int caret, int role)
         if (m_completion.typed(u16(text), static_cast<std::size_t>(at), u'\\', m_options) && start < at)
             m_completion.list()->filterByKeyword(u16(text.mid(start, at - start)));
     }
+    if (matchSnippets(text, at))
+        joinRows();
     if (m_ask)
         ask(role, text, at, {});
     emit changed();
-    return m_completion.open() || m_ask != nullptr;
+    return m_completion.open() || !m_snippets.empty() || m_ask != nullptr;
 }
 
 bool TagListController::move(int delta)
@@ -376,6 +434,8 @@ QVariantMap TagListController::put(const QString &text, int caret)
     const auto put = m_completion.put(u16(text), static_cast<std::size_t>(std::max(0, caret)));
     if (!put)
         return {};
+    m_snippets.clear();
+    m_served.clear();
     m_provided.clear();
     ++m_asked;
     emit changed();
@@ -389,6 +449,8 @@ void TagListController::close()
     if (!open())
         return;
     m_completion.close();
+    m_snippets.clear();
+    m_served.clear();
     m_provided.clear();
     m_providedSelection = -1;
     emit changed();
