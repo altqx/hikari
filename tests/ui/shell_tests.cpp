@@ -31274,6 +31274,98 @@ private slots:
         shoot(QStringLiteral("wired"), {random});
     }
 
+    void nodeAddScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(action);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(visualDocument("nodeadd.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
+        application->settingsStore()->set("video.openAtActiveLine", true);
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.newGraph());
+        const QString random = effects.addNode(QStringLiteral("math.random"), 0, 320);
+        const QString transform = effects.addNode(QStringLiteral("tags.transform"), 260, 320);
+        QVERIFY(effects.connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
+        effects.commit();
+        QVERIFY(effects.renameGraph(QStringLiteral("Sparkle")));
+        effects.saveToLibrary(QStringLiteral("user"));
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *root = engine->rootObjects().first();
+        auto *popup = root->findChild<QObject *>(QStringLiteral("nodeAddPopup"));
+        QVERIFY(popup);
+        const auto themed = [&](const std::function<void(const QString &)> &each) {
+            for (const auto code : ui::theme::kCodes) {
+                settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                each(QStringLiteral("%1x%2-%3").arg(size.value(0), size.value(1), ui::theme::codeName(code)));
+            }
+        };
+        const auto grab = [&](QQuickWindow *from, const QString &name) {
+            QQuickTest::qWaitForPolish(from);
+            QTest::qWait(250);
+            QVERIFY(from->grabWindow().save(out + QStringLiteral("/%1.png").arg(name)));
+        };
+        const auto shootPopup = [&](const QString &state, const std::function<void()> &open) {
+            themed([&](const QString &suffix) {
+                open();
+                QTRY_VERIFY(popup->property("opened").toBool());
+                grab(window, QStringLiteral("add-%1-%2").arg(state, suffix));
+                QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+                QTRY_VERIFY(!popup->property("visible").toBool());
+            });
+        };
+        const QVariant at = QVariant::fromValue(QPointF(320, 160));
+        const auto openAt = [&](const QVariant &wire, const QString &text) {
+            return [=] { QVERIFY(QMetaObject::invokeMethod(popup, "openAt", Q_ARG(QVariant, at), Q_ARG(QVariant, wire), Q_ARG(QVariant, text))); };
+        };
+        shootPopup(QStringLiteral("empty"), openAt({}, {}));
+        shootPopup(QStringLiteral("search"), openAt({}, QStringLiteral("fade")));
+        const QVariantMap dropped{{QStringLiteral("fromNode"), random}, {QStringLiteral("fromPort"), QStringLiteral("value")},
+                                  {QStringLiteral("type"), QStringLiteral("Number")}};
+        shootPopup(QStringLiteral("wire"), openAt(dropped, {}));
+        if (popup->metaObject()->indexOfMethod("openForInsert(QVariant,QVariant)") < 0)
+            return;
+        QVariant wire;
+        for (const QVariant &w : effects.wires())
+            if (w.toMap().value(QStringLiteral("fromNode")) == random)
+                wire = w;
+        shootPopup(QStringLiteral("insert"), [&] {
+            QVERIFY(QMetaObject::invokeMethod(popup, "openForInsert", Q_ARG(QVariant, at), Q_ARG(QVariant, wire)));
+        });
+        shootPopup(QStringLiteral("snippets"), [&] {
+            openAt({}, {})();
+            popup->setProperty("chip", QStringLiteral("snippets"));
+        });
+
+        QVERIFY(QMetaObject::invokeMethod(item("nodeModeBar"), "manageLibrary"));
+        auto *loader = root->findChild<QObject *>(QStringLiteral("nodeLibraryDialogLoader"));
+        QTRY_VERIFY(loader->property("item").value<QObject *>());
+        auto *dialog = qobject_cast<QQuickWindow *>(loader->property("item").value<QObject *>());
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isVisible());
+        themed([&](const QString &suffix) { grab(dialog, QStringLiteral("library-%1").arg(suffix)); });
+        dialog->close();
+
+        auto *toasts = root->findChild<QObject *>(QStringLiteral("toastStack"));
+        toasts->setProperty("fadeAfter", 600000);
+        effects.setSelection({transform});
+        effects.removeSelected();
+        QTRY_VERIFY(!toasts->property("entries").toList().isEmpty());
+        themed([&](const QString &suffix) { grab(window, QStringLiteral("toast-%1").arg(suffix)); });
+    }
+
     void vectorClipCommandsChooseTheRowsButtons()
     {
         const QString path = dir.filePath(QStringLiteral("vclipkeys.ass"));
