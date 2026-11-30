@@ -108,7 +108,7 @@ void PluginTools::announce()
     Json tools = Json::array();
     for (const PluginToolEntry &tool : m_tools)
         tools.push(Json::object({{"name", tool.name},
-                                 {"description", tool.pluginName + ": " + tool.description},
+                                 {"description", (tool.englishPluginName.empty() ? tool.pluginName : tool.englishPluginName) + ": " + tool.description},
                                  {"inputSchema", tool.parameters},
                                  {"readOnly", tool.readOnly()}}));
     m_host->request(kPluginToolsSet, Json::object({{"tools", std::move(tools)}}), [](SidecarResult) {});
