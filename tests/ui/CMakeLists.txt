@@ -188,7 +188,8 @@ hikari_add_qttest(hikari_ui_file_session_popups_tests SOURCES file_session_popup
 target_include_directories(hikari_ui_file_session_popups_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 set_tests_properties(hikari_ui_file_session_popups_tests.bars.offscreen
     hikari_ui_file_session_popups_tests.bars2.offscreen PROPERTIES PROCESSORS 2)
-hikari_add_qttest(hikari_ui_cold_start_tests SOURCES cold_start_tests.cpp LIBRARIES hikari_composition)
+find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS QmlPrivate)
+hikari_add_qttest(hikari_ui_cold_start_tests SOURCES cold_start_tests.cpp LIBRARIES hikari_composition Qt6::QmlPrivate)
 hikari_add_qttest(hikari_ui_grammar_tests SOURCES grammar_ui_tests.cpp LIBRARIES hikari_composition)
 target_compile_definitions(hikari_ui_grammar_tests PRIVATE HIKARI_HARPER_LS="${HIKARI_HARPER_LS}")
 foreach(mode offscreen xvfb native)
