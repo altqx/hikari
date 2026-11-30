@@ -68,7 +68,7 @@ public:
     std::vector<std::u16string> written;
     std::vector<std::pair<std::u16string, std::u16string>> linked;
     std::optional<std::string> labelText;
-    bool committed = false, discarded = false, opened = false;
+    bool committed = false, discarded = false, opened = false, commitOk = true;
     std::atomic<bool> *cancelAfterPut = nullptr;
     bool open() override
     {
@@ -102,7 +102,11 @@ public:
         labelText.reset();
         return true;
     }
-    bool commit() override { return committed = true; }
+    bool commit() override
+    {
+        committed = true;
+        return commitOk;
+    }
     void discard() override { discarded = true; }
 };
 
@@ -365,6 +369,48 @@ TEST(FontCollectorApply, AFailedLinkIsCountedAndLabelled)
     EXPECT_EQ(r.found.at(u"Times").warnings.back().kind, Note::Kind::CannotLink);
     ASSERT_TRUE(out.labelText);
     EXPECT_NE(out.labelText->find("Fonts that could not be written:\n  times.ttf\n"), std::string::npos);
+}
+
+TEST(FontCollectorApply, AttachPublishesEveryFontInOneCommitWithoutALabel)
+{
+    auto fonts = arialAndTimes();
+    FontCollector collector(fonts);
+    const auto review = collector.prepare(
+        {tab(0, script({"Default,Arial,0,0", "Sign,Nowhere,0,0"}, {"Default,a", "Sign,b"}))}, CollectorAction::Attach);
+    ASSERT_TRUE(review);
+    ASSERT_FALSE(review->complete());
+
+    MemoryOutput out;
+    const auto r = collector.apply(*review, out, true);
+    EXPECT_EQ(out.written, std::vector<std::u16string>{u"arial.ttf"});
+    EXPECT_TRUE(out.committed);
+    EXPECT_FALSE(out.labelText);
+    EXPECT_TRUE(r.written);
+    EXPECT_FALSE(r.labelled);
+    EXPECT_FALSE(r.complete);
+    EXPECT_EQ(r.foundCount, 1);
+    EXPECT_EQ(r.found.at(u"Arial").infos.back().kind, Note::Kind::Attached);
+}
+
+TEST(FontCollectorApply, ARefusedAttachReportsEachFontAsNotAttached)
+{
+    auto fonts = arialAndTimes();
+    FontCollector collector(fonts);
+    const auto review = collector.prepare(
+        {tab(0, script({"Default,Arial,0,0", "Fake,Times,1,0"}, {"Default,a", "Fake,c"}))}, CollectorAction::Attach);
+    ASSERT_TRUE(review);
+    ASSERT_TRUE(review->complete());
+
+    MemoryOutput out;
+    out.commitOk = false;
+    const auto r = collector.apply(*review, out, false);
+    EXPECT_FALSE(r.written);
+    EXPECT_FALSE(r.complete);
+    EXPECT_EQ(r.foundCount, 0);
+    EXPECT_EQ(r.notCopiedCount, 2);
+    EXPECT_EQ(kinds(r.found.at(u"Arial").infos), std::vector<Note::Kind>{Note::Kind::FoundFile});
+    EXPECT_EQ(r.found.at(u"Arial").warnings.back().kind, Note::Kind::CannotAttach);
+    EXPECT_EQ(r.found.at(u"Arial").warnings.back().a, u"arial.ttf");
 }
 
 TEST(FontCollectorApply, NoProviderFilesCancelsCopying)

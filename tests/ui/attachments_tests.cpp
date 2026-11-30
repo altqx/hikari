@@ -1,6 +1,9 @@
 #include "hikari/app/application.h"
+#include "hikari/core/ass_attachments.h"
 #include "docking.h"
+#include "fake_font_service.h"
 
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -86,6 +89,34 @@ class AttachmentsTests : public QObject {
         return writeBytes(dir.filePath(QLatin1String(name)),
                           "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, "
                           "MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,x\n");
+    }
+    QString collectScript(const char *name)
+    {
+        return writeBytes(dir.filePath(QLatin1String(name)),
+                          "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, "
+                          "SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, "
+                          "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                          "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n"
+                          "Style: Sign,Locked,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n"
+                          "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                          "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n"
+                          "Dialogue: 0,0:00:02.00,0:00:03.00,Sign,,0,0,0,,b\n");
+    }
+    app::FontCollectorController &collectorWith(app::Application &a, const QString &arial, const QString &locked)
+    {
+        auto fonts = std::make_unique<hikari::testing::FakeFonts>();
+        fonts->faces = {{"Arial", 400, false, QDir::fromNativeSeparators(arial).toStdString()},
+                        {"Locked", 400, false, QDir::fromNativeSeparators(locked).toStdString()}};
+        auto &collector = a.fontCollector();
+        collector.setFontService(std::move(fonts));
+        collector.open();
+        collector.changeOptions(int(application::CollectorAction::Attach), false);
+        return collector;
+    }
+    QByteArray attachedBytes(app::Application &a, std::size_t index)
+    {
+        const auto bytes = core::attachmentBytes(target(a)->document(), index);
+        return QByteArray(reinterpret_cast<const char *>(bytes.data()), qsizetype(bytes.size()));
     }
     application::EditSession *target(app::Application &a)
     {
@@ -199,6 +230,72 @@ private slots:
         QVERIFY(!a.canAttach());
         QVERIFY(!a.attachFiles(true, {QUrl::fromLocalFile(fixture("HikariAttachedTest.ttf"))}));
         QVERIFY(a.attachmentRows().isEmpty());
+    }
+
+    void theFontCollectorAttachesToTheActiveTabInOneStep()
+    {
+        const QString arial = writeBytes(dir.filePath(QStringLiteral("arial.ttf")), "arial bytes");
+        const QString locked = writeBytes(dir.filePath(QStringLiteral("locked.ttf")), restrictedFont());
+        app::Application a(options());
+        QVERIFY(a.openFile(collectScript("collect.ass")));
+        auto &collector = collectorWith(a, arial, locked);
+        QCOMPARE(collector.action(), int(application::CollectorAction::Attach));
+        QVERIFY(!collector.fromMkvEnabled());
+        const auto steps = target(a)->history().size();
+
+        QVERIFY(collector.start(QString(), true).isEmpty());
+        QVERIFY(collector.waitIdle());
+        QCOMPARE(collector.stage(), int(app::FontCollectorController::Review));
+        QCOMPARE(collector.subtitlesName(), QStringLiteral("collect.ass"));
+        QVERIFY2(collector.logText().contains(QStringLiteral("Ready to attach 2 fonts to “collect.ass”.\n")),
+                 qPrintable(collector.logText()));
+        QCOMPARE(collector.attachWarnings(),
+                 QStringList{QStringLiteral("The licence of “locked.ttf” restricts embedding it in other files.")});
+        QVERIFY(collector.existingFiles().isEmpty());
+        collector.apply(false, false);
+        QCOMPARE(collector.stage(), int(app::FontCollectorController::Done));
+        QCOMPARE(names(a.attachmentRows()), (QStringList{QStringLiteral("arial_0.ttf"), QStringLiteral("locked_0.ttf")}));
+        QCOMPARE(target(a)->history().size(), steps + 1);
+        QCOMPARE(target(a)->history().back().name, std::string("Attach fonts"));
+        QCOMPARE(attachedBytes(a, 0), QByteArray("arial bytes"));
+        const QString done = collector.logText();
+        QVERIFY2(done.contains(QStringLiteral("Attached font “arial.ttf”.\n")), qPrintable(done));
+        QVERIFY2(done.contains(QStringLiteral("\nCompleted successfully, attached 2 fonts.\n")), qPrintable(done));
+        QVERIFY2(done.contains(QStringLiteral("Undo removes them from “collect.ass” in one step.\n")), qPrintable(done));
+        QVERIFY(!collector.canSaveFolder());
+
+        writeBytes(arial, "arial bytes 2");
+        QVERIFY(collector.start(QString(), false).isEmpty());
+        QVERIFY(collector.waitIdle());
+        QCOMPARE(collector.existingFiles(), (QStringList{QStringLiteral("arial.ttf"), QStringLiteral("locked.ttf")}));
+        collector.apply(false, true);
+        QVERIFY2(collector.logText().contains(QStringLiteral("“arial.ttf” is already attached and was kept.\n")),
+                 qPrintable(collector.logText()));
+        QCOMPARE(target(a)->history().size(), steps + 1);
+        QCOMPARE(attachedBytes(a, 0), QByteArray("arial bytes"));
+
+        QVERIFY(collector.start(QString(), false).isEmpty());
+        QVERIFY(collector.waitIdle());
+        collector.apply(false, false);
+        QCOMPARE(names(a.attachmentRows()), (QStringList{QStringLiteral("arial_0.ttf"), QStringLiteral("locked_0.ttf")}));
+        QCOMPARE(target(a)->history().size(), steps + 2);
+        QCOMPARE(attachedBytes(a, 0), QByteArray("arial bytes 2"));
+        QVERIFY(a.editor().undo());
+        QCOMPARE(names(a.attachmentRows()), (QStringList{QStringLiteral("arial_0.ttf"), QStringLiteral("locked_0.ttf")}));
+        QCOMPARE(attachedBytes(a, 0), QByteArray("arial bytes"));
+        QVERIFY(a.editor().undo());
+        QVERIFY(a.attachmentRows().isEmpty());
+    }
+
+    void theFontCollectorAttachesOnlyToAss()
+    {
+        const QString path = writeBytes(dir.filePath(QStringLiteral("collect.srt")), "1\n00:00:00,000 --> 00:00:01,000\nx\n");
+        app::Application a(options());
+        QVERIFY(a.openFile(path));
+        auto &collector = collectorWith(a, dir.filePath(QStringLiteral("arial.ttf")), dir.filePath(QStringLiteral("locked.ttf")));
+        const QVariantMap refused = collector.start(QString(), false);
+        QCOMPARE(refused.value(QStringLiteral("message")).toString(), QStringLiteral("Attachments need ASS subtitles."));
+        QCOMPARE(collector.stage(), int(app::FontCollectorController::Options));
     }
 
     void theWindowListsRemovesAndFollowsUndo()

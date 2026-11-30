@@ -1317,7 +1317,8 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
             return out;
         };
         hooks.currentTab = [this] { return currentTab(); };
-        const auto goTo = [this](int tab, const std::function<bool(const core::LineRecord &, int)> &match) {
+        hooks.attach = [this](int tab, const std::vector<AttachmentFile> &files) { return attachFonts(tab, files); };
+        const auto goTo =[this](int tab, const std::function<bool(const core::LineRecord &, int)> &match) {
             selectTab(tab);
             if (auto *session = targetSession()) {
                 const auto lines = session->document().lines();

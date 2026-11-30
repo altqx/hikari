@@ -10,13 +10,15 @@ DialogWindow {
     objectName: "fontCollectorDialog"
     required property var collector
     readonly property bool working: collector.stage === 1
-    readonly property var segmentActions: [0, 1, 3, 2]
+    readonly property var segmentActions: [0, 1, 3, 2, 4]
     readonly property bool zip: collector.action === 2
     readonly property bool linking: collector.action === 3
+    readonly property bool attaching: collector.action === 4
     readonly property var hints: [qsTr("Lists the fonts the subtitles use and whether this computer has each one."),
                                   qsTr("Copies each font file the subtitles use into the folder."),
                                   qsTr("Puts each font file the subtitles use into a zip archive."),
-                                  qsTr("Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted.")]
+                                  qsTr("Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted."),
+                                  qsTr("Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.")]
     title: qsTr("Collect fonts")
     dialogId: "fontCollector"
     resizable: true
@@ -77,7 +79,8 @@ DialogWindow {
         const extra = existing.length - 10
         messages.ask({
             title: dialog.title,
-            text: qsTr("%n font files already exist in “%1”.", "", existing.length).arg(collector.copyPath),
+            text: attaching ? qsTr("%n font(s) already attached to “%1”.", "", existing.length).arg(collector.subtitlesName)
+                : qsTr("%n font files already exist in “%1”.", "", existing.length).arg(collector.copyPath),
             detail: extra > 0 ? shown + "\n" + qsTr("and %n more", "", extra) : shown,
             severity: "warning",
             choices: [{ id: "replace", text: qsTr("Replace"), role: "destructive" },
@@ -150,7 +153,8 @@ DialogWindow {
                                .arg(qsTr("%n file(s)", "", files - collector.filesCopiedInstead),
                                     qsTr("%n file(s)", "", collector.filesCopiedInstead))
                          : qsTr("Link to a folder links %n file(s).", "", files))
-            : collector.action === 1 ? qsTr("Copy to a folder copies %n file(s).", "", files) : ""
+            : collector.action === 1 ? qsTr("Copy to a folder copies %n file(s).", "", files)
+            : attaching ? qsTr("Attach to subtitles adds %n file(s).", "", files) : ""
         return parts.join(" · ") + "." + (action.length > 0 ? " " + action : "")
     }
     property bool runsOn: false
@@ -193,7 +197,8 @@ DialogWindow {
                 choices: [{ text: qsTr("Check fonts"), name: "fontCollectorOption0" },
                           { text: qsTr("Copy to a folder"), name: "fontCollectorOption1" },
                           { text: qsTr("Link to a folder"), name: "fontCollectorOption3" },
-                          { text: qsTr("Zip archive"), name: "fontCollectorOption2" }]
+                          { text: qsTr("Zip archive"), name: "fontCollectorOption2" },
+                          { text: qsTr("Attach to subtitles"), name: "fontCollectorOption4" }]
                 onActivated: index => {
                     currentIndex = index
                     dialog.changeOptions()
@@ -223,7 +228,7 @@ DialogWindow {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 150
                     Layout.preferredWidth: 420
-                    enabled: !dialog.working && dialog.collector.action !== 0
+                    enabled: !dialog.working && dialog.collector.action !== 0 && !dialog.attaching
                     onAccepted: dialog.start(false)
                     Accessible.name: qsTr("Save to")
                     placeholderText: dialog.zip ? qsTr("Choose an archive") : qsTr("Choose a folder")
@@ -259,6 +264,15 @@ DialogWindow {
                 text: qsTr("Take the fonts from the loaded MKV file")
                 enabled: !dialog.working && dialog.collector.fromMkvEnabled
                 onToggled: dialog.collector.setFromMkv(checked)
+            }
+            Label {
+                objectName: "fontCollectorFromMkvHint"
+                visible: dialog.attaching
+                text: qsTr("Not with Attach to subtitles: fonts in the MKV file already travel with the video.")
+                color: Theme.muted
+                font: dialog.fontAt(12)
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
             }
         }
     }
@@ -480,6 +494,32 @@ DialogWindow {
             }
         }
     }
+    ColumnLayout {
+        objectName: "fontCollectorAttachWarnings"
+        visible: dialog.collector.stage === 2 && dialog.collector.attachWarnings.length > 0
+        spacing: 4
+        Layout.fillWidth: true
+        Repeater {
+            model: dialog.collector.attachWarnings
+            RowLayout {
+                required property string modelData
+                spacing: 8
+                Layout.fillWidth: true
+                Icon {
+                    Layout.alignment: Qt.AlignTop
+                    iconRole: "notice-warning"
+                    color: Theme.warning
+                    accentColor: Theme.warning
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font: dialog.fontAt(12)
+                    text: modelData
+                }
+            }
+        }
+    }
     Rectangle {
         objectName: "fontCollectorReview"
         visible: dialog.collector.stage === 2
@@ -504,6 +544,7 @@ DialogWindow {
                 elide: Text.ElideMiddle
                 font: dialog.fontAt(12)
                 text: dialog.collector.reviewIncomplete ? qsTr("Some fonts were not found, so the collection is incomplete.")
+                    : dialog.attaching ? qsTr("Ready to attach to %1").arg(dialog.collector.subtitlesName)
                     : dialog.zip ? qsTr("Ready to write %1").arg(dialog.collector.copyPath)
                     : dialog.linking ? qsTr("Ready to link into %1").arg(dialog.collector.copyPath)
                     : qsTr("Ready to copy to %1").arg(dialog.collector.copyPath)
@@ -512,13 +553,15 @@ DialogWindow {
                 id: acknowledge
                 objectName: "fontCollectorAcknowledge"
                 visible: dialog.collector.reviewIncomplete
-                text: dialog.zip ? qsTr("Write it, labelled incomplete")
+                text: dialog.attaching ? qsTr("Attach it, incomplete")
+                    : dialog.zip ? qsTr("Write it, labelled incomplete")
                     : dialog.linking ? qsTr("Link it, labelled incomplete") : qsTr("Copy it, labelled incomplete")
             }
             Button {
                 objectName: "fontCollectorApply"
                 highlighted: true
-                text: dialog.zip ? qsTr("Write archive") : dialog.linking ? qsTr("Link fonts") : qsTr("Copy fonts")
+                text: dialog.attaching ? qsTr("Attach fonts")
+                    : dialog.zip ? qsTr("Write archive") : dialog.linking ? qsTr("Link fonts") : qsTr("Copy fonts")
                 enabled: !dialog.collector.reviewIncomplete || acknowledge.checked
                 onClicked: dialog.applyFonts()
             }
@@ -529,7 +572,7 @@ DialogWindow {
         objectName: "fontCollectorSaveFolder"
         flat: true
         text: qsTr("Show folder")
-        visible: dialog.collector.action !== 0
+        visible: dialog.collector.action !== 0 && !dialog.attaching
         enabled: dialog.collector.canSaveFolder && !dialog.working
         onClicked: dialog.collector.saveFolder()
     }
@@ -589,6 +632,7 @@ DialogWindow {
         ShellMenuItem {
             objectName: "fontCollectorStartOnTabs"
             text: qsTr("Start on all tabs")
+            enabled: !dialog.attaching
             onTriggered: dialog.start(true)
         }
     }

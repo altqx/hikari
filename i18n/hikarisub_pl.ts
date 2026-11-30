@@ -6388,6 +6388,14 @@ Urządzenie wyjściowe: %2</translation>
             <numerusform>Kopiowanie do folderu skopiuje %n plików.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>Załączenie do napisów doda %n plik.</numerusform>
+            <numerusform>Załączenie do napisów doda %n pliki.</numerusform>
+            <numerusform>Załączenie do napisów doda %n plików.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>Zbieranie czcionek</translation>
@@ -6423,6 +6431,10 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>Zip archive</source>
         <translation>Archiwum zip</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>Załącz do napisów</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6517,8 +6529,24 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Rozpocznij</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>Dodaje każdy plik czcionki używany przez napisy do ich sekcji [Fonts], jako jeden krok, który można cofnąć.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>%n czcionka jest już załączona do “%1”.</numerusform>
+            <numerusform>%n czcionki są już załączone do “%1”.</numerusform>
+            <numerusform>%n czcionek jest już załączonych do “%1”.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>Pogrubiona kursywa</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>Niedostępne przy Załącz do napisów: czcionki z pliku MKV są już dołączone do wideo.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6543,6 +6571,18 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>Stop</source>
         <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>Gotowe do załączenia do: %1</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>Załącz mimo niekompletności</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>Załącz czcionki</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6825,6 +6865,14 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Dowiązano czcionkę “%1”.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>Załączono czcionkę “%1”.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>Nie można załączyć czcionki “%1”.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>Nie można dowiązać czcionki “%1”: włącz tryb dewelopera lub użyj folderu na dysku z czcionką.</translation>
     </message>
@@ -6835,6 +6883,10 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>Styles: %1</source>
         <translation>Style: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>Załączniki wymagają napisów ASS.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6932,6 +6984,10 @@ Urządzenie wyjściowe: %2</translation>
         <translation>znaleziono</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>załączono</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>skopiowano</translation>
     </message>
@@ -6956,8 +7012,16 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Niedowiązane %1.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>Niezałączone %1.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>Nieskopiowane %1.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>Nic nie zostało załączone: do “%1” nie można teraz dodać załączników.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6988,6 +7052,10 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Zakończono pomyślnie, %1 %2.</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>Cofnij usunie je z “%1” w jednym kroku.</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>Zakończono w %1ms</translation>
     </message>
@@ -7008,6 +7076,10 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Pobrano rozmiary i nazwy czcionek (%1), upłynęło %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>Do “%2” zostaną załączone %1.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>Do archiwum “%2” zostaną dodane %1.</translation>
     </message>
@@ -7020,8 +7092,16 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Do “%2” zostaną skopiowane %1.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>Ta kolekcja jest niekompletna. Zostanie załączona dopiero po potwierdzeniu tego faktu.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>Ta kolekcja jest niekompletna. Zostanie zapisana dopiero po potwierdzeniu tego faktu, a wynik zostanie oznaczony jako niekompletny.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” jest już załączony i został zachowany.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>

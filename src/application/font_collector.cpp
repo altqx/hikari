@@ -812,6 +812,27 @@ CollectorResult FontCollector::result(const CollectorReview &review) const
     return r;
 }
 
+namespace {
+
+void refuseAttached(CollectorResult &r)
+{
+    for (auto *blocks : {&r.found, &r.notFound})
+        for (auto &[family, block] : *blocks)
+            for (auto it = block.infos.begin(); it != block.infos.end();) {
+                if (it->kind != Note::Kind::Attached) {
+                    ++it;
+                    continue;
+                }
+                block.warnings.push_back({Note::Kind::CannotAttach, it->family, it->a});
+                it = block.infos.erase(it);
+                --r.foundCount;
+                ++r.notCopiedCount;
+            }
+    r.complete = false;
+}
+
+}
+
 CollectorResult FontCollector::apply(const CollectorReview &review, CollectorOutput &output,
                                      bool acknowledgedIncomplete, const std::atomic<bool> *cancel)
 {
@@ -832,8 +853,9 @@ CollectorResult FontCollector::apply(const CollectorReview &review, CollectorOut
         return r;
     }
     const bool zip = review.action == CollectorAction::Zip;
+    const bool attach = review.action == CollectorAction::Attach;
     // MUST KILL: a folder is labelled incomplete before writing, unlabelled only once complete
-    if (!zip)
+    if (!zip && !attach)
         r.labelled = output.label(labelText(review, nullptr) + "Writing was not finished.\n");
     for (const auto &file : review.files) {
         if (cancel && cancel->load()) {
@@ -845,18 +867,32 @@ CollectorResult FontCollector::apply(const CollectorReview &review, CollectorOut
         auto it = r.found.find(file.family);
         Block &b = it != r.found.end() ? it->second : r.notFound[file.family];
         if (ok) {
-            b.infos.push_back({linking ? Note::Kind::Linked : zip ? Note::Kind::AddedToArchive : Note::Kind::Copied,
+            b.infos.push_back({linking  ? Note::Kind::Linked
+                               : zip    ? Note::Kind::AddedToArchive
+                               : attach ? Note::Kind::Attached
+                                        : Note::Kind::Copied,
                                file.family, file.name});
             ++r.foundCount;
             r.linkedCount += linking;
         } else {
-            b.warnings.push_back({linking ? Note::Kind::CannotLink : zip ? Note::Kind::CannotZip : Note::Kind::CannotCopy,
+            b.warnings.push_back({linking  ? Note::Kind::CannotLink
+                                  : zip    ? Note::Kind::CannotZip
+                                  : attach ? Note::Kind::CannotAttach
+                                           : Note::Kind::CannotCopy,
                                   file.family, file.name});
             ++r.notCopiedCount;
         }
     }
     r.complete = !r.cancelled && review.complete() && r.notCopiedCount == 0;
-    if (zip) {
+    if (attach) {
+        if (r.cancelled) {
+            output.discard();
+            return r;
+        }
+        r.written = output.commit();
+        if (!r.written)
+            refuseAttached(r);
+    } else if (zip) {
         if (r.cancelled) {
             output.discard();
             return r;

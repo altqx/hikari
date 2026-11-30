@@ -20,7 +20,7 @@
 namespace hikari::application {
 
 // FONT_COLLECTOR_ACTION's values.
-enum class CollectorAction { Check = 0, CopyToFolder = 1, Zip = 2, LinkToFolder = 3 };
+enum class CollectorAction { Check = 0, CopyToFolder = 1, Zip = 2, LinkToFolder = 3, Attach = 4 };
 
 // A copy, so a run never races later edits.
 struct CollectorDocument {
@@ -51,8 +51,10 @@ struct Note {
         CannotFindInFolder,
         CannotCopy, // a = file name
         CannotZip,  // a = file name
-        Linked,     // a = font
-        CannotLink, // a = file name
+        Linked,       // a = font
+        CannotLink,   // a = file name
+        Attached,     // a = font
+        CannotAttach, // a = file name
     };
     Kind kind = Kind::FoundFile;
     std::u16string family;
@@ -223,8 +225,9 @@ public:
                                                       std::vector<FontAttachment> folderFonts = {},
                                                       const FaceDone &faceDone = {});
 
-    // For the copy modes. An incomplete review writes only with `acknowledgedIncomplete`, and
-    // then labels the output; otherwise nothing is written and the result is `refused`.
+    // For the copy modes and Attach. An incomplete review writes only with `acknowledgedIncomplete`,
+    // and then labels a folder or archive; otherwise nothing is written and the result is `refused`.
+    // Attach publishes everything in one commit, which may still refuse it.
     CollectorResult apply(const CollectorReview &review, CollectorOutput &output, bool acknowledgedIncomplete,
                           const std::atomic<bool> *cancel = nullptr);
     CollectorResult result(const CollectorReview &review) const; // for Check

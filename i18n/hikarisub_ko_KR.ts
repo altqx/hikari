@@ -6252,6 +6252,12 @@ Output device: %2</source>
             <numerusform>폴더에 복사는 파일 %n개를 복사합니다.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>자막에 첨부하면 파일 %n개가 추가됩니다.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>글꼴 모으는 중</translation>
@@ -6285,6 +6291,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>Zip 압축 파일</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>자막에 첨부</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6379,8 +6389,22 @@ Output device: %2</source>
         <translation>시작</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>자막에서 사용하는 각 글꼴 파일을 자막의 [Fonts] 섹션에 추가합니다. 한 번에 실행 취소할 수 있습니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>“%1”에 글꼴 %n개가 이미 첨부되어 있습니다.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>굵은 기울임</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>자막에 첨부에서는 사용할 수 없습니다. MKV 파일의 글꼴은 이미 동영상과 함께 전달됩니다.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6405,6 +6429,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>중지</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>%1에 첨부할 준비 완료</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>불완전한 채로 첨부</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>글꼴 첨부</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6683,6 +6719,14 @@ Output device: %2</source>
         <translation>“%1” 글꼴을 링크했습니다.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>“%1” 글꼴을 첨부했습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>“%1” 글꼴을 첨부할 수 없습니다.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>“%1” 글꼴을 링크할 수 없습니다. 개발자 모드를 켜거나 글꼴과 같은 드라이브의 폴더를 사용하십시오.</translation>
     </message>
@@ -6693,6 +6737,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>스타일: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>첨부 파일은 ASS 자막에만 넣을 수 있습니다.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6790,6 +6838,10 @@ Output device: %2</source>
         <translation>찾음</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>첨부함</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>복사함</translation>
     </message>
@@ -6814,8 +6866,16 @@ Output device: %2</source>
         <translation>링크할 수 없음: %1.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>첨부할 수 없음: %1.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>복사할 수 없음: %1.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>아무것도 첨부하지 않았습니다. 지금은 “%1”에 첨부할 수 없습니다.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6846,6 +6906,10 @@ Output device: %2</source>
         <translation>성공적으로 완료되었습니다. %1 %2.</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>실행 취소하면 “%1”에서 한 번에 제거됩니다.</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>%1ms 만에 완료</translation>
     </message>
@@ -6866,6 +6930,10 @@ Output device: %2</source>
         <translation>글꼴 %1개의 크기와 이름을 가져왔습니다. 경과 시간 %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>%1(을)를 “%2”에 첨부할 준비가 되었습니다.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>%1(을)를 압축 파일 “%2”에 추가할 준비가 되었습니다.</translation>
     </message>
@@ -6878,8 +6946,16 @@ Output device: %2</source>
         <translation>%1(을)를 “%2”에 복사할 준비가 되었습니다.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>이 수집은 완전하지 않습니다. 이를 확인한 경우에만 첨부합니다.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>이 수집은 완전하지 않습니다. 이를 확인한 경우에만 쓰며, 출력은 불완전함으로 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1”(이)가 이미 첨부되어 있어 그대로 두었습니다.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
