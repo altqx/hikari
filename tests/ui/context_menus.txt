@@ -25,6 +25,9 @@ Line editor text > Split here >
 Line editor text > Split here > Estimate times [EDITBOX_SPLIT_AT_CURSOR_ESTIMATE]
 Line editor text > Split here > Keep times [EDITBOX_SPLIT_AT_CURSOR_KEEP]
 Line editor text > Split here > At the video frame [EDITBOX_SPLIT_AT_CURSOR_VIDEO]
+Line editor text > Revert the line [EDITBOX_REVERT_LINE]
+Line editor text > Insert the line as it was [EDITBOX_INSERT_AS_IT_WAS]
+Line editor text > Show the line as it was [EDITBOX_SHOW_AS_IT_WAS]
 Line editor text > Change case >
 Line editor text > Change case > lowercase [GLOBAL_TEXT_LOWERCASE]
 Line editor text > Change case > UPPERCASE [GLOBAL_TEXT_UPPERCASE]

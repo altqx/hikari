@@ -4463,12 +4463,28 @@ Output device: %2</source>
         <translation>줄에 들어가는 효과. 노래방 또는 VSFilter 효과를 적용할 줄을 표시하는 데 사용됩니다</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>편집 전 줄</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>사전에 단어 추가</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>“%1” 단어를 사전에 추가하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>줄 되돌리기</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>편집 전 줄 삽입</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4734,6 +4750,10 @@ Output device: %2</source>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>지금은 문서를 저장할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>되돌릴 내용이 없습니다: 줄이 편집 전 그대로입니다.</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -9666,6 +9686,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>가로 세로 비율 변경…</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>줄 되돌리기</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>편집 전 줄 삽입</translation>
     </message>
     <message>
         <source>Vector clip: freehand</source>
@@ -16039,6 +16071,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>텍스트 위에 표시하며, 줄이 활성 줄이 된 뒤 변경한 부분을 함께 보여 줍니다.</translation>
     </message>
     <message>
         <source>Glossary</source>

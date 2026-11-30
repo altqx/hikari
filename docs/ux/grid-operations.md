@@ -126,6 +126,15 @@ The named G45 obligations transferred from [Painted-Grid accessibility and perfo
 - **Text:** in Grid order, each Line's text after `{\kN}`, N its duration in centiseconds. A gap after the syllables so far adds an empty `{\kN}` syllable first (Aegisub adds none, so its later syllables run early). An overlapping Line's syllable starts after the one before, keeping its whole duration, as in Aegisub. Karaoke tags already in a text stay after the new one, as in Aegisub. A translation is joined the same way when any Line has one.
 - One undo step, "Joining lines as karaoke"; the joined Line is selected.
 
+## The line as it was
+
+[#1213](https://github.com/altqx/hikari/issues/1213), Aegisub's Show Original check, `edit/revert` and `edit/insert_original`. Line editor right click › **Revert the line**, **Insert the line as it was** and **Show the line as it was**, and 3123–3125. "As it was" is used because "Original" is the translation mode's Original text.
+
+- **As it was:** the Line's text and translation when it became active. Moving to another Line takes a new one; editing, applying and undoing don't.
+- **Show the line as it was** (`editor.showAsItWas`, off by default; also Settings › Line editor › Display): a muted box above the Original text and the translation shows each as it was, with removed words struck in red and added words tinted green.
+- **Revert the line:** puts the text and translation back as they were, dropping the draft, as one undo step, "Reverting the line". Times, style and the other fields aren't touched, as in Aegisub. Refused when nothing changed; the status bar says "Nothing to revert: the line is as it was." and no undo step is added. When only the draft changed, the draft is dropped and no step is added.
+- **Insert the line as it was:** inserts the field's text as it was at the caret, over the selection, in the draft.
+
 ## Commands
 
 The Aegisub keys come from Aegisub 3.5's `default_hotkey.json`; Import settings maps the Aegisub ids from a `hotkey.json` (`settings_import_aegisub.cpp`).
@@ -136,6 +145,7 @@ The Aegisub keys come from Aegisub 3.5's `default_hotkey.json`; Import settings 
 | Move lines up / down | 4559, 4560 (Grid) | `grid/move/up`, `grid/move/down` | Alt+Up / Alt+Down | Alt+Up / Alt+Down | Each run of selected lines passes its neighbour; groups move as a unit; one undo step |
 | Split by karaoke syllables | 5359 | `edit/line/split/by_karaoke` | none | none | Grid Split submenu, with the Keep layout check (`grid.splitKaraokeKeepLayout`). Differs from Aegisub: each Line carries every tag in effect before its syllable (Aegisub keeps only the syllable's own), and a refusal adds no undo step |
 | Join as karaoke | 5360 | `edit/line/join/as_karaoke` | none | none | Grid Join submenu. Differs from Aegisub: a gap becomes an empty `{\kN}` syllable (Aegisub adds none, so later syllables run early) |
+| Show the line as it was / Revert the line / Insert the line as it was | 3123, 3124, 3125 (Editor) | Show Original check, `edit/revert`, `edit/insert_original` | none | none | Line editor right click. Revert puts back only the text and translation, as Aegisub does. Import settings mapped `edit/insert_original` to the Translation Assistant before; it now goes to 3125. `tool/translation_assistant/insert_original` still has no counterpart |
 | Delete text, keep tags | 5357 | `edit/clear/text` | none | none | Grid row after Delete text; `edit/clear` imports to Delete text (5157) |
 | Cycle tags in the Grid | 5029 (`GLOBAL_HIDE_TAGS`) | `grid/tag/cycle_hiding` | none | none | Q765; status message names the mode |
 | Tags in the Grid: Show / Replace with symbol / Hide | 5354, 5355, 5356 | `grid/tags/show`, `grid/tags/simplify`, `grid/tags/hide` | none | none | View › Tags in the Grid radio rows |

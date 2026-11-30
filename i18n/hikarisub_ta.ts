@@ -4503,12 +4503,28 @@ Output device: %2</source>
         <translation>வரி விளைவு. கரோக்கி அல்லது VSFilter விளைவுகள் பயன்படுத்தப்பட வேண்டிய வரிகளைக் குறிக்கப் பயன்படுகிறது</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>முன்பு இருந்தபடி வரி</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>சொல்லை அகராதியில் சேர்</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>“%1” என்ற சொல் அகராதியில் சேர்க்கப்படவில்லை.</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>வரியைத் திரும்பப்பெறு</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>முன்பு இருந்தபடி வரியைச் செருகு</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>முன்பு இருந்தபடி வரியைக் காட்டு</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4774,6 +4790,10 @@ Output device: %2</source>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>ஆவணத்தை இப்போது சேமிக்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>திரும்பப்பெற எதுவும் இல்லை: வரி முன்பு இருந்தபடியே உள்ளது.</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -9756,6 +9776,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>தோற்ற விகிதத்தை மாற்றவும்…</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>முன்பு இருந்தபடி வரியைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>வரியைத் திரும்பப்பெறு</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>முன்பு இருந்தபடி வரியைச் செருகு</translation>
     </message>
     <message>
         <source>Vector clip: freehand</source>
@@ -16178,6 +16210,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>முன்பு இருந்தபடி வரியைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>உரைக்கு மேலே, வரி செயலில் உள்ள வரியானதிலிருந்து நீங்கள் மாற்றியவற்றுடன்.</translation>
     </message>
     <message>
         <source>Glossary</source>

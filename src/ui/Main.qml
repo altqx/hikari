@@ -5122,6 +5122,17 @@ ApplicationWindow {
             color: palette.base
         }
     }
+    component AsItWasText: Label {
+        required property int role
+        Layout.fillWidth: true
+        leftPadding: 6
+        rightPadding: 6
+        wrapMode: Text.Wrap
+        textFormat: Text.RichText
+        color: Theme.muted
+        text: root.editor.asItWasDiffs[role] ?? ""
+        Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
+    }
     component RoleField: TextArea {
         id: field
         // MUST KILL: role is a magic int (0 Original, 1 Translated)
@@ -5655,6 +5666,7 @@ ApplicationWindow {
             onAboutToShow: {
                 const row = (root.app.settings.value("workspace.saveTiers") || []).find(r => r.startsWith("dictionary\t"))
                 dictionaryTier = row && row.endsWith("\tmine") ? "mine" : "project"
+                showAsItWasItem.checked = root.editor.showAsItWas
             }
             function wordToTier(word, tier) {
                 return tier === "project" ? qsTranslate("HikariSub.Spelling", "Add “%1” to project dictionary").arg(word)
@@ -5814,6 +5826,30 @@ ApplicationWindow {
                     enabled: splitHereMenu.canSplit && root.video.hasVideo
                     onTriggered: splitHereMenu.run(command, "video")
                 }
+            }
+            ShellMenuItem {
+                command: "EDITBOX_REVERT_LINE"
+                iconRole: "undo"
+                objectName: field.objectName + "RevertLine"
+                text: qsTranslate("HikariSub.Editor", "Revert the line")
+                enabled: !field.readOnly && root.editor.changedSinceActive
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.revertLine()
+            }
+            ShellMenuItem {
+                command: "EDITBOX_INSERT_AS_IT_WAS"
+                iconRole: "edit-paste"
+                objectName: field.objectName + "InsertAsItWas"
+                text: qsTranslate("HikariSub.Editor", "Insert the line as it was")
+                enabled: !field.readOnly && root.editor.hasLine
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd)
+            }
+            ShellMenuItem {
+                id: showAsItWasItem
+                command: "EDITBOX_SHOW_AS_IT_WAS"
+                objectName: field.objectName + "ShowAsItWas"
+                text: qsTranslate("HikariSub.Editor", "Show the line as it was")
+                checkable: true
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.showAsItWas = checked
             }
             ChangeCaseMenu {
                 shellRoot: root
@@ -8209,6 +8245,11 @@ ApplicationWindow {
                         onKeepRequested: root.review.keepLine()
                     }
 
+                    AsItWasText {
+                        objectName: "lineTextAsItWas"
+                        role: 0
+                        visible: root.editor.showAsItWas && root.editor.hasLine && lineTextSlot.visible
+                    }
                     Item {
                         id: lineTextSlot
                         objectName: "lineTextSlot"
@@ -8240,6 +8281,11 @@ ApplicationWindow {
                             visible: root.editor.translationMode
                             text: qsTranslate("HikariSub.Editor", "Original text")
                         }
+                    }
+                    AsItWasText {
+                        objectName: "translationTextAsItWas"
+                        role: 1
+                        visible: root.editor.showAsItWas && root.editor.hasLine && translationTextSlot.visible
                     }
                     Item {
                         id: translationTextSlot
@@ -12411,6 +12457,9 @@ ApplicationWindow {
         case "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE": root.app.splitAtCursor("estimate", field.role, field.selectionStart); return true
         case "EDITBOX_SPLIT_AT_CURSOR_KEEP": root.app.splitAtCursor("keep", field.role, field.selectionStart); return true
         case "EDITBOX_SPLIT_AT_CURSOR_VIDEO": if (root.video.hasVideo) root.app.splitAtCursor("video", field.role, field.selectionStart); return true
+        case "EDITBOX_SHOW_AS_IT_WAS": root.editor.showAsItWas = !root.editor.showAsItWas; return true
+        case "EDITBOX_REVERT_LINE": root.editor.revertLine(); return true
+        case "EDITBOX_INSERT_AS_IT_WAS": root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd); return true
         case "EDITBOX_SET_DOUBTFUL": root.editor.toggleUnconfirmedAndAdvance(); return true
         case "EDITBOX_TRIGGER_COMPLETION":
             root.editor.tagList.trigger(field.text, field.cursorPosition, field.role)
