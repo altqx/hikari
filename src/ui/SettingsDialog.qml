@@ -898,7 +898,7 @@ DialogWindow {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 960
-        Layout.preferredHeight: 560
+        Layout.preferredHeight: 596
         Layout.minimumWidth: 720
         Layout.minimumHeight: 360
 
