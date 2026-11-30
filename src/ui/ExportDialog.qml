@@ -264,6 +264,7 @@ DialogWindow {
         columnSpacing: 12
         rowSpacing: 12
         Layout.fillWidth: true
+        Layout.alignment: Qt.AlignTop
         Layout.preferredWidth: 712
 
         RowLabel { text: qsTr("Format") }
