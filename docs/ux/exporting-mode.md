@@ -14,7 +14,7 @@ A window, radius 6, 760 wide. The form keeps today's rows in a two-column grid, 
 - one group per [kind](../export.md#the-report) that occurred, headed "Position · 2" in semibold, then one row per Line: its Grid row in `muted` monospace and what was lost;
 - choosing a row selects the Line in the Grid; the chosen row has the `select` fill.
 
-The footer says "Choose a line to select it in the Grid." in `muted` with **Show the file** (quiet) and **Close** (primary). When nothing was lost, the report is one line on `success` at 14 %: "Saved sprite-fright.en.srt · 412 lines · nothing lost".
+The footer says "Choose a line to select it in the Grid." in `muted` with **Show the file** (quiet) and **Close** (primary). When nothing was lost, the report is one line on [`success` at 14 %](visual-language.md#semantic-appearance-tokens): "Saved sprite-fright.en.srt · 412 lines · nothing lost".
 
 A write that fails shows, under the form, the `notice-warning` glyph in `danger`, the reason ("Couldn't write sprite-fright.en.srt: the folder is read-only."), **Choose another folder…** and **Details**; Export stays.
 

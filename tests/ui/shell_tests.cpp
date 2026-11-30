@@ -1207,8 +1207,8 @@ private slots:
         filter->setProperty("text", QStringLiteral("kept"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         filter->setProperty("text", QStringLiteral("nothing like it"));
-        QTRY_VERIFY(item("homeNoRecent")->isVisible());
-        QCOMPARE(item("homeNoRecent")->property("text").toString(), QStringLiteral("No matching files"));
+        QTRY_VERIFY(item("homeNoMatch")->isVisible());
+        QCOMPARE(item("homeNoMatch")->property("text").toString(), QStringLiteral("Nothing matches “nothing like it”."));
         filter->setProperty("text", QString());
         QTRY_COMPARE(list->property("count").toInt(), 2);
         QTRY_VERIFY(visualItem("homeRemove1"));
@@ -1219,7 +1219,7 @@ private slots:
         list->setProperty("currentIndex", 0);
         press(Qt::Key_Delete);
         QTRY_VERIFY(item("homeNoRecent")->isVisible());
-        QCOMPARE(item("homeNoRecent")->property("text").toString(), QStringLiteral("No recent files"));
+        QVERIFY(!item("homeNoMatch")->isVisible());
         QVERIFY(!filter->isVisible());
     }
 
@@ -1250,8 +1250,9 @@ private slots:
         press(Qt::Key_Escape);
         QTRY_VERIFY(!item<QObject>("homeRowMenu")->property("visible").toBool());
         list->forceActiveFocus(Qt::TabFocusReason);
-        const QStringList order{QStringLiteral("homeFilter"), QStringLiteral("homeOpenVideo"), QStringLiteral("homeOpenFolder"),
-                                QStringLiteral("homeOpen"), QStringLiteral("homeNew")};
+        const QStringList order{QStringLiteral("homeFilter"), QStringLiteral("homeMore"), QStringLiteral("homeOpenVideo"),
+                                QStringLiteral("homeOpenFolder"), QStringLiteral("homeOpen"), QStringLiteral("homeNew"),
+                                QStringLiteral("homeQuickOpen")};
         for (const QString &name : order) {
             press(Qt::Key_Tab, Qt::ShiftModifier);
             QQuickItem *focused = window->activeFocusItem();
@@ -1278,15 +1279,15 @@ private slots:
         }
         restartWith(options);
         QTRY_VERIFY(item("homePage")->isVisible());
-        QTRY_VERIFY(item("homeSession")->isVisible());
-        QCOMPARE(item("homeSessionDocuments")->property("text").toString(), QStringLiteral("1 document · episode.ass"));
-        QVERIFY(QMetaObject::invokeMethod(item("homeRestore"), "clicked"));
+        QTRY_COMPARE(item("homeContinue")->property("shows").toString(), QStringLiteral("session"));
+        QCOMPARE(item("homeContinueLine")->property("text").toString(), QStringLiteral("1 document · episode.ass"));
+        QVERIFY(QMetaObject::invokeMethod(item("homeContinueRestore"), "clicked"));
         QTRY_VERIFY(!item("homePage")->isVisible());
         QCOMPARE(window->title(), QStringLiteral("episode.ass - HikariSub"));
         QVERIFY(application->reviewCloseTab(0).isEmpty());
         application->finishClose();
         QTRY_VERIFY(item("homePage")->isVisible());
-        QTRY_VERIFY(!item("homeSession")->isVisible());
+        QTRY_VERIFY(!item("homeContinue")->isVisible());
         restartWith(app::Application::Options());
     }
 
@@ -1301,14 +1302,14 @@ private slots:
             QVERIFY(first.openFile(episode));
         }
         restartWith(options);
-        QTRY_VERIFY(item("homeSession")->isVisible());
+        QTRY_VERIFY(item("homeContinue")->isVisible());
         auto *root = engine->rootObjects().first();
         QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "toggleSideBar", Q_ARG(QVariant, true)));
         QVERIFY(QMetaObject::invokeMethod(root, "toggleSideBar", Q_ARG(QVariant, true)));
         QVERIFY(QMetaObject::invokeMethod(root, "resizeSideBar", Q_ARG(QVariant, false), Q_ARG(QVariant, 300),
                                           Q_ARG(QVariant, true)));
-        QVERIFY(QMetaObject::invokeMethod(item("homeRestore"), "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(item("homeContinueRestore"), "clicked"));
         QTRY_VERIFY(!item("homePage")->isVisible());
         QCOMPARE(window->title(), QStringLiteral("episode.ass - HikariSub"));
         QVERIFY(application->reviewCloseTab(0).isEmpty());
@@ -1326,6 +1327,9 @@ private slots:
         app::Application::Options options;
         options.settingsFile = dir.filePath(QStringLiteral("shots/hikari.ini"));
         options.playbackAudio = false;
+        options.plugins = {dir.filePath(QStringLiteral("shots/plugins")), dir.filePath(QStringLiteral("shots/plugin-data")),
+                           dir.filePath(QStringLiteral("shots/cache")), dir.filePath(QStringLiteral("shots/plugins.json"))};
+        options.marketplace = {QUrl(QStringLiteral("http://127.0.0.1:9/")), {}};
         const QString gone = writeFile(dir, "shots/Episode 01 signs.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,g\n");
         {
             app::Application first(options);
@@ -1341,16 +1345,16 @@ private slots:
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
         auto *root = engine->rootObjects().first();
-        for (const QSize size : {QSize(1280, 800), QSize(900, 680)}) {
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800), QSize(900, 680)}) {
             window->resize(size);
             for (const auto code : ui::theme::kCodes) {
                 settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
                 auto *controls = root->property("palette").value<QObject *>();
                 QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
-                QTRY_VERIFY(item("homeSession")->isVisible());
+                QTRY_VERIFY(item("homeContinue")->isVisible());
                 item("homeRecentList")->forceActiveFocus(Qt::TabFocusReason);
                 QTest::qWait(200);
-                const QString name = size.width() < 1000 ? QStringLiteral("/home-narrow-") : QStringLiteral("/home-");
+                const QString name = QStringLiteral("/home-%1x%2-").arg(size.width()).arg(size.height());
                 QVERIFY(window->grabWindow().save(out + name + ui::theme::codeName(code) + QStringLiteral(".png")));
             }
         }
@@ -4234,7 +4238,7 @@ private slots:
             {"shapesMessages", QStringLiteral("shape-editing"),
              box(QStringLiteral("Vector shape editing"), QStringLiteral("Enter a name for the new shape."), QStringLiteral("error"))},
             {"fontCollectorMessages", QStringLiteral("font-collector"),
-             box(QStringLiteral("Font collector"), QStringLiteral("Select the folder where you want to copy fonts"),
+             box(QStringLiteral("Collect fonts"), QStringLiteral("Select the folder where you want to copy fonts"),
                  QStringLiteral("warning"))},
         };
         for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
@@ -7733,7 +7737,7 @@ private slots:
             {QStringLiteral("Automation script"), named("automationScriptMenu")},
             {QStringLiteral("Automation recommended script"), named("recommendedMenu")},
             {QStringLiteral("Home row"), named("homeRowMenu")},
-            {QStringLiteral("Home project row"), named("homeProjectsRowMenu")},
+            {QStringLiteral("Home More"), named("homeMoreMenu")},
             {QStringLiteral("Reference tray"), named("referenceOccurrenceMenu")},
             {QStringLiteral("Tag button"), named("tagButtonMenu")},
             {QStringLiteral("Tag list"), named("lineTextTagListOptions")},
@@ -12264,8 +12268,12 @@ private slots:
 
         auto *top = engine->rootObjects().first();
         QVERIFY(item("homePage")->isVisible());
-        QVERIFY(!item("homeWhatsNew")->isVisible());
-        QVERIFY(!window->findChild<QObject *>(QStringLiteral("whatsNewCard")));
+        QQuickItem *card = item("homeWhatsNew");
+        QTRY_VERIFY(card->isVisible());
+        QCOMPARE(item("whatsNewHeading")->property("text").toString(), QStringLiteral("New in 0.1.3"));
+        QVERIFY(QMetaObject::invokeMethod(item("whatsNewAll"), "clicked"));
+        QCOMPARE(hikari::test::desktop::opened(), QList<QUrl>{app::WhatsNew::allReleaseNotesUrl(options.updateFeed)});
+        hikari::test::desktop::clear();
         auto *dialog = lazyWindow("whatsNewDialog");
         QVERIFY(dialog);
         auto *menuItem = named("whatsNewMenuItem");
@@ -12291,11 +12299,9 @@ private slots:
         application->updates().setAutoCheck(true);
         QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
         QTRY_VERIFY(dialog->isVisible());
-        if (whatsNew.state() == QLatin1String("fetching")) {
+        if (whatsNew.state() == QLatin1String("fetching"))
             QCOMPARE(dialogItem("whatsNewDialog", "whatsNewEmptyTitle")->property("text").toString(),
                      QStringLiteral("Fetching the release notes…"));
-            QVERIFY(!item("homeWhatsNew")->isVisible());
-        }
         QTRY_COMPARE(whatsNew.state(), QStringLiteral("ready"));
         QTRY_VERIFY(dialogItem("whatsNewDialog", "whatsNewDialogNotes")->isVisible());
         QVERIFY(!dialogItem("whatsNewDialog", "whatsNewEmpty")->isVisible());
@@ -12311,50 +12317,30 @@ private slots:
         QTest::keyClick(dialog, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->isVisible());
 
-        QTRY_VERIFY(item("homeWhatsNew")->isVisible());
-        window->resize(1280, 800);
-        QQuickItem *card = item("whatsNewCard");
-        QVERIFY(card);
-        QTRY_VERIFY(card->isVisible());
-        QCOMPARE(item<QObject>("whatsNewSince")->property("text").toString(), QStringLiteral("Since 0.1.1"));
-        QCOMPARE(item("whatsNewNotes")->property("count").toInt(), 2);
-        QQuickItem *newest = findItem(card, QStringLiteral("releaseNotes0"));
+        QVERIFY(QMetaObject::invokeMethod(item("whatsNewAll"), "clicked"));
+        QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(hikari::test::desktop::opened().isEmpty());
+        QQuickItem *notesView = dialogItem("whatsNewDialog", "whatsNewDialogNotes");
+        QQuickItem *newest = findItem(notesView, QStringLiteral("releaseNotes0"));
         QVERIFY(newest);
         QCOMPARE(findItem(newest, QStringLiteral("releaseName"))->property("text").toString(), QStringLiteral("HikariSub 0.1.3"));
         QCOMPARE(findItem(newest, QStringLiteral("releaseName"))->property("textFormat").toInt(), int(Qt::PlainText));
-        QQuickItem *older = findItem(card, QStringLiteral("releaseNotes1"));
+        QQuickItem *older = findItem(notesView, QStringLiteral("releaseNotes1"));
         QVERIFY(older);
         QCOMPARE(findItem(older, QStringLiteral("releaseName"))->property("text").toString(), QStringLiteral("HikariSub 0.1.2"));
         QVERIFY(!findItem(older, QStringLiteral("releasePrerelease"))->isVisible());
         const QString text = findItem(newest, QStringLiteral("releaseText"))->property("text").toString();
         QVERIFY2(!text.contains(QStringLiteral("<img")) && !text.contains(QStringLiteral("## ")), qPrintable(text));
-        QVERIFY(QMetaObject::invokeMethod(item("whatsNewAll"), "click"));
-        QCOMPARE(hikari::test::desktop::opened(), QList<QUrl>{app::WhatsNew::allReleaseNotesUrl(options.updateFeed)});
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->isVisible());
+
+        window->resize(1280, 800);
         QQuickItem *recent = item("homeRecent");
         QTRY_VERIFY(card->mapToScene(QPointF()).x() >= recent->mapToScene(QPointF(recent->width(), 0)).x());
-        QQuickItem *none = item("homeNoRecent");
-        QVERIFY(none->isVisible());
-        QVERIFY2(none->mapToItem(recent, QPointF()).y() < 80, qPrintable(QString::number(none->mapToItem(recent, QPointF()).y())));
+        QVERIFY(item("homeNoRecent")->isVisible());
         window->resize(900, 680);
-        QTRY_VERIFY(card->mapToScene(QPointF()).y() >= recent->mapToScene(QPointF(0, recent->height())).y());
-        QTRY_COMPARE(card->width(), recent->width());
-        {
-            auto *notes = item("whatsNewNotes")->property("contentItem").value<QQuickItem *>();
-            QTRY_VERIFY(notes->property("contentHeight").toReal() > notes->height() + 100);
-            const QPointF over = notes->mapToScene(QPointF(notes->width() / 2, notes->height() / 2));
-            auto wheel = [&](QPoint pixels, QPoint angle, Qt::MouseEventSource source) {
-                QWheelEvent event(over, window->mapToGlobal(over), pixels, angle, Qt::NoButton, Qt::NoModifier,
-                                  Qt::NoScrollPhase, false, source);
-                QCoreApplication::sendEvent(window, &event);
-            };
-            wheel({}, {0, -120}, Qt::MouseEventNotSynthesized);
-            const qreal notch = QGuiApplication::styleHints()->wheelScrollLines()
-                                * QFontMetricsF(QGuiApplication::font()).lineSpacing();
-            QCOMPARE(notes->property("contentY").toReal(), std::round(notch));
-            wheel({0, -7}, {0, -56}, Qt::MouseEventSynthesizedBySystem);
-            QCOMPARE(notes->property("contentY").toReal(), std::round(notch + 7));
-            notes->setProperty("contentY", 0);
-        }
+        QTRY_VERIFY(card->mapToScene(QPointF(0, card->height())).y() <= recent->mapToScene(QPointF()).y());
+        QVERIFY(!item("whatsNewPicture")->isVisible());
 
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
         if (!out.isEmpty()) {
@@ -13032,6 +13018,96 @@ private slots:
             QStringLiteral("Videos with embedded subtitles (*.mkv *.ogm)")));
     }
 
+    void exportAndCollectFontsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        const QSize screen = QGuiApplication::primaryScreen()->size();
+        window->resize(screen);
+        const QString size = QStringLiteral("%1x%2").arg(screen.width()).arg(screen.height());
+        const QString path = dir.filePath(QStringLiteral("shots.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, "
+                    "Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+                    "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+                    "MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n"
+                    "Style: Sign,Nowhere,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n"
+                    "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Hello{\\i0}\n"
+                    "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\clip(0,0,10,10)}Clipped\n"
+                    "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\fad(100,100)\\frz10\\fnTimes\\b1}Faded\n"
+                    "Dialogue: 0,0:00:04.00,0:00:05.00,Sign,,0,0,0,,{\\pos(10,10)}Sign\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto fonts = std::make_unique<hikari::testing::FakeFonts>();
+        fonts->faces = {{"Arial", 400, false, "/fonts/arial.ttf"}, {"Times", 400, false, "/fonts/times.ttf"}};
+        application->fontCollector().setFontService(std::move(fonts));
+        auto *root = engine->rootObjects().first();
+        const auto grab = [&](QObject *dialog, const QString &name) {
+            auto *w = qobject_cast<QQuickWindow *>(dialog);
+            QVERIFY(w);
+            QVERIFY(QQuickTest::qWaitForPolish(w));
+            QTest::qWait(300);
+            QVERIFY(w->grabWindow().save(out + u'/' + name + u'-' + ui::theme::current().id + u'-' + size + QStringLiteral(".png")));
+        };
+        const auto useTheme = [&](ui::theme::Code code) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        };
+        QObject *exportDialog = nullptr;
+        const auto openExport = [&] {
+            QVERIFY(QMetaObject::invokeMethod(root, "openExportDialog"));
+            QTRY_VERIFY((exportDialog = root->findChild<QObject *>(QStringLiteral("exportDialog"))) &&
+                        exportDialog->property("visible").toBool());
+            dialogItem("exportDialog", "exportFormat")->setProperty("currentIndex", 0);
+            dialogItem("exportDialog", "exportDestination")->setProperty("text", dir.filePath(QStringLiteral("shots.srt")));
+            QFile::remove(dir.filePath(QStringLiteral("shots.srt")));
+        };
+        const auto closeExport = [&] {
+            QVERIFY(QMetaObject::invokeMethod(exportDialog, "close"));
+            QTRY_VERIFY(!exportDialog->property("visible").toBool());
+        };
+        // The offscreen platform keeps a hidden window's old content size, so every form is shot before a report grows it.
+        std::optional<qreal> formTop;
+        for (const auto code : ui::theme::kCodes) {
+            useTheme(code);
+            openExport();
+            const qreal top = dialogItem("exportDialog", "exportFormat")->mapToScene({0, 0}).y();
+            QCOMPARE(top, formTop.value_or(top));
+            formTop = top;
+            grab(exportDialog, QStringLiteral("export-form"));
+            closeExport();
+        }
+        for (const auto code : ui::theme::kCodes) {
+            useTheme(code);
+            openExport();
+            QVERIFY(QMetaObject::invokeMethod(dialogItem("exportDialog", "exportRun"), "click"));
+            QTRY_VERIFY(exportDialog->property("reported").toBool());
+            grab(exportDialog, QStringLiteral("export-report"));
+            closeExport();
+
+            QVERIFY(QMetaObject::invokeMethod(root, "openFontCollector"));
+            QObject *fontsDialog = nullptr;
+            QTRY_VERIFY((fontsDialog = root->findChild<QObject *>(QStringLiteral("fontCollectorDialog"))) &&
+                        fontsDialog->property("visible").toBool());
+            grab(fontsDialog, QStringLiteral("fonts-start"));
+            QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
+            QVERIFY(application->fontCollector().waitIdle());
+            grab(fontsDialog, QStringLiteral("fonts-checked"));
+            QVERIFY(QMetaObject::invokeMethod(fontsDialog, "close"));
+            QTRY_VERIFY(!fontsDialog->property("visible").toBool());
+        }
+    }
+
     void fontCollectorDemuxesMkvFonts()
     {
         const QString subs = writeFile(dir, "mkvfonts.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,x\n");
@@ -13194,7 +13270,7 @@ private slots:
                  QStringLiteral("Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted."));
         dialogItem("fontCollectorDialog", "fontCollectorPath")->setProperty("text", QString());
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
-        answerMessage("fontCollectorMessages", QStringLiteral("Font collector"),
+        answerMessage("fontCollectorMessages", QStringLiteral("Collect fonts"),
                       QStringLiteral("Select the folder where you want to link fonts"));
 
         const QString folder = QDir::toNativeSeparators(dir.filePath(QStringLiteral("linked")));
@@ -13288,43 +13364,63 @@ private slots:
 
         auto *session = application->files().session(*application->workspace().editingTarget());
         const auto lines = session->document().lines();
-        auto *logView = dialogItem("fontCollectorDialog", "fontCollectorLog");
-        QVERIFY(logView);
-        const auto pointAt = [&](int offset) {
-            QRectF r;
-            QMetaObject::invokeMethod(logView, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, offset));
-            const QPointF local(r.x() + 1.5, r.center().y());
-            int hit = -1;
-            QMetaObject::invokeMethod(logView, "positionAt", Q_RETURN_ARG(int, hit), Q_ARG(qreal, local.x()),
-                                      Q_ARG(qreal, local.y()));
-            return std::pair{logView->mapToScene(local).toPoint(), hit};
-        };
-        for (const QString &at : {QStringLiteral("In lines: 2"), QStringLiteral(" - Sign tabs: 1"),
-                                  QStringLiteral("Font not found")}) {
-            const int offset = int(check.indexOf(at));
-            QCOMPARE(pointAt(offset).second, offset);
+        QStringList rows;
+        for (const QVariant &row : collector.rows()) {
+            const QVariantMap r = row.toMap();
+            rows << QStringLiteral("%1 %2 %3 %4 %5").arg(r.value(QStringLiteral("family")).toString(),
+                                                         r.value(QStringLiteral("bold")).toString(),
+                                                         r.value(QStringLiteral("status")).toString(),
+                                                         r.value(QStringLiteral("file")).toString(),
+                                                         r.value(QStringLiteral("lines")).toString());
         }
-        const auto lineNumber = pointAt(int(check.indexOf(QStringLiteral("In lines: 2")) + 10));
-        QTest::mouseDClick(collectorWindow, Qt::LeftButton, Qt::NoModifier, lineNumber.first);
+        QCOMPARE(rows, (QStringList{QStringLiteral("Arial 400 found arial.ttf 1"), QStringLiteral("Times 400 found times.ttf 1"),
+                                    QStringLiteral("Nowhere 400 missing  1")}));
+        QCOMPARE(collector.rows().value(0).toMap().value(QStringLiteral("notes")).toString(), QStringLiteral("Styles: Default"));
+        QVERIFY(collector.rows().value(2).toMap().value(QStringLiteral("notes")).toString().startsWith(QStringLiteral("Styles: Sign")));
+        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorLogEmpty")->isVisible());
+        QCOMPARE(dialogItem("fontCollectorDialog", "fontCollectorSummary")->property("text").toString(),
+                 QStringLiteral("3 font(s) · 1 missing."));
+        QQuickItem *missingRow = nullptr;
+        QTRY_VERIFY((missingRow = dialogItem("fontCollectorDialog", "fontCollectorRow2")));
+        QCOMPARE(missingRow->height(), 22.0);
+        QCOMPARE(findItem(missingRow, QStringLiteral("fontCollectorRowFile"))->property("text").toString(),
+                 QStringLiteral("Not on this computer"));
+        for (int i = 0; i < 3; ++i) {
+            auto *family = findItem(dialogItem("fontCollectorDialog", qPrintable(QStringLiteral("fontCollectorRow%1").arg(i))),
+                                    QStringLiteral("fontCollectorRowFamily"));
+            QVERIFY2(!family->property("truncated").toBool(), qPrintable(family->property("text").toString()));
+        }
+        auto *foundRow = dialogItem("fontCollectorDialog", "fontCollectorRow0");
+        QVERIFY(!findItem(foundRow, QStringLiteral("fontCollectorRowGlyph"))->isVisible());
+        auto *missingGlyph = findItem(missingRow, QStringLiteral("fontCollectorRowGlyph"));
+        QVERIFY(missingGlyph->isVisible());
+        QCOMPARE(missingGlyph->property("iconRole").toString(), QStringLiteral("notice-error"));
+        QCOMPARE(findItem(foundRow, QStringLiteral("fontCollectorRowFamily"))->x(),
+                 findItem(missingRow, QStringLiteral("fontCollectorRowFamily"))->x());
+        QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorRow1"), "clicked"));
         QTRY_COMPARE(session->selection().active, std::optional(lines[1]->id));
-        QSignalSpy styleRequested(&collector, &app::FontCollectorController::styleRequested);
-        const auto styleTab = pointAt(int(check.indexOf(QStringLiteral(" - Sign tabs: 1")) + 14));
-        QTest::mouseDClick(collectorWindow, Qt::LeftButton, Qt::NoModifier, styleTab.first);
+        QVERIFY(QMetaObject::invokeMethod(missingRow, "clicked"));
         QTRY_COMPARE(session->selection().active, std::optional(lines[2]->id));
-        QCOMPARE(styleRequested.size(), 1);
-        QCOMPARE(styleRequested.at(0).at(0).toString(), QStringLiteral("Sign"));
-        QTRY_VERIFY(named("styleManager")->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(named("styleManager"), "closeManager"));
-        // Offscreen gives the keyboard back to no window when the manager's window closes.
         collectorWindow->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(collectorWindow));
+        auto *startButton = dialogItem("fontCollectorDialog", "fontCollectorStart");
+        QVERIFY(QString::fromLatin1(startButton->metaObject()->className()).startsWith(QLatin1String("PrimaryButton")));
+        startButton->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(startButton->hasActiveFocus());
+        auto *startMenu = dialog->findChild<QObject *>(QStringLiteral("fontCollectorStartMenuPopup"));
+        QVERIFY(startMenu);
+        QTest::keyClick(collectorWindow, Qt::Key_Down, Qt::AltModifier);
+        QTRY_VERIFY(startMenu->property("opened").toBool());
+        QTest::keyClick(collectorWindow, Qt::Key_Escape);
+        QTRY_VERIFY(!startMenu->property("visible").toBool());
+        QVERIFY(dialog->property("visible").toBool());
 
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorOption1"), "click"));
         QCOMPARE(application->settingsStore()->integer("fontCollector.action"), 1);
         QVERIFY(dialogItem("fontCollectorDialog", "fontCollectorPath")->property("enabled").toBool());
         dialogItem("fontCollectorDialog", "fontCollectorPath")->setProperty("text", QString());
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
-        answerMessage("fontCollectorMessages", QStringLiteral("Font collector"),
+        answerMessage("fontCollectorMessages", QStringLiteral("Collect fonts"),
                       QStringLiteral("Select the folder where you want to copy fonts"));
 
         auto *pathField = dialogItem("fontCollectorDialog", "fontCollectorPath");
@@ -13397,10 +13493,10 @@ private slots:
         };
         const QString exists = QStringLiteral("“collected.zip” already exists.");
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
-        answerMessage("fontCollectorMessages", QStringLiteral("Font collector"), exists, QStringLiteral("cancel"));
+        answerMessage("fontCollectorMessages", QStringLiteral("Collect fonts"), exists, QStringLiteral("cancel"));
         QCOMPARE(collector.stage(), int(app::FontCollectorController::Done));
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
-        answerMessage("fontCollectorMessages", QStringLiteral("Font collector"), exists, QStringLiteral("replace"));
+        answerMessage("fontCollectorMessages", QStringLiteral("Collect fonts"), exists, QStringLiteral("replace"));
         QVERIFY(collector.waitIdle());
         QCOMPARE(collector.stage(), int(app::FontCollectorController::Review));
         QCOMPARE(readZip(), QByteArray("previous archive"));
@@ -13408,7 +13504,7 @@ private slots:
         QCOMPARE(collector.stage(), int(app::FontCollectorController::Options));
         QCOMPARE(readZip(), QByteArray("previous archive"));
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
-        answerMessage("fontCollectorMessages", QStringLiteral("Font collector"), exists, QStringLiteral("replace"));
+        answerMessage("fontCollectorMessages", QStringLiteral("Collect fonts"), exists, QStringLiteral("replace"));
         QVERIFY(collector.waitIdle());
         QCOMPARE(collector.stage(), int(app::FontCollectorController::Review));
         collector.apply(false);
@@ -13448,7 +13544,7 @@ private slots:
                 QCOMPARE(collector.stage(), int(app::FontCollectorController::Review));
                 QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorAcknowledge"), "click"));
                 QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorApply"), "click"));
-                answerMessage("fontCollectorMessages", QStringLiteral("Font collector"),
+                answerMessage("fontCollectorMessages", QStringLiteral("Collect fonts"),
                               QStringLiteral("2 font files already exist in “%1”.").arg(collector.copyPath()), choice);
                 QVERIFY(collector.waitIdle());
             };
@@ -17357,8 +17453,7 @@ private slots:
             {{"saveLayoutSave", Accept}, {"saveLayoutCancel", Reject}},
             {{"selectRun", Accept}, {"selectClose", Reject}},
             {{"translationShiftClose", Reject}},
-            {{"fontCollectorStart", Accept}, {"fontCollectorStartOnTabs", Action}, {"fontCollectorCancel", Reject},
-             {"fontCollectorClose", Reject}},
+            {{"fontCollectorStart", Accept}, {"fontCollectorClose", Reject}},
             {{"clashReviewApply", Accept}, {"clashReviewCancel", Reject}},
             {{"listChooserTake", Accept}, {"listChooserCancel", Reject}},
             {{"fontPickerOk", Accept}, {"fontPickerCancel", Reject}},
@@ -18829,6 +18924,102 @@ private slots:
             save(QStringLiteral("rename-taken-") + code);
             QVERIFY(QMetaObject::invokeMethod(canvas, "cancelRename"));
             QTRY_VERIFY(visualItem("nodeRenameField") == nullptr);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
+    void nodeGraphSelectionAndClipboardScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_CLIP_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_CLIP_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1c-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1c.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        canvas->setProperty("minimapShown", true);
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        effects.setSelection({QStringLiteral("palette"), QStringLiteral("place")});
+        QVERIFY(effects.copySelection());
+        const QPointF below = cardPoint(QStringLiteral("palette")) + QPointF(0, 220);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "pasteAt", Q_ARG(QVariant, below)));
+        QTRY_COMPARE(effects.selection().size(), 2);
+        QVERIFY(effects.selection().contains(QStringLiteral("place_2")) && effects.selection().contains(QStringLiteral("palette_2")));
+        const auto shown = [&](const char *name, const QString &shot) {
+            auto *popup = item<QObject>(name);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            save(shot);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+
+            effects.setSelection({QStringLiteral("place_2"), QStringLiteral("palette_2")});
+            QVERIFY(QMetaObject::invokeMethod(canvas, "frameSelection"));
+            save(QStringLiteral("pasted-") + code);
+            canvas->setProperty("zoom", 0.8);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+
+            effects.setSelection({QStringLiteral("place")});
+            canvas->setProperty("box", QVariantMap{{QStringLiteral("from"), cardPoint(QStringLiteral("place")) + QPointF(-30, 100)},
+                                                   {QStringLiteral("to"), cardPoint(QStringLiteral("palette")) + QPointF(80, -30)}});
+            save(QStringLiteral("box-") + code);
+            canvas->setProperty("box", QVariant());
+
+            effects.setSelection({QStringLiteral("place"), QStringLiteral("palette")});
+            canvas->setProperty("dragBy", QVariantMap{{QStringLiteral("lead"), QString()}, {QStringLiteral("dx"), 60},
+                                                      {QStringLiteral("dy"), 40}});
+            save(QStringLiteral("moving-") + code);
+            canvas->setProperty("dragBy", QVariant());
+
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("node-menu-") + code);
+            effects.setSelection({});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openCanvas", Q_ARG(QVariant, below + QPointF(260, 0))));
+            shown("nodeCanvasMenu", QStringLiteral("canvas-menu-") + code);
+
+            auto *options = item<QObject>("panelOptionsMenu");
+            QVERIFY(QMetaObject::invokeMethod(options, "openFor", Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphDock"))),
+                                              Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphHeader")))));
+            shown("panelOptionsMenu", QStringLiteral("graph-options-") + code);
         }
         QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
@@ -21122,6 +21313,73 @@ private slots:
         QCOMPARE(lines[2]->end.value.microseconds(), 2'560'000);
     }
 
+    void theLineAsItWasShowsRevertsAndInserts()
+    {
+        application->editor().setShowTags(true);
+        QVERIFY(application->openFile(writeStyled("as-it-was.ass",
+                                                  "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one two\n"
+                                                  "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,three\n")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one two"));
+        auto *session = targetSession();
+        auto &editor = application->editor();
+        auto *box = item("lineTextAsItWas");
+        auto *show = text->findChild<QObject *>(QStringLiteral("lineTextShowAsItWas"));
+        auto *revert = text->findChild<QObject *>(QStringLiteral("lineTextRevertLine"));
+        auto *insert = text->findChild<QObject *>(QStringLiteral("lineTextInsertAsItWas"));
+        QVERIFY(box && show && revert && insert);
+        QVERIFY(!box->isVisible());
+        QVERIFY(!revert->property("enabled").toBool());
+
+        show->setProperty("checked", true);
+        QVERIFY(QMetaObject::invokeMethod(show, "triggered"));
+        QVERIFY(editor.showAsItWas());
+        QCOMPARE(application->settingsStore()->value(QStringLiteral("editor.showAsItWas")).toBool(), true);
+        QTRY_VERIFY(box->isVisible());
+        QCOMPARE(box->property("text").toString(), QStringLiteral("one two"));
+
+        editor.textEdited(QStringLiteral("one three"), 9);
+        QVERIFY(editor.commit());
+        const auto steps = session->history().size();
+        QTRY_VERIFY(revert->property("enabled").toBool());
+        const QString diff = box->property("text").toString();
+        QVERIFY2(diff.contains(QStringLiteral(">two</s>")) && diff.contains(QStringLiteral(">three</span>")), qPrintable(diff));
+
+        QVERIFY(QMetaObject::invokeMethod(revert, "triggered"));
+        QTRY_COMPARE(session->document().lines()[0]->text, std::u8string(u8"one two"));
+        QCOMPARE(session->history().size(), steps + 1);
+        QCOMPARE(session->history().back().name, std::string("Reverting the line"));
+        QVERIFY(!editor.revertLine());
+        QCOMPARE(session->history().size(), steps + 1);
+        QCOMPARE(editor.problem(), QStringLiteral("Nothing to revert: the line is as it was."));
+
+        editor.textEdited(QStringLiteral("one"), 3);
+        QVERIFY(editor.revertLine());
+        QCOMPARE(session->history().size(), steps + 1);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one two"));
+
+        QVERIFY(editor.undo());
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one three"));
+        QCOMPARE(box->property("text").toString().contains(QStringLiteral(">two</s>")), true);
+
+        text->forceActiveFocus();
+        text->setProperty("cursorPosition", 3);
+        QVERIFY(QMetaObject::invokeMethod(insert, "triggered"));
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("oneone two three"));
+
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_End);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("three"));
+        QCOMPARE(session->document().lines()[0]->text, std::u8string(u8"oneone two three"));
+        QCOMPARE(box->property("text").toString(), QStringLiteral("three"));
+        QVERIFY(!revert->property("enabled").toBool());
+        editor.setShowAsItWas(false);
+        QTRY_VERIFY(!box->isVisible());
+        QCOMPARE(application->settingsStore()->value(QStringLiteral("editor.showAsItWas")).toBool(), false);
+    }
+
     void enterOnTheLastMicroDvdLineCountsFrames()
     {
         for (const bool withRate : {true, false}) {
@@ -21370,6 +21628,7 @@ private slots:
             {"settingsPageLineEditor",
              {{"editor.hideTags", "Hide tags"},
               {"editor.timesToFramesSwitch", "Show video frames instead of times"},
+              {"editor.showAsItWas", "Show the line as it was"},
               {"editor.dontGoToNextLineOnTimesEdit", "Stay on the line when editing times"},
               {"editor.allowNumpadHotkeys", "Use numpad shortcuts in text fields"},
               {"editor.softLineBreak", "Shift+Enter inserts a soft line break (\\n)"},

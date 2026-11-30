@@ -2726,6 +2726,28 @@
    ]
   },
   {
+   "role": "zoom-in",
+   "file": "zoom-in.svg",
+   "label": "Zoom in",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ]
+  },
+  {
+   "role": "zoom-out",
+   "file": "zoom-out.svg",
+   "label": "Zoom out",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ]
+  },
+  {
    "role": "volume",
    "file": "volume.svg",
    "label": "Volume",
@@ -4453,18 +4475,6 @@
    "role": "open-project",
    "file": "open-project.svg",
    "label": "Open folder",
-   "accent": true,
-   "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "menu:file",
-    "home"
-   ]
-  },
-  {
-   "role": "recent-projects",
-   "file": "recent-projects.svg",
-   "label": "Recent projects",
    "accent": true,
    "mirror": false,
    "legacy": [],

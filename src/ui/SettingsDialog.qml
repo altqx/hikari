@@ -1403,6 +1403,7 @@ DialogWindow {
                         ruled: false
                         SettingCheck { setting: "editor.hideTags" }
                         SettingCheck { setting: "editor.timesToFramesSwitch" }
+                        SettingCheck { setting: "editor.showAsItWas" }
                     }
                     Section {
                         key: "lineEditor.editing"
