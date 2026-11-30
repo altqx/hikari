@@ -690,6 +690,12 @@ DialogWindow {
     Connections {
         target: manager.styles
         function onPreviewAtScreenSizeChanged() { manager.updatePreview() }
+        function onVideoFrameChanged() { videoFrameRedraw.restart() }
+    }
+    Timer {
+        id: videoFrameRedraw
+        interval: 100
+        onTriggered: if (manager.visible) manager.updatePreview()
     }
     function updatePreview() {
         if (!editing)
@@ -1743,8 +1749,26 @@ DialogWindow {
                         rightPadding: 6
                         color: "#FFFFFF"
                         font: manager.fontAt(11)
-                        background: Rectangle { color: "#B0000000"; radius: 2 }
+                        background: Rectangle { color: "#B0000000"; radius: Theme.radius }
                         text: qsTr("%n styles: the preview shows %1", "", manager.editedRows.length).arg(manager.values.name || "")
+                    }
+                    Label {
+                        objectName: "stylePreviewChip"
+                        readonly property rect textBox: manager.styles.previewText
+                        readonly property bool overText: textBox.width > 0
+                                                         && textBox.x + textBox.width > parent.width - width - 6
+                                                         && textBox.y + textBox.height > parent.height - height - 6
+                        visible: text.length > 0
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6
+                        y: overText ? 6 : parent.height - height - 6
+                        padding: 2
+                        leftPadding: 6
+                        rightPadding: 6
+                        color: "#FFFFFF"
+                        font: manager.fontAt(11)
+                        background: Rectangle { color: "#B0000000"; radius: Theme.radius }
+                        text: manager.styles.previewChip
                     }
                 }
             }

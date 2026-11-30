@@ -33,6 +33,7 @@ add_library(hikari_composition STATIC composition.cpp application.cpp include/hi
     style_manager_controller.cpp include/hikari/app/style_manager_controller.h
     kanji_timer_controller.cpp include/hikari/app/kanji_timer_controller.h
     align_to_video_controller.cpp include/hikari/app/align_to_video_controller.h
+    resolution_preview.cpp include/hikari/app/resolution_preview.h
     video_analysis_controller.cpp include/hikari/app/video_analysis_controller.h
     lyrics_import_controller.cpp include/hikari/app/lyrics_import_controller.h
     text_import_controller.cpp include/hikari/app/text_import_controller.h

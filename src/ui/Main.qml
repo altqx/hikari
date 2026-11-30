@@ -423,7 +423,7 @@ ApplicationWindow {
 
     function nodeEffectsLayout() {
         for (const dock of [gridDock, editorDock, audioDock, originalDock, referenceDock, postprocessorDock, stylesDock,
-                            templateDock, timingDock, searchDock, automationDock, spellDock, logDock, explorerDock])
+                            templateDock, timingDock, searchDock, automationDock, spellDock, logDock, explorerDock, historyDock])
             if (dock.isOpen)
                 dock.close()
         const width = dockingArea.width
@@ -492,6 +492,31 @@ ApplicationWindow {
             root.showInSideBar(postprocessorDock, false)
         else
             postprocessorDock.open()
+        root.addHistory(false)
+    }
+    function addHistory(shown) {
+        if (root.inSideBar(historyDock) || Docking.hasPlace(historyDock.uniqueName) || root.layoutLocked)
+            return
+        const postprocessor = root.panelName(postprocessorDock)
+        const side = root.sideBarOf(postprocessorDock)
+        if (side === "") {
+            if (postprocessorDock.isOpen) {
+                postprocessorDock.addDockWidgetAsTab(historyDock)
+                if (!shown)
+                    postprocessorDock.setAsCurrentTab()
+            }
+            return
+        }
+        const panels = root.sideBarsState[side].panels
+        const json = SideBarModel.moved(root.sideBarsJson, root.panelName(historyDock), side === "second",
+                                        panels.indexOf(postprocessor) + 1)
+        root.setSideBars(shown ? json : SideBarModel.shown(json, postprocessor))
+        root.placeSideBarPanels()
+    }
+    function showHistory() {
+        root.addHistory(true)
+        root.showPanel(historyDock)
+        historyTool.focusCurrentStep()
     }
     function karaokeLayout() {
         dockingArea.addDockWidget(audioDock, KDDW.KDDockWidgets.Location_OnTop, gridDock,
@@ -718,7 +743,7 @@ ApplicationWindow {
     }
     function panelIcon(dock) {
         const icons = { Agent: "ai-assistant", Review: "review-panel", Search: "search", Timing: "timing-assistant",
-                        Postprocessor: "timing-postprocessor", Styles: "styles", QcNotes: "qc-notes", Explorer: "explorer",
+                        Postprocessor: "timing-postprocessor", History: "history", Styles: "styles", QcNotes: "qc-notes", Explorer: "explorer",
                         Spellchecker: "spellchecker", Log: "log", Template: "template-editor", Automation: "automation-manager",
                         NodeGraph: "node-editor", NodeInspector: "node-editor", NodeSources: "node-library",
                         Reference: "reference", Original: "comment-original" }
@@ -977,7 +1002,7 @@ ApplicationWindow {
     readonly property var builtIns: [
         [videoDock, videoPanel], [audioDock, audioPanel], [originalDock, originalPanel], [editorDock, editorPanel],
         [gridDock, gridPanel], [referenceDock, referencePanel], [timingDock, timingPanel],
-        [postprocessorDock, postprocessorPanel], [searchDock, searchPanel], [automationDock, automationPanel],
+        [postprocessorDock, postprocessorPanel], [historyDock, historyPanel], [searchDock, searchPanel], [automationDock, automationPanel],
         [spellDock, spellPanel], [logDock, logPanel], [stylesDock, stylesPanel], [templateDock, templatePanel],
         [qcNotesDock, qcNotesPanel], [reviewDock, reviewPanel], [agentDock, agentPanel], [nodeGraphDock, nodeGraphPanel],
         [nodeInspectorDock, nodeInspectorPanel], [nodeSourcesDock, nodeSourcesPanel], [explorerDock, explorerPanel]
@@ -985,7 +1010,7 @@ ApplicationWindow {
     readonly property var builtInDocks: builtIns.map(([dock]) => dock)
     readonly property var panelMenuGroups: [
         [videoDock, audioDock, gridDock, editorDock, originalDock, referenceDock],
-        [timingDock, postprocessorDock, searchDock, spellDock, stylesDock, qcNotesDock, templateDock, automationDock, explorerDock, logDock],
+        [timingDock, postprocessorDock, historyDock, searchDock, spellDock, stylesDock, qcNotesDock, templateDock, automationDock, explorerDock, logDock],
         [reviewDock, agentDock],
         [nodeGraphDock, nodeInspectorDock, nodeSourcesDock]
     ].map(group => group.filter(dock => root.builtInDocks.includes(dock)))
@@ -1232,6 +1257,8 @@ ApplicationWindow {
             Qt.callLater(root.placeOriginal)
         }
         function onPresetApplied(name) {
+            if (name === "Timing")
+                root.addHistory(false)
             if (name === "Timing" && root.shiftTimes.timingPreset !== "")
                 root.shiftTimes.applyPreset("postprocessor", root.shiftTimes.timingPreset)
         }
@@ -2551,7 +2578,7 @@ ApplicationWindow {
             id: historyAction
             text: qsTr("&History")
             enabled: root.editor.hasLine
-            onTriggered: if (!root.hotkeyGesture("GLOBAL_HISTORY")) root.lazy(historyWindowLoader).open()
+            onTriggered: if (!root.hotkeyGesture("GLOBAL_HISTORY")) root.showHistory()
         }
         Action {
             id: selectLinesAction
@@ -8999,6 +9026,36 @@ ApplicationWindow {
             }
         }
 
+
+        PanelDock {
+            id: historyDock
+            objectName: "historyDock"
+            uniqueName: root.engineName("History")
+            affinities: root.dockAffinities
+            title: qsTr("History")
+            Panel {
+                id: historyPanel
+                objectName: "historyPanel"
+                dockName: root.engineName("History")
+                minimumBodySize: historyTool.minimumBodySize
+                anchors.fill: parent
+                title: qsTr("History")
+                HistoryPanel {
+                    id: historyTool
+                    objectName: "historyTool"
+                    anchors.fill: parent
+                    focus: true
+                    editor: root.editor
+                    review: root.review
+                    documentName: root.shell.editingTitle
+                    target: {
+                        const tab = root.app.tabs[root.app.currentTab]
+                        return tab ? tab.id : null
+                    }
+                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                }
+            }
+        }
         PanelDock {
             id: qcNotesDock
             objectName: "qcNotesDock"
@@ -9922,22 +9979,6 @@ ApplicationWindow {
         }
     }
 
-    Loader {
-        id: historyWindowLoader
-        objectName: "historyWindowLoader"
-        active: false
-        sourceComponent: HistoryWindow {
-            id: historyWindow
-            editor: root.editor
-            review: root.review
-            documentName: root.shell.editingTitle
-            target: {
-                const tab = root.app.tabs[root.app.currentTab]
-                return tab ? tab.id : null
-            }
-            settings: root.app.settings
-        }
-    }
 
     function saveSubtitles(id, overDisk) {
         const document = id ?? 0
@@ -11133,33 +11174,31 @@ ApplicationWindow {
         }
     }
     function askResolutionMismatch(sizes) {
-        const choices = [{ id: "keep", text: qsTranslate("HikariSub.Conversion", "Keep as is"), role: "reject" },
-                         { id: "only", text: qsTranslate("HikariSub.Conversion", "Change resolution only"), role: "action" }]
-        if (sizes.videoWidth / sizes.subsWidth !== sizes.videoHeight / sizes.subsHeight)
-            choices.push({ id: "stretch", text: qsTranslate("HikariSub.Conversion", "Resample and stretch"), role: "action" })
-        choices.push({ id: "resample", text: qsTranslate("HikariSub.Conversion", "Resample"), role: "accept", isDefault: true })
-        const document = root.app.editingDocument()
-        const shown = () => {
-            const now = root.app.resampleValues()
-            return root.app.editingDocument() === document && now.hasVideo === true
-                && now.videoWidth === sizes.videoWidth && now.videoHeight === sizes.videoHeight
-                && now.subsWidth === sizes.subsWidth && now.subsHeight === sizes.subsHeight
+        resolutionQuestionLoader.active = true
+        resolutionQuestionLoader.askedDocument = root.app.editingDocument()
+        resolutionQuestionLoader.item.ask(sizes)
+    }
+    Loader {
+        id: resolutionQuestionLoader
+        property var askedDocument: null
+        active: false
+        sourceComponent: ResolutionQuestion {
+            id: resolutionQuestion
+            settings: root.app.settings
+            onAnswered: (choice, setLayout, dontAsk) => {
+                if (dontAsk)
+                    root.app.askForBadResolution = false
+                const now = root.app.resampleValues()
+                const asked = resolutionQuestion.sizes
+                if (root.app.editingDocument() !== resolutionQuestionLoader.askedDocument || now.hasVideo !== true
+                    || now.videoWidth !== asked.videoWidth || now.videoHeight !== asked.videoHeight
+                    || now.subsWidth !== asked.subsWidth || now.subsHeight !== asked.subsHeight)
+                    return
+                const option = ({ sizeOnly: 0, resample: 1, stretch: 2, keep: 3 })[choice]
+                if (option !== undefined)
+                    root.app.matchVideoResolution(option, setLayout)
+            }
         }
-        root.messages.ask({
-            title: qsTranslate("HikariSub.Conversion", "Open video"),
-            text: qsTranslate("HikariSub.Conversion", "The video is %1 × %2 and the subtitles are %3 × %4.")
-                      .arg(sizes.videoWidth, sizes.videoHeight, sizes.subsWidth, sizes.subsHeight),
-            detail: qsTranslate("HikariSub.Conversion", "Resample the subtitles to the video? Subtitles › Resample subtitles does it later too."),
-            severity: "info",
-            choices: choices,
-            dontAsk: true
-        }, (id, dontAskAgain) => {
-            if (dontAskAgain)
-                root.app.askForBadResolution = false
-            const option = ({ only: 0, resample: 1, stretch: 2 })[id]
-            if (option !== undefined && shown())
-                root.app.matchVideoResolution(option)
-        })
     }
     function askVideoProperty(question) {
         const size = s => s.width + " × " + s.height

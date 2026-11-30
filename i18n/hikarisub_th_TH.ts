@@ -3200,6 +3200,106 @@ Output device: %2</source>
         <translation>เปิดวิดีโอ</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>แนะนำ</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>เปลี่ยนเฉพาะขนาด</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่กว่า %1 %</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่เป็นสองเท่า</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่เป็น %1 เท่า</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่เล็กกว่า %1 %</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>วิดีโอกว้างกว่าภาพที่ใช้ทำคำบรรยาย</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>วิดีโอสูงกว่าภาพที่ใช้ทำคำบรรยาย</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>วิดีโอ %1 × %2 คำบรรยายจัดวางไว้สำหรับ %3 × %4</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>เลือกวิธีให้คำบรรยายพอดีกับวิดีโอ</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>ตามที่ทำไว้ บนวิดีโอ %1 × %2</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>ปรับคำบรรยายให้พอดีกับวิดีโอ ทุกอย่างคงขนาดและตำแหน่งบนภาพไว้ และตำแหน่งใหม่ใช้พิกเซลของวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>ปรับคำบรรยายให้พอดีกับวิดีโอ ป้ายยังอยู่บนสิ่งที่กำกับ ส่วนข้อความคงสัดส่วนไว้</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>ไม่เปลี่ยนอะไร คำบรรยายยังพอดีกับวิดีโอนี้ตอนเล่น แต่ตำแหน่งที่คุณเพิ่มจะอยู่ในขนาดเดิม</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>ไม่เปลี่ยนอะไร ภาพกว้างกว่า โปรแกรมเล่นจึงยืดคำบรรยายออกด้านข้าง</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>ไม่เปลี่ยนอะไร ภาพสูงกว่า โปรแกรมเล่นจึงยืดคำบรรยายขึ้นด้านบน</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>ปรับให้พอดีและยืดข้อความไปตามภาพ สำหรับวิดีโอที่เป็นภาพเดิมแต่ถูกยืด</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะเล็กลง และป้ายจะเลื่อนขึ้นไปทางซ้าย หลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะใหญ่ขึ้น และป้ายจะเลื่อนลงไปทางขวา หลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะเล็กลง และป้ายจะหลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะใหญ่ขึ้น และป้ายจะหลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>บทพูดหนึ่งบรรทัด</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>ป้าย</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>ตั้งความละเอียดเค้าโครงเป็นของวิดีโอด้วย (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>ไม่ต้องถามอีก</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
     </message>
@@ -11536,7 +11636,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Current</source>
-        <translation>ปัจจุบัน</translation>
+        <translation type="vanished">ปัจจุบัน</translation>
     </message>
     <message>
         <source>Go to step</source>
@@ -20546,8 +20646,20 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Ctrl+Enter บันทึก · Esc ยกเลิก</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>ยกเลิก (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>บันทึก</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>เพิ่มโน้ต (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>บันทึก (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>
@@ -23584,7 +23696,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>ขนาดวิดีโอ</translation>
+        <translation type="vanished">ขนาดวิดีโอ</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23604,11 +23716,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>ความละเอียดวิดีโอ</translation>
+        <translation type="vanished">ความละเอียดวิดีโอ</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>อัตราส่วนภาพวิดีโอ</translation>
+        <translation type="vanished">อัตราส่วนภาพวิดีโอ</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23624,6 +23736,41 @@ because it was edited.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>ซูม %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>วิดีโอ %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>ความละเอียดวิดีโอ อัตราส่วนภาพ %1 แสดงที่ %2%</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>คำบรรยาย %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>ความยาว %1</translation>
     </message>
     <message>
         <source>Plugins working</source>
@@ -24440,6 +24587,10 @@ Styles deleted:
 %1
 สไตล์ที่ลบแล้ว:
 %2</translation>
+    </message>
+    <message>
+        <source>Line %1 · %2</source>
+        <translation>บรรทัด %1 · %2</translation>
     </message>
     <message>
         <source>Styles</source>
