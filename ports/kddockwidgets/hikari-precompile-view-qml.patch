@@ -1,0 +1,57 @@
+diff --git i/src/CMakeLists.txt w/src/CMakeLists.txt
+index 8c0e50d..8d6f6c6 100644
+--- i/src/CMakeLists.txt
++++ w/src/CMakeLists.txt
+@@ -575,6 +575,41 @@ if(KDDW_FRONTEND_QTQUICK)
+         if(KDDockWidgets_STATIC)
+             target_link_libraries(kddockwidgets PRIVATE kddockwidgetsplugin)
+         endif()
++    else()
++        # HikariSub #1545: bytecode for the views, at the paths kddockwidgets_qtquick.qrc serves.
++        qt_policy(SET QTP0004 OLD)
++        qt_add_library(kddockwidgets_views_qml STATIC)
++        set_target_properties(kddockwidgets_views_qml PROPERTIES QT_QMLCACHEGEN_ARGUMENTS --only-bytecode)
++        qt_add_qml_module(
++            kddockwidgets_views_qml
++            URI
++            kddockwidgets
++            VERSION
++            1.0
++            RESOURCE_PREFIX
++            /
++            NO_PLUGIN
++            QML_FILES
++            qtquick/views/qml/DockWidget.qml
++            qtquick/views/qml/DropArea.qml
++            qtquick/views/qml/FloatingWindow.qml
++            qtquick/views/qml/TabBarBase.qml
++            qtquick/views/qml/TabBar.qml
++            qtquick/views/qml/Group.qml
++            qtquick/views/qml/MDIResizeHandlerHelper.qml
++            qtquick/views/qml/RubberBand.qml
++            qtquick/views/qml/Separator.qml
++            qtquick/views/qml/TitleBarBase.qml
++            qtquick/views/qml/TitleBar.qml
++            qtquick/views/qml/TitleBarButton.qml
++            qtquick/views/qml/ClassicIndicatorsOverlay.qml
++            qtquick/views/qml/ClassicIndicator.qml
++            OUTPUT_DIRECTORY
++            ${CMAKE_BINARY_DIR}/hikari_views_qml/kddockwidgets
++            OUTPUT_TARGETS
++            KDDW_VIEWS_QML_OUTPUT_TARGETS
++        )
++        target_link_libraries(kddockwidgets PRIVATE kddockwidgets_views_qml)
+     endif()
+ 
+     install(FILES ${KDDW_QTQUICK_HEADERS} DESTINATION ${DOCKS_INCLUDES_INSTALL_PATH}/kddockwidgets/qtquick)
+@@ -593,6 +628,10 @@ if(KDDW_FRONTEND_QT)
+         ARCHIVE DESTINATION ${INSTALL_ARCHIVE_DIR}
+     )
+ 
++    if(KDDW_FRONTEND_QTQUICK AND NOT KDDockWidgets_QML_MODULE)
++        install(TARGETS kddockwidgets_views_qml ${KDDW_VIEWS_QML_OUTPUT_TARGETS} EXPORT kddockwidgetsTargets)
++    endif()
++
+     if(KDDockWidgets_QML_MODULE AND KDDockWidgets_STATIC)
+         install(TARGETS kddockwidgetsplugin EXPORT kddockwidgetsTargets)
+ 
