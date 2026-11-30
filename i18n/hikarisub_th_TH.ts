@@ -8082,6 +8082,10 @@ Failed to copy %2 fonts.</source>
         <translation>ปุ่มลัดของเสียง</translation>
     </message>
     <message>
+        <source>Node graph shortcut</source>
+        <translation>ปุ่มลัดของกราฟโหนด</translation>
+    </message>
+    <message>
         <source>Press the keys</source>
         <translation>กดปุ่ม</translation>
     </message>
@@ -9694,6 +9698,74 @@ Failed to copy %2 fonts.</source>
         <translation>ไฟล์แนบ…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>จัดกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>เข้าไปในกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>ออกจากกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>ซูมให้พอดีกับกราฟ</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>ซูมให้พอดีกับส่วนที่เลือก</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>ซูม 100 %</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดทางซ้าย</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดทางขวา</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดด้านบน</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดด้านล่าง</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>ย้ายส่วนที่เลือกไปทางซ้าย</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>ย้ายส่วนที่เลือกไปทางขวา</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>ย้ายส่วนที่เลือกขึ้น</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>ย้ายส่วนที่เลือกลง</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>ส่วนกลาง</translation>
     </message>
@@ -9712,6 +9784,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>เสียง</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>กราฟโหนด</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -10607,6 +10683,10 @@ Failed to copy %2 fonts.</source>
         <translation>เลือกสไตล์สองแบบที่ต่างกัน</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>คู่บรรทัดโรมาจิและคันจิจะแสดงที่นี่</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>ไม่มีบรรทัดคาราโอเกะใน “%1”</translation>
     </message>
@@ -10641,6 +10721,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%1 จาก %2 กลุ่ม</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>พยางค์ของคู่และคันจิของพยางค์จะแสดงที่นี่</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -16547,6 +16631,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>การปรับให้เรียบของภาพวาด</translation>
     </message>
     <message>
+        <source>Node graph shortcuts</source>
+        <translation>ปุ่มลัดกราฟโหนด</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>กราฟโหนด</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>ไม่มีปลั๊กอินที่มีการตั้งค่า</translation>
     </message>
@@ -22040,6 +22132,10 @@ because it was edited.</source>
     <message>
         <source>Autosaves</source>
         <translation>ไฟล์บันทึกอัตโนมัติ</translation>
+    </message>
+    <message>
+        <source>Delete old autosaves</source>
+        <translation>ลบไฟล์บันทึกอัตโนมัติเก่า</translation>
     </message>
     <message>
         <source>Search autosaves</source>
@@ -29663,6 +29759,30 @@ or codecs or a splitter may be missing</source>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>วาดมือเปล่า: กดค้างแล้ววาด</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวางบรรทัดตามการจัดแนว ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>คลิกจุดที่บรรทัดจะเคลื่อนตาม เลื่อนวิดีโอไปข้างหน้า แล้วคลิกจุดเดิมอีกครั้ง ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากด้วยปุ่มขวาเพื่อสร้างกรอบรอบข้อความตามที่เป็นอยู่ ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>คลิกสองจุดตามแนวขอบในภาพ ข้อความจะหมุนให้ตรงกัน ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวาดรูปทรง ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
