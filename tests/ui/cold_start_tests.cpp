@@ -173,6 +173,22 @@ private slots:
         QTRY_VERIFY(gettingStarted());
     }
 
+    void theCommandPalettesFirstOpenIsReported()
+    {
+        start();
+        auto *quickOpen = window->findChild<QObject *>(QStringLiteral("quickOpen"));
+        QVERIFY(quickOpen);
+        QTest::qWait(500);
+        Heartbeat beat;
+        QElapsedTimer opening;
+        opening.start();
+        QVERIFY(QMetaObject::invokeMethod(quickOpen, "open", Q_ARG(QVariant, QStringLiteral(">"))));
+        const qint64 opened = opening.elapsed();
+        QTest::qWait(500);
+        qInfo("the command palette's first open took %lld ms; the longest main-thread block was %lld ms",
+              static_cast<long long>(opened), static_cast<long long>(beat.longest));
+    }
+
     void theLongestStartBlockIsReported()
     {
         Heartbeat beat;
