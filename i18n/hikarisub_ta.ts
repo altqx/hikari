@@ -20567,8 +20567,20 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Ctrl+Enter சேமிக்கும் · Esc ரத்துசெய்யும்</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>ரத்துசெய் (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>சேமி</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>குறிப்பைச் சேர் (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>சேமி (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>
