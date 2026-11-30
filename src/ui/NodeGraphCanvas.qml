@@ -9,6 +9,7 @@ Pane {
     id: root
     objectName: "nodeGraphPanel"
     required property NodeEffectsController controller
+    signal manageLibrary()
     property QtObject hotkeys: null
     readonly property Item keyTarget: viewport
     padding: 0
@@ -525,6 +526,12 @@ Pane {
         refusal = text
         if (text !== "")
             refusalTimer.restart()
+    }
+    function addSnippetAt(tier, name) {
+        const world = toWorld(addPopup.at ?? Qt.point(viewport.width / 2, viewport.height / 2))
+        const id = controller.addSnippet(tier, name, Math.round(world.x), Math.round(world.y))
+        viewport.forceActiveFocus()
+        return id
     }
     function addAt(type) {
         const at = addPopup.at ?? Qt.point(viewport.width / 2, viewport.height / 2)
@@ -1376,6 +1383,7 @@ Pane {
         controller: root.controller
         parent: viewport
         onChosen: type => root.addAt(type)
+        onSnippetChosen: (tier, name) => root.addSnippetAt(tier, name)
     }
 
     ColumnLayout {
@@ -1434,7 +1442,7 @@ Pane {
                 icon.source: IconTheme.image("node-library", enabled ? IconTheme.normal : IconTheme.disabled,
                                              enabled ? IconTheme.accent : IconTheme.disabled, false)
                 icon.color: "transparent"
-                enabled: root.editable && (root.controller.library.length > 0 || root.controller.pluginLibrary.length > 0)
+                enabled: root.editable && !libraryMenu.empty
                 down: libraryMenu.visible
                 onClicked: libraryMenu.popup(libraryButton, 0, libraryButton.height)
                 Accessible.role: Accessible.ButtonMenu
@@ -1449,5 +1457,6 @@ Pane {
     NodeLibraryMenu {
         id: libraryMenu
         controller: root.controller
+        onManage: root.manageLibrary()
     }
 }

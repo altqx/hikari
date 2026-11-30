@@ -4,7 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <format>
 #include <string_view>
+#include <variant>
 
 using namespace hikari;
 using namespace hikari::application;
@@ -561,4 +563,85 @@ TEST_F(SessionTest, StepsAreNotFoldedWhenTheCursorSitsInsideOrTheyLeftHistory)
     EXPECT_FALSE(session.foldSteps(base, base, "Chains: None"));
     ASSERT_TRUE(session.run(setText(l3, u8"branch")));
     EXPECT_FALSE(session.foldSteps(base, last, "Chains: Gone"));
+}
+
+TEST_F(SessionTest, AStepRecordsTheLinesItTouched)
+{
+    const auto lastTouched = [this] {
+        const auto step = session.history().back();
+        return std::pair{step.touchedLines, step.touchedRow};
+    };
+    EXPECT_EQ(session.history().front().touchedLines, 0u);
+    ASSERT_TRUE(session.run(setText(l2, u8"two!")));
+    EXPECT_EQ(lastTouched(), std::pair(1uz, 2uz));
+    ASSERT_TRUE(session.run(Command{"Move", session.revision(), {l3}, [this](core::Document &d) { return d.moveLine(l3, l1); }}));
+    EXPECT_EQ(lastTouched(), std::pair(1uz, 1uz));
+    ASSERT_TRUE(session.run(Command{"Remove", session.revision(), {l1}, [this](core::Document &d) { return d.removeLine(l1); }}));
+    EXPECT_EQ(lastTouched(), std::pair(1uz, 2uz));
+    ASSERT_TRUE(session.run(Command{"Add", session.revision(), {l2}, [](core::Document &d) {
+        return d.appendLine(core::LineRecord{}).has_value();
+    }}));
+    EXPECT_EQ(lastTouched(), std::pair(1uz, 3uz));
+    ASSERT_TRUE(session.run(Command{"Shift", session.revision(), {l2, l3}, [](core::Document &d) {
+        return d.editLines([](core::LineRecord &line) {
+            line.start.value = core::DocumentTime(line.start.value.microseconds() + 1000);
+            return true;
+        }) > 0;
+    }}));
+    EXPECT_EQ(lastTouched(), std::pair(3uz, 0uz));
+}
+
+TEST_F(SessionTest, UndoAndRedoKeepWhatEachStepTouched)
+{
+    ASSERT_TRUE(session.run(setText(l3, u8"three!")));
+    ASSERT_TRUE(session.undo());
+    EXPECT_EQ(session.history()[1].touchedRow, 3u);
+    ASSERT_TRUE(session.redo());
+    EXPECT_EQ(session.history()[1].touchedRow, 3u);
+}
+
+TEST_F(SessionTest, AnAmendedStepCountsTheCombinedStep)
+{
+    session.setSelection(Selection{l1, {l1, l3}});
+    ASSERT_TRUE(session.editDraftText(l1, u8"o"));
+    ASSERT_TRUE(session.commitDraftToSelected());
+    session.setSelection(Selection{l1, {l1}});
+    ASSERT_TRUE(session.editDraftText(l1, u8"on"));
+    ASSERT_TRUE(session.commitDraftToSelected("Edit Line", false, {}, session.contentId()));
+    ASSERT_EQ(session.historySize(), 2u);
+    EXPECT_EQ(session.history().back().touchedLines, 2u);
+}
+
+TEST_F(SessionTest, AFoldedStepCountsTheCombinedStep)
+{
+    const ContentId base = session.contentId();
+    ASSERT_TRUE(session.run(setText(l1, u8"a")));
+    ASSERT_TRUE(session.run(setText(l2, u8"b")));
+    ASSERT_TRUE(session.run(setText(l3, u8"c")));
+    ASSERT_TRUE(session.foldSteps(base, session.contentId(), "Chains: Clean up"));
+    EXPECT_EQ(session.history().back().touchedLines, 3u);
+    EXPECT_EQ(session.history().back().touchedRow, 0u);
+}
+
+TEST(EditSessionTouched, SortingCountsTheFewestLinesThatMoved)
+{
+    std::string events = "[Events]\n";
+    for (int i = 0; i < 12; ++i) {
+        const int second = i < 6 ? 20 + i : i - 6;
+        events += std::format("Dialogue: 0,0:00:{:02}.00,0:00:{:02}.50,Default,,0,0,0,,{}\n", second, second, i);
+    }
+    EditSession session{load(events)};
+    const auto lines = session.document().lines();
+    std::vector<core::LineId> ids;
+    for (const auto *line : lines)
+        ids.push_back(line->id);
+    ASSERT_TRUE(session.run(Command{"Sort", session.revision(), {ids.begin(), ids.end()}, [&](core::Document &d) {
+        std::vector<std::variant<core::LineId, core::LineRecord>> order;
+        for (std::size_t i = 0; i < 12; ++i)
+            order.emplace_back(ids[(i + 6) % 12]);
+        return d.arrangeLines(std::move(order));
+    }}));
+    EXPECT_EQ(session.document().lines().front()->id, ids[6]);
+    EXPECT_EQ(session.history().back().touchedLines, 6u);
+    EXPECT_EQ(session.history().back().touchedRow, 0u);
 }

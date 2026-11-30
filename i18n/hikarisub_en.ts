@@ -452,6 +452,13 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>%n font already attached to “%1”.</numerusform>
+            <numerusform>%n fonts already attached to “%1”.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n font files already exist in “%1”.</source>
         <translation>
             <numerusform>%n font file already exists in “%1”.</numerusform>
@@ -519,6 +526,13 @@
         <translation>
             <numerusform>Copy to a folder copies %n file.</numerusform>
             <numerusform>Copy to a folder copies %n files.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>Attach to subtitles adds %n file.</numerusform>
+            <numerusform>Attach to subtitles adds %n files.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -964,6 +978,13 @@
             <numerusform>%n steps. Steps after the current one can be redone.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n line</numerusform>
+            <numerusform>%n lines</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.NodeEffects</name>
@@ -1038,6 +1059,49 @@
         <translation>
             <numerusform>Applied: %n line from %1 in %2</numerusform>
             <numerusform>Applied: %n lines from %1 in %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n result · Tab: next category</numerusform>
+            <numerusform>%n results · Tab: next category</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>Deleted %n node</numerusform>
+            <numerusform>Deleted %n nodes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>Deleted “%1” and its %n line</numerusform>
+            <numerusform>Deleted “%1” and its %n lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Saved in this project’s library. Its %n node goes in as one group.</numerusform>
+            <numerusform>Saved in this project’s library. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Saved in your library. Its %n node goes in as one group.</numerusform>
+            <numerusform>Saved in your library. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>From the plugin %1. Its %n node goes in as one group.</numerusform>
+            <numerusform>From the plugin %1. Its %n nodes go in as one group.</numerusform>
         </translation>
     </message>
 </context>

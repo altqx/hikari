@@ -9,6 +9,16 @@ Rectangle {
     property var choices: []
     property int currentIndex: 0
     property bool wrapsLabels: false
+    // Every cell is as wide as the widest, so this is the width at which no label is cut.
+    readonly property real uniformWidth: {
+        let widest = 0
+        for (let i = 0; i < cells.count; ++i) {
+            const cell = cells.itemAt(i)
+            if (cell)
+                widest = Math.max(widest, cell.implicitWidth)
+        }
+        return widest * cells.count + 2
+    }
     signal activated(int index)
 
     implicitWidth: row.implicitWidth + 2
@@ -26,6 +36,7 @@ Rectangle {
         spacing: 0
         uniformCellSizes: true
         Repeater {
+            id: cells
             model: group.choices
             T.AbstractButton {
                 id: choice

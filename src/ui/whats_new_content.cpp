@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QVariantMap>
@@ -65,7 +66,18 @@ QUrl pictureUrl(const QString &folder, const QString &name)
 
 }
 
-WhatsNewContent::WhatsNewContent(QObject *parent) : QObject(parent) {}
+WhatsNewContent::WhatsNewContent(QObject *parent) : QObject(parent)
+{
+    if (QCoreApplication *app = QCoreApplication::instance())
+        app->installEventFilter(this);
+}
+
+bool WhatsNewContent::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == QCoreApplication::instance() && event->type() == QEvent::LanguageChange)
+        read();
+    return QObject::eventFilter(watched, event);
+}
 
 void WhatsNewContent::setVersion(const QString &version)
 {

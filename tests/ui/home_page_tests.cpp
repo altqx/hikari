@@ -282,6 +282,28 @@ private slots:
         QVERIFY(!WhatsNewContent::sourceTexts(QStringLiteral(HIKARI_WHATS_NEW_DIR)).isEmpty());
     }
 
+    void aLanguageSwitchTranslatesTheShownContent()
+    {
+        struct Marked : QTranslator {
+            bool isEmpty() const override { return false; }
+            QString translate(const char *context, const char *source, const char *, int) const override
+            {
+                return qstrcmp(context, "HikariSub.WhatsNew") == 0 ? QStringLiteral("[%1]").arg(QString::fromUtf8(source)) : QString();
+            }
+        } marked;
+        WhatsNewContent content;
+        content.setVersion(QStringLiteral("0.1.0-beta.6"));
+        const QString caption = content.caption();
+        QSignalSpy changed(&content, &WhatsNewContent::changed);
+        QVERIFY(QCoreApplication::installTranslator(&marked));
+        const auto removed = qScopeGuard([&marked] { QCoreApplication::removeTranslator(&marked); });
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(content.caption(), QStringLiteral("[%1]").arg(caption));
+        const QVariantMap first = content.items().constFirst().toMap();
+        QVERIFY(first.value(QStringLiteral("name")).toString().startsWith(QLatin1Char('[')));
+        QVERIFY(first.value(QStringLiteral("text")).toString().startsWith(QLatin1Char('[')));
+    }
+
     void everyPictureIsAJpegOfTheRightSize()
     {
         const QDir folder(QStringLiteral(HIKARI_WHATS_NEW_DIR));

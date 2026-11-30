@@ -10,7 +10,9 @@ Rectangle {
     objectName: "nodeModeBar"
     required property NodeEffectsController controller
     property AppQuickInput quickInput: null
+    required property MessageHost messages
     signal leave()
+    signal manageLibrary()
     signal problemChosen(string node)
     implicitHeight: column.implicitHeight
     color: Theme.panel
@@ -32,6 +34,27 @@ Rectangle {
         }, text => {
             if (text !== null && text !== name)
                 root.controller.renameGraph(text)
+        })
+    }
+    function saveToLibrary(tier) {
+        const name = root.controller.name
+        if (!root.controller.libraryHolds(tier, name)) {
+            root.controller.saveToLibrary(tier)
+            return
+        }
+        root.messages.ask({
+            title: qsTr("Save to the library"),
+            text: tier === "project" ? qsTr("Replace “%1” in this project’s library?").arg(name)
+                                     : qsTr("Replace “%1” in your library?").arg(name),
+            severity: "warning",
+            from: root,
+            choices: [
+                { id: "replace", text: qsTr("Replace"), role: "destructive" },
+                { id: "cancel", text: qsTr("Cancel"), role: "reject", isDefault: true }
+            ]
+        }, answer => {
+            if (answer === "replace")
+                root.controller.saveToLibrary(tier)
         })
     }
     function milliseconds(ms) {
@@ -263,8 +286,10 @@ Rectangle {
             enabled: root.controller.editable
         }
         NodeLibraryMenu {
+            id: libraryMenu
             controller: root.controller
-            enabled: root.controller.editable && (root.controller.library.length > 0 || root.controller.pluginLibrary.length > 0)
+            enabled: root.controller.editable && !libraryMenu.empty
+            onManage: root.manageLibrary()
         }
         MenuSeparator {}
         ShellMenuItem {
@@ -283,11 +308,33 @@ Rectangle {
         }
         ShellMenuItem {
             objectName: "nodeMenuSave"
+            visible: !root.controller.hasProjectLibrary
+            height: visible ? implicitHeight : 0
             iconRole: "save-as"
             text: qsTr("Save to the library")
             help: qsTr("Keeps a copy of this graph in your user folder, to add to other files.")
             enabled: root.controller.hasGraph
-            onTriggered: root.controller.saveToLibrary()
+            onTriggered: root.saveToLibrary("user")
+        }
+        ShellMenu {
+            objectName: "nodeMenuSaveTier"
+            iconRole: "save-as"
+            title: qsTr("Save to the library")
+            enabled: root.controller.hasGraph && root.controller.hasProjectLibrary
+            ShellMenuItem {
+                objectName: "nodeMenuSaveProject"
+                iconRole: "save-as"
+                text: qsTr("This project")
+                help: qsTr("Keeps a copy in the project’s .hikari folder, for everyone who opens the project.")
+                onTriggered: root.saveToLibrary("project")
+            }
+            ShellMenuItem {
+                objectName: "nodeMenuSaveYours"
+                iconRole: "save-as"
+                text: qsTr("Yours")
+                help: qsTr("Keeps a copy of this graph in your user folder, to add to other files.")
+                onTriggered: root.saveToLibrary("user")
+            }
         }
         ShellMenu {
             objectName: "nodeMenuExport"

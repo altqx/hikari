@@ -6272,6 +6272,12 @@ Output device: %2</source>
             <numerusform>คัดลอกไปยังโฟลเดอร์จะคัดลอก %n ไฟล์</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>แนบกับคำบรรยายจะเพิ่ม %n ไฟล์</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>กำลังรวบรวมแบบอักษร</translation>
@@ -6305,6 +6311,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>ไฟล์บีบอัด</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>แนบกับคำบรรยาย</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6399,8 +6409,22 @@ Output device: %2</source>
         <translation>เริ่มต้น</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>เพิ่มไฟล์แบบอักษรทุกไฟล์ที่คำบรรยายใช้ลงในส่วน [Fonts] ของคำบรรยาย ในขั้นตอนเดียวที่เลิกทำได้</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>มีแบบอักษร %n แบบแนบอยู่แล้วใน “%1”</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>ตัวหนาเอียง</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>ใช้กับแนบกับคำบรรยายไม่ได้: แบบอักษรในไฟล์ MKV ไปพร้อมกับวิดีโออยู่แล้ว</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6425,6 +6449,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>หยุด</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>พร้อมแนบกับ %1</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>แนบทั้งที่ไม่ครบ</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>แนบแบบอักษร</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6703,6 +6739,14 @@ Output device: %2</source>
         <translation>ลิงก์แบบอักษร “%1” แล้ว</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>แนบแบบอักษร “%1” แล้ว</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>ไม่สามารถแนบแบบอักษร “%1” ได้</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>ลิงก์แบบอักษร “%1” ไม่ได้ เปิดโหมดนักพัฒนา หรือใช้โฟลเดอร์บนไดรฟ์เดียวกับแบบอักษร</translation>
     </message>
@@ -6713,6 +6757,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>สไตล์: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>ไฟล์แนบต้องใช้คำบรรยาย ASS</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6810,6 +6858,10 @@ Output device: %2</source>
         <translation>พบ</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>แนบแล้ว</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>คัดลอกแล้ว</translation>
     </message>
@@ -6834,8 +6886,16 @@ Output device: %2</source>
         <translation>ไม่สามารถลิงก์ %1 ได้</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>ไม่สามารถแนบ %1 ได้</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>ไม่สามารถคัดลอก %1 ได้</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>ไม่ได้แนบสิ่งใด: “%1” รับไฟล์แนบไม่ได้ในขณะนี้</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6866,6 +6926,10 @@ Output device: %2</source>
         <translation>เสร็จสมบูรณ์ %1 %2</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>เลิกทำจะนำออกจาก “%1” ในขั้นตอนเดียว</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>เสร็จสิ้นใน %1 มิลลิวินาที</translation>
     </message>
@@ -6886,6 +6950,10 @@ Output device: %2</source>
         <translation>อ่านขนาดและชื่อแบบอักษร %1 รายการแล้ว ใช้เวลา %2 มิลลิวินาที</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>พร้อมแนบ %1 กับ “%2”</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>พร้อมเพิ่ม %1 ลงในไฟล์บีบอัด “%2”</translation>
     </message>
@@ -6898,8 +6966,16 @@ Output device: %2</source>
         <translation>พร้อมคัดลอก %1 ไปยัง “%2”</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>การรวบรวมนี้ไม่ครบ ระบบจะแนบก็ต่อเมื่อคุณรับทราบ</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>การรวบรวมนี้ไม่ครบ ระบบจะเขียนก็ต่อเมื่อคุณรับทราบ และผลลัพธ์จะถูกระบุว่าไม่ครบ</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” แนบอยู่แล้ว จึงเก็บไว้ตามเดิม</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
@@ -13949,6 +14025,16 @@ Failed to copy %2 fonts.</source>
         <source>Mark lines on the current frame</source>
         <translation>ทำเครื่องหมายบรรทัดในเฟรมปัจจุบัน</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>บรรทัด %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n บรรทัด</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>
@@ -14038,6 +14124,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Source lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>เลิกทำ</translation>
     </message>
     <message>
         <source>Select the lines a typesetting graph should run on.</source>
@@ -14204,10 +14294,6 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -14215,6 +14301,89 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>ทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>คณิตศาสตร์</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>สนิปเพ็ต</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>ปลั๊กอิน</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>โปรเจกต์นี้</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>ของคุณ</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>สนิปเพ็ต · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>โหนดที่เข้ากับ %1 › %2 → %3 › %4</translation>
+    </message>
+    <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>สนิปเพ็ต</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · สนิปเพ็ต</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · ปลั๊กอิน %2</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · อยู่ในคำอธิบาย</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>ค้นหาโหนดที่เข้ากัน</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>ค้นหาโหนด สนิปเพ็ต และปลั๊กอิน</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>เชื่อมต่อจาก %1 › %2</translation>
+    </message>
+    <message>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>แทรกระหว่าง %1 › %2 และ %3 › %4</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>ผลลัพธ์ %n รายการ · Tab: หมวดหมู่ถัดไป</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>เพิ่มที่ตัวชี้</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>เพิ่มที่กึ่งกลาง</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -14225,9 +14394,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>ไม่มีโหนดที่เข้ากับเส้นเชื่อมนี้</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>ย้าย</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>เพิ่ม</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>เพิ่มและเปิดค้างไว้</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>ปิด</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -14693,7 +14877,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>เปลี่ยนชื่อ…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14704,8 +14888,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>แทนที่ “%1” ในไลบรารีของโปรเจกต์นี้หรือไม่</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>แทนที่ “%1” ในไลบรารีของคุณหรือไม่</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>แทนที่</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>เก็บสำเนาไว้ในโฟลเดอร์ .hikari ของโปรเจกต์ สำหรับทุกคนที่เปิดโปรเจกต์นี้</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -14753,11 +14953,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">ยกเลิก</translation>
+        <translation>ยกเลิก</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">เปลี่ยนชื่อ</translation>
+        <translation>เปลี่ยนชื่อ</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -14957,6 +15157,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>ลบโหนด %n โหนดแล้ว</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -14968,6 +15174,16 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>ลบ “%1” แล้ว</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>ลบ “%1” และบรรทัดที่สร้างขึ้น %n บรรทัดแล้ว</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -15012,6 +15228,81 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>เพิ่มทีละขั้น</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>จัดการไลบรารี…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>จัดการไลบรารี</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>ลบออกจากไลบรารี</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>ลบ “%1” ออกจากไลบรารีหรือไม่</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>ไฟล์ที่ใช้กราฟนี้จะเก็บสำเนาของตัวเองไว้</translation>
+    </message>
+    <message>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>โปรเจกต์นี้มี “%1” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อน แล้วจึงย้าย</translation>
+    </message>
+    <message>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>ของคุณมี “%1” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อน แล้วจึงย้าย</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>กราฟที่บันทึกไว้</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>ย้ายไปยังของคุณ</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>ย้ายไปยังโปรเจกต์</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>ปิด</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>บันทึกลงในไลบรารีของโปรเจกต์นี้แล้ว</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>บันทึกลงในไลบรารีของคุณแล้ว</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>มีกราฟอื่นในไลบรารีนี้ใช้ชื่อนี้แล้ว</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>บันทึกไว้ในไลบรารีของโปรเจกต์นี้ โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>บันทึกไว้ในไลบรารีของคุณ โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>กราฟจากปลั๊กอิน %1 โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
+        </translation>
     </message>
 </context>
 <context>

@@ -7,6 +7,7 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -74,6 +75,11 @@ std::optional<NodeGraph> withGraphAt(NodeGraph root, std::span<const std::string
 // becomes a port of the group, through its Group input or Group output, so the graph gives what
 // it gave before. Nothing when no node is named or `groupId` is taken.
 std::optional<NodeGraph> groupedNodes(const NodeGraph &graph, std::span<const std::string> nodes, std::string_view groupId);
+
+// The graph with `snippet`'s nodes and wires inside a new group `groupId` at `at`, with no ports.
+// Nothing when the snippet is empty or `groupId` is taken.
+std::optional<NodeGraph> withSnippet(NodeGraph graph, const NodeGraph &snippet, std::string_view groupId,
+                                     std::pair<double, double> at);
 
 // Whether the canvas hides the node's unwired outputs until asked.
 bool foldsUnwiredOutputs(const GraphNode &node);
