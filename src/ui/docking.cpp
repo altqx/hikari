@@ -980,14 +980,14 @@ public:
             m_settle.start();
             return;
         }
-        if (const QSize layoutLeast = m_main->layout()->layoutMinimumSize(); layoutLeast != m_layoutLeast) {
-            m_layoutLeast = layoutLeast;
-            m_layoutMinimumChanged();
-        }
         QQuickWindow *window = item()->window();
         const QSize least = wanted();
         if (!window || least.isEmpty())
             return;
+        if (const QSize layoutLeast = m_main->layout()->layoutMinimumSize(); layoutLeast != m_layoutLeast) {
+            m_layoutLeast = layoutLeast;
+            m_layoutMinimumChanged();
+        }
         QScreen *screen = window->screen();
         const QMargins margins = window->frameMargins();
         const bool whole = screen && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
@@ -1044,9 +1044,11 @@ bool Docking::followLayoutMinimum(const QString &mainName)
     if (LayoutMinimumKeeper *keeper = LayoutMinimumKeeper::of(view))
         keeper->apply();
     else
-        new LayoutMinimumKeeper(main, view, [this] {
-            ++m_layoutMinimumRevision;
-            emit layoutMinimumChanged();
+        new LayoutMinimumKeeper(main, view, [docking = QPointer<Docking>(this)] {
+            if (!docking)
+                return;
+            ++docking->m_layoutMinimumRevision;
+            emit docking->layoutMinimumChanged();
         });
     return true;
 }
