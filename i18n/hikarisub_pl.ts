@@ -3233,7 +3233,7 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>Zmień tylko rozdzielczość</translation>
+        <translation type="vanished">Zmień tylko rozdzielczość</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3349,11 +3349,11 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
+        <translation type="vanished">Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
+        <translation type="vanished">Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -6408,6 +6408,14 @@ Urządzenie wyjściowe: %2</translation>
             <numerusform>Kopiowanie do folderu skopiuje %n plików.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>Załączenie do napisów doda %n plik.</numerusform>
+            <numerusform>Załączenie do napisów doda %n pliki.</numerusform>
+            <numerusform>Załączenie do napisów doda %n plików.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>Zbieranie czcionek</translation>
@@ -6443,6 +6451,10 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>Zip archive</source>
         <translation>Archiwum zip</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>Załącz do napisów</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6537,8 +6549,24 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Rozpocznij</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>Dodaje każdy plik czcionki używany przez napisy do ich sekcji [Fonts], jako jeden krok, który można cofnąć.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>%n czcionka jest już załączona do “%1”.</numerusform>
+            <numerusform>%n czcionki są już załączone do “%1”.</numerusform>
+            <numerusform>%n czcionek jest już załączonych do “%1”.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>Pogrubiona kursywa</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>Niedostępne przy Załącz do napisów: czcionki z pliku MKV są już dołączone do wideo.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6563,6 +6591,18 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>Stop</source>
         <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>Gotowe do załączenia do: %1</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>Załącz mimo niekompletności</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>Załącz czcionki</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6845,6 +6885,14 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Dowiązano czcionkę “%1”.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>Załączono czcionkę “%1”.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>Nie można załączyć czcionki “%1”.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>Nie można dowiązać czcionki “%1”: włącz tryb dewelopera lub użyj folderu na dysku z czcionką.</translation>
     </message>
@@ -6855,6 +6903,10 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>Styles: %1</source>
         <translation>Style: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>Załączniki wymagają napisów ASS.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6952,6 +7004,10 @@ Urządzenie wyjściowe: %2</translation>
         <translation>znaleziono</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>załączono</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>skopiowano</translation>
     </message>
@@ -6976,8 +7032,16 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Niedowiązane %1.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>Niezałączone %1.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>Nieskopiowane %1.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>Nic nie zostało załączone: do “%1” nie można teraz dodać załączników.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -7008,6 +7072,10 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Zakończono pomyślnie, %1 %2.</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>Cofnij usunie je z “%1” w jednym kroku.</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>Zakończono w %1ms</translation>
     </message>
@@ -7028,6 +7096,10 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Pobrano rozmiary i nazwy czcionek (%1), upłynęło %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>Do “%2” zostaną załączone %1.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>Do archiwum “%2” zostaną dodane %1.</translation>
     </message>
@@ -7040,8 +7112,16 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Do “%2” zostaną skopiowane %1.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>Ta kolekcja jest niekompletna. Zostanie załączona dopiero po potwierdzeniu tego faktu.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>Ta kolekcja jest niekompletna. Zostanie zapisana dopiero po potwierdzeniu tego faktu, a wynik zostanie oznaczony jako niekompletny.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” jest już załączony i został zachowany.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
@@ -14186,6 +14266,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>Mark lines on the current frame</source>
         <translation>Oznacz linijki na bieżącej klatce</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>linijka %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n linijka</numerusform>
+            <numerusform>%n linijki</numerusform>
+            <numerusform>%n linijek</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>
@@ -14275,6 +14367,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Source lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Cofnij</translation>
     </message>
     <message>
         <source>Select the lines a typesetting graph should run on.</source>
@@ -14437,10 +14533,6 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -14448,6 +14540,91 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Wszystkie</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>Matematyka</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>Snippety</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Wtyczki</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>Ten projekt</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>Twoje</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>Snippety · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>Węzły pasujące do %1 › %2 → %3 › %4</translation>
+    </message>
+    <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>snippet</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · snippet</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · wtyczka %2</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · w opisie</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>Szukaj pasujących węzłów</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>Szukaj węzłów, snippetów i wtyczek</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>Połączony z %1 › %2</translation>
+    </message>
+    <message>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>Wstawia między %1 › %2 a %3 › %4</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n wynik · Tab: następna kategoria</numerusform>
+            <numerusform>%n wyniki · Tab: następna kategoria</numerusform>
+            <numerusform>%n wyników · Tab: następna kategoria</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>Dodaje pod wskaźnikiem</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>Dodaje na środku</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -14458,9 +14635,24 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>Żaden węzeł nie pasuje do tego połączenia.</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>przejdź</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>dodaj</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>dodaj i nie zamykaj</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>zamknij</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -14948,7 +15140,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>Zmień nazwę…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14959,8 +15151,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>Zastąpić “%1” w bibliotece tego projektu?</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>Zastąpić “%1” w Twojej bibliotece?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zamień</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>Zachowuje kopię w folderze .hikari projektu, dostępną dla każdego, kto otworzy projekt.</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -15008,11 +15216,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">Anuluj</translation>
+        <translation>Anuluj</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">Zmień nazwę</translation>
+        <translation>Zmień nazwę</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -15212,6 +15420,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>Usunięto %n węzeł</numerusform>
+            <numerusform>Usunięto %n węzły</numerusform>
+            <numerusform>Usunięto %n węzłów</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -15223,6 +15439,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>Usunięto “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>Usunięto “%1” i jego %n linijkę</numerusform>
+            <numerusform>Usunięto “%1” i jego %n linijki</numerusform>
+            <numerusform>Usunięto “%1” i jego %n linijek</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -15267,6 +15495,87 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>Zwiększ</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>Zarządzaj biblioteką…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>Zarządzaj biblioteką</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>Usuń z biblioteki</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>Usunąć “%1” z biblioteki?</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>Pliki, które go używają, zachowają własną kopię.</translation>
+    </message>
+    <message>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>W tym projekcie jest już “%1”. Zmień nazwę jednego z nich, a potem go przenieś.</translation>
+    </message>
+    <message>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>W Twoich jest już “%1”. Zmień nazwę jednego z nich, a potem go przenieś.</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>Zapisane grafy</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>Przenieś do Twoich</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>Przenieś do projektu</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Zamknij</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>Zapisano w bibliotece tego projektu</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>Zapisano w Twojej bibliotece</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>Inny graf w tej bibliotece ma już tę nazwę.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -26340,7 +26649,7 @@ Usunięte style:
     </message>
     <message>
         <source>Templates</source>
-        <translation>Szablony</translation>
+        <translation type="vanished">Szablony</translation>
     </message>
     <message>
         <source>New</source>
@@ -26349,6 +26658,47 @@ Usunięte style:
     <message>
         <source>Line %1, %2</source>
         <translation>Linijka %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>Zastosuj szablony</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>Stosowanie szablonów · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>Stosowanie szablonów…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>Pokaż linijkę</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Szczegóły</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>Ten plik nie ma szablonów</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>Nowy szablon</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>Z presetu…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>Po zastosowaniu szablony zamieniają linijki karaoke na linijki efektów.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26455,11 +26805,11 @@ Usunięte style:
     </message>
     <message>
         <source>Apply</source>
-        <translation>Zastosuj</translation>
+        <translation type="vanished">Zastosuj</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>Inne sposoby zastosowania</translation>
+        <translation type="vanished">Inne sposoby zastosowania</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26507,7 +26857,7 @@ Usunięte style:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>1 linijka szablonu</translation>
     </message>
     <message numerus="yes">
@@ -26544,11 +26894,11 @@ Usunięte style:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>Ten dokument nie ma jeszcze linijek szablonu.</translation>
+        <translation type="vanished">Ten dokument nie ma jeszcze linijek szablonu.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>Linijka szablonu to komentarz, którego efekt zaczyna się od “template”: Zastosuj zamienia każdą linijkę karaoke w jej stylu na nowe linijki.</translation>
+        <translation type="vanished">Linijka szablonu to komentarz, którego efekt zaczyna się od “template”: Zastosuj zamienia każdą linijkę karaoke w jej stylu na nowe linijki.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26596,11 +26946,11 @@ Usunięte style:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>Ponownie generowane są tylko zaznaczone linijki; wynik pozostałych linijek zostaje bez zmian.</translation>
+        <translation type="vanished">Ponownie generowane są tylko zaznaczone linijki; wynik pozostałych linijek zostaje bez zmian.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>Zaznacz linijkę karaoke albo linijkę wygenerowaną z niej od otwarcia pliku.</translation>
+        <translation type="vanished">Zaznacz linijkę karaoke albo linijkę wygenerowaną z niej od otwarcia pliku.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -27178,6 +27528,35 @@ Usunięte style:
         <translation>wszystkie zmienne globalne, w tym te z karaskel</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, wiersz %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problem).</numerusform>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problemy).</numerusform>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problemów).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>Zastosowano szablony z problemami: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>Nie zastosowano szablonów: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>templater zatrzymał się przed zakończeniem</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -27185,14 +27564,6 @@ Usunięte style:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>Templater zatrzymał się przed zakończeniem.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

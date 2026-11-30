@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hikari/app/attachment_files.h"
 #include "hikari/application/font_collector.h"
 #include "hikari/application/matroska.h"
 #include "hikari/application/subtitle_render.h"
@@ -9,6 +10,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -47,6 +49,10 @@ class FontCollectorController : public QObject {
     Q_PROPERTY(int filesToWrite READ filesToWrite NOTIFY rowsChanged)
     // Linking: the files with nothing on this computer to link to, which are copied.
     Q_PROPERTY(int filesCopiedInstead READ filesCopiedInstead NOTIFY rowsChanged)
+    // Attach: the size and licence warnings for the reviewed files.
+    Q_PROPERTY(QStringList attachWarnings READ attachWarnings NOTIFY stageChanged)
+    // Attach: the file name of the subtitles the fonts go into.
+    Q_PROPERTY(QString subtitlesName READ subtitlesName NOTIFY stageChanged)
 public:
     enum Stage { Options = 0, Working = 1, Review = 2, Done = 3 };
     Q_ENUM(Stage)
@@ -69,6 +75,8 @@ public:
         std::function<QString()> projectFontFolder;
         // The window's Project fonts, then the Fonts folder's, as rendering orders them.
         std::function<std::vector<application::FontLease>()> folderFonts;
+        // One undo step on the tab: each font under its "_0" name, replacing a font of that name.
+        std::function<bool(int tab, const std::vector<AttachmentFile> &files)> attach;
     };
 
     FontCollectorController(ui::SettingsStore &settings, Hooks hooks, QObject *parent = nullptr);
@@ -89,6 +97,8 @@ public:
     int facesToCheck() const { return m_facesToCheck; }
     int filesToWrite() const { return m_filesToWrite; }
     int filesCopiedInstead() const { return m_filesCopiedInstead; }
+    QStringList attachWarnings() const { return m_attachWarnings; }
+    QString subtitlesName() const;
 
     Q_INVOKABLE void open();
     Q_INVOKABLE void changeOptions(int action, bool useSubsDirectory);
@@ -165,6 +175,7 @@ private:
     void logKept();
     void logMkvTab(std::size_t index);
     void clearRows();
+    QStringList attachedFiles() const;
 
     ui::SettingsStore &m_settings;
     Hooks m_hooks;
@@ -206,6 +217,7 @@ private:
     int m_filesToWrite = 0;
     int m_filesCopiedInstead = 0;
     std::uint64_t m_prepareRun = 0;
+    QStringList m_attachWarnings;
 };
 
 }

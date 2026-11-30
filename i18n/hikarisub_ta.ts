@@ -3209,7 +3209,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>தெளிவுத்திறனை மட்டும் மாற்று</translation>
+        <translation type="vanished">தெளிவுத்திறனை மட்டும் மாற்று</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3325,11 +3325,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
+        <translation type="vanished">வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>வசன வரிகளை வீடியோவுக்கு ஏற்ப மறுமாதிரியாக்கவா? வசன வரிகள் › வசன வரிகளை மறுமாதிரியாக்கு மூலம் பின்னரும் இதைச் செய்யலாம்.</translation>
+        <translation type="vanished">வசன வரிகளை வீடியோவுக்கு ஏற்ப மறுமாதிரியாக்கவா? வசன வரிகள் › வசன வரிகளை மறுமாதிரியாக்கு மூலம் பின்னரும் இதைச் செய்யலாம்.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -6340,6 +6340,13 @@ Output device: %2</source>
             <numerusform>கோப்புறைக்கு நகலெடு %n கோப்புகளை நகலெடுக்கும்.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>வசன வரிகளுடன் இணை %n கோப்பைச் சேர்க்கும்.</numerusform>
+            <numerusform>வசன வரிகளுடன் இணை %n கோப்புகளைச் சேர்க்கும்.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>எழுத்துருக்களைச் சேகரிக்கிறது</translation>
@@ -6374,6 +6381,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>Zip காப்பகம்</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>வசன வரிகளுடன் இணை</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6468,8 +6479,23 @@ Output device: %2</source>
         <translation>தொடங்கு</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>வசன வரிகள் பயன்படுத்தும் ஒவ்வொரு எழுத்துரு கோப்பையும் அவற்றின் [Fonts] பகுதியில் சேர்க்கும்; இதை ஒரே படியில் செயல்தவிர்க்கலாம்.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>“%1” இல் %n எழுத்துரு ஏற்கனவே இணைக்கப்பட்டுள்ளது.</numerusform>
+            <numerusform>“%1” இல் %n எழுத்துருக்கள் ஏற்கனவே இணைக்கப்பட்டுள்ளன.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>தடிமன் சாய்வு</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>வசன வரிகளுடன் இணை என்பதுடன் கிடைக்காது: MKV கோப்பிலுள்ள எழுத்துருக்கள் ஏற்கனவே வீடியோவுடன் செல்கின்றன.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6494,6 +6520,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>நிறுத்து</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>%1 உடன் இணைக்கத் தயார்</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>முழுமையற்றதாக இணை</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>எழுத்துருக்களை இணை</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6774,6 +6812,14 @@ Output device: %2</source>
         <translation>“%1” எழுத்துரு இணைக்கப்பட்டது.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>“%1” எழுத்துரு இணைக்கப்பட்டது.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>“%1” எழுத்துருவை இணைக்க முடியாது.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>“%1” எழுத்துருவை இணைக்க முடியவில்லை: டெவலப்பர் பயன்முறையை இயக்கவும், அல்லது எழுத்துருவின் இயக்ககத்தில் உள்ள கோப்புறையைப் பயன்படுத்தவும்.</translation>
     </message>
@@ -6784,6 +6830,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>பாணிகள்: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>இணைப்புகளுக்கு ASS வசன வரிகள் தேவை.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6881,6 +6931,10 @@ Output device: %2</source>
         <translation>காணப்பட்டது</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>இணைக்கப்பட்டது</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>நகலெடுக்கப்பட்டது</translation>
     </message>
@@ -6905,8 +6959,16 @@ Output device: %2</source>
         <translation>%1 ஐ இணைக்க முடியாது.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>%1 ஐ இணைக்க முடியாது.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>%1 ஐ நகலெடுக்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>எதுவும் இணைக்கப்படவில்லை: “%1” இப்போது இணைப்புகளை ஏற்க முடியாது.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6937,6 +6999,10 @@ Output device: %2</source>
         <translation>வெற்றிகரமாக முடிந்தது, %1 %2.</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>செயல்தவிர் அவற்றை “%1” இலிருந்து ஒரே படியில் நீக்கும்.</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>%1ms இல் முடிந்தது</translation>
     </message>
@@ -6957,6 +7023,10 @@ Output device: %2</source>
         <translation>%1 எழுத்துருக்களின் அளவுகளும் பெயர்களும் பெறப்பட்டன, எடுத்த நேரம் %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>%1 ஐ “%2” உடன் இணைக்கத் தயார்.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>%1 ஐ “%2” காப்பகத்தில் சேர்க்கத் தயார்.</translation>
     </message>
@@ -6969,8 +7039,16 @@ Output device: %2</source>
         <translation>%1 ஐ “%2” க்கு நகலெடுக்கத் தயார்.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>இந்தச் சேகரிப்பு முழுமையடையவில்லை. நீங்கள் அதை ஏற்றுக்கொண்டால் மட்டுமே இது இணைக்கப்படும்.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>இந்தச் சேகரிப்பு முழுமையடையவில்லை. நீங்கள் அதை ஏற்றுக்கொண்டால் மட்டுமே இது எழுதப்படும், அப்போது வெளியீடு முழுமையற்றது எனக் குறிக்கப்படும்.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” ஏற்கனவே இணைக்கப்பட்டுள்ளது; அது மாற்றப்படவில்லை.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
@@ -14054,6 +14132,17 @@ Failed to copy %2 fonts.</source>
         <source>Mark lines on the current frame</source>
         <translation>தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>வரி %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n வரி</numerusform>
+            <numerusform>%n வரிகள்</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>
@@ -14143,6 +14232,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Source lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>செயல்தவிர்</translation>
     </message>
     <message>
         <source>Select the lines a typesetting graph should run on.</source>
@@ -14302,10 +14395,6 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -14313,6 +14402,90 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>அனைத்தும்</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>கணிதம்</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>துணுக்குகள்</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>செருகுநிரல்கள்</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>இந்தத் திட்டப்பணி</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>உங்களுடையவை</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>துணுக்குகள் · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 › %2 → %3 › %4 க்குப் பொருந்தும் கணுக்கள்</translation>
+    </message>
+    <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>துணுக்கு</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · துணுக்கு</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · %2 செருகுநிரல்</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · அதன் விளக்கத்தில்</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>பொருந்தும் கணுக்களைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>கணுக்கள், துணுக்குகள், செருகுநிரல்கள் ஆகியவற்றைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>%1 › %2 இலிருந்து இணைக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>%1 › %2 க்கும் %3 › %4 க்கும் இடையே செருகும்</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n முடிவு · Tab: அடுத்த வகை</numerusform>
+            <numerusform>%n முடிவுகள் · Tab: அடுத்த வகை</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>சுட்டியின் இடத்தில் சேர்க்கும்</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>மையத்தில் சேர்க்கும்</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -14323,9 +14496,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>இந்தக் கம்பிக்கு எந்தக் கணுவும் பொருந்தவில்லை.</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>நகர்த்து</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>சேர்</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>சேர்த்துத் திறந்தே வை</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>மூடு</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -14806,7 +14994,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>மறுபெயரிடு…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14817,8 +15005,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் உள்ள “%1” ஐ மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>உங்கள் நூலகத்தில் உள்ள “%1” ஐ மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>மாற்று</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>திட்டப்பணியைத் திறக்கும் அனைவருக்காகவும், திட்டப்பணியின் .hikari கோப்புறையில் ஒரு நகலை வைத்திருக்கும்.</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -14866,11 +15070,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">ரத்துசெய்</translation>
+        <translation>ரத்துசெய்</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">மறுபெயரிடு</translation>
+        <translation>மறுபெயரிடு</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -15070,6 +15274,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>%n கணு நீக்கப்பட்டது</numerusform>
+            <numerusform>%n கணுக்கள் நீக்கப்பட்டன</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -15081,6 +15292,17 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>“%1” நீக்கப்பட்டது</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>“%1” மற்றும் அதன் %n வரி நீக்கப்பட்டன</numerusform>
+            <numerusform>“%1” மற்றும் அதன் %n வரிகள் நீக்கப்பட்டன</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -15125,6 +15347,84 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>ஒரு படி கூட்டு</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>நூலகத்தை நிர்வகி…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>நூலகத்தை நிர்வகி</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>நூலகத்திலிருந்து நீக்கு</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>“%1” ஐ நூலகத்திலிருந்து நீக்கவா?</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>இதைப் பயன்படுத்தும் கோப்புகள் தங்கள் சொந்த நகலை வைத்திருக்கும்.</translation>
+    </message>
+    <message>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>இந்தத் திட்டப்பணியில் “%1” ஏற்கெனவே உள்ளது. அவற்றில் ஒன்றை மறுபெயரிட்டு, பிறகு நகர்த்தவும்.</translation>
+    </message>
+    <message>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>உங்களுடையவற்றில் “%1” ஏற்கெனவே உள்ளது. அவற்றில் ஒன்றை மறுபெயரிட்டு, பிறகு நகர்த்தவும்.</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>சேமித்த கிராஃப்கள்</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>உங்களுடையவற்றுக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>திட்டப்பணிக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>மூடு</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>இந்த நூலகத்தில் அந்தப் பெயரில் வேறொரு கிராஃப் ஏற்கெனவே உள்ளது.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -26108,7 +26408,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>வார்ப்புருக்கள்</translation>
+        <translation type="vanished">வார்ப்புருக்கள்</translation>
     </message>
     <message>
         <source>New</source>
@@ -26117,6 +26417,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>வரி %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்து</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>நிறுத்து</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>வரியைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>இந்தக் கோப்பில் வார்ப்புருக்கள் இல்லை</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>புதிய வார்ப்புரு</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>ஒரு முன்னமைவிலிருந்து…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்தும்போது அவை கரோக்கி வரிகளை விளைவு வரிகளாக மாற்றுகின்றன.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26221,11 +26562,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>பயன்படுத்து</translation>
+        <translation type="vanished">பயன்படுத்து</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>பயன்படுத்த மேலும் வழிகள்</translation>
+        <translation type="vanished">பயன்படுத்த மேலும் வழிகள்</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26272,7 +26613,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>1 வார்ப்புரு வரி</translation>
     </message>
     <message numerus="yes">
@@ -26306,11 +26647,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>இந்த ஆவணத்தில் இன்னும் வார்ப்புரு வரிகள் இல்லை.</translation>
+        <translation type="vanished">இந்த ஆவணத்தில் இன்னும் வார்ப்புரு வரிகள் இல்லை.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>வார்ப்புரு வரி என்பது, விளைவு “template” எனத் தொடங்கும் ஒரு கருத்து: பயன்படுத்து அதன் பாணியின் ஒவ்வொரு கரோக்கி வரியையும் புதிய வரிகளாக மாற்றுகிறது.</translation>
+        <translation type="vanished">வார்ப்புரு வரி என்பது, விளைவு “template” எனத் தொடங்கும் ஒரு கருத்து: பயன்படுத்து அதன் பாணியின் ஒவ்வொரு கரோக்கி வரியையும் புதிய வரிகளாக மாற்றுகிறது.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26357,11 +26698,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>தேர்ந்தெடுத்த வரிகள் மட்டுமே மீண்டும் உருவாக்கப்படும்; மற்ற வரிகளின் வெளியீடு அப்படியே இருக்கும்.</translation>
+        <translation type="vanished">தேர்ந்தெடுத்த வரிகள் மட்டுமே மீண்டும் உருவாக்கப்படும்; மற்ற வரிகளின் வெளியீடு அப்படியே இருக்கும்.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>ஒரு கரோக்கி வரியை, அல்லது கோப்பு திறக்கப்பட்டதிலிருந்து அதிலிருந்து உருவாக்கப்பட்ட ஒரு வரியைத் தேர்ந்தெடுக்கவும்.</translation>
+        <translation type="vanished">ஒரு கரோக்கி வரியை, அல்லது கோப்பு திறக்கப்பட்டதிலிருந்து அதிலிருந்து உருவாக்கப்பட்ட ஒரு வரியைத் தேர்ந்தெடுக்கவும்.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26939,6 +27280,34 @@ Styles deleted:
         <translation>karaskel இன் மாறிகள் உட்பட, எல்லா உலகளாவிய மாறிகளும்</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, வரி %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1 (மேலும் %n சிக்கல்).</numerusform>
+            <numerusform>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1 (மேலும் %n சிக்கல்கள்).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>வார்ப்புருக்கள் பயன்படுத்தப்படவில்லை: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>வார்ப்புரு இயக்கி முடிப்பதற்கு முன்பே நின்றுவிட்டது</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26946,14 +27315,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>வார்ப்புரு இயக்கி முடிப்பதற்கு முன்பே நின்றுவிட்டது.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

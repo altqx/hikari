@@ -1590,6 +1590,11 @@ ApplicationWindow {
                     { name: "foldGenerated", text: qsTranslate("HikariSub.Grid", "Fold generated lines"), checkable: true,
                       checked: () => root.shell.foldGenerated,
                       run: () => root.shell.foldGenerated = !root.shell.foldGenerated }]
+        if (dock === templateDock)
+            return [{ name: "templateApplySelected", iconRole: "select-lines",
+                      text: qsTranslate("HikariSub.TemplateEditor", "Apply to the selected lines"),
+                      enabled: () => root.templateEditor.canApplySelected,
+                      run: () => root.templateEditor.apply(true) }]
         if (dock === qcNotesDock)
             return [{ name: "qcNotesImport", text: qsTranslate("HikariSub.QcNotes", "Import notes file…"), iconRole: "import",
                       enabled: () => root.qcNotes.editable, run: () => qcNotesTool.openImport() },
@@ -1651,6 +1656,12 @@ ApplicationWindow {
                     { name: "videoThenPlay", text: root.videoFollow.playName, iconRole: "play-line",
                       items: root.videoFollow.playChoices.map((text, i) => ({
                           text: text, checked: () => root.videoFollow.play === i, run: () => root.videoFollow.setPlay(i) })) }]
+        if (dock === templateDock)
+            return [{ name: "templateMode", text: qsTranslate("HikariSub.TemplateEditor", "Template language"),
+                      iconRole: "template-editor",
+                      items: ["karaOK", "Aegisub 3.2.2"].map((text, i) => ({
+                          text: text, checked: () => root.templateEditor.karaOKMode === (i === 0),
+                          run: () => root.templateEditor.setKaraOKMode(i === 0) })) }]
         return []
     }
     function closePanel(dock) {
@@ -9381,6 +9392,9 @@ ApplicationWindow {
                     anchors.fill: parent
                     controller: root.templateEditor
                     video: root.video
+                    automation: root.automation
+                    onShowLineRequested: id => root.shell.activateLine(id)
+                    onDetailsRequested: runId => root.openAutomationRun(runId)
                 }
             }
         }
@@ -9410,6 +9424,7 @@ ApplicationWindow {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
+                    onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
                     hotkeys: root.hotkeys
                 }
             }
@@ -9840,7 +9855,9 @@ ApplicationWindow {
             Layout.fillWidth: true
             controller: root.nodeEffects
             quickInput: appQuickInput
+            messages: root.messages
             onLeave: root.setNodeEffects(false)
+            onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
             onProblemChosen: node => {
                 root.nodeEffects.selection = [node]
                 nodeGraphTool.centreOn(node)
@@ -10016,6 +10033,27 @@ ApplicationWindow {
             id: saveLayoutDialog
             layouts: root.workspaceLayout
             settings: root.app.settings
+        }
+    }
+    Loader {
+        id: nodeLibraryDialogLoader
+        objectName: "nodeLibraryDialogLoader"
+        active: false
+        sourceComponent: NodeLibraryDialog {
+            controller: root.nodeEffects
+            settings: root.app.settings
+        }
+    }
+    Connections {
+        target: root.nodeEffects
+        function onConfirmed(text, undoable) {
+            const step = root.editor.historyCursor
+            notices.post("info", qsTranslate("HikariSub.NodeEffects", "Node effects"), text, undoable ? {
+                actions: [{ text: qsTranslate("HikariSub.NodeEffects", "Undo"), run: () => {
+                    if (root.editor.historyCursor === step)
+                        root.editor.undo()
+                } }]
+            } : {})
         }
     }
     Loader {

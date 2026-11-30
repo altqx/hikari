@@ -111,6 +111,8 @@ void Application::applyWindowProject(int shellWindow)
     auto &v = views(shellWindow);
     const QString root = m_projects->root(shellWindow);
     v.settings->setProject(root, !root.isEmpty() && projectTrusted(root));
+    if (v.nodeEffects)
+        v.nodeEffects->setProjectFolder(std::filesystem::path(root.toStdU16String()));
     projectScriptsAndPluginsChanged();
     if (const auto *project = v.settings->project()) {
         const QString title = QCoreApplication::translate("HikariSub.Project", "Project settings");

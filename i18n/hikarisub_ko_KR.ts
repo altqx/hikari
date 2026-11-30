@@ -3185,7 +3185,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>해상도 값만 변경</translation>
+        <translation type="vanished">해상도 값만 변경</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3301,11 +3301,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
+        <translation type="vanished">영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
+        <translation type="vanished">자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -6272,6 +6272,12 @@ Output device: %2</source>
             <numerusform>폴더에 복사는 파일 %n개를 복사합니다.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>자막에 첨부하면 파일 %n개가 추가됩니다.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>글꼴 모으는 중</translation>
@@ -6305,6 +6311,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>Zip 압축 파일</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>자막에 첨부</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6399,8 +6409,22 @@ Output device: %2</source>
         <translation>시작</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>자막에서 사용하는 각 글꼴 파일을 자막의 [Fonts] 섹션에 추가합니다. 한 번에 실행 취소할 수 있습니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>“%1”에 글꼴 %n개가 이미 첨부되어 있습니다.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>굵은 기울임</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>자막에 첨부에서는 사용할 수 없습니다. MKV 파일의 글꼴은 이미 동영상과 함께 전달됩니다.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6425,6 +6449,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>중지</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>%1에 첨부할 준비 완료</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>불완전한 채로 첨부</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>글꼴 첨부</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6703,6 +6739,14 @@ Output device: %2</source>
         <translation>“%1” 글꼴을 링크했습니다.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>“%1” 글꼴을 첨부했습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>“%1” 글꼴을 첨부할 수 없습니다.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>“%1” 글꼴을 링크할 수 없습니다. 개발자 모드를 켜거나 글꼴과 같은 드라이브의 폴더를 사용하십시오.</translation>
     </message>
@@ -6713,6 +6757,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>스타일: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>첨부 파일은 ASS 자막에만 넣을 수 있습니다.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6810,6 +6858,10 @@ Output device: %2</source>
         <translation>찾음</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>첨부함</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>복사함</translation>
     </message>
@@ -6834,8 +6886,16 @@ Output device: %2</source>
         <translation>링크할 수 없음: %1.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>첨부할 수 없음: %1.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>복사할 수 없음: %1.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>아무것도 첨부하지 않았습니다. 지금은 “%1”에 첨부할 수 없습니다.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6866,6 +6926,10 @@ Output device: %2</source>
         <translation>성공적으로 완료되었습니다. %1 %2.</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>실행 취소하면 “%1”에서 한 번에 제거됩니다.</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>%1ms 만에 완료</translation>
     </message>
@@ -6886,6 +6950,10 @@ Output device: %2</source>
         <translation>글꼴 %1개의 크기와 이름을 가져왔습니다. 경과 시간 %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>%1(을)를 “%2”에 첨부할 준비가 되었습니다.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>%1(을)를 압축 파일 “%2”에 추가할 준비가 되었습니다.</translation>
     </message>
@@ -6898,8 +6966,16 @@ Output device: %2</source>
         <translation>%1(을)를 “%2”에 복사할 준비가 되었습니다.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>이 수집은 완전하지 않습니다. 이를 확인한 경우에만 첨부합니다.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>이 수집은 완전하지 않습니다. 이를 확인한 경우에만 쓰며, 출력은 불완전함으로 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1”(이)가 이미 첨부되어 있어 그대로 두었습니다.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
@@ -13922,6 +13998,16 @@ Failed to copy %2 fonts.</source>
         <source>Mark lines on the current frame</source>
         <translation>현재 프레임의 줄 표시</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>%1번 줄</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n줄</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>
@@ -14011,6 +14097,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Source lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>실행 취소</translation>
     </message>
     <message>
         <source>Select the lines a typesetting graph should run on.</source>
@@ -14167,10 +14257,6 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -14178,6 +14264,89 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>전체</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>수학</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>스니펫</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>플러그인</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>이 프로젝트</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>내 항목</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>스니펫 · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 › %2 → %3 › %4에 맞는 노드</translation>
+    </message>
+    <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>스니펫</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · 스니펫</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · 플러그인 %2</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · 설명에 있음</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>맞는 노드 검색</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>노드, 스니펫, 플러그인 검색</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>%1 › %2에서 연결됨</translation>
+    </message>
+    <message>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>%1 › %2에서 %3 › %4 사이에 삽입</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>결과 %n개 · Tab: 다음 분류</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>포인터 위치에 추가</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>중앙에 추가</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -14188,9 +14357,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>이 연결선에 맞는 노드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>이동</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>추가</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>추가 후 열어 두기</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>닫기</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -14664,7 +14848,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>이름 바꾸기…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14675,8 +14859,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>이 프로젝트의 라이브러리에 있는 “%1” 그래프를 교체하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>내 라이브러리에 있는 “%1” 그래프를 교체하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>교체</translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>프로젝트를 여는 모든 사람이 쓸 수 있도록 프로젝트의 .hikari 폴더에 사본을 보관합니다.</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -14724,11 +14924,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">취소</translation>
+        <translation>취소</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">이름 바꾸기</translation>
+        <translation>이름 바꾸기</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -14928,6 +15128,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>노드 %n개 삭제됨</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -14939,6 +15145,16 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>“%1” 삭제됨</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>“%1” 및 해당 줄 %n개 삭제됨</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -14983,6 +15199,81 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>한 단계 늘리기</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>라이브러리 관리…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>라이브러리 관리</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>라이브러리에서 삭제</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>라이브러리에서 “%1” 그래프를 삭제하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>이 그래프를 사용하는 파일은 자체 사본을 유지합니다.</translation>
+    </message>
+    <message>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>이 프로젝트에 “%1” 그래프가 이미 있습니다. 둘 중 하나의 이름을 바꾼 다음 이동하십시오.</translation>
+    </message>
+    <message>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>내 항목에 “%1” 그래프가 이미 있습니다. 둘 중 하나의 이름을 바꾼 다음 이동하십시오.</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>저장된 그래프</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>내 항목으로 이동</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>프로젝트로 이동</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>이 프로젝트의 라이브러리에 저장됨</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>내 라이브러리에 저장됨</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>이 라이브러리에 이름이 같은 그래프가 이미 있습니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>이 프로젝트의 라이브러리에 저장되어 있습니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>내 라이브러리에 저장되어 있습니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>플러그인 %1의 그래프입니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -25876,7 +26167,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>템플릿</translation>
+        <translation type="vanished">템플릿</translation>
     </message>
     <message>
         <source>New</source>
@@ -25885,6 +26176,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>%1번 줄, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>템플릿 적용</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>템플릿을 적용하는 중 · %1%</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>템플릿을 적용하는 중…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>중지</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>줄 보기</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>이 파일에는 템플릿이 없습니다</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>새 템플릿</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>프리셋에서…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>템플릿을 적용하면 노래방 줄이 효과 줄로 바뀝니다.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -25987,11 +26319,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>적용</translation>
+        <translation type="vanished">적용</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>다른 적용 방법</translation>
+        <translation type="vanished">다른 적용 방법</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26037,7 +26369,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>템플릿 줄 1개</translation>
     </message>
     <message numerus="yes">
@@ -26068,11 +26400,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>이 문서에는 아직 템플릿 줄이 없습니다.</translation>
+        <translation type="vanished">이 문서에는 아직 템플릿 줄이 없습니다.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>템플릿 줄은 효과가 “template”으로 시작하는 주석 줄입니다. 적용하면 같은 스타일의 노래방 줄마다 새 줄이 만들어집니다.</translation>
+        <translation type="vanished">템플릿 줄은 효과가 “template”으로 시작하는 주석 줄입니다. 적용하면 같은 스타일의 노래방 줄마다 새 줄이 만들어집니다.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26118,11 +26450,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>선택한 줄만 다시 생성하며, 다른 줄의 결과는 그대로 유지됩니다.</translation>
+        <translation type="vanished">선택한 줄만 다시 생성하며, 다른 줄의 결과는 그대로 유지됩니다.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>노래방 줄이나, 파일을 연 뒤 노래방 줄에서 생성된 줄을 선택하십시오.</translation>
+        <translation type="vanished">노래방 줄이나, 파일을 연 뒤 노래방 줄에서 생성된 줄을 선택하십시오.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26700,6 +27032,33 @@ Styles deleted:
         <translation>karaskel의 것을 포함한 모든 전역 변수</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, %2번 줄: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>문제가 있는 채로 템플릿을 적용했습니다: %1 (외 %n개).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>문제가 있는 채로 템플릿을 적용했습니다: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>템플릿이 적용되지 않았습니다: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>템플릿 실행기가 완료되기 전에 중단되었습니다</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26707,14 +27066,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>템플릿 실행기가 완료되기 전에 중단되었습니다.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

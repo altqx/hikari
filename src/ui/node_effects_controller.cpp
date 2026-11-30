@@ -5,7 +5,6 @@
 #include "template_editor_controller.h"
 
 #include "hikari/application/node_graph_editing.h"
-#include "hikari/application/node_graph_library.h"
 #include "hikari/application/plugin_content.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/template_preview.h"
@@ -14,6 +13,7 @@
 #include <QCoreApplication>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QHash>
 #include <QSet>
 
 #include <algorithm>
@@ -818,8 +818,11 @@ QVariantList NodeEffectsController::catalogue()
 {
     QVariantList out;
     std::vector<application::NodeSpec> specs = application::nodeCatalogue();
-    for (application::PluginNode &plugin : application::pluginNodes())
+    QHash<QString, QString> pluginNames;
+    for (application::PluginNode &plugin : application::pluginNodes()) {
+        pluginNames.insert(qstr(plugin.spec.id), qstr(plugin.pluginName));
         specs.push_back(std::move(plugin.spec));
+    }
     for (const application::NodeSpec &spec : specs)
         out << QVariantMap{{QStringLiteral("type"), qstr(spec.id)},
                            {QStringLiteral("title"), nodeTitle(spec.id)},
@@ -829,7 +832,8 @@ QVariantList NodeEffectsController::catalogue()
                            {QStringLiteral("inputs"), portsList(spec.inputs)},
                            {QStringLiteral("outputs"), portsList(spec.outputs)},
                            {QStringLiteral("insideGroups"), spec.id == "groups.input" || spec.id == "groups.output"},
-                           {QStringLiteral("lua"), spec.id == kLua}};
+                           {QStringLiteral("lua"), spec.id == kLua},
+                           {QStringLiteral("plugin"), pluginNames.value(qstr(spec.id))}};
     return out;
 }
 
@@ -888,15 +892,6 @@ QVariantList NodeEffectsController::typesettingPresets()
                            {QStringLiteral("description"),
                             QCoreApplication::translate("HikariSub.NodeEffects", text->description)}};
     }
-    return out;
-}
-
-QStringList NodeEffectsController::library() const
-{
-    QStringList out;
-    if (!m_libraryFolder.empty())
-        for (const std::u8string &name : application::NodeGraphLibrary(m_libraryFolder).names())
-            out << qstr(name);
     return out;
 }
 
@@ -1305,11 +1300,14 @@ void NodeEffectsController::removeSelected()
     std::optional<NodeGraph> v = view();
     if (!v || m_selection.isEmpty())
         return;
+    const int count = int(m_selection.size());
     for (const QString &id : std::as_const(m_selection))
         *v = application::withoutNode(std::move(*v), utf8(id));
     m_selection.clear();
     editView(*v);
+    commit();
     emit selectionChanged();
+    emit confirmed(QCoreApplication::translate("HikariSub.NodeEffects", "Deleted %n node(s)", "", count), true);
 }
 
 QString NodeEffectsController::wireProblem(const QString &fromNode, const QString &fromPort, const QString &toNode,
@@ -1590,13 +1588,6 @@ bool NodeEffectsController::addTypesettingGraph(int index)
     return done;
 }
 
-bool NodeEffectsController::addFromLibrary(const QString &libraryName)
-{
-    if (m_libraryFolder.empty())
-        return false;
-    return addLibraryGraph(application::NodeGraphLibrary(m_libraryFolder).load(wide(libraryName)), wide(libraryName));
-}
-
 bool NodeEffectsController::addFromPlugin(const QString &file)
 {
     const auto graphs = application::pluginContent().graphs;
@@ -1629,17 +1620,6 @@ bool NodeEffectsController::addLibraryGraph(const std::expected<application::Nod
     if (done)
         setCurrent(added->value);
     return done;
-}
-
-bool NodeEffectsController::saveToLibrary()
-{
-    commit();
-    const application::DocumentGraph *g = currentGraph();
-    if (!g || !m_graph || m_libraryFolder.empty())
-        return false;
-    const bool saved = application::NodeGraphLibrary(m_libraryFolder).save(g->name, *m_graph);
-    emit libraryChanged();
-    return saved;
 }
 
 QString NodeEffectsController::graphNameProblem(const QString &name) const
@@ -1725,8 +1705,19 @@ bool NodeEffectsController::deleteGraph()
     if (!m_current)
         return false;
     const core::LineId line = *m_current;
+    const QString name = this->name();
+    const core::Document *doc = document();
+    const auto lines = doc ? std::ranges::count_if(doc->lines(), [&](const core::LineRecord *l) {
+        return application::isGeneratedBy(*l, wide(name));
+    }) : 0;
     dropPending();
-    return runGraphCommand([&](application::EditSession &s) { return application::deleteGraph(s, line).has_value(); });
+    if (!runGraphCommand([&](application::EditSession &s) { return application::deleteGraph(s, line).has_value(); }))
+        return false;
+    emit confirmed(lines == 0 ? QCoreApplication::translate("HikariSub.NodeEffects", "Deleted “%1”").arg(name)
+                              : QCoreApplication::translate("HikariSub.NodeEffects", "Deleted “%1” and its %n line(s)", "",
+                                                            int(lines)).arg(name),
+                   true);
+    return true;
 }
 
 bool NodeEffectsController::apply(bool selectedOnly)

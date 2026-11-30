@@ -61,6 +61,7 @@ An ASS file carries fonts in `[Fonts]` and graphics in `[Graphics]`, each as a `
 - **Before attaching, HikariSub asks** when a file is over 10 MB, when the attachments would total over 50 MB, or when a font's licence restricts embedding. A font is restricted when its OS/2 `fsType` has bit 1 set and neither bit 2 nor bit 3. Attach goes on with every file; the user decides.
 - **Extract…** writes one attachment to a file the user names, or several to a folder under their own names. An existing file is replaced only after asking.
 - **Remove** takes the selected attachments out in one undo step, "Remove attachment". A section left without attachments goes.
+- **Collect fonts › Attach to subtitles** attaches the fonts the active tab uses, in one "Attach fonts" step, with the same names and warnings. A font already attached under the same name is replaced in that step, or kept if the user says so ([exporting-mode.md](ux/exporting-mode.md#collect-fonts)).
 
 A new attachment goes after the last one of its kind. A file without the section gains one at its end, after a blank line. Every other byte of the file stays: a data line that begins with `[`, which the loader reads as a section header, stays part of the attachment before it. Attached fonts are used to draw the subtitles, and the renderer's copy of the file still leaves `[Fonts]` out.
 

@@ -65,7 +65,11 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(QVariantList catalogue READ catalogue CONSTANT)
     Q_PROPERTY(QVariantList recent READ recent NOTIFY recentChanged)
     Q_PROPERTY(QVariantList presets READ presets NOTIFY textsChanged)
-    Q_PROPERTY(QStringList library READ library NOTIFY libraryChanged)
+    // [{tier: "project" | "user", graphs: [names]}]: the Project's first, only while the window has one.
+    Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
+    Q_PROPERTY(bool hasProjectLibrary READ hasProjectLibrary NOTIFY libraryChanged)
+    // [{tier, name, plugin}] for the Add popup: the library's graphs, then plugins' (tier "plugin", name its file).
+    Q_PROPERTY(QVariantList snippets READ snippets NOTIFY libraryChanged)
     // [{name: the plugin's, graphs: [{title, file}]}], one per plugin with graphs, in plugin order.
     Q_PROPERTY(QVariantList pluginLibrary READ pluginLibrary NOTIFY libraryChanged)
     Q_PROPERTY(QVariantList sources READ sources NOTIFY changed)
@@ -154,7 +158,11 @@ public:
     static QVariantList catalogue();
     QVariantList recent() const;
     static QVariantList presets();
-    QStringList library() const;
+    // The window's Project folder; empty when it has none.
+    void setProjectFolder(const std::filesystem::path &project);
+    QVariantList library() const;
+    bool hasProjectLibrary() const { return !m_projectFolder.empty(); }
+    QVariantList snippets() const;
     static QVariantList pluginLibrary();
     void pluginContentChanged() { emit libraryChanged(); }
     QVariantList sources() const;
@@ -237,10 +245,24 @@ public:
     Q_INVOKABLE bool newGraph();
     Q_INVOKABLE bool addPreset(int index);
     Q_INVOKABLE bool addTypesettingGraph(int index);
-    Q_INVOKABLE bool addFromLibrary(const QString &name);
+    Q_INVOKABLE bool addFromLibrary(const QString &tier, const QString &name);
     // `file` as pluginLibrary gives it; refused once the plugin's graph is gone.
     Q_INVOKABLE bool addFromPlugin(const QString &file);
-    Q_INVOKABLE bool saveToLibrary();
+    Q_INVOKABLE bool libraryHolds(const QString &tier, const QString &name) const;
+    // Replaces an entry of the graph's name.
+    Q_INVOKABLE bool saveToLibrary(const QString &tier);
+    Q_INVOKABLE QString libraryNameProblem(const QString &tier, const QString &from, const QString &to) const;
+    Q_INVOKABLE bool renameInLibrary(const QString &tier, const QString &from, const QString &to);
+    Q_INVOKABLE bool removeFromLibrary(const QString &tier, const QString &name);
+    // Into the other tier; refused when it has that name.
+    Q_INVOKABLE bool moveInLibrary(const QString &tier, const QString &name);
+    // A snippet's nodes as one group at (x, y), in the graph on the canvas; its id, or empty.
+    Q_INVOKABLE QString addSnippet(const QString &tier, const QString &name, double x, double y);
+    Q_INVOKABLE int snippetNodeCount(const QString &tier, const QString &name) const;
+    // Node type → its first input a `portType` output feeds.
+    Q_INVOKABLE QVariantMap inputsTaking(const QString &portType) const;
+    // Node type → its first output that can feed `toNode`'s `toPort`.
+    Q_INVOKABLE QVariantMap outputsFeeding(const QString &toNode, const QString &toPort) const;
     Q_INVOKABLE QString graphNameProblem(const QString &name) const;
     Q_INVOKABLE bool renameGraph(const QString &name);
     Q_INVOKABLE bool duplicateGraph();
@@ -280,6 +302,8 @@ signals:
     void videoChanged();
     void textsChanged();
     void pickingPointChanged();
+    // A toast's text after deleting or saving; `undoable` when the edit's own Undo step takes it back.
+    void confirmed(const QString &text, bool undoable);
 
 private:
     application::EditSession *session() const;
@@ -293,6 +317,10 @@ private:
     bool runGraphCommand(const std::function<bool(application::EditSession &)> &command);
     bool addLibraryGraph(const std::expected<application::NodeGraph, application::GraphProblem> &graph,
                          std::u8string_view title);
+    // Empty for a tier the window doesn't have.
+    std::filesystem::path libraryFolderOf(const QString &tier) const;
+    std::expected<application::NodeGraph, application::GraphProblem> snippetGraph(const QString &tier,
+                                                                                  const QString &name) const;
     QVariantMap problemRow(const std::string &node, const std::string &port, const std::string &message) const;
     void reload();
     std::optional<std::u8string> graphLineText() const;
@@ -319,6 +347,7 @@ private:
     application::TextMeasurePort *m_measure = &m_qtMeasure;
     application::Settings *m_settings = nullptr;
     std::filesystem::path m_libraryFolder;
+    std::filesystem::path m_projectFolder;
     bool m_editable = false;
     bool m_shown = false;
     bool m_previewOnVideo = true;

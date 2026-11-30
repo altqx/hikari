@@ -783,6 +783,36 @@ TEST(NodeGraphLibrary, KeepsTheUsersGraphsAsFiles)
     std::filesystem::remove_all(folder);
 }
 
+TEST(NodeGraphLibrary, RenamesAndMovesGraphsBetweenTiers)
+{
+    const auto root = std::filesystem::temp_directory_path() / ("hikari-ne2-" + std::to_string(std::random_device{}()));
+    const NodeGraphLibrary yours(root / "user" / std::string(kNodeGraphFolder));
+    const NodeGraphLibrary project(projectNodeGraphFolder(root / "show"));
+    EXPECT_EQ(projectNodeGraphFolder(root / "show"), root / "show" / ".hikari" / "node-effects");
+    ASSERT_TRUE(yours.save(u8"fill", graphOf(kClassicFill)));
+    ASSERT_TRUE(yours.save(u8"bounce", graphOf(kBounce)));
+    EXPECT_TRUE(yours.contains(u8"fill"));
+    EXPECT_FALSE(yours.contains(u8"wave"));
+
+    EXPECT_FALSE(yours.rename(u8"fill", u8"bounce"));
+    EXPECT_FALSE(yours.rename(u8"fill", u8"a/b"));
+    EXPECT_FALSE(yours.rename(u8"wave", u8"surf"));
+    ASSERT_TRUE(yours.rename(u8"fill", u8"Romaji fill"));
+    EXPECT_EQ(yours.names(), (std::vector<std::u8string>{u8"Romaji fill", u8"bounce"}));
+
+    ASSERT_TRUE(yours.moveTo(u8"bounce", project));
+    EXPECT_EQ(yours.names(), (std::vector<std::u8string>{u8"Romaji fill"}));
+    EXPECT_EQ(project.names(), (std::vector<std::u8string>{u8"bounce"}));
+    const auto moved = project.load(u8"bounce");
+    ASSERT_TRUE(moved);
+    EXPECT_EQ(graphJson(*moved), graphJson(graphOf(kBounce)));
+
+    ASSERT_TRUE(yours.save(u8"bounce", graphOf(kPalette)));
+    EXPECT_FALSE(yours.moveTo(u8"bounce", project));
+    EXPECT_TRUE(yours.contains(u8"bounce"));
+    std::filesystem::remove_all(root);
+}
+
 TEST(NodeGraphLibrary, APluginsGraphFileReadsAsTheLibraryReadsOne)
 {
     const auto check = [](std::string_view text) { return graphProblem(std::as_bytes(std::span(text))); };

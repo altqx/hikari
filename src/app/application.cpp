@@ -681,6 +681,21 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                     views->templateEditor->applied(
                         report.toStdString(), ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
             });
+    connect(m_automation.get(), &AutomationShell::karaokeRunStarted, this, [this](quint64 document) {
+        const application::DocumentId id{document};
+        if (!m_files->session(id))
+            return;
+        for (auto *views : allViews())
+            views->templateEditor->runStarted(ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
+    });
+    connect(m_automation.get(), &AutomationShell::karaokeRunEnded, this,
+            [this](quint64 document, const QString &ended, const QString &text, int runId) {
+                const application::DocumentId id{document};
+                const auto generation = m_files->session(id) ? m_files->generation(id) : 0;
+                for (auto *views : allViews())
+                    views->templateEditor->runEnded(ended, text, runId,
+                                                    ui::TemplateEditorController::DocumentKey{document, generation});
+            });
     m_settingsFile = options.settingsFile;
     m_userFolder = options.userFolder;
     m_readingDictionary = readingDictionaryPath(options.readingDictionaryDir);
@@ -1317,7 +1332,8 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
             return out;
         };
         hooks.currentTab = [this] { return currentTab(); };
-        const auto goTo = [this](int tab, const std::function<bool(const core::LineRecord &, int)> &match) {
+        hooks.attach = [this](int tab, const std::vector<AttachmentFile> &files) { return attachFonts(tab, files); };
+        const auto goTo =[this](int tab, const std::function<bool(const core::LineRecord &, int)> &match) {
             selectTab(tab);
             if (auto *session = targetSession()) {
                 const auto lines = session->document().lines();
@@ -2375,6 +2391,8 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
     auto *effects = v.nodeEffects.get();
     effects->setSessionSource([this, shellWindow] { return windowSession(shellWindow); });
     effects->setLibraryFolder(std::filesystem::path(m_userFolder.toStdU16String()) / u"node-effects");
+    if (m_projects)
+        effects->setProjectFolder(std::filesystem::path(m_projects->root(shellWindow).toStdU16String()));
     effects->setSettings(&m_settings->settings());
     connect(effects, &ui::NodeEffectsController::documentEdited, this, [this] { refreshViews(); });
     connect(effects, &ui::NodeEffectsController::videoChanged, this, [this, active, effects] {
