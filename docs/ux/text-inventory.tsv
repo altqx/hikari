@@ -3081,7 +3081,6 @@ Panels	Spelling	Spellchecker		src/app/analytics.cpp src/app/application.cpp src/
 Panels	Spelling	Spelling settings…		src/ui/SpellCheckerPanel.qml
 Panels	Spelling	Suggestions		src/ui/SpellCheckerPanel.qml
 Panels	StatusBar	Frames per second		src/ui/DummyVideoDialog.qml src/ui/status_bar_controller.cpp
-Panels	StatusBar	Video resolution		src/ui/DummyVideoDialog.qml src/ui/status_bar_controller.cpp
 Panels	Styles	alignment		src/app/style_manager_controller.cpp src/application/visual_position.cpp src/ui/StyleManager.qml
 Panels	Styles	Apply to the selected lines		src/ui/StylesPanel.qml src/ui/TemplateEditor.qml
 Panels	Styles	Apply to the selected lines: sets their style (Enter, or double-click a style)		src/ui/StylesPanel.qml
@@ -3287,7 +3286,7 @@ Panels	Video	Unmute		src/ui/VideoFullscreen.qml
 Panels	Video	Video and audio to the line end time		src/ui/VideoFollowChoices.qml
 Panels	Video	Video and audio to the next line start time		src/ui/VideoFollowChoices.qml
 Panels	Video	Video position		src/ui/Main.qml src/ui/VideoFullscreen.qml
-Panels	Video	Video resolution		src/ui/DummyVideoDialog.qml src/ui/status_bar_controller.cpp
+Panels	Video	Video resolution		src/ui/DummyVideoDialog.qml
 Panels	Video	Video times		src/ui/Main.qml src/ui/VideoFullscreen.qml
 Panels	Video	Visual tools		src/ui/VideoFullscreen.qml
 Panels	VisualTools	%1 (not available yet)		src/ui/VisualToolRail.qml
@@ -3668,15 +3667,20 @@ Messages	Spelling	Word choice and usage		src/app/application_grammar.cpp
 Messages	Spelling	Wording that may not fit the chosen English.		src/app/application_grammar.cpp
 Messages	Spelling	Wordy, repeated or weak phrasing that can be tightened.		src/app/application_grammar.cpp
 Messages	StatusBar	 (%1 hidden)	whitespace	src/ui/shell_controller.cpp
+Messages	StatusBar	%1 %		src/ui/StatusBar.qml
+Messages	StatusBar	%1 fps		src/ui/StatusBar.qml
 Messages	StatusBar	%1 lines selected		src/ui/shell_controller.cpp
 Messages	StatusBar	1 line selected		src/ui/shell_controller.cpp
+Messages	StatusBar	Length %1		src/ui/StatusBar.qml
+Messages	StatusBar	Subtitles %1		src/ui/StatusBar.qml
 Messages	StatusBar	Subtitles resolution		src/ui/status_bar_controller.cpp
 Messages	StatusBar	Time elapsed: %1		src/app/matroska_controller.cpp src/ui/shell_controller.cpp
-Messages	StatusBar	Video aspect ratio		src/ui/status_bar_controller.cpp
+Messages	StatusBar	Video %1		src/ui/StatusBar.qml
 Messages	StatusBar	Video duration		src/ui/status_bar_controller.cpp
 Messages	StatusBar	Video file name		src/ui/status_bar_controller.cpp
-Messages	StatusBar	Video scale		src/ui/status_bar_controller.cpp
+Messages	StatusBar	Video resolution, aspect ratio %1, shown at %2 %		src/ui/StatusBar.qml
 Messages	StatusBar	Video zoom		src/ui/status_bar_controller.cpp
+Messages	StatusBar	Zoom %1		src/ui/StatusBar.qml
 Messages	Styles	Copy of 	whitespace	src/app/style_manager_controller.cpp
 Messages	Styles	"Style named ""%1"" already exists."	quotes	src/app/style_manager_controller.cpp
 Messages	Styles	Styles used:\n%1\nStyles deleted:\n%2	hard-wrap title-case	src/app/style_manager_controller.cpp

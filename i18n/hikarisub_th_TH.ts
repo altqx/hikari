@@ -23652,7 +23652,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>ขนาดวิดีโอ</translation>
+        <translation type="vanished">ขนาดวิดีโอ</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23672,11 +23672,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>ความละเอียดวิดีโอ</translation>
+        <translation type="vanished">ความละเอียดวิดีโอ</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>อัตราส่วนภาพวิดีโอ</translation>
+        <translation type="vanished">อัตราส่วนภาพวิดีโอ</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23692,6 +23692,41 @@ because it was edited.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>ซูม %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>วิดีโอ %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>ความละเอียดวิดีโอ อัตราส่วนภาพ %1 แสดงที่ %2%</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>คำบรรยาย %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>ความยาว %1</translation>
     </message>
     <message>
         <source>Plugins working</source>

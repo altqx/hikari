@@ -23656,7 +23656,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>영상 크기</translation>
+        <translation type="vanished">영상 크기</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23676,11 +23676,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>영상 해상도</translation>
+        <translation type="vanished">영상 해상도</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>영상 가로 세로 비율</translation>
+        <translation type="vanished">영상 가로 세로 비율</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23696,6 +23696,41 @@ because it was edited.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>확대 %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>영상 %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>영상 해상도, 가로 세로 비율 %1, %2% 크기로 표시</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>자막 %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>길이 %1</translation>
     </message>
     <message>
         <source>Plugins working</source>

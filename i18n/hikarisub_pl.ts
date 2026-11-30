@@ -24054,7 +24054,7 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>Skala obrazu wideo</translation>
+        <translation type="vanished">Skala obrazu wideo</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -24074,11 +24074,11 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>Rozdzielczość wideo</translation>
+        <translation type="vanished">Rozdzielczość wideo</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>Proporcje wideo</translation>
+        <translation type="vanished">Proporcje wideo</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -24096,6 +24096,41 @@ ponieważ została zmieniona.</translation>
             <numerusform></numerusform>
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>Powiększenie %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>Wideo %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>Rozdzielczość wideo, proporcje %1, wyświetlane w skali %2%</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>Napisy %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 kl./s</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>Długość %1</translation>
     </message>
     <message>
         <source>Plugins working</source>
