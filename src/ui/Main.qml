@@ -11129,33 +11129,31 @@ ApplicationWindow {
         }
     }
     function askResolutionMismatch(sizes) {
-        const choices = [{ id: "keep", text: qsTranslate("HikariSub.Conversion", "Keep as is"), role: "reject" },
-                         { id: "only", text: qsTranslate("HikariSub.Conversion", "Change resolution only"), role: "action" }]
-        if (sizes.videoWidth / sizes.subsWidth !== sizes.videoHeight / sizes.subsHeight)
-            choices.push({ id: "stretch", text: qsTranslate("HikariSub.Conversion", "Resample and stretch"), role: "action" })
-        choices.push({ id: "resample", text: qsTranslate("HikariSub.Conversion", "Resample"), role: "accept", isDefault: true })
-        const document = root.app.editingDocument()
-        const shown = () => {
-            const now = root.app.resampleValues()
-            return root.app.editingDocument() === document && now.hasVideo === true
-                && now.videoWidth === sizes.videoWidth && now.videoHeight === sizes.videoHeight
-                && now.subsWidth === sizes.subsWidth && now.subsHeight === sizes.subsHeight
+        resolutionQuestionLoader.active = true
+        resolutionQuestionLoader.askedDocument = root.app.editingDocument()
+        resolutionQuestionLoader.item.ask(sizes)
+    }
+    Loader {
+        id: resolutionQuestionLoader
+        property var askedDocument: null
+        active: false
+        sourceComponent: ResolutionQuestion {
+            id: resolutionQuestion
+            settings: root.app.settings
+            onAnswered: (choice, setLayout, dontAsk) => {
+                if (dontAsk)
+                    root.app.askForBadResolution = false
+                const now = root.app.resampleValues()
+                const asked = resolutionQuestion.sizes
+                if (root.app.editingDocument() !== resolutionQuestionLoader.askedDocument || now.hasVideo !== true
+                    || now.videoWidth !== asked.videoWidth || now.videoHeight !== asked.videoHeight
+                    || now.subsWidth !== asked.subsWidth || now.subsHeight !== asked.subsHeight)
+                    return
+                const option = ({ sizeOnly: 0, resample: 1, stretch: 2, keep: 3 })[choice]
+                if (option !== undefined)
+                    root.app.matchVideoResolution(option, setLayout)
+            }
         }
-        root.messages.ask({
-            title: qsTranslate("HikariSub.Conversion", "Open video"),
-            text: qsTranslate("HikariSub.Conversion", "The video is %1 × %2 and the subtitles are %3 × %4.")
-                      .arg(sizes.videoWidth, sizes.videoHeight, sizes.subsWidth, sizes.subsHeight),
-            detail: qsTranslate("HikariSub.Conversion", "Resample the subtitles to the video? Subtitles › Resample subtitles does it later too."),
-            severity: "info",
-            choices: choices,
-            dontAsk: true
-        }, (id, dontAskAgain) => {
-            if (dontAskAgain)
-                root.app.askForBadResolution = false
-            const option = ({ only: 0, resample: 1, stretch: 2 })[id]
-            if (option !== undefined && shown())
-                root.app.matchVideoResolution(option)
-        })
     }
     function askVideoProperty(question) {
         const size = s => s.width + " × " + s.height

@@ -3200,6 +3200,106 @@ Output device: %2</source>
         <translation>영상 열기</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>권장</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>크기만 변경</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>동영상은 자막과 모양이 같고 %1% 더 큽니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>동영상은 자막과 모양이 같고 크기는 두 배입니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>동영상은 자막과 모양이 같고 크기는 %1배입니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>동영상은 자막과 모양이 같고 %1% 더 작습니다.</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>동영상이 자막을 만든 화면보다 가로로 더 넓습니다.</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>동영상이 자막을 만든 화면보다 세로로 더 깁니다.</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>동영상 %1 × %2. 자막은 %3 × %4에 맞춰 배치되었습니다.</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>자막을 동영상에 어떻게 맞출지 고르세요.</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>원래 모습, %1 × %2 동영상</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>자막을 동영상에 맞춥니다. 모든 것이 화면에서 크기와 위치를 유지하고, 새 위치는 동영상의 픽셀을 씁니다.</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>자막을 동영상에 맞춥니다. 사인은 가리키는 대상 위에 그대로 있고, 글자는 비율을 유지합니다.</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>아무것도 바꾸지 않습니다. 재생할 때는 이 동영상에 그대로 맞지만, 새로 넣는 위치는 이전 크기 기준입니다.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>아무것도 바꾸지 않습니다. 화면이 가로로 더 넓어서 플레이어가 자막을 옆으로 늘립니다.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>아무것도 바꾸지 않습니다. 화면이 세로로 더 길어서 플레이어가 자막을 위아래로 늘립니다.</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>자막을 맞추고 글자도 화면에 맞춰 늘립니다. 같은 화면을 늘린 동영상일 때 씁니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 작아지고 사인은 왼쪽 위로 밀려 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 커지고 사인은 오른쪽 아래로 밀려 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 작아지고 사인은 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 커지고 사인은 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>대사 한 줄</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>사인</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>레이아웃 해상도도 동영상의 해상도(%1 × %2)로 설정</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>다시 묻지 않음</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
     </message>

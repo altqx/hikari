@@ -567,3 +567,56 @@ TEST(Resample, TheMatrixConvertsInTheSameStep)
     EXPECT_FALSE(changeResolution(unset, {640, 360}, {1280, 720}, true, options));
     EXPECT_EQ(unset.document().scriptInfo(u8"PlayResX"), u8"640");
 }
+
+TEST(Resample, ShapesWithinOnePercentAreTheSame)
+{
+    EXPECT_TRUE(sameShape({1920, 1080}, {1280, 720}));
+    EXPECT_TRUE(sameShape({1920, 1080}, {1920, 1088}));
+    EXPECT_TRUE(sameShape({1920, 804}, {2048, 858}));
+    EXPECT_FALSE(sameShape({1920, 1080}, {1920, 1104}));
+    EXPECT_FALSE(sameShape({1280, 720}, {1440, 1080}));
+}
+
+TEST(Resample, TheLayoutResolutionIsSetInTheSameStep)
+{
+    for (const bool resample : {true, false}) {
+        EditSession session{load(kScript)};
+        const auto steps = session.historySize();
+        ResampleOptions options;
+        options.layout = Resolution{1280, 720};
+        ASSERT_TRUE(changeResolution(session, {640, 360}, {1280, 720}, resample, options));
+        EXPECT_EQ(session.historySize(), steps + 1);
+        EXPECT_EQ(session.document().scriptInfo(u8"LayoutResX"), u8"1280");
+        EXPECT_EQ(session.document().scriptInfo(u8"LayoutResY"), u8"720");
+        ASSERT_TRUE(session.undo());
+        EXPECT_FALSE(session.document().scriptInfo(u8"LayoutResX"));
+        EXPECT_EQ(session.document().scriptInfo(u8"PlayResX"), u8"640");
+    }
+}
+
+TEST(Resample, ThePreviewShowsWhatEachChoiceDoes)
+{
+    const auto script = [](ResolutionChoice choice) {
+        const auto bytes = resolutionPreviewScript({640, 360}, {1280, 720}, choice, u8"Hello {there}", u8"Sign");
+        return load(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+    };
+    const auto kept = script(ResolutionChoice::Keep);
+    EXPECT_EQ(kept.scriptInfo(u8"PlayResX"), u8"640");
+    EXPECT_EQ(text(kept, 0).substr(0, 17), "{\\an7\\pos(384,50)");
+    EXPECT_EQ(text(kept, 2), "Hello there");
+    EXPECT_EQ(saved(script(ResolutionChoice::AsMade)), saved(kept));
+
+    const auto resampled = script(ResolutionChoice::Resample);
+    EXPECT_EQ(resampled.scriptInfo(u8"PlayResX"), u8"1280");
+    EXPECT_EQ(resampled.scriptInfo(u8"PlayResY"), u8"720");
+    EXPECT_EQ(text(resampled, 0).substr(0, 18), "{\\an7\\pos(768,100)");
+    EXPECT_EQ(resampled.lines().size(), 3u);
+
+    const auto sized = script(ResolutionChoice::SizeOnly);
+    EXPECT_EQ(sized.scriptInfo(u8"PlayResX"), u8"1280");
+    EXPECT_EQ(text(sized, 0).substr(0, 17), "{\\an7\\pos(384,50)");
+    ASSERT_EQ(sized.lines().size(), 4u);
+    EXPECT_NE(text(sized, 3).find("\\p1}m 768 100 l "), std::string::npos);
+
+    EXPECT_TRUE(resolutionPreviewScript({0, 360}, {1280, 720}, ResolutionChoice::Resample, u8"a", u8"b").empty());
+}

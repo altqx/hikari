@@ -3224,6 +3224,106 @@ Output device: %2</source>
         <translation>வீடியோவைத் திற</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>பரிந்துரைக்கப்படுவது</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>அளவை மட்டும் மாற்று</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 % பெரியது.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, இரு மடங்கு அளவு.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 மடங்கு அளவு.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 % சிறியது.</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>வசனங்கள் உருவாக்கப்பட்ட படத்தைவிட வீடியோ அகலமானது.</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>வசனங்கள் உருவாக்கப்பட்ட படத்தைவிட வீடியோ உயரமானது.</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>வீடியோ %1 × %2. வசனங்கள் %3 × %4 க்காக அமைக்கப்பட்டன.</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>வசனங்கள் இதற்கு எப்படிப் பொருந்த வேண்டும் என்பதைத் தேர்ந்தெடுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>உருவாக்கியபடி, %1 × %2 வீடியோவில்</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>வசனங்களை வீடியோவுக்குப் பொருத்தும். ஒவ்வொன்றும் படத்தில் தன் அளவையும் இடத்தையும் வைத்திருக்கும், புதிய நிலைகள் வீடியோவின் பிக்சல்களைப் பயன்படுத்தும்.</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>வசனங்களை வீடியோவுக்குப் பொருத்தும். குறிகள் அவை குறிப்பவற்றின் மேலேயே இருக்கும்; உரை தன் விகிதங்களை வைத்திருக்கும்.</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>எதையும் மாற்றாது. இயக்கும்போது இவை இந்த வீடியோவுக்கு இன்னும் பொருந்தும், ஆனால் நீங்கள் சேர்க்கும் நிலைகள் பழைய அளவில் இருக்கும்.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>எதையும் மாற்றாது. படம் அகலமானதால், இயக்கி வசனங்களைப் பக்கவாட்டில் நீட்டும்.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>எதையும் மாற்றாது. படம் உயரமானதால், இயக்கி வசனங்களை மேல்நோக்கி நீட்டும்.</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>அவற்றைப் பொருத்தி, உரையையும் படத்துடன் நீட்டும். அதே படத்தை நீட்டிய வீடியோவுக்கு.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை சிறியதாகும், குறிகள் மேலும் இடமும் நகர்ந்து அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை பெரியதாகும், குறிகள் கீழும் வலமும் நகர்ந்து அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை சிறியதாகும், குறிகள் அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>கோப்பின் அளவு மட்டுமே மாறும். உரை பெரியதாகும், குறிகள் அவை குறிப்பவற்றிலிருந்து விலகும்.</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>ஒரு உரையாடல் வரி</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>குறி</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>தளவமைப்புத் தெளிவுத்திறனையும் வீடியோவுடையதாக (%1 × %2) அமை</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>மீண்டும் கேட்காதே</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
     </message>
