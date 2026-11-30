@@ -57,7 +57,7 @@ Q734. When the file's templates or graphs hold Lua that isn't trusted yet, one 3
 - "This file runs Lua code with your rights." in `text`, short enough for a 510-unit panel;
 - **Preview** (primary) and **Details** (quiet).
 
-High contrast has no tint: the bar is `panel` with a 1-unit `warning` edge. **Details** opens a popover by the button with two sentences, what trusting allows and which code asks for it (in the Graph, the graph's Lua nodes by id), and a "Lua trust in the guide" link to the guide's `#lua-trust` section.
+High contrast has no tint: the bar is `panel` with a 1-unit `warning` edge. **Details** opens a popover by the button with two sentences, what trusting allows and which code asks for it (in the Graph, the graph's Lua nodes by id; in the Template editor, how many templates run), and a "Lua trust in the guide" link to the guide's `#lua-trust` section.
 
 The canvas is dimmed and the video's badge reads "Preview off until you trust this file". Trusting in either panel covers both, as [node-effects.md](../node-effects.md#the-node-effects-mode) says.
 

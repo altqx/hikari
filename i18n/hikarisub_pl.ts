@@ -26388,6 +26388,15 @@ Usunięte style:
         <translation>Zastosuj szablony</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>W tym pliku 1 szablon uruchamia kod Lua.</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>W tym pliku szablony (%1) uruchamiają kod Lua.</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>Stosowanie szablonów · %1 %</translation>
@@ -26474,7 +26483,7 @@ Usunięte style:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>Szablony tego pliku uruchamiają kod Lua z Twoimi uprawnieniami. Włącz podgląd, jeśli ufasz temu plikowi.</translation>
+        <translation type="vanished">Szablony tego pliku uruchamiają kod Lua z Twoimi uprawnieniami. Włącz podgląd, jeśli ufasz temu plikowi.</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26691,6 +26700,10 @@ Usunięte style:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>Nic nie zostanie uruchomione, dopóki nie zaufasz kodowi Lua w pliku: wybierz Podgląd na pasku powyżej.</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>

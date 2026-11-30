@@ -9385,6 +9385,7 @@ ApplicationWindow {
                     automation: root.automation
                     onShowLineRequested: id => root.shell.activateLine(id)
                     onDetailsRequested: runId => root.openAutomationRun(runId)
+                    onTrustGuideRequested: root.nodeEffects.openTrustGuide()
                 }
             }
         }

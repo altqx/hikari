@@ -26156,6 +26156,15 @@ Styles deleted:
         <translation>வார்ப்புருக்களைப் பயன்படுத்து</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>இந்தக் கோப்பில் 1 வார்ப்புரு Lua குறியீட்டை இயக்குகிறது.</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>இந்தக் கோப்பில் %1 வார்ப்புருக்கள் Lua குறியீட்டை இயக்குகின்றன.</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது · %1 %</translation>
@@ -26242,7 +26251,7 @@ Styles deleted:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>இந்தக் கோப்பின் வார்ப்புருக்கள் உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகின்றன. இந்தக் கோப்பை நீங்கள் நம்பினால் அவற்றை முன்னோட்டமிடவும்.</translation>
+        <translation type="vanished">இந்தக் கோப்பின் வார்ப்புருக்கள் உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகின்றன. இந்தக் கோப்பை நீங்கள் நம்பினால் அவற்றை முன்னோட்டமிடவும்.</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26452,6 +26461,10 @@ Styles deleted:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>கோப்பின் Lua-வை நம்பும் வரை எதுவும் இயங்காது: மேலே உள்ள பட்டையில் முன்னோட்டத்தைத் தேர்ந்தெடுக்கவும்.</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>

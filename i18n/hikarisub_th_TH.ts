@@ -25920,6 +25920,15 @@ Styles deleted:
         <translation>นำเทมเพลตไปใช้</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>ในไฟล์นี้ มีเทมเพลต 1 รายการที่เรียกใช้โค้ด Lua</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>ในไฟล์นี้ มีเทมเพลต %1 รายการที่เรียกใช้โค้ด Lua</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>กำลังนำเทมเพลตไปใช้ · %1 %</translation>
@@ -26006,7 +26015,7 @@ Styles deleted:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>เทมเพลตของไฟล์นี้รันโค้ด Lua ด้วยสิทธิ์ของคุณ ดูตัวอย่างเทมเพลตเหล่านี้หากคุณเชื่อถือไฟล์นี้</translation>
+        <translation type="vanished">เทมเพลตของไฟล์นี้รันโค้ด Lua ด้วยสิทธิ์ของคุณ ดูตัวอย่างเทมเพลตเหล่านี้หากคุณเชื่อถือไฟล์นี้</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26209,6 +26218,10 @@ Styles deleted:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>จะไม่มีสิ่งใดทำงานจนกว่าคุณจะเชื่อถือ Lua ของไฟล์: เลือก “ตัวอย่าง” ในแถบด้านบน</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>
