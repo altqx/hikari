@@ -190,7 +190,7 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 `math.random`'s `scope` adds `graph`: one value for the whole run, the same on every Line. Its choices read, in the Node panel, **The graph's seed** (`graph`), **Each Line** (`line`), **Each unit** (`unit`) and **Each piece** (`element`, the default as today).
 
 - `units.particles` gets the same `scope`, `line` by default (today's particles).
-- Inside a Build, each piece is an element, so an `element`-scoped value differs between pieces, and a `unit`-scoped one is shared by the pieces of one unit. Two Random nodes never share a value by accident: the node's id is part of its seed, as today.
+- Build has no seed of its own **(open: recommended, the pieces' scope through Random)**. Inside a Build, each piece is an element, so an `element`-scoped value differs between pieces, and a `unit`-scoped one is shared by the pieces of one unit. Two Random nodes never share a value by accident: the node's id is part of its seed, as today.
 - Repeated runs give the same output: a value depends only on the graph's seed, the node, the scope's place and the source Line.
 - **Template form:** none, as Random and Particles have none today.
 

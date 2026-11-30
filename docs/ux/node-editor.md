@@ -227,7 +227,7 @@ ne-10. A new hotkey context, **Node graph**, holds the canvas's keys. Settings �
 
 Escape (cancel a drag or close a popup), Space (pan with a drag), and the Add popup's and Source lines' list keys stay fixed. Typing a letter without Ctrl or Alt still opens Add node with that letter; Shift+A opens it empty.
 
-The new context is `NodeGraphHotkey` after `AudioHotkey` in `HotkeyWindow`, with the 6xxx id range; the next free id is 6029. Part 6 adds **6029 Compare with the source** (Node graph, `\`) and the same command in the Video context, `\` by default, enabled only while the mode is shown; its Video id is the coordinator's to assign. The implementing PR checks that Ctrl+Shift+E and Ctrl+Shift+G are still free at its main merge, and recounts the rows `hotkeys_tests` and `settings_import` expect.
+The new context is `NodeGraphHotkey` after `AudioHotkey` in `HotkeyWindow`, with the 6xxx id range; the next free id is 6029. Part 6 adds **6029 Compare with the source** (Node graph, `\`) and the same command in the Video context, `\` by default, enabled only while the mode is shown, as **2046**. The implementing PR checks that Ctrl+Shift+E and Ctrl+Shift+G are still free at its main merge, and recounts the rows `hotkeys_tests` and `settings_import` expect.
 
 ## The graph format
 
@@ -281,4 +281,4 @@ The owner picked from the node editor gate board on 2026-11-24 ([#1436](https://
 | Q816 | ne-9 | Left-drag on empty canvas draws a selection box; middle-drag or Space+drag pans |
 | Q817 | ne-1–6, ne-10–14 | Every other recommendation: node and canvas menus (ne-1, ne-2 A), wires and ports as objects (ne-3), the form Node panel (ne-4 A), values on the node by choice (ne-5), editing several nodes (ne-6), the Node graph keys (ne-10), bypass, collapse, frames and reroutes in format 1 (ne-11), toasts with Undo (ne-12), library tiers and Manage library (ne-13), zoom controls and an optional minimap (ne-14) |
 
-Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)) has five questions with the owner; the spec follows the recommended answers until they are decided.
+Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)) has six questions with the owner (Q822–Q827); the spec follows the recommended answers until they are decided.
