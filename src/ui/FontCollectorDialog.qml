@@ -194,6 +194,7 @@ DialogWindow {
                 id: actions
                 objectName: "fontCollectorAction"
                 Accessible.name: qsTr("Action")
+                Layout.minimumWidth: uniformWidth
                 choices: [{ text: qsTr("Check fonts"), name: "fontCollectorOption0" },
                           { text: qsTr("Copy to a folder"), name: "fontCollectorOption1" },
                           { text: qsTr("Link to a folder"), name: "fontCollectorOption3" },

@@ -13152,6 +13152,9 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorApply"), "click"));
             QTRY_COMPARE(application->fontCollector().stage(), int(app::FontCollectorController::Done));
             grab(fontsDialog, QStringLiteral("fonts-attach-done"));
+            QFile log(out + QStringLiteral("/fonts-attach-done-log.txt"));
+            QVERIFY(log.open(QIODevice::WriteOnly));
+            log.write(application->fontCollector().logText().toUtf8());
             QVERIFY(application->editor().undo());
             QVERIFY(application->attachmentRows().isEmpty());
             QVERIFY(QMetaObject::invokeMethod(fontsDialog, "close"));
@@ -13388,8 +13391,10 @@ private slots:
         QObject *dialog = nullptr;
         QTRY_VERIFY((dialog = named("fontCollectorDialog")) && dialog->property("visible").toBool());
 
-        QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorOption4"), "click"));
+        auto *attachOption = dialogItem("fontCollectorDialog", "fontCollectorOption4");
+        QVERIFY(QMetaObject::invokeMethod(attachOption, "click"));
         QCOMPARE(application->settingsStore()->integer("fontCollector.action"), 4);
+        QTRY_VERIFY(attachOption->width() >= attachOption->implicitWidth());
         QCOMPARE(dialogItem("fontCollectorDialog", "fontCollectorActionHint")->property("text").toString(),
                  QStringLiteral("Adds each font file the subtitles use to their [Fonts] section, as one step you can undo."));
         QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorPath")->property("enabled").toBool());
