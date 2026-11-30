@@ -18430,6 +18430,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1의 %3에 있는 텍스트 %2(이)가 i18n/en.json에 없습니다.</translation>
+    </message>
+    <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
         <translation>패키지에 서명이 있지만 매니페스트에 서명을 확인할 publicKey가 없습니다.</translation>
     </message>
