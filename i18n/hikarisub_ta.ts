@@ -13601,6 +13601,17 @@ Failed to copy %2 fonts.</source>
         <source>Mark lines on the current frame</source>
         <translation>தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>வரி %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n வரி</numerusform>
+            <numerusform>%n வரிகள்</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>

@@ -2219,6 +2219,22 @@ QStringList LineEditorController::history() const
     return out;
 }
 
+QVariantList LineEditorController::historySteps() const
+{
+    QVariantList out;
+    auto *s = session();
+    if (!s)
+        return out;
+    for (const auto &step : s->history()) {
+        const QString touched =
+            step.touchedLines == 1 ? QCoreApplication::translate("HikariSub.MainWindow", "line %1").arg(step.touchedRow)
+            : step.touchedLines    ? QCoreApplication::translate("HikariSub.MainWindow", "%n lines", nullptr, int(step.touchedLines))
+                                   : QString();
+        out << QVariantMap{{QStringLiteral("name"), QString::fromStdString(step.name)}, {QStringLiteral("touched"), touched}};
+    }
+    return out;
+}
+
 int LineEditorController::historyCursor() const
 {
     auto *s = session();

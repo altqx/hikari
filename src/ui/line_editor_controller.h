@@ -58,6 +58,7 @@ class LineEditorController : public QObject {
     Q_PROPERTY(int selectionStart READ selectionStart NOTIFY selectionRequested)
     Q_PROPERTY(int selectionEnd READ selectionEnd NOTIFY selectionRequested)
     Q_PROPERTY(QStringList history READ history NOTIFY changed)
+    Q_PROPERTY(QVariantList historySteps READ historySteps NOTIFY changed)
     Q_PROPERTY(int historyCursor READ historyCursor NOTIFY changed)
     Q_PROPERTY(bool canUndoToLastSave READ canUndoToLastSave NOTIFY changed)
     // MUST KILL: selectionRole is a magic int (0 Original, 1 Translated, 2 Actor, 3 Effect)
@@ -234,6 +235,7 @@ public:
     Q_INVOKABLE bool goToHistory(int step);
     Q_INVOKABLE bool undoToLastSave();
     QStringList history() const;
+    QVariantList historySteps() const;
     int historyCursor() const;
     bool canUndoToLastSave() const;
     Q_INVOKABLE bool save();

@@ -3822,6 +3822,70 @@ private slots:
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first12"));
     }
 
+    void historyRowsSayWhatEachStepTouched()
+    {
+        QByteArray events;
+        for (int i = 1; i <= 50; ++i)
+            events += QStringLiteral("Dialogue: 0,0:00:%1.00,0:00:%1.50,Default,,0,0,0,,line %2\n")
+                          .arg(i, 2, 10, QLatin1Char('0'))
+                          .arg(i)
+                          .toUtf8();
+        QVERIFY(application->openFile(writeFile(dir, "history-touched.ass", events.constData())));
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        const auto lines = session->document().lines();
+        const auto line46 = lines[45]->id;
+        QVERIFY(session->run(application::Command{"Set text", session->revision(), {line46},
+                                                  [&](core::Document &d) { return d.setLineText(line46, u8"changed"); }}));
+        std::set<core::LineId> firstSix;
+        for (std::size_t row = 0; row < 6; ++row)
+            firstSix.insert(lines[row]->id);
+        QVERIFY(session->run(application::Command{"Shift times", session->revision(), firstSix, [&](core::Document &d) {
+            for (const auto id : firstSix)
+                d.editLine(id, [](core::LineRecord &line) {
+                    line.start.value = core::DocumentTime(line.start.value.microseconds() + 100'000);
+                    line.end.value = core::DocumentTime(line.end.value.microseconds() + 100'000);
+                });
+            return true;
+        }}));
+        application->editor().reloadFromSession();
+
+        const QString bars = sideBars();
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "showHistory"));
+        QTRY_VERIFY(panelShown("historyDock"));
+        auto *list = item("historyList");
+        const auto shownTouched = [&] {
+            QStringList out;
+            std::vector<QQuickItem *> pending{list};
+            while (!pending.empty()) {
+                QQuickItem *at = pending.back();
+                pending.pop_back();
+                if (at->objectName() == QLatin1String("historyTouched") && at->isVisible())
+                    out << at->property("text").toString();
+                for (auto *child : at->childItems())
+                    pending.push_back(child);
+            }
+            out.sort();
+            return out;
+        };
+        auto &editor = application->editor();
+        const auto steps = editor.historySteps();
+        QCOMPARE(steps.size(), qsizetype(3));
+        QCOMPARE(steps[1].toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Set text"));
+        QCOMPARE(steps[1].toMap().value(QStringLiteral("touched")).toString(), QStringLiteral("line 46"));
+        QCOMPARE(steps[2].toMap().value(QStringLiteral("touched")).toString(), QStringLiteral("6 lines"));
+        QCOMPARE(steps[0].toMap().value(QStringLiteral("touched")).toString(), QString());
+        const QStringList expected{QStringLiteral("6 lines"), QStringLiteral("line 46")};
+        QTRY_COMPARE(shownTouched(), expected);
+
+        QVERIFY(editor.undo());
+        QTRY_COMPARE(editor.historyCursor(), 1);
+        QCOMPARE(editor.historySteps(), steps);
+        QCOMPARE(shownTouched(), expected);
+        QVERIFY(editor.redo());
+        QCOMPARE(editor.historySteps(), steps);
+        restoreSideBars(bars);
+    }
+
     void editHistoryOpensHistoryBesideThePostprocessorAndFocusesTheCurrentStep()
     {
         QObject *root = engine->rootObjects().first();
@@ -3871,6 +3935,20 @@ private slots:
             application->editor().setActorText(QString::fromLatin1(text));
             QVERIFY(application->editor().commit());
         }
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        const auto lines = session->document().lines();
+        QVERIFY(lines.size() >= 6);
+        std::set<core::LineId> firstSix;
+        for (std::size_t row = 0; row < 6; ++row)
+            firstSix.insert(lines[row]->id);
+        QVERIFY(session->run(application::Command{"Shift times", session->revision(), firstSix, [&](core::Document &d) {
+            for (const auto id : firstSix)
+                d.editLine(id, [](core::LineRecord &line) {
+                    line.start.value = core::DocumentTime(line.start.value.microseconds() + 100'000);
+                });
+            return true;
+        }}));
+        application->editor().reloadFromSession();
         const QString tag = qEnvironmentVariable("HIKARI_SURFACE_SHOT_TAG");
         const auto shoot = [&](const QString &what, const QSize size) {
             for (const auto code : ui::theme::kCodes) {

@@ -866,6 +866,13 @@
             <numerusform>%n steps. Steps after the current one can be redone.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n line</numerusform>
+            <numerusform>%n lines</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.NodeEffects</name>
