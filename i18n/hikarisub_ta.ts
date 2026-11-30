@@ -26141,7 +26141,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>வார்ப்புருக்கள்</translation>
+        <translation type="vanished">வார்ப்புருக்கள்</translation>
     </message>
     <message>
         <source>New</source>
@@ -26150,6 +26150,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>வரி %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்து</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>நிறுத்து</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>வரியைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>இந்தக் கோப்பில் வார்ப்புருக்கள் இல்லை</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>புதிய வார்ப்புரு</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>ஒரு முன்னமைவிலிருந்து…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்தும்போது அவை கரோக்கி வரிகளை விளைவு வரிகளாக மாற்றுகின்றன.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26254,11 +26295,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>பயன்படுத்து</translation>
+        <translation type="vanished">பயன்படுத்து</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>பயன்படுத்த மேலும் வழிகள்</translation>
+        <translation type="vanished">பயன்படுத்த மேலும் வழிகள்</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26305,7 +26346,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>1 வார்ப்புரு வரி</translation>
     </message>
     <message numerus="yes">
@@ -26339,11 +26380,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>இந்த ஆவணத்தில் இன்னும் வார்ப்புரு வரிகள் இல்லை.</translation>
+        <translation type="vanished">இந்த ஆவணத்தில் இன்னும் வார்ப்புரு வரிகள் இல்லை.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>வார்ப்புரு வரி என்பது, விளைவு “template” எனத் தொடங்கும் ஒரு கருத்து: பயன்படுத்து அதன் பாணியின் ஒவ்வொரு கரோக்கி வரியையும் புதிய வரிகளாக மாற்றுகிறது.</translation>
+        <translation type="vanished">வார்ப்புரு வரி என்பது, விளைவு “template” எனத் தொடங்கும் ஒரு கருத்து: பயன்படுத்து அதன் பாணியின் ஒவ்வொரு கரோக்கி வரியையும் புதிய வரிகளாக மாற்றுகிறது.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26390,11 +26431,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>தேர்ந்தெடுத்த வரிகள் மட்டுமே மீண்டும் உருவாக்கப்படும்; மற்ற வரிகளின் வெளியீடு அப்படியே இருக்கும்.</translation>
+        <translation type="vanished">தேர்ந்தெடுத்த வரிகள் மட்டுமே மீண்டும் உருவாக்கப்படும்; மற்ற வரிகளின் வெளியீடு அப்படியே இருக்கும்.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>ஒரு கரோக்கி வரியை, அல்லது கோப்பு திறக்கப்பட்டதிலிருந்து அதிலிருந்து உருவாக்கப்பட்ட ஒரு வரியைத் தேர்ந்தெடுக்கவும்.</translation>
+        <translation type="vanished">ஒரு கரோக்கி வரியை, அல்லது கோப்பு திறக்கப்பட்டதிலிருந்து அதிலிருந்து உருவாக்கப்பட்ட ஒரு வரியைத் தேர்ந்தெடுக்கவும்.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26972,6 +27013,34 @@ Styles deleted:
         <translation>karaskel இன் மாறிகள் உட்பட, எல்லா உலகளாவிய மாறிகளும்</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, வரி %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1 (மேலும் %n சிக்கல்).</numerusform>
+            <numerusform>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1 (மேலும் %n சிக்கல்கள்).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>வார்ப்புருக்கள் பயன்படுத்தப்படவில்லை: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>வார்ப்புரு இயக்கி முடிப்பதற்கு முன்பே நின்றுவிட்டது</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26979,14 +27048,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>வார்ப்புரு இயக்கி முடிப்பதற்கு முன்பே நின்றுவிட்டது.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

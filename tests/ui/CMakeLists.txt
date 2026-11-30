@@ -279,7 +279,7 @@ hikari_add_qttest(hikari_ui_tag_list_controller_tests SOURCES tag_list_controlle
 target_include_directories(hikari_ui_tag_list_controller_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_template_editor_shell_tests SOURCES template_editor_shell_tests.cpp
     LIBRARIES hikari_composition
-    PARTS editing previews=aFileRunsNoCodeUntilTheUserPreviewsIt)
+    PARTS editing previews=aFileRunsNoCodeUntilTheUserPreviewsIt outcomes=anApplyWithAProblemNamesItAndShowsTheLine)
 target_include_directories(hikari_ui_template_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 target_compile_definitions(hikari_ui_template_editor_shell_tests PRIVATE
     HIKARI_KARAOKE_CORPUS="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-corpus")

@@ -104,7 +104,7 @@ Each Settings page gives every option row (`SettingsRow`) an icon. Check boxes s
 | Automation | Last answers; Clear last answers… | dialog-memory; clear |
 | Hotkeys | Map hotkey…; Restore default; Delete | hotkeys; restore-default; delete |
 | Updates and privacy | Skipped version; Offer it again | skip-version; check-updates |
-| Appearance | Preview text | preview-text (new) |
+| Appearance | Preview text | preview-text (retired in #1205) |
 
 ## Drawn for wave 8
 

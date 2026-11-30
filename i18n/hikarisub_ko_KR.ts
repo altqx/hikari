@@ -25909,7 +25909,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>템플릿</translation>
+        <translation type="vanished">템플릿</translation>
     </message>
     <message>
         <source>New</source>
@@ -25918,6 +25918,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>%1번 줄, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>템플릿 적용</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>템플릿을 적용하는 중 · %1%</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>템플릿을 적용하는 중…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>중지</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>줄 보기</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>이 파일에는 템플릿이 없습니다</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>새 템플릿</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>프리셋에서…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>템플릿을 적용하면 노래방 줄이 효과 줄로 바뀝니다.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26020,11 +26061,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>적용</translation>
+        <translation type="vanished">적용</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>다른 적용 방법</translation>
+        <translation type="vanished">다른 적용 방법</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26070,7 +26111,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>템플릿 줄 1개</translation>
     </message>
     <message numerus="yes">
@@ -26101,11 +26142,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>이 문서에는 아직 템플릿 줄이 없습니다.</translation>
+        <translation type="vanished">이 문서에는 아직 템플릿 줄이 없습니다.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>템플릿 줄은 효과가 “template”으로 시작하는 주석 줄입니다. 적용하면 같은 스타일의 노래방 줄마다 새 줄이 만들어집니다.</translation>
+        <translation type="vanished">템플릿 줄은 효과가 “template”으로 시작하는 주석 줄입니다. 적용하면 같은 스타일의 노래방 줄마다 새 줄이 만들어집니다.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26151,11 +26192,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>선택한 줄만 다시 생성하며, 다른 줄의 결과는 그대로 유지됩니다.</translation>
+        <translation type="vanished">선택한 줄만 다시 생성하며, 다른 줄의 결과는 그대로 유지됩니다.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>노래방 줄이나, 파일을 연 뒤 노래방 줄에서 생성된 줄을 선택하십시오.</translation>
+        <translation type="vanished">노래방 줄이나, 파일을 연 뒤 노래방 줄에서 생성된 줄을 선택하십시오.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26733,6 +26774,33 @@ Styles deleted:
         <translation>karaskel의 것을 포함한 모든 전역 변수</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, %2번 줄: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>문제가 있는 채로 템플릿을 적용했습니다: %1 (외 %n개).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>문제가 있는 채로 템플릿을 적용했습니다: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>템플릿이 적용되지 않았습니다: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>템플릿 실행기가 완료되기 전에 중단되었습니다</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26740,14 +26808,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>템플릿 실행기가 완료되기 전에 중단되었습니다.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

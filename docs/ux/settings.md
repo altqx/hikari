@@ -21,7 +21,7 @@ One DG1 window ([visual-language.md](visual-language.md#hikari-theme-layer-k2)),
 | Tabs | 30 high, only in a Project window | **Yours** and **Project: <folder name>**, as a tab strip (Q651) |
 | Contents | 220 wide, on `bg` | The tree (see [The contents tree](#the-contents-tree)) |
 | Rows | The rest, on `panel`, 24 inside | Every page's rows as one scrolling list, under page and section headings |
-| Footer | DG1's | **Reset all…** at the leading edge, which leaves shortcuts and appearance alone as today (Q657); **Close** at the trailing edge, the default button |
+| Footer | DG1's, as one 24-unit row 12 from the bottom so the page takes the height | **Reset all…** at the leading edge, which leaves shortcuts and appearance alone as today (Q657); **Close** at the trailing edge, the default button |
 
 Splits are 1-unit `line`. There's no OK, Cancel or Apply (Q638).
 

@@ -25905,7 +25905,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>เทมเพลต</translation>
+        <translation type="vanished">เทมเพลต</translation>
     </message>
     <message>
         <source>New</source>
@@ -25914,6 +25914,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>บรรทัด %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>นำเทมเพลตไปใช้</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>กำลังนำเทมเพลตไปใช้ · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>กำลังนำเทมเพลตไปใช้…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>หยุด</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>แสดงบรรทัด</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>รายละเอียด</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>ไม่มีเทมเพลตในไฟล์นี้</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>เทมเพลตใหม่</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>จากพรีเซ็ต…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>เทมเพลตจะเปลี่ยนบรรทัดคาราโอเกะเป็นบรรทัดเอฟเฟกต์เมื่อคุณนำไปใช้</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26016,11 +26057,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>นำไปใช้</translation>
+        <translation type="vanished">นำไปใช้</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>วิธีนำไปใช้เพิ่มเติม</translation>
+        <translation type="vanished">วิธีนำไปใช้เพิ่มเติม</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26066,7 +26107,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>บรรทัดเทมเพลต 1 บรรทัด</translation>
     </message>
     <message numerus="yes">
@@ -26097,11 +26138,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>เอกสารนี้ยังไม่มีบรรทัดเทมเพลต</translation>
+        <translation type="vanished">เอกสารนี้ยังไม่มีบรรทัดเทมเพลต</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>บรรทัดเทมเพลตคือความคิดเห็นที่มีเอฟเฟกต์ขึ้นต้นด้วย “template”: การนำไปใช้จะเปลี่ยนบรรทัดคาราโอเกะแต่ละบรรทัดในสไตล์ของมันเป็นบรรทัดใหม่</translation>
+        <translation type="vanished">บรรทัดเทมเพลตคือความคิดเห็นที่มีเอฟเฟกต์ขึ้นต้นด้วย “template”: การนำไปใช้จะเปลี่ยนบรรทัดคาราโอเกะแต่ละบรรทัดในสไตล์ของมันเป็นบรรทัดใหม่</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26147,11 +26188,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>สร้างใหม่เฉพาะบรรทัดที่เลือก ผลลัพธ์ของบรรทัดอื่นยังคงเดิม</translation>
+        <translation type="vanished">สร้างใหม่เฉพาะบรรทัดที่เลือก ผลลัพธ์ของบรรทัดอื่นยังคงเดิม</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>เลือกบรรทัดคาราโอเกะ หรือบรรทัดที่สร้างจากบรรทัดคาราโอเกะตั้งแต่เปิดไฟล์</translation>
+        <translation type="vanished">เลือกบรรทัดคาราโอเกะ หรือบรรทัดที่สร้างจากบรรทัดคาราโอเกะตั้งแต่เปิดไฟล์</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26729,6 +26770,33 @@ Styles deleted:
         <translation>ตัวแปรส่วนกลางทั้งหมด รวมถึงของ karaskel</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1 บรรทัด %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>นำเทมเพลตไปใช้แล้วแต่มีปัญหา: %1 (และอีก %n รายการ)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>นำเทมเพลตไปใช้แล้วแต่มีปัญหา: %1</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>ไม่ได้นำเทมเพลตไปใช้: %1</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>ตัวประมวลผลเทมเพลตหยุดก่อนทำงานเสร็จ</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26736,14 +26804,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>ตัวประมวลผลเทมเพลตหยุดก่อนทำงานเสร็จ</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

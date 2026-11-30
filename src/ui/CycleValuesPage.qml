@@ -34,7 +34,6 @@ Item {
                     id: row
                     required property string modelData
                     readonly property string key: "editing.cycleValues." + modelData
-                    iconRole: "cycle-values"
                     text: "\\" + modelData
                     TextField {
                         id: values
