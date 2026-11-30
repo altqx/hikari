@@ -822,14 +822,13 @@ Pane {
                                 Keys.onEscapePressed: root.cancelRename()
                                 Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
                             }
-                            Rectangle {
+                            Item {
                                 visible: renameField.problem !== ""
                                 width: parent.width
                                 height: visible ? Math.max(renameProblemIcon.height, renameProblem.implicitHeight) + 12 : 0
-                                radius: 6
-                                color: Theme.raised
-                                border.width: 1
-                                border.color: Theme.line
+                                PopoverBackground {
+                                    anchors.fill: parent
+                                }
                                 Icon {
                                     id: renameProblemIcon
                                     x: 6
