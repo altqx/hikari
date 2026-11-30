@@ -244,6 +244,7 @@ NodeEffectsController::NodeEffectsController(QObject *parent) : QObject(parent)
     m_commitTimer.setSingleShot(true);
     m_commitTimer.setInterval(800);
     connect(&m_commitTimer, &QTimer::timeout, this, &NodeEffectsController::commit);
+    watchClipboard();
 }
 
 NodeEffectsController::~NodeEffectsController() = default;

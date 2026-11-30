@@ -1586,6 +1586,10 @@ ApplicationWindow {
                     { name: "explorerAllFiles", text: qsTranslate("HikariSub.Explorer", "Show all files"), checkable: true,
                       enabled: () => explorerTool.hasProject, checked: () => explorerModel.allFiles,
                       run: () => explorerModel.allFiles = !explorerModel.allFiles }]
+        if (dock === nodeGraphDock)
+            return [{ name: "nodeGraphMinimap", text: qsTranslate("HikariSub.NodeEffects", "Minimap"), checkable: true,
+                      enabled: () => root.nodeEffects.hasGraph, checked: () => nodeGraphTool.minimapShown,
+                      run: () => nodeGraphTool.minimapShown = !nodeGraphTool.minimapShown }]
         if (root.isPluginDock(dock))
             return root.pluginPanelItems(dock)
         return []

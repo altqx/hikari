@@ -18458,6 +18458,102 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphSelectionAndClipboardScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_CLIP_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_CLIP_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1c-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1c.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        canvas->setProperty("minimapShown", true);
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        effects.setSelection({QStringLiteral("palette"), QStringLiteral("place")});
+        QVERIFY(effects.copySelection());
+        const QPointF below = cardPoint(QStringLiteral("palette")) + QPointF(0, 220);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "pasteAt", Q_ARG(QVariant, below)));
+        QTRY_COMPARE(effects.selection().size(), 2);
+        QVERIFY(effects.selection().contains(QStringLiteral("place_2")) && effects.selection().contains(QStringLiteral("palette_2")));
+        const auto shown = [&](const char *name, const QString &shot) {
+            auto *popup = item<QObject>(name);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            save(shot);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+
+            effects.setSelection({QStringLiteral("place_2"), QStringLiteral("palette_2")});
+            QVERIFY(QMetaObject::invokeMethod(canvas, "frameSelection"));
+            save(QStringLiteral("pasted-") + code);
+            canvas->setProperty("zoom", 0.8);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+
+            effects.setSelection({QStringLiteral("place")});
+            canvas->setProperty("box", QVariantMap{{QStringLiteral("from"), cardPoint(QStringLiteral("place")) + QPointF(-30, 100)},
+                                                   {QStringLiteral("to"), cardPoint(QStringLiteral("palette")) + QPointF(80, -30)}});
+            save(QStringLiteral("box-") + code);
+            canvas->setProperty("box", QVariant());
+
+            effects.setSelection({QStringLiteral("place"), QStringLiteral("palette")});
+            canvas->setProperty("dragBy", QVariantMap{{QStringLiteral("lead"), QString()}, {QStringLiteral("dx"), 60},
+                                                      {QStringLiteral("dy"), 40}});
+            save(QStringLiteral("moving-") + code);
+            canvas->setProperty("dragBy", QVariant());
+
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("node-menu-") + code);
+            effects.setSelection({});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openCanvas", Q_ARG(QVariant, below + QPointF(260, 0))));
+            shown("nodeCanvasMenu", QStringLiteral("canvas-menu-") + code);
+
+            auto *options = item<QObject>("panelOptionsMenu");
+            QVERIFY(QMetaObject::invokeMethod(options, "openFor", Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphDock"))),
+                                              Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphHeader")))));
+            shown("panelOptionsMenu", QStringLiteral("graph-options-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
