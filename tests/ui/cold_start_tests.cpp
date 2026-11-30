@@ -7,6 +7,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 
@@ -22,6 +23,31 @@ Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
 using namespace hikari;
 
 namespace {
+
+class Heartbeat {
+    QTimer timer;
+    QElapsedTimer clock;
+    qint64 last = 0;
+
+public:
+    qint64 longest = 0;
+    qint64 longestFrom = 0;
+
+    Heartbeat()
+    {
+        timer.setInterval(10);
+        QObject::connect(&timer, &QTimer::timeout, [this] {
+            const qint64 now = clock.elapsed();
+            if (now - last > longest) {
+                longest = now - last;
+                longestFrom = last;
+            }
+            last = now;
+        });
+        clock.start();
+        timer.start();
+    }
+};
 
 bool mediaBackendLoaded()
 {
@@ -145,6 +171,19 @@ private slots:
         QTRY_VERIFY(framed);
         QVERIFY2(!openBeforeTheFrame, "the setup opened before the main window's first frame");
         QTRY_VERIFY(gettingStarted());
+    }
+
+    void theLongestStartBlockIsReported()
+    {
+        Heartbeat beat;
+        QElapsedTimer loading;
+        loading.start();
+        load(true);
+        const qint64 loaded = loading.elapsed();
+        QTRY_VERIFY(gettingStarted());
+        QTest::qWait(1500);
+        qInfo("loading Main took %lld ms; the longest main-thread block was %lld ms, from %lld ms",
+              static_cast<long long>(loaded), static_cast<long long>(beat.longest), static_cast<long long>(beat.longestFrom));
     }
 
     void titleBarMenusWaitForTheirFirstOpen()
