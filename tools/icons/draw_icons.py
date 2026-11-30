@@ -1124,7 +1124,6 @@ icon("plugin-turn-on", "Turn on", [], ["plugin-panel"], PUZZLE_CUT + accent(soli
 icon("test-connection", "Test connection", [], ["settings-dialog"], stroke("M1.5 8.5h3l1.5-4 3 7 1.5-3h4"))
 
 icon("open-project", "Open folder", [], [FILE, "home"], FOLDER_CUT + plus_badge())
-icon("recent-projects", "Recent projects", [], [FILE, "home"], FOLDER_CUT + clock_badge())
 icon("close-project", "Close project", [], [FILE], FOLDER_CUT + cross_badge())
 icon("project", "Project", [], ["title-bar", "home", "tier-chips"], FOLDER + accent(stroke("M4 8.5h8M4 10.5h5")))
 icon("mine", "Mine", [], ["tier-chips"], circle(8, 5, 3) + stroke("M2.5 14.5a5.5 5.5 0 0 1 11 0"))

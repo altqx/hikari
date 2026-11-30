@@ -44,6 +44,7 @@ DialogWindow {
             ["th_TH Hunspell dictionary", "NECTEC (LEXiTRON) and libthai contributors", "LGPL"],
             ["hunspell-dict-ko", "Changwoo Ryu, hunspell-dict-ko contributors and the National Institute of Korean Language", "GPL 3 or later"],
             ["ThamiZha! Solthiruthi", "Ve. Elanjelian and the ThamiZha! team", "MPL 1.1"],
+            ["Sprite Fright", "Blender Foundation | studio.blender.org", "CC BY 4.0"],
         ]
         if (app.includesCsri)
             all.push(["CSRI", "David Lamparter", "BSD"])
