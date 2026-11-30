@@ -999,11 +999,12 @@ void StyleManagerController::renderPreview(const QVariantMap &values, int width,
     const auto still = m_hooks.videoStill ? m_hooks.videoStill() : std::nullopt;
     if (still && still->frame && still->frame->stride > 0) {
         m_preview = renderStyleOnFrame(m_renderer, style, *still->frame, videoScriptInfo(), width, height, text,
-                                       std::move(fonts), pixels);
+                                       std::move(fonts), pixels, &m_previewText);
         m_previewChip = previewChipText(still->time);
     } else {
         m_preview = renderStylePreview(m_renderer, style, width, height, text, std::move(fonts), pixels, false);
         m_previewChip.clear();
+        m_previewText = {};
     }
     ++m_previewKey;
     emit previewChanged();
@@ -1095,7 +1096,8 @@ QImage renderStylePreview(backends::LibassRenderer &renderer, core::StyleValues 
 QImage renderStyleOnFrame(backends::LibassRenderer &renderer, const core::StyleValues &style,
                           const application::IndexedFrame &frame,
                           const std::vector<std::pair<std::u8string, std::u8string>> &scriptInfo, int width, int height,
-                          const QString &text, std::vector<application::FontLease> fonts, qreal scale)
+                          const QString &text, std::vector<application::FontLease> fonts, qreal scale,
+                          QRectF *textBox)
 {
     std::u8string script = u8"[Script Info]\r\nScriptType: v4.00+\r\n";
     for (const auto &[key, value] : scriptInfo)
@@ -1130,9 +1132,17 @@ QImage renderStyleOnFrame(backends::LibassRenderer &renderer, const core::StyleV
                        std::min(boxWidth, frameWidth), std::min(boxHeight, frameHeight));
     QImage image(boxWidth, boxHeight, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::black);
+    const QPoint placed((boxWidth - window.width()) / 2, (boxHeight - window.height()) / 2);
     {
         QPainter painter(&image);
-        painter.drawImage(QPoint((boxWidth - window.width()) / 2, (boxHeight - window.height()) / 2), picture, window);
+        painter.drawImage(placed, picture, window);
+    }
+    if (textBox) {
+        const QRectF shown = drawn ? QRectF(drawn->x - window.x() + placed.x(), drawn->y - window.y() + placed.y(),
+                                            drawn->width, drawn->height)
+                                         .intersected(QRectF(0, 0, boxWidth, boxHeight))
+                                   : QRectF();
+        *textBox = QRectF(shown.topLeft() / s, shown.size() / s);
     }
     image.setDevicePixelRatio(s);
     return image;

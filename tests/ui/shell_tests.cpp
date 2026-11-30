@@ -4657,15 +4657,21 @@ private slots:
         auto style = application::defaultStyle();
         const std::vector<std::pair<std::u8string, std::u8string>> playRes{{u8"PlayResX", u8"320"}, {u8"PlayResY", u8"240"}};
 
-        const QImage empty = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QString());
+        QRectF textBox(1, 1, 1, 1);
+        const QImage empty = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QString(), {}, 1, &textBox);
         QCOMPARE(empty.size(), QSize(200, 116));
+        QVERIFY(textBox.isEmpty());
         for (const QPoint at : {QPoint(0, 0), QPoint(100, 58), QPoint(199, 115)})
             QCOMPARE(empty.pixel(at), dimmed);
 
         style.alignment = u8"7";
         style.primary = core::Colour{255, 255, 255, 0};
-        const QImage topLeft = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"));
+        const QImage topLeft =
+            app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 1, &textBox);
         QCOMPARE(topLeft.size(), QSize(200, 116));
+        QVERIFY(!textBox.isEmpty());
+        QVERIFY2(QRectF(0, 0, 200, 116).contains(textBox) && textBox.left() < 40 && textBox.top() < 40,
+                 qPrintable(QDebug::toString(textBox)));
         int lit = 0;
         for (int y = 0; y < 40; ++y)
             for (int x = 0; x < 100; ++x)
@@ -4676,7 +4682,10 @@ private slots:
         const QImage noPlayRes = app::renderStyleOnFrame(renderer, style, frame, {}, 200, 116, QStringLiteral("Wafer"));
         QVERIFY(noPlayRes != topLeft);
 
-        const QImage doubled = app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 2);
+        const QRectF single = textBox;
+        const QImage doubled =
+            app::renderStyleOnFrame(renderer, style, frame, playRes, 200, 116, QStringLiteral("Wafer"), {}, 2, &textBox);
+        QCOMPARE(textBox, QRectF((single.x() + 40) / 2, single.y() / 2, single.width() / 2, single.height() / 2));
         QCOMPARE(doubled.size(), QSize(400, 232));
         QCOMPARE(doubled.devicePixelRatio(), 2.0);
         QCOMPARE(doubled.pixel(39, 0), qRgb(0, 0, 0));
@@ -4736,6 +4745,52 @@ private slots:
         session.seekTo(core::DocumentTime(1'500'000));
         QTRY_VERIFY_WITH_TIMEOUT(styles.previewChip() != before, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(styles.previewChip(), chipAt(), 5000);
+    }
+
+    void stylePreviewChipMovesAboveTheText()
+    {
+        const QString path = dir.filePath(QStringLiteral("style-chip.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, "
+                    "Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                    "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, "
+                    "Encoding\nStyle: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,"
+                    "1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto &styles = application->styleManager();
+        app::attachStylePreview(*engine, styles);
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().session().lastFrame(), 20000);
+        auto *manager = lazyWindow("styleManager");
+        QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(manager));
+        QVariantMap values = styles.beginEdit(false, 0);
+        QVERIFY(QMetaObject::invokeMethod(manager, "beginEditing", Q_ARG(QVariant, values), Q_ARG(QVariant, false)));
+        auto *chip = findItem(manager->contentItem(), QStringLiteral("stylePreviewChip"));
+        auto *preview = findItem(manager->contentItem(), QStringLiteral("stylePreview"));
+        QVERIFY(chip && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(chip->isVisible(), 5000);
+        const auto draw = [&](const QString &alignment) {
+            values.insert(QStringLiteral("alignment"), alignment);
+            const int key = styles.previewKey();
+            styles.renderPreview(values, int(preview->width()), int(preview->height()), QStringLiteral("Wafer"),
+                                 styles.previewScale());
+            QCOMPARE(styles.previewKey(), key + 1);
+        };
+        draw(QStringLiteral("2"));
+        QTRY_VERIFY(!chip->property("overText").toBool());
+        QVERIFY2(chip->y() > preview->height() / 2, qPrintable(QString::number(chip->y())));
+        draw(QStringLiteral("3"));
+        QTRY_VERIFY(chip->property("overText").toBool());
+        QVERIFY2(chip->y() < preview->height() / 2, qPrintable(QString::number(chip->y())));
+        QCOMPARE(chip->x() + chip->width(), preview->width() - 6);
     }
 
     void fontPopupsResolveThePreviewTextsCharacters()

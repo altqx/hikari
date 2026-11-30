@@ -6,6 +6,7 @@
 #include "hikari/backends/libass_renderer.h"
 
 #include <QImage>
+#include <QRectF>
 #include <QQmlEngine>
 #include <QObject>
 #include <QStringList>
@@ -37,6 +38,8 @@ class StyleManagerController : public QObject {
     Q_PROPERTY(bool previewAtScreenSize READ previewAtScreenSize NOTIFY previewAtScreenSizeChanged)
     // "Line 14 · 0:01:02.75" while the preview shows the video's frame, else empty.
     Q_PROPERTY(QString previewChip READ previewChip NOTIFY previewChanged)
+    // Where the sample text lies in the preview over the video frame, in its units; empty otherwise.
+    Q_PROPERTY(QRectF previewText READ previewText NOTIFY previewChanged)
 public:
     struct VideoStill {
         std::shared_ptr<const application::IndexedFrame> frame; // BGRA
@@ -76,6 +79,7 @@ public:
     qreal previewScale() const { return m_preview.devicePixelRatio(); }
     QImage preview() const { return m_preview; }
     QString previewChip() const { return m_previewChip; }
+    QRectF previewText() const { return m_previewText; }
     void videoFrameShown() { emit videoFrameChanged(); }
     const application::StyleCatalogs &catalogStore() const { return m_catalogs; }
 
@@ -201,6 +205,7 @@ private:
     backends::LibassRenderer m_renderer;
     QImage m_preview;
     QString m_previewChip;
+    QRectF m_previewText;
     bool m_atScreenSize = false;
     int m_previewKey = 0;
     bool m_available = false;
@@ -215,11 +220,12 @@ QImage renderStylePreview(backends::LibassRenderer &renderer, core::StyleValues 
 
 // `style` drawing `text` over `frame` dimmed to 80 %, at the frame's own size with the
 // `scriptInfo` lines the open file has, then the width x height window (times `scale`)
-// centred on the text.
+// centred on the text. `textBox`, when given, receives the text's place in that window, in its units.
 QImage renderStyleOnFrame(backends::LibassRenderer &renderer, const core::StyleValues &style,
                           const application::IndexedFrame &frame,
                           const std::vector<std::pair<std::u8string, std::u8string>> &scriptInfo, int width, int height,
-                          const QString &text, std::vector<application::FontLease> fonts = {}, qreal scale = 1);
+                          const QString &text, std::vector<application::FontLease> fonts = {}, qreal scale = 1,
+                          QRectF *textBox = nullptr);
 
 // "image://stylepreview/<key>": the controller's latest preview.
 void attachStylePreview(QQmlEngine &engine, StyleManagerController &controller);
