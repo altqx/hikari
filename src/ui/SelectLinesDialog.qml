@@ -113,13 +113,46 @@ DialogWindow {
         }
 
         RowLabel { text: qsTr("In") }
-        SegmentedButtons {
+        ComboBox {
             id: fields
             objectName: "selectField"
-            choices: dialog.fieldNames.map((t, i) => ({ text: t, name: "selectField" + i,
-                                                        iconRole: i === dialog.fieldNames.length - 1 ? "select-overlapping" : "" }))
+            readonly property int overlapping: dialog.fieldNames.length - 1
+            readonly property int iconSpace: chosenIcon.size + 6
+            readonly property bool showsIcon: currentIndex === overlapping
+            model: dialog.fieldNames
             Accessible.name: qsTr("In field")
-            onActivated: index => currentIndex = index
+            Layout.preferredWidth: 214
+            leftPadding: (mirrored ? 26 : 8) + (showsIcon && !mirrored ? iconSpace : 0)
+            rightPadding: (mirrored ? 8 : 26) + (showsIcon && mirrored ? iconSpace : 0)
+            Icon {
+                id: chosenIcon
+                visible: fields.showsIcon
+                iconRole: "select-overlapping"
+                enabled: fields.enabled
+                x: fields.mirrored ? fields.width - 8 - width : 8
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            delegate: ItemDelegate {
+                id: field
+                required property int index
+                required property string modelData
+                width: ListView.view ? ListView.view.width : implicitWidth
+                implicitHeight: 24
+                highlighted: fields.highlightedIndex === index
+                contentItem: RowLayout {
+                    spacing: 6
+                    Icon {
+                        visible: field.index === fields.overlapping
+                        iconRole: "select-overlapping"
+                    }
+                    Label {
+                        text: field.modelData
+                        font.weight: fields.currentIndex === field.index ? Font.DemiBold : Font.Normal
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+            }
         }
 
         RowLabel { text: qsTr("Lines") }
