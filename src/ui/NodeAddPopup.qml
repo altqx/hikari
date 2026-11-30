@@ -216,7 +216,6 @@ Popup {
         search.forceActiveFocus()
         list.currentIndex = nextChoosable(-1, 1)
     }
-    onChipChanged: list.currentIndex = nextChoosable(-1, 1)
 
     background: Rectangle {
         color: Theme.panel
@@ -237,7 +236,6 @@ Popup {
                 Layout.fillWidth: true
                 placeholderText: popup.into ? qsTr("Search nodes that fit") : qsTr("Search nodes, snippets and plugins")
                 Accessible.name: placeholderText
-                onTextChanged: list.currentIndex = popup.nextChoosable(-1, 1)
                 Keys.onTabPressed: event => {
                     if (!popup.fitting)
                         popup.nextChip(1)
@@ -317,6 +315,7 @@ Popup {
                 Layout.margins: 6
                 clip: true
                 model: popup.rows
+                onModelChanged: currentIndex = popup.nextChoosable(-1, 1)
                 boundsBehavior: Flickable.StopAtBounds
                 highlightMoveDuration: 0
                 keyNavigationEnabled: false

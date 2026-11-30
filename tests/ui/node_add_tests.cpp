@@ -133,6 +133,7 @@ private slots:
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {},
                           item(QStringLiteral("nodeAddChip_colour"))->mapToScene(QPointF(4, 4)).toPoint());
         QCOMPARE(popup()->property("chip").toString(), QStringLiteral("colour"));
+        QCOMPARE(current().value(QStringLiteral("kind")), QStringLiteral("node"));
         for (const QVariant &r : rows())
             if (r.toMap().value(QStringLiteral("kind")) == QStringLiteral("node"))
                 QCOMPARE(r.toMap().value(QStringLiteral("entry")).toMap().value(QStringLiteral("category")),
@@ -140,6 +141,7 @@ private slots:
         item(QStringLiteral("nodeAddSearch"))->forceActiveFocus();
         QTest::keyClick(m_view.get(), Qt::Key_Tab);
         QCOMPARE(popup()->property("chip").toString(), QStringLiteral("tags"));
+        QCOMPARE(current().value(QStringLiteral("kind")), QStringLiteral("node"));
         QTest::keyClick(m_view.get(), Qt::Key_Backtab, Qt::ShiftModifier);
         QCOMPARE(popup()->property("chip").toString(), QStringLiteral("colour"));
     }
