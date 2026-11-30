@@ -80,6 +80,9 @@ public:
     void start();
     // Downloads the newest version `id` can run and reports the review through reviewed().
     Q_INVOKABLE void download(const QString &id);
+    // Installs every newer listed version signed with the installed key, whatever plugins.autoUpdate says;
+    // one that asks for more permissions is held for review instead, and a version already held is left to its Review….
+    Q_INVOKABLE void updateAll();
     // Drops the update that waits for consent; automatic updates pass over its version.
     Q_INVOKABLE void keepCurrent(const QString &id);
     // An install link: fetches the index again, then download()s unless the newest version this
@@ -138,6 +141,7 @@ private:
     QPointer<QNetworkReply> m_textsSignatureReply;
     QPointer<QNetworkReply> m_packageReply;
     QPointer<QNetworkReply> m_updateReply;
+    QString m_updating;
     std::function<bool(const QString &)> m_busy;
     QStringList m_queue;
     QString m_link;

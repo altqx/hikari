@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -149,6 +150,62 @@ TEST(NodeGraphEditing, DisconnectingANodeKeepsItAndTheOtherWires)
     const NodeGraph loose = withNodeDisconnected(graph, "fill");
     EXPECT_EQ(loose.nodes.size(), graph.nodes.size());
     EXPECT_EQ(loose.wires.size(), graph.wires.size() - 3);
+}
+
+TEST(NodeGraphEditing, CopyKeepsTheChosenNodesAndTheWiresBetweenThem)
+{
+    const NodeGraph graph = palette();
+    ASSERT_FALSE(graph.wires.empty());
+    const GraphWire &first = graph.wires.front();
+    const std::vector<std::string> two{first.from.node, first.to.node};
+    const auto between = std::ranges::count_if(graph.wires, [&](const GraphWire &w) {
+        return std::ranges::find(two, w.from.node) != two.end() && std::ranges::find(two, w.to.node) != two.end();
+    });
+    const NodeGraph clip = copiedNodes(graph, two);
+    ASSERT_EQ(clip.nodes.size(), 2u);
+    EXPECT_EQ(std::ssize(clip.wires), between);
+    EXPECT_TRUE(std::ranges::all_of(clip.nodes, [](const GraphNode &n) { return n.at.has_value(); }));
+    EXPECT_EQ(clip.target, graph.target);
+}
+
+TEST(NodeGraphEditing, PasteLandsAtThePointAndRenamesTakenIds)
+{
+    const NodeGraph graph = palette();
+    const GraphWire &first = graph.wires.front();
+    const std::vector<std::string> two{first.from.node, first.to.node};
+    const NodeGraph clip = copiedNodes(graph, two);
+
+    const PastedNodes once = withPasted(graph, clip, {1000, 2000});
+    EXPECT_EQ(once.graph.nodes.size(), graph.nodes.size() + 2);
+    EXPECT_EQ(once.graph.wires.size(), graph.wires.size() + clip.wires.size());
+    EXPECT_EQ(once.ids, (std::vector<std::string>{clip.nodes[0].id + "_2", clip.nodes[1].id + "_2"}));
+    double left = 1e9, top = 1e9;
+    for (const GraphNode &n : once.graph.nodes)
+        if (std::ranges::find(once.ids, n.id) != once.ids.end()) {
+            left = std::min(left, n.at->first);
+            top = std::min(top, n.at->second);
+        }
+    EXPECT_EQ(left, 1000);
+    EXPECT_EQ(top, 2000);
+    EXPECT_TRUE(validateGraph(once.graph).empty());
+
+    const PastedNodes twice = withPasted(once.graph, copiedNodes(once.graph, once.ids), {0, 0});
+    EXPECT_EQ(twice.ids, (std::vector<std::string>{clip.nodes[0].id + "_3", clip.nodes[1].id + "_3"}));
+
+    const PastedNodes fresh = withPasted(NodeGraph{}, clip, {0, 0});
+    EXPECT_EQ(fresh.ids, (std::vector<std::string>{clip.nodes[0].id, clip.nodes[1].id}));
+    EXPECT_EQ(fresh.graph.wires.size(), clip.wires.size());
+}
+
+TEST(NodeGraphEditing, MovingSeveralNodesLeavesTheOthers)
+{
+    const NodeGraph graph = laidOutGraph(palette());
+    ASSERT_GE(graph.nodes.size(), 3u);
+    const std::vector<std::string> two{graph.nodes[0].id, graph.nodes[1].id};
+    const NodeGraph moved = withNodesMoved(graph, two, 20, -40);
+    EXPECT_EQ(moved.nodes[0].at, std::pair(graph.nodes[0].at->first + 20, graph.nodes[0].at->second - 40));
+    EXPECT_EQ(moved.nodes[1].at, std::pair(graph.nodes[1].at->first + 20, graph.nodes[1].at->second - 40));
+    EXPECT_EQ(moved.nodes[2].at, graph.nodes[2].at);
 }
 
 TEST(NodeGraphEditing, AFieldIsSetOnSeveralNodesOrTakenOffThem)

@@ -1207,8 +1207,8 @@ private slots:
         filter->setProperty("text", QStringLiteral("kept"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         filter->setProperty("text", QStringLiteral("nothing like it"));
-        QTRY_VERIFY(item("homeNoRecent")->isVisible());
-        QCOMPARE(item("homeNoRecent")->property("text").toString(), QStringLiteral("No matching files"));
+        QTRY_VERIFY(item("homeNoMatch")->isVisible());
+        QCOMPARE(item("homeNoMatch")->property("text").toString(), QStringLiteral("Nothing matches “nothing like it”."));
         filter->setProperty("text", QString());
         QTRY_COMPARE(list->property("count").toInt(), 2);
         QTRY_VERIFY(visualItem("homeRemove1"));
@@ -1219,7 +1219,7 @@ private slots:
         list->setProperty("currentIndex", 0);
         press(Qt::Key_Delete);
         QTRY_VERIFY(item("homeNoRecent")->isVisible());
-        QCOMPARE(item("homeNoRecent")->property("text").toString(), QStringLiteral("No recent files"));
+        QVERIFY(!item("homeNoMatch")->isVisible());
         QVERIFY(!filter->isVisible());
     }
 
@@ -1250,8 +1250,9 @@ private slots:
         press(Qt::Key_Escape);
         QTRY_VERIFY(!item<QObject>("homeRowMenu")->property("visible").toBool());
         list->forceActiveFocus(Qt::TabFocusReason);
-        const QStringList order{QStringLiteral("homeFilter"), QStringLiteral("homeOpenVideo"), QStringLiteral("homeOpenFolder"),
-                                QStringLiteral("homeOpen"), QStringLiteral("homeNew")};
+        const QStringList order{QStringLiteral("homeFilter"), QStringLiteral("homeMore"), QStringLiteral("homeOpenVideo"),
+                                QStringLiteral("homeOpenFolder"), QStringLiteral("homeOpen"), QStringLiteral("homeNew"),
+                                QStringLiteral("homeQuickOpen")};
         for (const QString &name : order) {
             press(Qt::Key_Tab, Qt::ShiftModifier);
             QQuickItem *focused = window->activeFocusItem();
@@ -1278,15 +1279,15 @@ private slots:
         }
         restartWith(options);
         QTRY_VERIFY(item("homePage")->isVisible());
-        QTRY_VERIFY(item("homeSession")->isVisible());
-        QCOMPARE(item("homeSessionDocuments")->property("text").toString(), QStringLiteral("1 document · episode.ass"));
-        QVERIFY(QMetaObject::invokeMethod(item("homeRestore"), "clicked"));
+        QTRY_COMPARE(item("homeContinue")->property("shows").toString(), QStringLiteral("session"));
+        QCOMPARE(item("homeContinueLine")->property("text").toString(), QStringLiteral("1 document · episode.ass"));
+        QVERIFY(QMetaObject::invokeMethod(item("homeContinueRestore"), "clicked"));
         QTRY_VERIFY(!item("homePage")->isVisible());
         QCOMPARE(window->title(), QStringLiteral("episode.ass - HikariSub"));
         QVERIFY(application->reviewCloseTab(0).isEmpty());
         application->finishClose();
         QTRY_VERIFY(item("homePage")->isVisible());
-        QTRY_VERIFY(!item("homeSession")->isVisible());
+        QTRY_VERIFY(!item("homeContinue")->isVisible());
         restartWith(app::Application::Options());
     }
 
@@ -1301,14 +1302,14 @@ private slots:
             QVERIFY(first.openFile(episode));
         }
         restartWith(options);
-        QTRY_VERIFY(item("homeSession")->isVisible());
+        QTRY_VERIFY(item("homeContinue")->isVisible());
         auto *root = engine->rootObjects().first();
         QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "toggleSideBar", Q_ARG(QVariant, true)));
         QVERIFY(QMetaObject::invokeMethod(root, "toggleSideBar", Q_ARG(QVariant, true)));
         QVERIFY(QMetaObject::invokeMethod(root, "resizeSideBar", Q_ARG(QVariant, false), Q_ARG(QVariant, 300),
                                           Q_ARG(QVariant, true)));
-        QVERIFY(QMetaObject::invokeMethod(item("homeRestore"), "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(item("homeContinueRestore"), "clicked"));
         QTRY_VERIFY(!item("homePage")->isVisible());
         QCOMPARE(window->title(), QStringLiteral("episode.ass - HikariSub"));
         QVERIFY(application->reviewCloseTab(0).isEmpty());
@@ -1326,6 +1327,9 @@ private slots:
         app::Application::Options options;
         options.settingsFile = dir.filePath(QStringLiteral("shots/hikari.ini"));
         options.playbackAudio = false;
+        options.plugins = {dir.filePath(QStringLiteral("shots/plugins")), dir.filePath(QStringLiteral("shots/plugin-data")),
+                           dir.filePath(QStringLiteral("shots/cache")), dir.filePath(QStringLiteral("shots/plugins.json"))};
+        options.marketplace = {QUrl(QStringLiteral("http://127.0.0.1:9/")), {}};
         const QString gone = writeFile(dir, "shots/Episode 01 signs.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,g\n");
         {
             app::Application first(options);
@@ -1341,16 +1345,16 @@ private slots:
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
         auto *root = engine->rootObjects().first();
-        for (const QSize size : {QSize(1280, 800), QSize(900, 680)}) {
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800), QSize(900, 680)}) {
             window->resize(size);
             for (const auto code : ui::theme::kCodes) {
                 settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
                 auto *controls = root->property("palette").value<QObject *>();
                 QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
-                QTRY_VERIFY(item("homeSession")->isVisible());
+                QTRY_VERIFY(item("homeContinue")->isVisible());
                 item("homeRecentList")->forceActiveFocus(Qt::TabFocusReason);
                 QTest::qWait(200);
-                const QString name = size.width() < 1000 ? QStringLiteral("/home-narrow-") : QStringLiteral("/home-");
+                const QString name = QStringLiteral("/home-%1x%2-").arg(size.width()).arg(size.height());
                 QVERIFY(window->grabWindow().save(out + name + ui::theme::codeName(code) + QStringLiteral(".png")));
             }
         }
@@ -7733,7 +7737,7 @@ private slots:
             {QStringLiteral("Automation script"), named("automationScriptMenu")},
             {QStringLiteral("Automation recommended script"), named("recommendedMenu")},
             {QStringLiteral("Home row"), named("homeRowMenu")},
-            {QStringLiteral("Home project row"), named("homeProjectsRowMenu")},
+            {QStringLiteral("Home More"), named("homeMoreMenu")},
             {QStringLiteral("Reference tray"), named("referenceOccurrenceMenu")},
             {QStringLiteral("Tag button"), named("tagButtonMenu")},
             {QStringLiteral("Tag list"), named("lineTextTagListOptions")},
@@ -12264,8 +12268,12 @@ private slots:
 
         auto *top = engine->rootObjects().first();
         QVERIFY(item("homePage")->isVisible());
-        QVERIFY(!item("homeWhatsNew")->isVisible());
-        QVERIFY(!window->findChild<QObject *>(QStringLiteral("whatsNewCard")));
+        QQuickItem *card = item("homeWhatsNew");
+        QTRY_VERIFY(card->isVisible());
+        QCOMPARE(item("whatsNewHeading")->property("text").toString(), QStringLiteral("New in 0.1.3"));
+        QVERIFY(QMetaObject::invokeMethod(item("whatsNewAll"), "clicked"));
+        QCOMPARE(hikari::test::desktop::opened(), QList<QUrl>{app::WhatsNew::allReleaseNotesUrl(options.updateFeed)});
+        hikari::test::desktop::clear();
         auto *dialog = lazyWindow("whatsNewDialog");
         QVERIFY(dialog);
         auto *menuItem = named("whatsNewMenuItem");
@@ -12291,11 +12299,9 @@ private slots:
         application->updates().setAutoCheck(true);
         QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
         QTRY_VERIFY(dialog->isVisible());
-        if (whatsNew.state() == QLatin1String("fetching")) {
+        if (whatsNew.state() == QLatin1String("fetching"))
             QCOMPARE(dialogItem("whatsNewDialog", "whatsNewEmptyTitle")->property("text").toString(),
                      QStringLiteral("Fetching the release notes…"));
-            QVERIFY(!item("homeWhatsNew")->isVisible());
-        }
         QTRY_COMPARE(whatsNew.state(), QStringLiteral("ready"));
         QTRY_VERIFY(dialogItem("whatsNewDialog", "whatsNewDialogNotes")->isVisible());
         QVERIFY(!dialogItem("whatsNewDialog", "whatsNewEmpty")->isVisible());
@@ -12311,50 +12317,30 @@ private slots:
         QTest::keyClick(dialog, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->isVisible());
 
-        QTRY_VERIFY(item("homeWhatsNew")->isVisible());
-        window->resize(1280, 800);
-        QQuickItem *card = item("whatsNewCard");
-        QVERIFY(card);
-        QTRY_VERIFY(card->isVisible());
-        QCOMPARE(item<QObject>("whatsNewSince")->property("text").toString(), QStringLiteral("Since 0.1.1"));
-        QCOMPARE(item("whatsNewNotes")->property("count").toInt(), 2);
-        QQuickItem *newest = findItem(card, QStringLiteral("releaseNotes0"));
+        QVERIFY(QMetaObject::invokeMethod(item("whatsNewAll"), "clicked"));
+        QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(hikari::test::desktop::opened().isEmpty());
+        QQuickItem *notesView = dialogItem("whatsNewDialog", "whatsNewDialogNotes");
+        QQuickItem *newest = findItem(notesView, QStringLiteral("releaseNotes0"));
         QVERIFY(newest);
         QCOMPARE(findItem(newest, QStringLiteral("releaseName"))->property("text").toString(), QStringLiteral("HikariSub 0.1.3"));
         QCOMPARE(findItem(newest, QStringLiteral("releaseName"))->property("textFormat").toInt(), int(Qt::PlainText));
-        QQuickItem *older = findItem(card, QStringLiteral("releaseNotes1"));
+        QQuickItem *older = findItem(notesView, QStringLiteral("releaseNotes1"));
         QVERIFY(older);
         QCOMPARE(findItem(older, QStringLiteral("releaseName"))->property("text").toString(), QStringLiteral("HikariSub 0.1.2"));
         QVERIFY(!findItem(older, QStringLiteral("releasePrerelease"))->isVisible());
         const QString text = findItem(newest, QStringLiteral("releaseText"))->property("text").toString();
         QVERIFY2(!text.contains(QStringLiteral("<img")) && !text.contains(QStringLiteral("## ")), qPrintable(text));
-        QVERIFY(QMetaObject::invokeMethod(item("whatsNewAll"), "click"));
-        QCOMPARE(hikari::test::desktop::opened(), QList<QUrl>{app::WhatsNew::allReleaseNotesUrl(options.updateFeed)});
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->isVisible());
+
+        window->resize(1280, 800);
         QQuickItem *recent = item("homeRecent");
         QTRY_VERIFY(card->mapToScene(QPointF()).x() >= recent->mapToScene(QPointF(recent->width(), 0)).x());
-        QQuickItem *none = item("homeNoRecent");
-        QVERIFY(none->isVisible());
-        QVERIFY2(none->mapToItem(recent, QPointF()).y() < 80, qPrintable(QString::number(none->mapToItem(recent, QPointF()).y())));
+        QVERIFY(item("homeNoRecent")->isVisible());
         window->resize(900, 680);
-        QTRY_VERIFY(card->mapToScene(QPointF()).y() >= recent->mapToScene(QPointF(0, recent->height())).y());
-        QTRY_COMPARE(card->width(), recent->width());
-        {
-            auto *notes = item("whatsNewNotes")->property("contentItem").value<QQuickItem *>();
-            QTRY_VERIFY(notes->property("contentHeight").toReal() > notes->height() + 100);
-            const QPointF over = notes->mapToScene(QPointF(notes->width() / 2, notes->height() / 2));
-            auto wheel = [&](QPoint pixels, QPoint angle, Qt::MouseEventSource source) {
-                QWheelEvent event(over, window->mapToGlobal(over), pixels, angle, Qt::NoButton, Qt::NoModifier,
-                                  Qt::NoScrollPhase, false, source);
-                QCoreApplication::sendEvent(window, &event);
-            };
-            wheel({}, {0, -120}, Qt::MouseEventNotSynthesized);
-            const qreal notch = QGuiApplication::styleHints()->wheelScrollLines()
-                                * QFontMetricsF(QGuiApplication::font()).lineSpacing();
-            QCOMPARE(notes->property("contentY").toReal(), std::round(notch));
-            wheel({0, -7}, {0, -56}, Qt::MouseEventSynthesizedBySystem);
-            QCOMPARE(notes->property("contentY").toReal(), std::round(notch + 7));
-            notes->setProperty("contentY", 0);
-        }
+        QTRY_VERIFY(card->mapToScene(QPointF(0, card->height())).y() <= recent->mapToScene(QPointF()).y());
+        QVERIFY(!item("whatsNewPicture")->isVisible());
 
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
         if (!out.isEmpty()) {
@@ -18943,6 +18929,102 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphSelectionAndClipboardScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_CLIP_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_CLIP_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1c-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1c.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        canvas->setProperty("minimapShown", true);
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        effects.setSelection({QStringLiteral("palette"), QStringLiteral("place")});
+        QVERIFY(effects.copySelection());
+        const QPointF below = cardPoint(QStringLiteral("palette")) + QPointF(0, 220);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "pasteAt", Q_ARG(QVariant, below)));
+        QTRY_COMPARE(effects.selection().size(), 2);
+        QVERIFY(effects.selection().contains(QStringLiteral("place_2")) && effects.selection().contains(QStringLiteral("palette_2")));
+        const auto shown = [&](const char *name, const QString &shot) {
+            auto *popup = item<QObject>(name);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            save(shot);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+
+            effects.setSelection({QStringLiteral("place_2"), QStringLiteral("palette_2")});
+            QVERIFY(QMetaObject::invokeMethod(canvas, "frameSelection"));
+            save(QStringLiteral("pasted-") + code);
+            canvas->setProperty("zoom", 0.8);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+
+            effects.setSelection({QStringLiteral("place")});
+            canvas->setProperty("box", QVariantMap{{QStringLiteral("from"), cardPoint(QStringLiteral("place")) + QPointF(-30, 100)},
+                                                   {QStringLiteral("to"), cardPoint(QStringLiteral("palette")) + QPointF(80, -30)}});
+            save(QStringLiteral("box-") + code);
+            canvas->setProperty("box", QVariant());
+
+            effects.setSelection({QStringLiteral("place"), QStringLiteral("palette")});
+            canvas->setProperty("dragBy", QVariantMap{{QStringLiteral("lead"), QString()}, {QStringLiteral("dx"), 60},
+                                                      {QStringLiteral("dy"), 40}});
+            save(QStringLiteral("moving-") + code);
+            canvas->setProperty("dragBy", QVariant());
+
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("node-menu-") + code);
+            effects.setSelection({});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openCanvas", Q_ARG(QVariant, below + QPointF(260, 0))));
+            shown("nodeCanvasMenu", QStringLiteral("canvas-menu-") + code);
+
+            auto *options = item<QObject>("panelOptionsMenu");
+            QVERIFY(QMetaObject::invokeMethod(options, "openFor", Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphDock"))),
+                                              Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphHeader")))));
+            shown("panelOptionsMenu", QStringLiteral("graph-options-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
@@ -21296,6 +21378,34 @@ private slots:
         editor.setShowAsItWas(false);
         QTRY_VERIFY(!box->isVisible());
         QCOMPARE(application->settingsStore()->value(QStringLiteral("editor.showAsItWas")).toBool(), false);
+    }
+
+    void theLineAsItWasIsNotDiffedWhileHidden()
+    {
+        application->editor().setShowAsItWas(false);
+        QVERIFY(application->openFile(writeStyled("as-it-was-hidden.ass",
+                                                  "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one two\n")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one two"));
+        auto &editor = application->editor();
+        auto *box = item("lineTextAsItWas");
+        QVERIFY(box);
+        const QString words = QStringLiteral("one three ").repeated(2000);
+        for (int i = 1; i <= 20; ++i)
+            editor.textEdited(words.left(i * 1000), i * 1000);
+        QCoreApplication::processEvents();
+        QCOMPARE(box->property("text").toString(), QString());
+
+        editor.textEdited(QStringLiteral("one three"), 9);
+        editor.setShowAsItWas(true);
+        QTRY_VERIFY(box->isVisible());
+        const QString diff = box->property("text").toString();
+        QVERIFY2(diff.contains(QStringLiteral(">two</s>")) && diff.contains(QStringLiteral(">three</span>")), qPrintable(diff));
+        editor.setShowAsItWas(false);
+        QTRY_COMPARE(box->property("text").toString(), QString());
+        editor.discard();
     }
 
     void enterOnTheLastMicroDvdLineCountsFrames()

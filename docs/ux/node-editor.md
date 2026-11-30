@@ -117,8 +117,8 @@ ne-8, Q814. The Source lines panel chooses the Lines a graph runs on, so the use
 
 - **Selecting.** Left-drag on empty canvas draws a selection box (`accent` at 12 % with a 1-unit `accent` edge); it selects every node it touches. Shift adds to the selection, Ctrl toggles. Ctrl+A selects all. ne-9, Q816.
 - **Panning.** Middle-drag, or Space with a left-drag. The wheel zooms at the pointer, as today.
-- **Zoom.** The Graph header has − 100 % + and Fit. Ctrl+0 zooms to 100 %, Ctrl+= and Ctrl+− zoom in and out, Home fits the graph and F frames the selection. ne-14.
-- **Minimap.** Off by default; the Graph's ⋯ menu has a Minimap check row. When shown it sits at the canvas's lower right, 180 × 120, on `panel` at 90 % with a 1-unit `line` edge, the visible area as an `accent` outline; dragging in it pans.
+- **Zoom.** The Graph header has zoom out (zoom-out), the zoom as a clickable "100 %" that resets to 100 %, zoom in (zoom-in) and Fit (zoom-reset); the tooltips name their keys. Ctrl+0 zooms to 100 %, Ctrl+= and Ctrl+− zoom in and out, Home fits the graph and F frames the selection. ne-14.
+- **Minimap.** Off by default; the Graph's ⋯ menu has a Minimap check row. When shown it sits at the canvas's lower right, 180 × 120, 12 units from the edges, on `panel` at 90 % with a 1-unit `line` edge, nodes in `muted` at 45 % (`text` in high contrast), selected nodes in `accent`, the visible area as an `accent` outline; dragging in it pans.
 - **Copy and paste.** Copy puts the nodes, the wires between them, and their frames on the clipboard as graph JSON. Paste places them at the pointer and renames ids that clash (`fade` becomes `fade_2`). Text pasted from another app that isn't graph JSON is ignored.
 
 ### Bypass

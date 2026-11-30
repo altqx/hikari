@@ -1613,6 +1613,10 @@ ApplicationWindow {
                     { name: "explorerAllFiles", text: qsTranslate("HikariSub.Explorer", "Show all files"), checkable: true,
                       enabled: () => explorerTool.hasProject, checked: () => explorerModel.allFiles,
                       run: () => explorerModel.allFiles = !explorerModel.allFiles }]
+        if (dock === nodeGraphDock)
+            return [{ name: "nodeGraphMinimap", text: qsTranslate("HikariSub.NodeEffects", "Minimap"), checkable: true,
+                      enabled: () => root.nodeEffects.hasGraph, checked: () => nodeGraphTool.minimapShown,
+                      run: () => nodeGraphTool.minimapShown = !nodeGraphTool.minimapShown }]
         if (root.isPluginDock(dock))
             return root.pluginPanelItems(dock)
         return []
@@ -5130,7 +5134,7 @@ ApplicationWindow {
         wrapMode: Text.Wrap
         textFormat: Text.RichText
         color: Theme.muted
-        text: root.editor.asItWasDiffs[role] ?? ""
+        text: visible ? (root.editor.asItWasDiffs[role] ?? "") : ""
         Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
     }
     component RoleField: TextArea {
@@ -6159,6 +6163,7 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
+        version: root.updates.version
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -6167,17 +6172,23 @@ ApplicationWindow {
         onRestoreRequested: sessionWindows.load()
         offer: sessionWindows.offer
         onAutosavesRequested: autosaves.show()
-        whatsNew: root.whatsNew.releases.length > 0 ? whatsNewCard : null
         onRecentChosen: path => { if (!root.app.revealRecent(path)) root.openSubtitles(path) }
+        onQuickOpenRequested: typed => quickOpen.open(typed)
+        onCommandRequested: command => root.globalHotkey(command)
+        onSettingRequested: setting => root.openSettingLink(setting, false)
+        onPluginsRequested: (view, plugin) => {
+            if (view === "market") {
+                pluginManagerDialog.show()
+                pluginManagerDialog.showView("market")
+            } else {
+                pluginManagerDialog.showPlugin(plugin)
+            }
+        }
+        onAllNewsRequested: root.whatsNew.releases.length > 0 ? root.lazy(whatsNewDialogLoader).open()
+                                                               : root.whatsNew.openAllReleaseNotes()
+        onAiTurnOnRequested: root.app.settings.setValue("ai.off", false)
         onVisibleChanged: visible ? Qt.callLater(takeFocus) : Qt.callLater(root.focusAfterHome)
         Component.onCompleted: if (visible) Qt.callLater(takeFocus)
-    }
-    Component {
-        id: whatsNewCard
-        WhatsNewCard {
-            whatsNew: root.whatsNew
-            smallFont: homePage.smallFont
-        }
     }
     function focusAfterHome() {
         if (homePage.visible || (root.activeFocusItem && root.activeFocusItem !== root.contentItem))
