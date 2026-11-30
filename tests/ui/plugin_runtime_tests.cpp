@@ -910,7 +910,9 @@ private slots:
                                   "karaokePresets": [{"id": "glow", "path": "presets/glow.ass"}],
                                   "dictionaries": [{"language": "pl", "title": "Polski", "aff": "dict/pl.aff", "dic": "dict/pl.dic"}],
                                   "graphs": [{"id": "sparkle", "title": "Sparkle", "path": "graphs/sparkle.json"}],
-                                  "layouts": [{"id": "quiet", "title": "Quiet", "path": "layouts/quiet.json"}]}})");
+                                  "layouts": [{"id": "quiet", "title": "Quiet", "path": "layouts/quiet.json"}],
+                                  "snippets": [{"id": "fade", "title": "Fade", "prefix": "\\fad", "insert": "\\fad(${1:200},${2:200})$0",
+                                                "description": "In, then out"}]}})");
         write(folder + QStringLiteral("/main.lua"), "");
         const auto turn = [&](bool on) {
             m_registry[QStringLiteral("com.example.kit")] =
@@ -947,6 +949,9 @@ private slots:
         QVERIFY(content.layouts[0].title == u8"Quiet");
         QCOMPARE(QString::fromStdU16String(content.layouts[0].file.u16string()),
                  QDir::toNativeSeparators(QDir::cleanPath(folder + QStringLiteral("/layouts/quiet.json"))));
+        QCOMPARE(content.snippets.size(), 1u);
+        QVERIFY((content.snippets[0] == application::PluginSnippet{"com.example.kit", u8"Kit", u8"Fade", u8"\\fad",
+                                                                    u8"\\fad(${1:200},${2:200})$0", u8"In, then out"}));
 
         turn(false);
         runtime.sync();
@@ -955,6 +960,7 @@ private slots:
         QVERIFY(application::pluginContent().graphs.empty());
         QVERIFY(application::pluginContent().dictionaries.empty());
         QVERIFY(application::pluginContent().layouts.empty());
+        QVERIFY(application::pluginContent().snippets.empty());
     }
 
     void aPluginsDictionaryIsASpellingLanguageFromTheStart()
@@ -1081,6 +1087,31 @@ private slots:
             runtime.ui()->send(dock, {{QStringLiteral("kind"), QStringLiteral("click")},
                                       {QStringLiteral("widget"), QStringLiteral("unbreak")}});
             QTRY_COMPARE(session(a).document().lines().front()->text, std::u8string(u8"one two"));
+        }
+
+        QVERIFY(step(4));
+        m_registry[id] = QJsonObject{{QStringLiteral("version"), QStringLiteral("0.4.0")},
+                                     {QStringLiteral("enabled"), true},
+                                     {QStringLiteral("trustToolMarks"), true}};
+        write(folders().registry,
+              QJsonDocument(QJsonObject{{QStringLiteral("format"), 1}, {QStringLiteral("plugins"), m_registry}}).toJson());
+        {
+            app::PluginRuntime runtime(wiring(a));
+            runtime.sync();
+            const auto tools = runtime.aiTools();
+            QCOMPARE(tools.size(), std::size_t(2));
+            const auto tool = [&](const char *command) {
+                return *std::ranges::find(tools, std::string(command), &backends::ai::PluginToolEntry::command);
+            };
+            QVERIFY(tool("count").readOnly());
+            QVERIFY(!tool("unbreak").readOnly());
+            const qsizetype before = said().size();
+            std::optional<std::expected<api::Json, api::Error>> answer;
+            runtime.runAiTool(tool("count"), api::Json::object(), [&](auto result) { answer = std::move(result); });
+            QTRY_VERIFY(answer.has_value());
+            QVERIFY2(answer->has_value(), answer->has_value() ? "" : answer->error().message.c_str());
+            QCOMPARE((*answer)->find("lineCount")->asInt(), 2);
+            QCOMPARE(said().size(), before);
         }
         for (const Notice &notice : said())
             QVERIFY2(notice.severity != ui::LogController::Error, qPrintable(notice.text));
@@ -1773,6 +1804,51 @@ end)
     {
         QFile f(path);
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+
+    void manifestTextFollowsTheLanguageAndAiToolsKeepTheirEnglish()
+    {
+        auto a = openEpisodes(1);
+        QVERIFY(a);
+        const QString id = QStringLiteral("com.example.words");
+        const QString folder = folders().plugins + QStringLiteral("/") + id;
+        write(folder + QStringLiteral("/hikari-plugin.json"), R"({"id": "com.example.words", "name": "%name%",
+            "version": "1.0.0", "api": 1, "main": "main.lua", "authors": ["Ana"], "contributes": {
+            "commands": [{"id": "count", "title": "%count.title%"}],
+            "aiTools": [{"command": "count", "description": "%count.about%", "mark": "read",
+                "parameters": {"type": "object", "additionalProperties": false}}]}})");
+        write(folder + QStringLiteral("/i18n/en.json"), R"({"name": "Words", "count.title": "Count words", "count.about": "Counts the words"})");
+        write(folder + QStringLiteral("/i18n/ko.json"), R"({"name": "단어", "count.title": "단어 세기", "count.about": "단어를 셉니다"})");
+        write(folder + QStringLiteral("/main.lua"), R"(hikari.commands.register("count", function() return hikari.i18n.locale end))");
+        m_registry[id] = QJsonObject{{QStringLiteral("version"), QStringLiteral("1.0.0")}, {QStringLiteral("enabled"), true}};
+        write(folders().registry,
+              QJsonDocument(QJsonObject{{QStringLiteral("format"), 1}, {QStringLiteral("plugins"), m_registry}}).toJson());
+        QString language = QStringLiteral("ko_KR");
+        app::PluginRuntime::Wiring w = wiring(*a);
+        w.language = [&] { return language; };
+        app::PluginRuntime runtime(std::move(w));
+        runtime.sync();
+        const auto command = [&] { return runtime.commands().value(0).toMap(); };
+        QCOMPARE(command().value(QStringLiteral("title")).toString(), QStringLiteral("단어 세기"));
+        QCOMPARE(command().value(QStringLiteral("pluginName")).toString(), QStringLiteral("단어"));
+        const auto tools = runtime.aiTools();
+        QCOMPARE(tools.size(), std::size_t(1));
+        QCOMPARE(tools[0].pluginName, std::string("단어"));
+        QCOMPARE(tools[0].englishPluginName, std::string("Words"));
+        QCOMPARE(tools[0].description, std::string("Counts the words"));
+        const auto locale = [&] {
+            std::optional<std::expected<api::Json, api::Error>> answer;
+            runtime.runAiTool(runtime.aiTools()[0], api::Json::object(), [&](auto result) { answer = std::move(result); });
+            [&] { QTRY_VERIFY(answer.has_value()); }();
+            return answer && answer->has_value() ? (*answer)->asString() : std::string();
+        };
+        QCOMPARE(locale(), std::string("ko_KR"));
+
+        language.clear();
+        runtime.sync();
+        QCOMPARE(command().value(QStringLiteral("title")).toString(), QStringLiteral("Count words"));
+        QCOMPARE(command().value(QStringLiteral("pluginName")).toString(), QStringLiteral("Words"));
+        QCOMPARE(locale(), std::string("ko_KR"));
     }
 
     void aReadAiToolReadsButCantChangeAnythingAndItsHandlerAnswers()

@@ -33,6 +33,8 @@ public:
     void setPresenter(PresenterPort *presenter);
     const PresenterPort *presenter() const { return m_presenter; }
     void setObserver(std::function<void()> changed) { m_observer = std::move(changed); }
+    // Indexing progress reports only; the observer above hears every other change.
+    void setProgressObserver(std::function<void()> progressed) { m_progressObserver = std::move(progressed); }
 
     // `index`: the chosen audio track and index file.
     void open(const std::string &path, IndexRequest index = {});
@@ -229,6 +231,7 @@ private:
     std::vector<FontLease> m_fonts;
     PresenterPort *m_presenter = nullptr;
     std::function<void()> m_observer;
+    std::function<void()> m_progressObserver;
     State m_state = State::Closed;
     std::string m_path;
     std::optional<SourceError> m_error;

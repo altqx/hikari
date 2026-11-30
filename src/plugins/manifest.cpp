@@ -163,6 +163,16 @@ std::vector<Dictionary> dictionaries(const Json *list)
     return out;
 }
 
+std::vector<Snippet> snippets(const Json *list)
+{
+    std::vector<Snippet> out;
+    if (list && list->isArray())
+        for (const Json &item : list->asArray())
+            out.push_back({text(item, "id"), text(item, "title"), text(item, "prefix"), text(item, "insert"),
+                           text(item, "description")});
+    return out;
+}
+
 std::vector<ColourTheme> colourThemes(const Json *list)
 {
     std::vector<ColourTheme> out;
@@ -430,6 +440,44 @@ std::optional<ManifestProblem> badLanguageServer(const Manifest &m, std::size_t 
     return std::nullopt;
 }
 
+std::optional<std::string> badStops(std::string_view insert)
+{
+    for (std::size_t i = 0; i < insert.size(); ++i) {
+        if (insert[i] == '\\' && i + 1 < insert.size() && (insert[i + 1] == '$' || insert[i + 1] == '}')) {
+            ++i;
+            continue;
+        }
+        if (insert[i] != '$' || i + 1 >= insert.size())
+            continue;
+        const bool braced = insert[i + 1] == '{';
+        std::size_t j = i + (braced ? 2 : 1);
+        if (j >= insert.size() || !std::isdigit(static_cast<unsigned char>(insert[j]))) {
+            if (braced)
+                return "\"${\" needs a stop number from 0 to 9";
+            continue;
+        }
+        if (++j < insert.size() && std::isdigit(static_cast<unsigned char>(insert[j])))
+            return "stops run from $0 to $9";
+        if (!braced) {
+            i = j - 1;
+            continue;
+        }
+        if (j < insert.size() && insert[j] == ':')
+            j = insert.find('}', j);
+        if (j >= insert.size() || insert[j] != '}')
+            return "\"${\" has no closing \"}\"";
+        i = j;
+    }
+    return std::nullopt;
+}
+
+std::optional<ManifestProblem> badSnippet(const Manifest &m, std::size_t index)
+{
+    if (auto problem = badStops(m.snippets[index].insert))
+        return ManifestProblem{Kind::Schema, "/contributes/snippets/" + std::to_string(index) + "/insert", *problem, 0};
+    return std::nullopt;
+}
+
 std::optional<ManifestProblem> badMcpServer(const Manifest &m, std::size_t index)
 {
     const std::string at = "/contributes/mcpServers/" + std::to_string(index) + "/program";
@@ -485,6 +533,16 @@ SettingType settingType(std::string_view type)
     return found == std::end(kTypes) ? SettingType::String : found->second;
 }
 
+const Json *findOption(const Setting &setting, const Json &value)
+{
+    const Json *options = setting.definition.find("options");
+    if (!options)
+        return nullptr;
+    const auto &list = options->asArray();
+    const auto found = std::ranges::find_if(list, [&](const Json &option) { return *option.find("value") == value; });
+    return found == list.end() ? nullptr : &*found;
+}
+
 std::size_t listLimit(const Setting &setting)
 {
     const Json *limit = setting.definition.find("maxItems");
@@ -501,11 +559,8 @@ std::optional<ManifestProblem> badDefault(const Setting &setting, std::size_t in
     const std::string at = "/contributes/settings/" + std::to_string(index) + "/default";
     if (setting.type == SettingType::List && value.asArray().size() > listLimit(setting))
         return ManifestProblem{Kind::BadDefault, at, "more than maxItems", 0};
-    if (const Json *options = d.find("options")) {
-        const auto &list = options->asArray();
-        if (std::find(list.begin(), list.end(), value) == list.end())
-            return ManifestProblem{Kind::BadDefault, at, "not one of the options", 0};
-    }
+    if (d.find("options") && !findOption(setting, value))
+        return ManifestProblem{Kind::BadDefault, at, "not one of the options", 0};
     if (const Json *m = d.find("minimum"); m && value.asNumber() < m->asNumber())
         return ManifestProblem{Kind::BadDefault, at, "below the minimum", 0};
     if (const Json *m = d.find("maximum"); m && value.asNumber() > m->asNumber())
@@ -574,6 +629,7 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
     Manifest m;
     m.id = text(json, "id");
     m.name = text(json, "name");
+    m.englishName = m.name;
     m.version = text(json, "version");
     m.api = json.find("api")->asInt();
     if (const Json *main = json.find("main"); main && main->isObject())
@@ -620,6 +676,7 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
         m.dictionaries = dictionaries(contributes->find("dictionaries"));
         m.graphs = contentFiles(contributes->find("graphs"));
         m.layouts = contentFiles(contributes->find("layouts"));
+        m.snippets = snippets(contributes->find("snippets"));
         m.themes = colourThemes(contributes->find("themes"));
         m.iconThemes = iconThemes(contributes->find("iconThemes"));
         m.icons = ownIcons(contributes->find("icons"));
@@ -639,6 +696,7 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
                          repeated(m.dictionaries, "/contributes/dictionaries", &Dictionary::language, "language"),
                          repeated(m.graphs, "/contributes/graphs"),
                          repeated(m.layouts, "/contributes/layouts"),
+                         repeated(m.snippets, "/contributes/snippets"),
                          repeated(m.mcpServers, "/contributes/mcpServers"),
                          repeated(m.aiTools, "/contributes/aiTools", &AiTool::command, "command"),
                          repeated(m.languageServers, "/contributes/languageServers"),
@@ -670,6 +728,9 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
             return std::unexpected(*problem);
     for (std::size_t i = 0; i < m.languageServers.size(); ++i)
         if (auto problem = badLanguageServer(m, i))
+            return std::unexpected(*problem);
+    for (std::size_t i = 0; i < m.snippets.size(); ++i)
+        if (auto problem = badSnippet(m, i))
             return std::unexpected(*problem);
     if (!m.mainProgram.empty()) {
         const Program *program = m.program(m.mainProgram);
@@ -818,14 +879,11 @@ std::optional<std::string> settingRefusal(const Setting &setting, const Json &va
             return name + " takes at most " + std::to_string(listLimit(setting)) + " items";
         break;
     }
-    if (const Json *options = d.find("options")) {
-        const auto &list = options->asArray();
-        if (std::find(list.begin(), list.end(), value) == list.end()) {
-            std::string choices;
-            for (const Json &option : list)
-                choices += (choices.empty() ? "" : ", ") + option.asString();
-            return name + " must be one of: " + choices;
-        }
+    if (const Json *options = d.find("options"); options && !findOption(setting, value)) {
+        std::string titles;
+        for (const Json &option : options->asArray())
+            titles += (titles.empty() ? "" : ", ") + option.find("title")->asString();
+        return name + " must be one of: " + titles;
     }
     if (const Json *m = d.find("minimum"); m && value.asNumber() < m->asNumber())
         return name + " must be at least " + m->dump();

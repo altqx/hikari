@@ -957,7 +957,9 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         hideAiCommands();
         refreshViews();
     });
+    m_pluginSecrets = std::make_unique<PluginSecrets>(options.pluginKeychain ? options.pluginKeychain() : systemKeyStore(m_userFolder));
     m_pluginManager = std::make_unique<PluginManager>(options.plugins);
+    m_pluginManager->setSecrets(m_pluginSecrets.get());
     m_pluginMarketplace = std::make_unique<PluginMarketplace>(
         *m_pluginManager, m_settings.get(), options.marketplace,
         options.plugins.registry.isEmpty() ? QString()
@@ -969,6 +971,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     pluginWiring.networkAllowed = [this] { return m_settings->boolean("plugins.network"); };
     pluginWiring.project = [this] { return activeProject(); };
     pluginWiring.sandbox = true;
+    pluginWiring.secrets = m_pluginSecrets.get();
     pluginWiring.setSetting = [this](const QString &id, const QString &setting, const QString &json) {
         return m_pluginManager->setSetting(id, setting, json);
     };
@@ -4827,6 +4830,12 @@ bool Application::splitLines(const QString &kind)
                                                                                        : application::FrameAnimations::Keep;
         return runFilter([&](application::EditSession &s) { return application::splitIntoFrames(s, timebase, animations, shown); });
     }
+    if (kind == QLatin1String("karaoke")) {
+        holdMeasuredFonts();
+        ui::QtTextMeasurePort measure;
+        auto *layout = m_settings->boolean("grid.splitKaraokeKeepLayout") ? &measure : nullptr;
+        return runFilter([&](application::EditSession &s) { return application::splitByKaraoke(s, layout, shown); });
+    }
     const auto text = kind == QLatin1String("chars")   ? application::SplitText::Characters
                       : kind == QLatin1String("words") ? application::SplitText::Words
                       : kind == QLatin1String("wraps") ? application::SplitText::Wraps
@@ -5659,6 +5668,7 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                 slot->started = false;
                 m_spellingWaitsForPlugins = true;
             } else if (status != application::SpellChecker::Status::Ready) {
+                slot->failed = true;
                 if (!views(shellWindow).settings->overridden("editor.dictionaryLanguage"))
                     m_settings->set("editor.spellchecker", false);
                 const bool noDictionary = status == application::SpellChecker::Status::NoDictionary;
@@ -5669,9 +5679,9 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                               .arg(QDir::toNativeSeparators(QFileInfo(m_dictionaryDir).absoluteFilePath()))
                         : QCoreApplication::translate("HikariSub.Spelling", "Failed to initialise the spellchecker.");
                 QMetaObject::invokeMethod(this, [this, message, noDictionary] {
-                    m_log->notice(noDictionary ? ui::LogController::Warning : ui::LogController::Error,
-                                  QCoreApplication::translate("HikariSub.Spelling", "Spellchecker"),
-                                  QString(message).replace(QLatin1Char('\n'), QLatin1Char(' ')));
+                    m_log->log(QString(message).replace(QLatin1Char('\n'), QLatin1Char(' ')),
+                               noDictionary ? ui::LogController::Warning : ui::LogController::Error,
+                               QCoreApplication::translate("HikariSub.Spelling", "Spellchecker"));
                     emit spellingChanged();
                 }, Qt::QueuedConnection);
             }
@@ -5933,6 +5943,58 @@ bool Application::addEditorWord(const QString &word, bool project)
     return true;
 }
 
+namespace {
+
+QString languageName(const QString &tag);
+QString qs(std::u8string_view s);
+
+QString dictionaryName(const QString &symbol)
+{
+    const QString region = symbol.section(u'_', 1, 1).section(u'-', 0, 0);
+    const QString language = languageName(symbol.section(u'_', 0, 0));
+    //: A dictionary's language and region code, as in English (US).
+    return region.isEmpty() ? language : QCoreApplication::translate("HikariSub.Spelling", "%1 (%2)").arg(language, region);
+}
+
+}
+
+QVariantList Application::dictionaryChoices() const
+{
+    QVariantList choices;
+    std::vector<std::filesystem::path> folders;
+    for (const QString &folder : std::as_const(m_dictionaryDirs))
+        folders.emplace_back(folder.toStdU16String());
+    QStringList symbols;
+    for (const auto &symbol : application::availableDictionaries(folders)) {
+        symbols << qstr(symbol);
+        choices << QVariantMap{{QStringLiteral("symbol"), symbols.back()}, {QStringLiteral("name"), dictionaryName(symbols.back())}};
+    }
+    for (const auto &dictionary : m_pluginDictionaries) {
+        const QString symbol = qstr(dictionary.language);
+        if (symbols.contains(symbol))
+            continue;
+        symbols << symbol;
+        choices << QVariantMap{{QStringLiteral("symbol"), symbol},
+                               {QStringLiteral("name"), QCoreApplication::translate("HikariSub.Options", "%1 (%2)")
+                                                            .arg(qs(dictionary.title), qs(dictionary.pluginName))}};
+    }
+    return choices;
+}
+
+void Application::chooseDictionaryLanguage(const QString &symbol, int shellWindow)
+{
+    auto &window = *views(shellWindow).settings;
+    if (!window.overridden("editor.dictionaryLanguage")) {
+        setDictionaryLanguage(symbol);
+        return;
+    }
+    application::Settings(window.projectWrites()).set("editor.dictionaryLanguage", symbol.toStdString());
+    applyWindowProject(shellWindow);
+    emit projectsChanged();
+    restartSpellChecker();
+    spellingRefresh();
+}
+
 QVariantMap Application::spellCheckState(int shellWindow, bool changed, const QString &problem)
 {
     const auto &walk = views(shellWindow).spellWalk;
@@ -5946,7 +6008,15 @@ QVariantMap Application::spellCheckState(int shellWindow, bool changed, const QS
         for (const auto &s : current->suggestions)
             suggestions << qstr(s);
     int row = 0;
+    int linesInWalk = 0;
+    int checked = 0;
+    const application::SpellCheckWalk::Tally tally = walk ? walk->tally() : application::SpellCheckWalk::Tally{};
+    if (const auto *session = walk ? windowSession(shellWindow) : nullptr) {
+        linesInWalk = static_cast<int>(session->document().lines().size());
+        checked = static_cast<int>(walk->linesChecked(session->document()));
+    }
     QString before, after;
+    int wordFrom = -1, wordTo = -1;
     if (const auto *session = current ? windowSession(shellWindow) : nullptr) {
         const auto lines = session->document().lines();
         for (std::size_t i = 0; i < lines.size(); ++i)
@@ -5966,6 +6036,8 @@ QVariantMap Application::spellCheckState(int shellWindow, bool changed, const QS
                 }
             }
             if (from >= 0 && to <= text.size() && from <= to) {
+                wordFrom = from;
+                wordTo = to;
                 constexpr std::size_t kContext = 40;
                 const auto plain = [](QString s) {
                     return s.replace(QLatin1String("\\N"), QLatin1String(" ")).replace(QLatin1String("\\n"), QLatin1String(" "));
@@ -5980,11 +6052,33 @@ QVariantMap Application::spellCheckState(int shellWindow, bool changed, const QS
             {QStringLiteral("line"), row},
             {QStringLiteral("before"), before},
             {QStringLiteral("after"), after},
+            {QStringLiteral("from"), wordFrom},
+            {QStringLiteral("to"), wordTo},
             {QStringLiteral("word"), current ? qstr(current->word) : QString()},
             {QStringLiteral("suggestions"), suggestions},
             {QStringLiteral("replacement"), suggestions.isEmpty() ? QString() : suggestions.front()},
             {QStringLiteral("changed"), changed},
-            {QStringLiteral("problem"), problem}};
+            {QStringLiteral("problem"), problem},
+            {QStringLiteral("lines"), linesInWalk},
+            {QStringLiteral("checked"), checked},
+            {QStringLiteral("tally"), QVariantMap{{QStringLiteral("found"), tally.found},
+                                                  {QStringLiteral("replaced"), tally.replaced},
+                                                  {QStringLiteral("ignored"), tally.ignored},
+                                                  {QStringLiteral("added"), tally.added}}},
+            {QStringLiteral("language"), dictionaryName(QString::fromStdString(
+                                             windowSettings(shellWindow).text("editor.dictionaryLanguage")))},
+            {QStringLiteral("folder"), QDir::toNativeSeparators(QFileInfo(m_dictionaryDir).absoluteFilePath())},
+            {QStringLiteral("off"), spellingTurnedOff(shellWindow)}};
+}
+
+bool Application::spellingTurnedOff(int shellWindow) const
+{
+    if (windowSettings(shellWindow).boolean("editor.spellchecker"))
+        return false;
+    const auto slot =
+        m_spellCheckers.find(QString::fromStdString(windowSettings(shellWindow).text("editor.dictionaryLanguage")) +
+                             u'\n' + views(shellWindow).settings->root());
+    return slot == m_spellCheckers.end() || !slot->second.failed;
 }
 
 void Application::showSpellCheckWord(int shellWindow)
@@ -5992,6 +6086,9 @@ void Application::showSpellCheckWord(int shellWindow)
     auto &v = views(shellWindow);
     v.editor->reloadFromSession();
     const auto *current = v.spellWalk ? &v.spellWalk->current() : nullptr;
+    v.shell->setCurrentMisspell(current && *current ? std::optional(ui::LineTableModel::CurrentMisspell{
+                                                          (*current)->line, (*current)->start, (*current)->end})
+                                                    : std::nullopt);
     if (current && *current) {
         v.editor->showLine((*current)->line.value);
         int from = (*current)->start, to = (*current)->end + 1;
@@ -6013,6 +6110,7 @@ QVariantMap Application::openSpellChecker(const QVariantMap &options, int shellW
     auto *session = windowSession(shellWindow);
     auto *checker = spellChecker();
     v.spellWalk.reset();
+    v.shell->setCurrentMisspell(std::nullopt);
     if (!session || !checker)
         return spellCheckState(shellWindow, false);
     v.editor->commit();
@@ -6174,6 +6272,7 @@ void Application::closeSpellChecker(int shellWindow)
     auto &v = views(shellWindow);
     v.spellWalk.reset();
     v.spellWalkDocument.reset();
+    v.shell->setCurrentMisspell(std::nullopt);
 }
 
 QStringList Application::addedDictionaryWords() const
@@ -7159,6 +7258,73 @@ void Application::cycleGridTagsMode()
     });
 }
 
+std::optional<std::pair<core::LineRecord, std::size_t>> Application::lineAtCursor(int role, int position) const
+{
+    const auto *session = targetSession();
+    if (!session || role != 0 || position < 0 || !editor().editable() || !session->selection().active)
+        return std::nullopt;
+    const core::LineId active = *session->selection().active;
+    std::optional<core::LineRecord> line = session->draftLine() == active ? session->draftRecord() : std::nullopt;
+    if (!line)
+        for (const auto *l : session->document().lines())
+            if (l->id == active)
+                line = *l;
+    if (!line)
+        return std::nullopt;
+    const auto raw = core::toUtf16(line->text);
+    const auto shown = static_cast<std::size_t>(position);
+    const std::size_t cursor = editor().showTags() ? std::min(shown, raw.size()) : core::rawOffset(core::project(raw), shown, true);
+    return std::pair{std::move(*line), cursor};
+}
+
+bool Application::canSplitAtCursor(int role, int position) const
+{
+    const auto at = lineAtCursor(role, position);
+    return at && application::splitTextAt(core::toUtf16(at->first.text), at->second).has_value();
+}
+
+bool Application::splitAtCursor(const QString &times, int role, int position)
+{
+    const auto kind = times == QLatin1String("estimate") ? application::SplitTimes::Estimate
+                      : times == QLatin1String("keep")   ? application::SplitTimes::Keep
+                      : times == QLatin1String("video")  ? application::SplitTimes::Video
+                                                         : std::optional<application::SplitTimes>();
+    const auto at = lineAtCursor(role, position);
+    if (!kind || !at)
+        return false;
+    editor().commit();
+    const auto *session = targetSession();
+    const bool pending = session && session->draftLine() == at->first.id;
+    const auto &video = activeMedia().video->session();
+    const auto frame = video.reportedFrame();
+    const auto shownStart = frame ? video.frameStart(*frame) : std::nullopt;
+    if (*kind == application::SplitTimes::Video && !shownStart)
+        return false;
+    const std::int64_t videoMs = shownStart ? shownStart->microseconds() / 1000 : 0;
+    const auto timebase = video.legacyTimebase();
+    std::optional<application::CommandRefusal> refused;
+    const bool done = runFilter([&](application::EditSession &s) -> std::expected<void, application::CommandRefusal> {
+        if (pending)
+            return std::unexpected(*(refused = application::CommandRefusal::InvalidDraft));
+        auto ran = application::splitAtCursor(s, at->first.id, at->second, *kind, timebase, videoMs);
+        if (!ran)
+            refused = ran.error();
+        return ran;
+    });
+    if (refused) {
+        const QString shown = *refused == application::CommandRefusal::Invalid
+                                  //: Status bar when Split at the cursor would leave a half with no text
+                                  ? QCoreApplication::translate("HikariSub.Editor", "Nothing to split: both halves need text.")
+                                  : refusalText(*refused);
+        shell().setStatusText(shown);
+        QTimer::singleShot(5000, Qt::PreciseTimer, this, [this, shown] {
+            if (shell().statusText() == shown)
+                shell().setStatusText(QString());
+        });
+    }
+    return done;
+}
+
 bool Application::deleteText()
 {
     auto *session = targetSession();
@@ -7223,6 +7389,7 @@ bool Application::joinLines(const QString &kind)
                        : kind == QLatin1String("next")   ? JoinKind::WithNext
                        : kind == QLatin1String("first")  ? JoinKind::KeepFirst
                        : kind == QLatin1String("last")   ? JoinKind::KeepLast
+                       : kind == QLatin1String("karaoke") ? JoinKind::AsKaraoke
                                                          : JoinKind::Join;
     const bool done = application::joinLines(*session, k).has_value();
     editor().reloadFromSession();

@@ -45,7 +45,33 @@ QtObject {
         return qsTr("Freehand: hold and draw.")
     }
 
-    function hint(family) {
+    function hint(family, options) {
+        const on = name => (options ?? []).some(o => o.name === name && o.checked)
+        const chosen = name => (options ?? []).some(o => o.name === name && o.index > 0)
+        switch (family) {
+        case 1:
+            if (on("byRectangle"))
+                return qsTr("Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.")
+            break
+        case 2:
+            if (on("twoPoints"))
+                return qsTr("Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.")
+            break
+        case 3:
+            if (on("rectangle") && on("originalRectangle"))
+                return qsTr("Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.")
+            if (on("rectangle"))
+                return qsTr("Drag a box the text should fit. Drag its edges to resize, inside to move.")
+            break
+        case 4:
+            if (on("twoPoints"))
+                return qsTr("Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.")
+            break
+        case 8:
+            if (chosen("shape"))
+                return qsTr("Drag a box to draw the shape. Drag its edges to resize, inside to move.")
+            break
+        }
         switch (family) {
         case 0: return qsTr("Point at the picture to read a position. Ctrl-click puts the line there.")
         case 1: return qsTr("Drag to place the line. Shift-drag locks to one axis. Right-click places it at the pointer.")
@@ -193,20 +219,24 @@ QtObject {
     function handles(family) {
         const h = (name, mark) => ({ name: name, mark: mark })
         switch (family) {
-        case 1: return [h(qsTr("Position"), "square")]
+        case 1: return [h(qsTr("Position"), "square"), h(qsTr("Helper cross"), "square")]
         case 2: return [h(qsTr("Start point"), "square"), h(qsTr("End point"), "circle"), h(qsTr("Path"), "arrow"),
-                        h(qsTr("Current position"), "cross")]
-        case 3: return [h(qsTr("Width"), "arrow"), h(qsTr("Height"), "arrow"), h(qsTr("Both"), "arrow")]
-        case 4: return [h(qsTr("Origin"), "cross"), h(qsTr("Angle"), "line")]
+                        h(qsTr("Current position"), "cross"), h(qsTr("First point"), "square"),
+                        h(qsTr("Second point"), "circle"), h(qsTr("Helper cross"), "square")]
+        case 3: return [h(qsTr("Width"), "arrow"), h(qsTr("Height"), "arrow"), h(qsTr("Both"), "arrow"),
+                        h(qsTr("Target rectangle"), "outline"), h(qsTr("Original rectangle"), "outline")]
+        case 4: return [h(qsTr("Origin"), "cross"), h(qsTr("Angle"), "line"), h(qsTr("First point"), "square"),
+                        h(qsTr("Second point"), "square")]
         case 5: return [h(qsTr("Origin"), "cross"), h(qsTr("Tilt grid"), "outline")]
         case 6: return [h(qsTr("Edges and corners"), "outline")]
         case 7:
-        case 8:
         case 13: return [h(qsTr("Point"), "square"), h(qsTr("Curve handle"), "circle")]
+        case 8: return [h(qsTr("Point"), "square"), h(qsTr("Curve handle"), "circle"), h(qsTr("Shape rectangle"), "outline")]
         case 9: return [h(qsTr("Position and move start"), "square"), h(qsTr("Move end"), "circle"),
-                        h(qsTr("Origin"), "cross"), h(qsTr("Clip and drawing"), "outline")]
-        case 10: return [h(qsTr("Changed line"), "outline")]
-        case 11: return [h(qsTr("Corners"), "square"), h(qsTr("Plane corners"), "circle"), h(qsTr("Origin"), "cross")]
+                        h(qsTr("Origin"), "cross"), h(qsTr("Clip"), "outline"), h(qsTr("Drawing"), "outline")]
+        case 10: return [h(qsTr("Changed line"), "outline"), h(qsTr("Slider knob"), "square"), h(qsTr("Slider track"), "line")]
+        case 11: return [h(qsTr("Corners"), "square"), h(qsTr("Plane corners"), "circle"), h(qsTr("Origin"), "cross"),
+                         h(qsTr("Text"), "outline"), h(qsTr("Plane"), "outline")]
         case 12: return [h(qsTr("Start and end"), "square"), h(qsTr("Skew"), "square"), h(qsTr("P1, P2 and P3"), "square")]
         }
         return []

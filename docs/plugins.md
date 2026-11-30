@@ -77,7 +77,8 @@ The HikariSub marketplace (PL6 [#418](https://github.com/altqx/hikari/issues/418
 - **The marketplace key.** The index must verify with the marketplace key, `EF622DD4D472E463`, compiled into HikariSub (`plugins::kMarketplaceKey`). It is not the release key that signs HikariSub's own updates.
 - **The trusted comment** must be `file:index.json serial:<serial> generated:<generated>`, matching the index's own fields, so a signature for another file or another index can't stand in.
 - **Rollback.** HikariSub keeps the highest serial it has accepted in `<user folder>/marketplace.json` and refuses a lower one.
-- **Privacy.** HikariSub downloads the whole index and never sends which plugins are installed: two GETs with no query string, no cookies and no cache. Icons and screenshots come only from the marketplace's own origin, and only while the Marketplace view shows them. HikariSub fetches each one itself, with the same request rules, checks it against the media rules above, and keeps it in memory only.
+- **Other languages** ([#1239](https://github.com/altqx/hikari/issues/1239)). `index.json` holds English. A plugin's name, summary, description, screenshot captions, permission reasons and `files` titles in other languages are in `index-i18n.json`, signed by `index-i18n.json.minisig` with the marketplace key and the trusted comment `file:index-i18n.json serial:<serial> generated:<generated>`. Its format is [docs/schemas/marketplace-index-i18n.schema.json](schemas/marketplace-index-i18n.schema.json), a copy of the registry's `schemas/index-i18n.schema.json`. While HikariSub's language isn't English, it fetches the file once per index serial, no larger than 8 MiB, with the same request rules. It uses the file only when the signature verifies and the serial is the accepted index's, and only for those texts and where the index already has them. A missing, stale or refused file leaves the marketplace in English, and HikariSub doesn't ask again until the next index.
+- **Privacy.** HikariSub downloads the whole index and never sends which plugins are installed: two GETs, and two more for `index-i18n.json` outside English, with no query string, no cookies and no cache. Icons and screenshots come only from the marketplace's own origin, and only while the Marketplace view shows them. HikariSub fetches each one itself, with the same request rules, checks it against the media rules above, and keeps it in memory only.
 - **When.** At start and every 24 hours while "Check for plugin updates" (`plugins.checkUpdates`, on by default) is on, and whenever the Marketplace view or Check for updates asks.
 - **Install.** HikariSub downloads the listed version's `url`, which must be on the marketplace's origin and no larger than `size`. Then it checks `size` and `sha256`, runs the package checks, and checks that the manifest has the listed id, version, tier and API. The manifest's `publicKey` must be the listing's `publicKey` and, for an installed plugin, the pinned key. The marketplace packages carry no `.minisig`: the signed index vouches for the listing's author key. A downgrade is refused, except Install <last good> after a revocation. The install question always opens first, except for an [automatic update](#updates-roll-back-and-revocation).
 - **Source.** `plugins.json` records `"source": "marketplace"` for a marketplace install; a missing `source` means a file. Installing from a file over a marketplace copy makes it a file install again.
@@ -601,7 +602,7 @@ A new download URL or hash for an existing program is not more, since the signed
   | The timescale text on its background | 4.5:1, except in a `dark` theme | 4.5:1 |
 
   A plugin may ship a high-contrast theme if it passes the high-contrast column (Q673).
-- **Titles.** A theme's title and its accent choices' titles are translatable text through [#1239](https://github.com/altqx/hikari/issues/1239), for built-in and plugin themes alike.
+- **Titles.** A theme's title and its accent choices' titles are translatable text: a plugin theme's accent `title` may be a `%key%`, as in [Translated manifest text](#translated-manifest-text).
 - **Choosing one.** A plugin theme's id is `plugin:<plugin id>/<theme id>`. Settings › Appearance lists themes by type, the built-ins first and plugin themes after them with the plugin's name. `appearance.theme` is the theme shown while Follow system theme is off. Four settings say which theme each side shows while it's on, and each takes only themes of its type:
 
   | Setting | Type | Default |
@@ -626,14 +627,14 @@ Other colours are refused, so the icons follow the theme and high contrast. A ro
 
 ### Content packs
 
-#1223. Every item lands beside its built-in counterpart with the plugin's name, is read-only, and goes when the plugin is turned off or uninstalled. A file that fails its reader refuses the package at install and names the file.
+#1223. Every item lands beside its built-in counterpart with the plugin's name, is read-only, and goes when the plugin is turned off or uninstalled. A file that fails its reader refuses the package at install and names the file, and so does a snippet whose stops don't parse.
 
 | Key | Each entry | Lands in |
 | --- | --- | --- |
 | `styles` | `{id, title, path}`, a `.sty` catalogue of `Style:` lines | The Style manager's catalogue list, as `<title> (<plugin>)`. Copy to my catalogues makes an editable copy. |
 | `karaokePresets` | `{id, path}`, one preset `.ass` in the [preset format](karaoke-presets.md), whose Title and Description show | The Template editor's presets, after the built-in ones. |
 | `graphs` | `{id, title, path}`, a graph `.json` in the [graph format](node-effects.md#the-graph-format) | The node-effect graph library, in a group per plugin. |
-| `snippets` | `{id, title, insert, prefix, description}`. `insert` is ASS text with `$1` to `$9`, `${1:default}` and `$0` tab stops. | The line editor's tag completion, after the built-in tags, when the typed text starts `prefix`, such as `\fad`. Tab moves between stops. |
+| `snippets` | `{id, title, prefix, insert, description}`, written in the manifest itself. `prefix` is a tag such as `\fad`. `insert` is one line of ASS text with `$1` to `$9`, `${1:default}` and `$0` tab stops. `description` is optional. | The line editor's tag completion, inside an override block, after the built-in tags and before providers' completions. A snippet shows while its `prefix` starts with the tag typed so far, with `title`, then `description` and the plugin's name. Choosing it puts in `insert` with the defaults filled in and the caret on the first stop (`$1`, else `$0`, else the end). |
 | `dictionaries` | `{language, title, aff, dic}`, a Hunspell pair such as `en_US` | The spell checker's languages, after the user's and the bundled ones. A plugin dictionary never replaces a language the user already has. |
 | `layouts` | `{id, title, path}`, a `.json` holding one arrangement envelope as in [docking](docking.md) | View › Layout, the layout switcher and Manage layouts, as `<title> (<plugin>)`, after the user's own layouts and in a group per plugin. Applying it works like applying a saved layout, and Reset this layout returns to it. A saved layout of the same name wins. Save layout as… makes an editable copy. |
 
@@ -926,7 +927,7 @@ end)
 
 **AI tools.** Each `contributes.aiTools` entry is `{command, description, parameters, result, mark}`.
 
-- **What the AI sees.** The tool's name is `p_<the first 8 hex digits of the SHA-256 of "<plugin id>/<command>">_<command>`, with `-` as `_` and cut to 64 characters, so it fits every provider. Its description starts with the plugin's name, then `description`, and its input is `parameters`.
+- **What the AI sees.** The tool's name is `p_<the first 8 hex digits of the SHA-256 of "<plugin id>/<command>">_<command>`, with `-` as `_` and cut to 64 characters, so it fits every provider. Its description starts with the plugin's name, then `description`, both in English when they're [`%key%` texts](#translated-manifest-text), and its input is `parameters`.
 - **A call** runs the command through a tool gate of its own, not `plugins.run`, with `args` checked against `parameters` and `context.via = "ai"`. The handler's return value, checked against `result` when given, is the tool's answer.
 - **Trust.** Like an MCP server's, a plugin's marks count only once the user turns on "Trust tool marks from <plugin>" in its details, off by default. Until then every tool of the plugin counts as a write.
 - **Approval.** A trusted `read` tool runs without asking, like HikariSub's own reads. A `write` tool asks or runs by the thread's mode, like other writes.
@@ -986,14 +987,15 @@ end)
 **Types:**
 
 - **`string`** gains `multiline`, a box of several lines.
-- **`choice`**'s options become `{value, title}` (Q641): `value` is what is saved and what `hikari.settings.get` returns, a lowercase id that is never shown, and `title` is what the drop-down shows. `default` names a value. A translated or renamed title then never changes the saved value. The schema file still holds today's list of titles until #1230 changes the schema, `manifest.cpp`'s default check and their tests together. #1230 also moves the official plugins' manifests over.
+- **`choice`**'s options become `{value, title}` (Q641): `value` is what is saved and what `hikari.settings.get` returns, a lowercase id that is never shown, and `title` is what the drop-down shows. `default` names a value. A translated or renamed title then never changes the saved value. A value that isn't one of the options is refused with "“<id>” must be one of: <titles>".
 - **`list`** is an array of strings, edited as rows with Add and Remove, with `default` and `maxItems` (256 at most).
 - **`secret`** has no default.
   - **Where it's kept.** In the system keychain under the service `HikariSub` as `plugin/<plugin id>/<setting id>`: QtKeychain on Linux, and the DPAPI key store on Windows, as for AI provider keys ([AI providers](ai-providers.md)). Never in `plugins.json` or a Project.
   - **Projectable.** Never: `projectable` is always `false`.
   - **The field** shows dots, with Show and Clear. `hikari.settings.get` returns the text, or `nil` when unset. Uninstalling the plugin removes it.
   - **No keychain.** On a system with no keychain, setting one fails with "No system keychain to keep it in".
-  - **Until #1230** wires the keychain, `hikari.settings.get` returns `nil` for a secret and `hikari.settings.set` refuses it with "“<id>” is kept in the system keychain". A value in `plugins.json` or a Project is never read, and an update that turns a setting into a secret drops its kept value.
+  - **Read once.** HikariSub reads a plugin's secrets from the keychain when it starts. Until a secret is read, `hikari.settings.get` returns `nil`, and `plugin_settings.changed` follows once it is. If the keychain later refuses a change, the old value comes back with a second `plugin_settings.changed`.
+  - **Who sets it.** The user in Settings, and the plugin itself with `hikari.settings.set` (text, or `nil` to clear it). The [Hikari API](api.md#settingslist-and-settingsget-grown) leaves secrets out of `settings.list` and refuses them to every other caller. A value in `plugins.json` or a Project is never read, and an update that turns a setting into a secret drops its kept value.
 
 **Ids and links** (Q644). A plugin setting's id outside the plugin is `plugin.<plugin id>.<setting id>`. The link `hikarisub://settings/<id>` opens the Settings window at a setting, HikariSub's own (`hikarisub://settings/appearance.theme`) or a plugin's. `?scope=project` opens it on the Project tab.
 
@@ -1001,9 +1003,30 @@ end)
 - **What it does.** It only opens the window and shows the setting, never changes one. An id Settings doesn't know opens the window with the id in its search. A Project scope without a trusted Project opens the Project tab with its "Trust this folder" note.
 - **From a plugin**, [`settings.open`](api.md#settingsopen) does the same.
 
+**On the Project tab.** Each enabled plugin's projectable settings show on the Project tab and are kept in `.hikari/project.toml` under `[plugins."<plugin id>"]`. Reset removes the Project's value, so Yours applies again. A plugin always reads the active window's Project over Yours.
+
 **Changes.** A change from Settings, the plugin manager or a Project sends `plugin_settings.changed` to the plugin.
 
-**Not in 0.1.0** (Q649). Named profiles, managed or policy settings, settings sync and per-language settings stay out ([#1240](https://github.com/altqx/hikari/issues/1240)–[#1243](https://github.com/altqx/hikari/issues/1243)), and the manifest has no key for them. Translatable plugin text is [#1239](https://github.com/altqx/hikari/issues/1239).
+**Not in 0.1.0** (Q649). Named profiles, managed or policy settings, settings sync and per-language settings stay out ([#1240](https://github.com/altqx/hikari/issues/1240)–[#1243](https://github.com/altqx/hikari/issues/1243)), and the manifest has no key for them. Setting text is translated as in [Translated manifest text](#translated-manifest-text).
+
+### Translated manifest text
+
+[#1239](https://github.com/altqx/hikari/issues/1239). A text in the manifest can be a key into the plugin's `i18n/` files, the ones `hikari.i18n.t` reads.
+
+- **The form.** A string that is exactly `%key%`, where the key holds letters, digits, `.`, `_` and `-`, is a key. Anything else is shown as written.
+- **Which texts.**
+  - The plugin: `name`, `description`, `summary` and screenshots' `caption`.
+  - Permission reasons, and `files` requests' `title`.
+  - Contributions: commands' `title` and `description`; status items' `title`, `text` and `tooltip`; panels' `title`.
+  - Settings' `title`, `description`, `group`, `deprecated`, `placeholder` and `keywords`, and a choice option's `title`.
+  - The `title` of nodes, formats, programs, language servers, MCP servers, styles, graphs, layouts, dictionaries, themes and icon themes; nodes' `summary` and MCP servers' `description`.
+  - A theme file's accent `title`.
+- **The language.** HikariSub looks a key up as `hikari.i18n.t` does: `i18n/<locale>.json`, then `i18n/<language>.json`, then `i18n/en.json`.
+- **The fallback.** A package is refused when a key is missing from `i18n/en.json`, so English always ships. A package is also refused when any `i18n/*.json` file isn't a JSON object of strings.
+- **What stays English.** AI tool descriptions, and the plugin's name before them, are read from `i18n/en.json`, since the AI reads them in English.
+- **Switching the language.** The plugin manager, the palette, menus, the status bar, panels, settings and themes show the new language at once. A plugin that runs keeps the old `hikari.i18n.locale` until it starts again.
+- **The marketplace** lists a plugin's name, summary, description, screenshot captions and permission texts in the language too, from its [other languages](#the-marketplace) file. The registry publishes the English from `i18n/en.json` into `index.json`.
+- **Older HikariSub.** A build without translated manifest text shows a `%key%` as written.
 
 ### Discord status text
 
@@ -1051,7 +1074,7 @@ Each line of the script is one step. `expect` matches as the API scripts in `tes
 | `{"event": "<name>", "data": {…}}` | Sends the plugin an event it listens for, and waits for its handlers. |
 | `{"call": "<operation>", "params": {…}, "expect": …}` | Calls a Hikari API operation as the plugin. |
 | `{"complete": {…}, "expect": …}`, `{"hover": {…}, "expect": …}` | Asks the plugin's provider. The request is `{document, line, field, text, offset, trigger}`, and the step's object sets any of them; the editing target's first Line, `"text"`, `""`, `0` and `null` otherwise. |
-| `{"export": "<format>", "expectFile": "<path>"}` | Exports the Document with one of the plugin's formats and compares the file byte for byte. |
+| `{"export": "<format>", "expectFile": "<path>"}` | Exports the Document with one of the plugin's formats and compares the file byte for byte, line endings aside. |
 | `{"expectDocument": "<fixture.ass>"}` | Compares the Document, saved as ASS, with the fixture, line endings and a BOM aside. |
 | `{"answer": {…}}` | Answers the next dialog, quick pick or input box: `{"button", "values"}` for a dialog, `{"pick": [ids]}`, `{"text"}`, `{"button"}` or `{"back": true}` for a quick pick or input box, or `{"dismiss": true}`. A prompt with no answer waiting is dismissed and fails its step. |
 

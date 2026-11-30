@@ -28,12 +28,24 @@ struct PluginDictionary {
     bool operator==(const PluginDictionary &) const = default;
 };
 
+struct PluginSnippet {
+    std::string plugin;
+    std::u8string pluginName;
+    std::u8string title;
+    std::u8string prefix;
+    std::u8string insert;
+    std::u8string description;
+
+    bool operator==(const PluginSnippet &) const = default;
+};
+
 struct PluginContent {
     std::vector<PluginContentFile> styleCatalogues;
     std::vector<PluginContentFile> karaokePresets;
     std::vector<PluginDictionary> dictionaries;
     std::vector<PluginContentFile> graphs;
     std::vector<PluginContentFile> layouts;
+    std::vector<PluginSnippet> snippets;
 };
 
 void setPluginContent(PluginContent content);

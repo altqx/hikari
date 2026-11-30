@@ -2544,7 +2544,7 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>The macro was cancelled; only the script resolution was set.</source>
-        <translation>Makro zostało anulowane; ustawiono tylko rozdzielczość skryptu.</translation>
+        <translation type="vanished">Makro zostało anulowane; ustawiono tylko rozdzielczość skryptu.</translation>
     </message>
     <message>
         <source>“%1” can’t run on this document: it needs %2 MB, and a macro can use at most %3 MB.</source>
@@ -4759,6 +4759,26 @@ Urządzenie wyjściowe: %2</translation>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>Znaki na sekundę. Wartość powinna wynosić %1 lub mniej.</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>Podziel tutaj</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>Oszacuj czasy</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>Zachowaj czasy</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>Na klatce wideo</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>Nie ma nic do podzielenia: obie części muszą zawierać tekst.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -6790,7 +6810,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Step %1 of %2</source>
-        <translation>Krok %1 z %2</translation>
+        <translation type="vanished">Krok %1 z %2</translation>
     </message>
     <message>
         <source>Welcome to HikariSub</source>
@@ -6826,7 +6846,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>HikariSub 0.0.x is installed on this computer. Nothing in it is changed.</source>
-        <translation>Na tym komputerze jest zainstalowany HikariSub 0.0.x. Nic w nim nie zostanie zmienione.</translation>
+        <translation type="vanished">Na tym komputerze jest zainstalowany HikariSub 0.0.x. Nic w nim nie zostanie zmienione.</translation>
     </message>
     <message>
         <source>Later: Settings › General › Import settings…</source>
@@ -6862,7 +6882,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Choose a theme. This window changes as you choose.</source>
-        <translation>Wybierz motyw. To okno zmienia się wraz z wyborem.</translation>
+        <translation type="vanished">Wybierz motyw. To okno zmienia się wraz z wyborem.</translation>
     </message>
     <message>
         <source>Later: Settings › Appearance</source>
@@ -6882,7 +6902,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Enable high contrast</source>
-        <translation>Włącz wysoki kontrast</translation>
+        <translation type="vanished">Włącz wysoki kontrast</translation>
     </message>
     <message>
         <source>Title bar</source>
@@ -6906,11 +6926,11 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>What do you mostly do?</source>
-        <translation>Czym zajmujesz się najczęściej?</translation>
+        <translation type="vanished">Czym zajmujesz się najczęściej?</translation>
     </message>
     <message>
         <source>Pick one to set the layout your first tab opens with. Leave it to keep Editing, which has a bit of everything.</source>
-        <translation>Wybierz jedną opcję, aby ustawić układ, z którym otworzy się pierwsza zakładka. Bez wyboru zostanie układ Edycja, w którym jest wszystkiego po trochu.</translation>
+        <translation type="vanished">Wybierz jedną opcję, aby ustawić układ, z którym otworzy się pierwsza zakładka. Bez wyboru zostanie układ Edycja, w którym jest wszystkiego po trochu.</translation>
     </message>
     <message>
         <source>Later: View › Layout, or the layout switcher in the title bar</source>
@@ -6989,6 +7009,110 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Edycja</translation>
     </message>
     <message>
+        <source>Welcome</source>
+        <translation>Witaj</translation>
+    </message>
+    <message>
+        <source>Bring over</source>
+        <translation>Przeniesienie</translation>
+    </message>
+    <message>
+        <source>How you work</source>
+        <translation>Sposób pracy</translation>
+    </message>
+    <message>
+        <source>AI</source>
+        <translation>AI</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>Gotowe</translation>
+    </message>
+    <message>
+        <source>Full screen</source>
+        <translation>Pełny ekran</translation>
+    </message>
+    <message>
+        <source>%1’s settings were found on this computer. Nothing in them is changed.</source>
+        <translation>Na tym komputerze znaleziono ustawienia programu %1. Nic w nich nie zostanie zmienione.</translation>
+    </message>
+    <message>
+        <source>Settings from %1 and %2 were found on this computer. Nothing in them is changed.</source>
+        <translation>Na tym komputerze znaleziono ustawienia programów %1 i %2. Nic w nich nie zostanie zmienione.</translation>
+    </message>
+    <message>
+        <source>Settings from %1, %2 and %3 were found on this computer. Nothing in them is changed.</source>
+        <translation>Na tym komputerze znaleziono ustawienia programów %1, %2 i %3. Nic w nich nie zostanie zmienione.</translation>
+    </message>
+    <message>
+        <source>HikariSub (built in)</source>
+        <translation>HikariSub (wbudowane)</translation>
+    </message>
+    <message>
+        <source>Steps</source>
+        <translation>Kroki</translation>
+    </message>
+    <message>
+        <source>Step %1 of %2, %3</source>
+        <translation>Krok %1 z %2, %3</translation>
+    </message>
+    <message>
+        <source>current</source>
+        <translation>bieżący</translation>
+    </message>
+    <message>
+        <source>done</source>
+        <translation>ukończony</translation>
+    </message>
+    <message>
+        <source>Skip setup keeps HikariSub’s defaults.</source>
+        <translation>Pominięcie konfiguracji zachowuje domyślne ustawienia HikariSub.</translation>
+    </message>
+    <message>
+        <source>This window changes as you choose.</source>
+        <translation>To okno zmienia się wraz z Twoim wyborem.</translation>
+    </message>
+    <message>
+        <source>High contrast</source>
+        <translation>Wysoki kontrast</translation>
+    </message>
+    <message>
+        <source>Built in</source>
+        <translation>Wbudowane</translation>
+    </message>
+    <message>
+        <source>From plugins</source>
+        <translation>Z wtyczek</translation>
+    </message>
+    <message>
+        <source>More themes…</source>
+        <translation>Więcej motywów…</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>Katalog wtyczek</translation>
+    </message>
+    <message>
+        <source>Icons</source>
+        <translation>Ikony</translation>
+    </message>
+    <message>
+        <source>How do you mostly work?</source>
+        <translation>Jak najczęściej pracujesz?</translation>
+    </message>
+    <message>
+        <source>This sets the layout your first tab opens with. Leave it on Editing for a bit of everything.</source>
+        <translation>To ustawia układ, z jakim otworzy się pierwsza karta. Zostaw Edycję, by mieć wszystkiego po trochu.</translation>
+    </message>
+    <message>
+        <source>Video, audio, the line editor and the grid.</source>
+        <translation>Wideo, audio, edytor linii i siatka.</translation>
+    </message>
+    <message>
+        <source>Just the picture and a line box. View › Full screen typesetting any time.</source>
+        <translation>Tylko obraz i pole linii. Widok › Typesetting na pełnym ekranie w każdej chwili.</translation>
+    </message>
+    <message>
         <source>Later: Settings › General › Saving and Settings › Spelling and grammar</source>
         <translation>Później: Ustawienia › Ogólne › Zapisywanie i Ustawienia › Pisownia i gramatyka</translation>
     </message>
@@ -7041,8 +7165,36 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Ona już widziała ostatni odicnek.</translation>
     </message>
     <message>
+        <source>At most once a day, when HikariSub starts.</source>
+        <translation>Najwyżej raz dziennie, przy uruchomieniu HikariSub.</translation>
+    </message>
+    <message>
         <source>Updates and privacy</source>
         <translation>Aktualizacje i prywatność</translation>
+    </message>
+    <message>
+        <source>HikariSub can help with translation, review and an agent that edits with you. It stays off unless you turn it on.</source>
+        <translation>HikariSub może pomóc w tłumaczeniu, przeglądzie i z agentem, który edytuje razem z Tobą. AI pozostaje wyłączone, dopóki go nie włączysz.</translation>
+    </message>
+    <message>
+        <source>Later: Settings › AI</source>
+        <translation>Później: Ustawienia › AI</translation>
+    </message>
+    <message>
+        <source>Keep AI off</source>
+        <translation>Pozostaw AI wyłączone</translation>
+    </message>
+    <message>
+        <source>No AI menus, panels or downloads. Nothing about your subtitles leaves this computer.</source>
+        <translation>Bez menu, paneli i pobrań AI. Nic o Twoich napisach nie opuszcza tego komputera.</translation>
+    </message>
+    <message>
+        <source>Turn AI on</source>
+        <translation>Włącz AI</translation>
+    </message>
+    <message>
+        <source>HikariSub downloads the AI component once, after Finish. You add a provider or sign in to an agent in Settings › AI.</source>
+        <translation>HikariSub pobierze składnik AI raz, po Zakończ. Dostawcę dodasz lub do agenta zalogujesz się w Ustawienia › AI.</translation>
     </message>
     <message>
         <source>Which versions HikariSub offers you, whether it looks for them by itself, and whether it sends anonymous usage data.</source>
@@ -7074,7 +7226,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>At most once a day, when HikariSub starts. What’s new on Home needs it too.</source>
-        <translation>Najwyżej raz dziennie, przy uruchomieniu HikariSub. Korzysta z tego także sekcja Co nowego na stronie głównej.</translation>
+        <translation type="vanished">Najwyżej raz dziennie, przy uruchomieniu HikariSub. Korzysta z tego także sekcja Co nowego na stronie głównej.</translation>
     </message>
     <message>
         <source>Send anonymous usage data</source>
@@ -7089,6 +7241,70 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Co jest wysyłane</translation>
     </message>
     <message>
+        <source>Your Discord status shows the mode you’re in. Never folders, your subtitles or the video.</source>
+        <translation>Twój status w Discordzie pokazuje tryb, w którym pracujesz. Nigdy foldery, napisy ani wideo.</translation>
+    </message>
+    <message>
+        <source>You’re set</source>
+        <translation>Wszystko gotowe</translation>
+    </message>
+    <message>
+        <source>Finish saves these choices. Everything is in Settings.</source>
+        <translation>Zakończ zapisuje te wybory. Wszystko znajdziesz w Ustawieniach.</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>Język</translation>
+    </message>
+    <message>
+        <source>%1 accent</source>
+        <translation>akcent: %1</translation>
+    </message>
+    <message>
+        <source>%1 icons</source>
+        <translation>ikony: %1</translation>
+    </message>
+    <message>
+        <source>HikariSub icons</source>
+        <translation>ikony HikariSub</translation>
+    </message>
+    <message>
+        <source>Layout</source>
+        <translation>Układ</translation>
+    </message>
+    <message>
+        <source>Full screen, once a video is open</source>
+        <translation>Pełny ekran po otwarciu wideo</translation>
+    </message>
+    <message>
+        <source>On, downloads after Finish</source>
+        <translation>Włączone, pobranie po Zakończ</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>Włączone</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Aktualizacje</translation>
+    </message>
+    <message>
+        <source>Stable only, automatically</source>
+        <translation>Tylko stabilne, automatycznie</translation>
+    </message>
+    <message>
+        <source>Stable only, not automatically</source>
+        <translation>Tylko stabilne, nie automatycznie</translation>
+    </message>
+    <message>
+        <source>Pre-releases, automatically</source>
+        <translation>Wersje wstępne, automatycznie</translation>
+    </message>
+    <message>
+        <source>Pre-releases, not automatically</source>
+        <translation>Wersje wstępne, nie automatycznie</translation>
+    </message>
+    <message>
         <source>Your files</source>
         <translation>Twoje pliki</translation>
     </message>
@@ -7098,15 +7314,31 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Later: Settings › General</source>
-        <translation>Później: Ustawienia › Ogólne</translation>
+        <translation type="vanished">Później: Ustawienia › Ogólne</translation>
     </message>
     <message>
         <source>Your folder</source>
-        <translation>Twój folder</translation>
+        <translation type="vanished">Twój folder</translation>
     </message>
     <message>
         <source>Open folder</source>
         <translation>Otwórz folder</translation>
+    </message>
+    <message>
+        <source>Good to know</source>
+        <translation>Warto wiedzieć</translation>
+    </message>
+    <message>
+        <source>Open anything, or run any command</source>
+        <translation>Otwórz cokolwiek lub uruchom dowolne polecenie</translation>
+    </message>
+    <message>
+        <source>Formats, presets and themes from the marketplace</source>
+        <translation>Formaty, ustawienia i motywy z katalogu wtyczek</translation>
+    </message>
+    <message>
+        <source>Automation › Plugins</source>
+        <translation>Automatyzacja › Wtyczki</translation>
     </message>
     <message>
         <source>Back</source>
@@ -7837,6 +8069,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>Tagi na liście napisów: Ukryj</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>Jako karaoke</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>Według sylab karaoke</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>Zachowaj układ</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -8026,6 +8270,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Audio shortcut</source>
         <translation>Skrót audio</translation>
+    </message>
+    <message>
+        <source>Node graph shortcut</source>
+        <translation>Skrót grafu węzłów</translation>
     </message>
     <message>
         <source>Press the keys</source>
@@ -9640,6 +9888,74 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Załączniki…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>Dodaj węzeł…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Zaznacz wszystko</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>Grupuj</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>Wejdź do grupy</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>Wyjdź z grupy</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>Dopasuj graf</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>Dopasuj do zaznaczenia</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>Powiększenie 100 %</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>Zaznacz najbliższy węzeł po lewej</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>Zaznacz najbliższy węzeł po prawej</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>Zaznacz najbliższy węzeł powyżej</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>Zaznacz najbliższy węzeł poniżej</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>Przenieś zaznaczenie w lewo</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>Przenieś zaznaczenie w prawo</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>Przenieś zaznaczenie w górę</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>Przenieś zaznaczenie w dół</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>Globalne</translation>
     </message>
@@ -9658,6 +9974,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Audio</source>
         <translation>Audio</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>Graf węzłów</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -9894,6 +10214,26 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Move lines down</source>
         <translation>Przenieś linijki w dół</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>Podziel w miejscu kursora, szacując czasy</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>Podziel w miejscu kursora, zachowując czasy</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>Podziel w miejscu kursora, na klatce wideo</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>Podziel według sylab karaoke</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>Złącz jako karaoke</translation>
     </message>
 </context>
 <context>
@@ -10183,11 +10523,11 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>Linijka %1 nie powiodła się: %2.</numerusform>
+            <numerusform>Linijki %1 nie powiodły się: %2.</numerusform>
+            <numerusform>Linijki %1 nie powiodły się: %2.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -10601,6 +10941,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Wybierz dwa różne style.</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>Tutaj pojawiają się pary linijek romaji i kanji.</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>Brak linijek karaoke w “%1”</translation>
     </message>
@@ -10635,6 +10979,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%1 z %2 grup</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>Tutaj pojawiają się sylaby pary i ich kanji.</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -13770,6 +14118,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">Podgląd na linijce %1</translation>
     </message>
     <message>
+        <source>Set to %1×%2</source>
+        <extracomment>Writes the PlayRes the preview uses into a file that has none; %1×%2 is the size</extracomment>
+        <translation>Ustaw %1×%2</translation>
+    </message>
+    <message>
         <source>Kept from the last run that worked</source>
         <translation type="unfinished">Z ostatniego udanego uruchomienia</translation>
     </message>
@@ -13990,6 +14343,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>%1 · fix the problems to see it</source>
         <extracomment>Over the video: the graph has problems and no earlier run worked; %1 is &quot;Preview&quot;</extracomment>
         <translation>%1 · popraw problemy, aby go zobaczyć</translation>
+    </message>
+    <message>
+        <source>%1 · no script resolution · Apply sets %2×%3</source>
+        <extracomment>Over the video: the file has no PlayRes, and Apply writes this size with the lines; %1 is &quot;Preview&quot;, %2×%3 the size</extracomment>
+        <translation>%1 · brak rozdzielczości skryptu · Zastosuj ustawi %2×%3</translation>
     </message>
     <message>
         <source>%1 · line %2 · %3</source>
@@ -15495,6 +15853,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Odszukuj widoczną linijkę po wyjściu z pełnego ekranu</translation>
     </message>
     <message>
+        <source>The symbol that stands for each tag block when tags are replaced.</source>
+        <translation>Symbol zastępujący każdy blok tagów, gdy tagi są zastępowane.</translation>
+    </message>
+    <message>
+        <source>Mark lines on the current frame</source>
+        <translation>Oznacz linijki na bieżącej klatce</translation>
+    </message>
+    <message>
+        <source>Tints the lines that show on the current video frame.</source>
+        <translation>Zabarwia linijki widoczne na bieżącej klatce wideo.</translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>Style nowych plików</translation>
     </message>
@@ -15829,6 +16199,22 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Earlier saves of each file kept in the Recovery folder. Range from 0 to 100</source>
         <translation>Wcześniejsze zapisy każdego pliku zachowywane w folderze odzyskiwania. Zakres od 0 do 100</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Pokaż</translation>
+    </message>
+    <message>
+        <source>Replace with symbol</source>
+        <translation>Zastąp symbolem</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>Ukryj</translation>
+    </message>
+    <message>
+        <source>Tags in the Grid</source>
+        <translation>Tagi na liście napisów</translation>
     </message>
     <message>
         <source>The wheel zooms around the pointer. Zoom video shows a frame to drag.</source>
@@ -16547,6 +16933,26 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Importuj skróty ze starej wersji</translation>
     </message>
     <message>
+        <source>Vector clip smoothing</source>
+        <translation>Wygładzanie wycinka wektorowego</translation>
+    </message>
+    <message>
+        <source>How closely a freehand stroke is followed. Range from 0 to 100</source>
+        <translation>Jak dokładnie odręczna linia podąża za ruchem. Zakres od 0 do 100</translation>
+    </message>
+    <message>
+        <source>Drawing smoothing</source>
+        <translation>Wygładzanie rysunku</translation>
+    </message>
+    <message>
+        <source>Node graph shortcuts</source>
+        <translation>Skróty grafu węzłów</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>Graf węzłów</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>Żadna wtyczka nie ma ustawień.</translation>
     </message>
@@ -16573,6 +16979,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Enter a number.</source>
         <translation>Wpisz liczbę.</translation>
+    </message>
+    <message>
+        <source>%1, item %2</source>
+        <translation>%1, element %2</translation>
+    </message>
+    <message>
+        <source>Remove item %1</source>
+        <translation>Usuń element %1</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>Nie ustawiono</translation>
     </message>
     <message>
         <source>The file could not be read.</source>
@@ -18264,6 +18682,22 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Replaces HikariSub’s interface icons. Icons a theme doesn’t cover show HikariSub’s own.</source>
         <translation>Zastępuje ikony interfejsu HikariSub. Ikony, których motyw nie obejmuje, pozostają ikonami HikariSub.</translation>
     </message>
+    <message>
+        <source>This window has no trusted project to keep it in.</source>
+        <translation>To okno nie ma zaufanego projektu, w którym można to zapisać.</translation>
+    </message>
+    <message>
+        <source>A project can’t set “%1”.</source>
+        <translation>Projekt nie może ustawić “%1”.</translation>
+    </message>
+    <message>
+        <source>project.toml can’t be written.</source>
+        <translation>Nie można zapisać project.toml.</translation>
+    </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>Zachowuj układ przy dzieleniu według sylab karaoke</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18330,6 +18764,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1 wskazuje tekst %2 w %3, ale i18n/en.json go nie zawiera.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -19494,6 +19932,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Can’t write the theme plugin to %1.</source>
         <translation>Nie można zapisać wtyczki motywu w %1.</translation>
+    </message>
+    <message>
+        <source>“%1” takes text</source>
+        <translation>“%1” przyjmuje tekst</translation>
+    </message>
+    <message>
+        <source>No system keychain to keep it in</source>
+        <translation>Brak systemowego magazynu kluczy, w którym można to zapisać</translation>
+    </message>
+    <message>
+        <source>Couldn’t keep “%1” in the system keychain</source>
+        <translation>Nie udało się zapisać “%1” w systemowym magazynie kluczy</translation>
     </message>
 </context>
 <context>
@@ -22116,6 +22566,10 @@ ponieważ została zmieniona.</translation>
         <translation>Autozapisy</translation>
     </message>
     <message>
+        <source>Delete old autosaves</source>
+        <translation>Usuń stare autozapisy</translation>
+    </message>
+    <message>
         <source>Search autosaves</source>
         <translation>Szukaj autozapisów</translation>
     </message>
@@ -22934,7 +23388,7 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>No spelling errors were found</source>
-        <translation>Nie znaleziono błędów pisowni</translation>
+        <translation type="vanished">Nie znaleziono błędów pisowni</translation>
     </message>
     <message>
         <source>No suggestions</source>
@@ -22962,15 +23416,15 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>No dictionaries found</source>
-        <translation>Nie znaleziono słowników</translation>
+        <translation type="vanished">Nie znaleziono słowników</translation>
     </message>
     <message>
         <source>No spelling errors in %1</source>
-        <translation>Brak błędów pisowni w %1</translation>
+        <translation type="vanished">Brak błędów pisowni w %1</translation>
     </message>
     <message>
         <source>Spelling settings…</source>
-        <translation>Ustawienia pisowni…</translation>
+        <translation type="vanished">Ustawienia pisowni…</translation>
     </message>
     <message>
         <source>Check again</source>
@@ -22990,11 +23444,11 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>Checking line %1 of %2…</source>
-        <translation>Sprawdzanie linijki %1 z %2…</translation>
+        <translation type="vanished">Sprawdzanie linijki %1 z %2…</translation>
     </message>
     <message>
         <source>Finding %1 of %2 · %3</source>
-        <translation>Uwaga %1 z %2 · %3</translation>
+        <translation type="vanished">Uwaga %1 z %2 · %3</translation>
     </message>
     <message numerus="yes">
         <source>%n lines checked</source>
@@ -23003,6 +23457,11 @@ ponieważ została zmieniona.</translation>
             <numerusform>Sprawdzono %n linijki</numerusform>
             <numerusform>Sprawdzono %n linijek</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <extracomment>Joins two counts, as in &quot;3 words replaced, 2 ignored&quot;.</extracomment>
+        <translation>%1, %2</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -23022,7 +23481,7 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>No more grammar findings in %1</source>
-        <translation>Brak dalszych uwag gramatycznych w %1</translation>
+        <translation type="vanished">Brak dalszych uwag gramatycznych w %1</translation>
     </message>
     <message>
         <source>No more grammar findings</source>
@@ -23030,11 +23489,11 @@ ponieważ została zmieniona.</translation>
     </message>
     <message>
         <source>No grammar findings in %1</source>
-        <translation>Brak uwag gramatycznych w %1</translation>
+        <translation type="vanished">Brak uwag gramatycznych w %1</translation>
     </message>
     <message>
         <source>No grammar findings</source>
-        <translation>Brak uwag gramatycznych</translation>
+        <translation type="vanished">Brak uwag gramatycznych</translation>
     </message>
     <message>
         <source>Choose an English in Settings to check grammar with Harper.</source>
@@ -23042,7 +23501,7 @@ ponieważ została zmieniona.</translation>
     </message>
     <message numerus="yes">
         <source>%n lines checked.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>Sprawdzono %n linijkę.</numerusform>
             <numerusform>Sprawdzono %n linijki.</numerusform>
             <numerusform>Sprawdzono %n linijek.</numerusform>
@@ -23063,6 +23522,85 @@ ponieważ została zmieniona.</translation>
     <message>
         <source>Misspelled word: %1</source>
         <translation>Błędne słowo: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n word(s) replaced</source>
+        <translation>
+            <numerusform>%n słowo zastąpione</numerusform>
+            <numerusform>%n słowa zastąpione</numerusform>
+            <numerusform>%n słów zastąpionych</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ignored</source>
+        <extracomment>After &quot;3 words replaced, &quot;: how many misspelled words were ignored.</extracomment>
+        <translation>
+            <numerusform>%n zignorowane</numerusform>
+            <numerusform>%n zignorowane</numerusform>
+            <numerusform>%n zignorowanych</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n added to the dictionary</source>
+        <extracomment>How many words were added to the dictionary.</extracomment>
+        <translation>
+            <numerusform>%n dodane do słownika</numerusform>
+            <numerusform>%n dodane do słownika</numerusform>
+            <numerusform>%n dodanych do słownika</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>, </source>
+        <extracomment>Joins &quot;3 words replaced&quot;, &quot;2 ignored&quot; and &quot;1 added to the dictionary&quot;.</extracomment>
+        <translation type="vanished">, </translation>
+    </message>
+    <message numerus="yes">
+        <source>Line %1 of %2 · %n found so far</source>
+        <translation>
+            <numerusform>Linijka %1 z %2 · dotąd znaleziono %n błąd</numerusform>
+            <numerusform>Linijka %1 z %2 · dotąd znaleziono %n błędy</numerusform>
+            <numerusform>Linijka %1 z %2 · dotąd znaleziono %n błędów</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Dictionary language</source>
+        <translation>Język słownika</translation>
+    </message>
+    <message>
+        <source>Checking · line %1 of %2</source>
+        <translation>Sprawdzanie · linijka %1 z %2</translation>
+    </message>
+    <message>
+        <source>Spell checking is turned off.</source>
+        <translation>Sprawdzanie pisowni jest wyłączone.</translation>
+    </message>
+    <message>
+        <source>No dictionary for %1 was found, so nothing can be checked.</source>
+        <translation>Nie znaleziono słownika dla języka %1, więc nie można niczego sprawdzić.</translation>
+    </message>
+    <message>
+        <source>No dictionary was found, so nothing can be checked.</source>
+        <translation>Nie znaleziono słownika, więc nie można niczego sprawdzić.</translation>
+    </message>
+    <message>
+        <source>No more spelling mistakes</source>
+        <translation>Brak dalszych błędów pisowni</translation>
+    </message>
+    <message>
+        <source>Dictionaries are .dic and .aff files in “%1”.</source>
+        <translation>Słowniki to pliki .dic i .aff w folderze “%1”.</translation>
+    </message>
+    <message>
+        <source>Choose a language…</source>
+        <translation>Wybierz język…</translation>
+    </message>
+    <message>
+        <source>Open Settings…</source>
+        <translation>Otwórz Ustawienia…</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Szczegóły</translation>
     </message>
     <message>
         <source>Line %1</source>
@@ -23127,6 +23665,11 @@ ponieważ została zmieniona.</translation>
     <message>
         <source>Failed to initialise the spellchecker.</source>
         <translation>Nie można zainicjalizować sprawdzania pisowni.</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <extracomment>A dictionary&apos;s language and region code, as in English (US).</extracomment>
+        <translation>%1 (%2)</translation>
     </message>
     <message>
         <source>The edited line cannot be committed.</source>
@@ -23980,6 +24523,10 @@ ponieważ została zmieniona.</translation>
         <translation>Przenieś do Twoich</translation>
     </message>
     <message>
+        <source>Finding fonts</source>
+        <translation>Wyszukiwanie czcionek</translation>
+    </message>
+    <message>
         <source>No style chosen</source>
         <translation>Nie wybrano stylu</translation>
     </message>
@@ -24001,6 +24548,14 @@ ponieważ została zmieniona.</translation>
             <numerusform>Używa go %n linijka</numerusform>
             <numerusform>Używają go %n linijki</numerusform>
             <numerusform>Używa go %n linijek</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding fonts · reading %n font file(s) · %1&#xa0;%</source>
+        <translation>
+            <numerusform>Wyszukiwanie czcionek · odczytane pliki czcionek: %n · %1&#xa0;%</numerusform>
+            <numerusform>Wyszukiwanie czcionek · odczytane pliki czcionek: %n · %1&#xa0;%</numerusform>
+            <numerusform>Wyszukiwanie czcionek · odczytane pliki czcionek: %n · %1&#xa0;%</numerusform>
         </translation>
     </message>
     <message>
@@ -29858,6 +30413,30 @@ bądź brakuje kodeków czy też splittera</translation>
         <translation>Rysuj odręcznie: przytrzymaj i rysuj.</translation>
     </message>
     <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>Przeciągnij, aby narysować prostokąt, według którego linijka zostanie ustawiona zgodnie z wyrównaniem. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>Kliknij punkt, za którym podąża linijka, przewiń wideo dalej i kliknij ten sam punkt ponownie. Przeciągnij dowolny z punktów, aby go poprawić.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>Przeciągnij prostokąt, w który ma się zmieścić tekst; prawym przyciskiem – prostokąt wokół tekstu w obecnej postaci. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>Przeciągnij prostokąt, w który ma się zmieścić tekst. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>Kliknij dwa punkty wzdłuż krawędzi na obrazie; tekst obróci się do niej. Przeciągnij dowolny z punktów, aby go poprawić.</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>Przeciągnij prostokąt, aby narysować kształt. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
         <translation>Wskaż obraz, aby odczytać pozycję. Ctrl+kliknięcie umieszcza tam linijkę.</translation>
     </message>
@@ -30252,8 +30831,40 @@ bądź brakuje kodeków czy też splittera</translation>
         <translation>Koniec ruchu</translation>
     </message>
     <message>
-        <source>Clip and drawing</source>
-        <translation>Wycinek i rysunek</translation>
+        <source>Clip</source>
+        <translation>Wycinek</translation>
+    </message>
+    <message>
+        <source>Target rectangle</source>
+        <translation>Prostokąt docelowy</translation>
+    </message>
+    <message>
+        <source>Original rectangle</source>
+        <translation>Prostokąt oryginalny</translation>
+    </message>
+    <message>
+        <source>First point</source>
+        <translation>Pierwszy punkt</translation>
+    </message>
+    <message>
+        <source>Second point</source>
+        <translation>Drugi punkt</translation>
+    </message>
+    <message>
+        <source>Shape rectangle</source>
+        <translation>Prostokąt kształtu</translation>
+    </message>
+    <message>
+        <source>Slider knob</source>
+        <translation>Gałka suwaka</translation>
+    </message>
+    <message>
+        <source>Slider track</source>
+        <translation>Tor suwaka</translation>
+    </message>
+    <message>
+        <source>Helper cross</source>
+        <translation>Krzyż pomocniczy</translation>
     </message>
     <message>
         <source>Changed line</source>

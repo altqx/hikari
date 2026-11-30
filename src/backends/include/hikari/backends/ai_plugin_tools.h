@@ -27,6 +27,7 @@ struct PluginToolEntry {
     std::string name;
     std::string plugin; // the runtime's key for the plugin
     std::string pluginName;
+    std::string englishPluginName; // the AI reads it before `description`; empty: pluginName
     std::string command;
     std::string description;
     api::Json parameters;
