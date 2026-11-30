@@ -15,6 +15,7 @@ Window {
     property bool flush: false
     property bool closable: true
     property bool footerRule: false
+    property int footerMargin: footerRule ? 20 : 24
     property T.AbstractButton defaultButton: null
     property Item initialFocus: null
     readonly property bool opened: visible
@@ -234,7 +235,7 @@ Window {
                 visible: closing.count > 0 || leading.visibleChildren.length > 0
                 spacing: 8
                 Layout.fillWidth: true
-                Layout.margins: dialogWindow.footerRule ? 20 : 24
+                Layout.margins: dialogWindow.footerMargin
                 Layout.leftMargin: 24
                 Layout.rightMargin: 24
                 RowLayout {
