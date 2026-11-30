@@ -198,7 +198,7 @@ Rectangle {
             format: qsTr("Video %1")
             value: bar.fields[5] ?? ""
             //: The status bar's video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage
-            tip: qsTr("Video resolution, aspect ratio %1, shown at %2 %").arg(bar.fields[6] ?? "").arg(bar.fields[1] ?? "")
+            tip: qsTr("Video resolution, aspect ratio %1, shown at %2 %").arg(bar.fields[6] ?? "", bar.fields[1] ?? "")
         }
         LabelledField {
             objectName: "statusSubtitlesResolution"
