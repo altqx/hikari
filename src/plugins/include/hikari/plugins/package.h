@@ -25,12 +25,13 @@ struct PackageFile {
 
 struct PackageProblem {
     enum class Kind { TooLarge, BadPath, NoManifest, Manifest, MissingMain, Media, MissingPanel, QmlImport, MissingContent, BadContent, MissingProgram,
-                      MainProgramUnavailable };
+                      MainProgramUnavailable, MissingText };
     Kind kind = Kind::BadPath;
     std::string path;
     ManifestProblem manifest;
     std::string detail; // Media, BadContent: English, technical; QmlImport: the import as written
     std::size_t limit = kMaxPackageBytes; // TooLarge: the unpacked bytes allowed
+    std::string at; // MissingText: the JSON pointer, in `path`, of the %key% that i18n/en.json lacks; `detail` is the key
 };
 
 struct Package {

@@ -43,6 +43,9 @@ public:
     Installer(PluginFolders folders, std::int64_t apiVersion);
     // How each content pack file is read at review; unset, a file is only checked to be there.
     void checkContentWith(ContentFileChecks checks) { m_contentChecks = std::move(checks); }
+    // HikariSub's language ("" for English): installed manifests come with their %key% texts in it.
+    void setLocale(std::string locale) { m_locale = std::move(locale); }
+    const std::string &locale() const { return m_locale; }
 
     const PluginFolders &folders() const { return m_folders; }
     // The plugins as they run, by id: a dev plugin stands in for an installed plugin of the same id.
@@ -94,6 +97,8 @@ public:
     std::expected<void, std::string> setEnabled(std::string_view id, bool enabled);
     // The manifest of the installed copy.
     std::expected<Manifest, std::string> installedManifest(std::string_view id) const;
+    // The installed copy's i18n/ texts in the locale.
+    std::expected<api::Json, std::string> catalog(std::string_view id) const;
     // The manifest of the copy kept for rollBack().
     std::expected<Manifest, std::string> previousManifest(std::string_view id) const;
     // Checks the value against the installed manifest, then keeps it in plugins.json.
@@ -113,6 +118,7 @@ private:
     PluginFolders m_folders;
     std::int64_t m_apiVersion;
     ContentFileChecks m_contentChecks;
+    std::string m_locale;
 };
 
 }

@@ -218,6 +218,7 @@ struct OwnIcon {
 struct Manifest {
     std::string id;
     std::string name;
+    std::string englishName; // `name` with i18n/en.json's text for a %key%: what the AI reads
     std::string version;
     std::int64_t api = 1;
     std::string main;        // the Lua main file, or empty
