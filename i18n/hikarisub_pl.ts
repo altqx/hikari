@@ -8496,6 +8496,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>Home</source>
         <translation>Strona główna</translation>
     </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>i jeszcze %n</numerusform>
+            <numerusform>i jeszcze %n</numerusform>
+            <numerusform>i jeszcze %n</numerusform>
+        </translation>
+    </message>
     <message>
         <source>New</source>
         <translation>Nowy</translation>
@@ -8517,12 +8525,32 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Otwórz wideo…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>Więcej</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>Nowe pliki używają: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>Nowe pliki nie używają katalogu stylów…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>Szukaj plików, projektów i poleceń</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>Ostatnia sesja</translation>
     </message>
     <message>
         <source>1 document</source>
         <translation>1 dokument</translation>
+    </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>Kontynuuj: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n documents</source>
@@ -8531,6 +8559,14 @@ Nie udało się skopiować czcionek: %2.</translation>
             <numerusform>%n dokumenty</numerusform>
             <numerusform>%n dokumentów</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>Kontynuuj tam, gdzie skończono</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>Ostatnie zakładki: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -8562,15 +8598,23 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>Brak ostatnich projektów</translation>
+        <translation type="vanished">Brak ostatnich projektów</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>Brak pasujących projektów</translation>
+        <translation type="vanished">Brak pasujących projektów</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>Filtruj ostatnie projekty</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>Tutaj pojawią się otwierane pliki i projekty.</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>Nic nie pasuje do “%1”.</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -8579,6 +8623,18 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Recent files</source>
         <translation>Ostatnie pliki</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>Ostatnie</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Pliki</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>Projekty</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -8590,19 +8646,19 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Name</source>
-        <translation>Nazwa</translation>
+        <translation type="vanished">Nazwa</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>Ostatnio otwarty</translation>
+        <translation type="vanished">Ostatnio otwarty</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>Brak ostatnich plików</translation>
+        <translation type="vanished">Brak ostatnich plików</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>Brak pasujących plików</translation>
+        <translation type="vanished">Brak pasujących plików</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -8642,7 +8698,83 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>Od %1</translation>
+        <translation type="vanished">Od %1</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Wtyczki</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>%n aktualizacja</numerusform>
+            <numerusform>%n aktualizacje</numerusform>
+            <numerusform>%n aktualizacji</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>Oficjalne wtyczki dodają formaty, presety i motywy.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>%n włączona</numerusform>
+            <numerusform>%n włączone</numerusform>
+            <numerusform>%n włączonych</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>%n aktualizacja prosi o więcej uprawnień.</numerusform>
+            <numerusform>%n aktualizacje proszą o więcej uprawnień.</numerusform>
+            <numerusform>%n aktualizacji prosi o więcej uprawnień.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>Sprawdzanie aktualizacji jest wyłączone.</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>Przejrzyj…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>Zaktualizuj wszystkie</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>Zarządzaj</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>Katalog wtyczek</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI jest wyłączone</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>Pomoc w tłumaczeniu, przegląd i panel agenta. Nic nie zostanie wysłane, dopóki nie włączysz AI.</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>Włącz…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>Nowości w %1</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>Zamknij do następnej wersji</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>Wszystkie nowości</translation>
     </message>
 </context>
 <context>
@@ -32098,6 +32230,45 @@ nie działają na komentarzach</translation>
     <message>
         <source>Delete segment</source>
         <translation>Usuń segment</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>Nowy wygląd HikariSub</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>Spokojniejszy wygląd</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>Spokojniejsze kolory, zakładki dokumentów na pasku tytułu i strona główna, na której najważniejsza jest Twoja praca.</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>Pełny ekran, także do typesettingu</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>Tryb Prosty pokazuje cały obraz z elementami sterującymi pod spodem, a style można edytować i przeglądać bez wychodzenia.</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>Ustawienia w jednym oknie</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>Wyszukiwanie znajduje każde ustawienie, a każda zmiana działa od razu.</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>Więcej z wtyczek</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>Wtyczki mogą dodawać formaty, motywy, ikony, układy, katalogi stylów i słowniki, a można je pisać w dowolnym języku programowania.</translation>
     </message>
 </context>
 <context>
