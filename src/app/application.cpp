@@ -681,6 +681,21 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                     views->templateEditor->applied(
                         report.toStdString(), ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
             });
+    connect(m_automation.get(), &AutomationShell::karaokeRunStarted, this, [this](quint64 document) {
+        const application::DocumentId id{document};
+        if (!m_files->session(id))
+            return;
+        for (auto *views : allViews())
+            views->templateEditor->runStarted(ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
+    });
+    connect(m_automation.get(), &AutomationShell::karaokeRunEnded, this,
+            [this](quint64 document, const QString &ended, const QString &text, int runId) {
+                const application::DocumentId id{document};
+                const auto generation = m_files->session(id) ? m_files->generation(id) : 0;
+                for (auto *views : allViews())
+                    views->templateEditor->runEnded(ended, text, runId,
+                                                    ui::TemplateEditorController::DocumentKey{document, generation});
+            });
     m_settingsFile = options.settingsFile;
     m_userFolder = options.userFolder;
     m_readingDictionary = readingDictionaryPath(options.readingDictionaryDir);
