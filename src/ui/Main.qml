@@ -5134,7 +5134,7 @@ ApplicationWindow {
         wrapMode: Text.Wrap
         textFormat: Text.RichText
         color: Theme.muted
-        text: root.editor.asItWasDiffs[role] ?? ""
+        text: visible ? (root.editor.asItWasDiffs[role] ?? "") : ""
         Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
     }
     component RoleField: TextArea {

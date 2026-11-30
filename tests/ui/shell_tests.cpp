@@ -21394,6 +21394,34 @@ private slots:
         QCOMPARE(application->settingsStore()->value(QStringLiteral("editor.showAsItWas")).toBool(), false);
     }
 
+    void theLineAsItWasIsNotDiffedWhileHidden()
+    {
+        application->editor().setShowAsItWas(false);
+        QVERIFY(application->openFile(writeStyled("as-it-was-hidden.ass",
+                                                  "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one two\n")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one two"));
+        auto &editor = application->editor();
+        auto *box = item("lineTextAsItWas");
+        QVERIFY(box);
+        const QString words = QStringLiteral("one three ").repeated(2000);
+        for (int i = 1; i <= 20; ++i)
+            editor.textEdited(words.left(i * 1000), i * 1000);
+        QCoreApplication::processEvents();
+        QCOMPARE(box->property("text").toString(), QString());
+
+        editor.textEdited(QStringLiteral("one three"), 9);
+        editor.setShowAsItWas(true);
+        QTRY_VERIFY(box->isVisible());
+        const QString diff = box->property("text").toString();
+        QVERIFY2(diff.contains(QStringLiteral(">two</s>")) && diff.contains(QStringLiteral(">three</span>")), qPrintable(diff));
+        editor.setShowAsItWas(false);
+        QTRY_COMPARE(box->property("text").toString(), QString());
+        editor.discard();
+    }
+
     void enterOnTheLastMicroDvdLineCountsFrames()
     {
         for (const bool withRate : {true, false}) {
