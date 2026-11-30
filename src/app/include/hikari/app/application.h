@@ -117,6 +117,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
@@ -152,8 +153,9 @@ signals:
     void saveWithVideoNameChanged();
     void markCurrentFrameChanged();
     void askForBadResolutionChanged();
-    // The video's size differs from the target's PlayRes:
-    // {subsWidth, subsHeight, videoWidth, videoHeight}.
+    // The video's size differs from the target's PlayRes: {subsWidth, subsHeight, videoWidth, videoHeight,
+    // sameShape, shape ("bigger", "smaller", "wider" or "taller"), percent, missingLayout}. missingLayout:
+    // the layout resolution question is folded into this one.
     void resolutionMismatch(const QVariantMap &sizes);
     // kind: missingMatrix, matrixMismatch, missingLayoutRes, layoutResMismatch, untaggedMatrix or hdr.
     void videoPropertyQuestion(const QVariantMap &question);
@@ -636,8 +638,11 @@ public:
     Q_INVOKABLE bool resample(int subsWidth, int subsHeight, int width, int height, bool stretch,
                               bool adjustRotations = true, const QVariantList &edges = {},
                               const QString &matrix = {});
-    // option: 0 only the resolution, 1 resample, 2 resample with stretch; resampling adjusts 3D rotations.
-    Q_INVOKABLE bool matchVideoResolution(int option);
+    // option: 0 only the resolution, 1 resample, 2 resample with stretch, 3 keep; resampling adjusts 3D
+    // rotations. `setLayout` sets the layout resolution to the video's in the same step.
+    Q_INVOKABLE bool matchVideoResolution(int option, bool setLayout = false);
+    // The video's shown frame; null without one, or for a frame a player keeps as Y'CbCr.
+    QImage shownFrame() const;
     // {data (the clipboard's Power-Pin data when it fits the selection), frames, firstFrame, relativeFrame,
     // lines, fitFlat}; empty without an exact video timebase or selected lines.
     Q_INVOKABLE QVariantMap perspectiveTrackingValues() const;
@@ -802,8 +807,11 @@ public:
     // options.steps, [{id, on, settings}], run on the copy first for HikariSub's own formats; a failing step
     // writes nothing. {ok, problem} or {ok, file, document, written, comments, empty, notes: [{line, number,
     // losses}]}, both with steps: [{id, name, state, lines, problem, error}] when steps ran and stepsFailed when
-    // one failed; {pending} while a Lua step runs, the result then coming from pluginExportFinished.
+    // one failed; {pending} while a Lua step runs, the result then coming from pluginExportFinished
+    // ({ok: false, stopped, steps} after stopExport).
     Q_INVOKABLE QVariantMap exportTo(const QUrl &file, const QString &format, const QVariantMap &options);
+    // Stops a pending exportTo's steps; nothing is written.
+    Q_INVOKABLE void stopExport();
     // Before export's lists for the editing target: {available: [{id, name, priority, hasConfig, script}],
     // newList, fromFile (empty without an Export Filters line): [{id, on, settings}], recipes: [{name, tier,
     // hidden}], hasProject}.
@@ -1380,7 +1388,8 @@ private:
     void refreshVideo();
     void switchTabMedia(WindowMedia &media, std::optional<application::DocumentId> tab);
     bool changeResolution(int fromWidth, int fromHeight, int width, int height, bool resample, bool stretch,
-                          bool adjustRotations, application::Edges edges = {}, const std::string &matrix = {});
+                          bool adjustRotations, application::Edges edges = {}, const std::string &matrix = {},
+                          std::optional<application::Resolution> layout = std::nullopt);
     application::visual::perspective::TextMeasure perspectiveMeasure() const;
     void applySubtitlesAt();
     void writeFinished(const application::WriteResult &result);
@@ -1657,6 +1666,7 @@ private:
     std::unique_ptr<ui::ExportRecipes> m_exportRecipes;
     std::unique_ptr<LuaExportFilters> m_luaExportFilters;
     std::map<std::uint64_t, std::string> m_exportFiltersToSave;
+    application::StopExportSteps m_stopExport;
     std::map<QString, application::DialogRequest> m_exportStepDialogs;
     int m_selectOptions = 0;
     std::optional<core::ConversionOptions> assConversionOptions() const;
@@ -1664,6 +1674,8 @@ private:
     bool convertToAss(application::DocumentId document);
     bool m_askVideoProperties = false;
     void checkResolution();
+    std::optional<QVariantMap> resolutionQuestion() const;
+    bool missingLayoutAsks() const;
     void checkVideoMatrix();
     void checkLayoutResolution();
     QStringList m_selectRecent;

@@ -25,14 +25,14 @@ using namespace std::chrono_literals;
 
 namespace {
 
-const char *const kFields[] = {"statusText",          "statusVideoScale",      "statusVideoZoom",
-                               "statusVideoDuration", "statusFramesPerSecond", "statusVideoResolution",
-                               "statusAspectRatio",   "statusSubtitlesResolution", "statusVideoName"};
+const char *const kFields[] = {"statusText",          "statusVideoZoom",       "statusVideoResolution",
+                               "statusSubtitlesResolution", "statusFramesPerSecond", "statusVideoDuration",
+                               "statusVideoName"};
 
 class Workflow : public spix::TestServer {
 public:
     std::map<std::string, std::string> before, after;
-    std::string resolutionColour, subtitlesColour, fpsColour, warningColour;
+    std::string resolutionColour, subtitlesColour, fpsColour, warningColour, videoTip;
     std::atomic<bool> finished{false};
 
 protected:
@@ -60,6 +60,7 @@ protected:
             wait(300ms);
             readFields(after);
             resolutionColour = getStringProperty("mainWindow/statusVideoResolution", "color");
+            videoTip = getStringProperty("mainWindow/statusVideoResolution", "tip");
             subtitlesColour = getStringProperty("mainWindow/statusSubtitlesResolution", "color");
             fpsColour = getStringProperty("mainWindow/statusFramesPerSecond", "color");
             warningColour = getStringProperty("mainWindow/statusBar", "warningColour");
@@ -141,25 +142,25 @@ int main(int argc, char **argv)
     expect(!test.after.empty(), "every step observed");
     auto &b = test.before;
     auto &a = test.after;
-    expect(b["statusSubtitlesResolution"] == "640 x 480", "without video: the subtitles' resolution");
-    expect(b["statusVideoScale"] == "-" && b["statusVideoZoom"] == "-" && b["statusVideoDuration"] == "-" &&
-               b["statusFramesPerSecond"] == "-" && b["statusVideoResolution"] == "-" && b["statusAspectRatio"] == "-",
+    expect(b["statusSubtitlesResolution"] == "Subtitles 640 \xC3\x97 480", "without video: the subtitles' resolution");
+    expect(b["statusVideoZoom"] == "-" && b["statusVideoDuration"] == "-" && b["statusFramesPerSecond"] == "-" &&
+               b["statusVideoResolution"] == "-" && b["statusVideoName"] == "-",
            "without video: no video field takes space");
-    expect(b["statusVideoName"].empty() && b["statusText"].find("ep1") == std::string::npos,
-           "without video: the stretching fields are empty");
-    expect(a["statusVideoScale"].size() > 1 && a["statusVideoScale"].back() == '%', "the video's scale");
-    expect(a["statusVideoZoom"] == "100%", "the video's zoom");
-    expect(a["statusVideoDuration"] == "00:00:01,960", "the video's duration (SubsTime::raw(SRT))");
-    expect(a["statusFramesPerSecond"] == "23.976 FPS", "the video's FPS (getfloat)");
-    expect(a["statusVideoResolution"] == "320 x 240", "the video's resolution");
-    expect(a["statusAspectRatio"] == "4 : 3", "the video's aspect ratio");
-    expect(a["statusSubtitlesResolution"] == "640 x 480", "the subtitles' resolution");
+    expect(b["statusText"].find("ep1") == std::string::npos, "without video: the help text is empty");
+    expect(test.videoTip.rfind("Video resolution, aspect ratio 4 : 3, shown at ", 0) == 0 && test.videoTip.back() == '%',
+           "the video's aspect ratio and scale in the Video tooltip");
+    expect(a["statusVideoZoom"] == "Zoom 100 %", "the video's zoom");
+    expect(a["statusVideoDuration"] == "Length 00:00:01,960", "the video's duration (SubsTime::raw(SRT))");
+    expect(a["statusFramesPerSecond"] == "23.976 fps", "the video's FPS (getfloat)");
+    expect(a["statusVideoResolution"] == "Video 320 \xC3\x97 240", "the video's resolution");
+    expect(a["statusSubtitlesResolution"] == "Subtitles 640 \xC3\x97 480", "the subtitles' resolution");
     expect(a["statusVideoName"] == "ep1.mkv", "the video's file name");
     expect(a["statusText"].find("ep1") == std::string::npos, "the first field never names the editing target");
-    expect(!test.warningColour.empty() && QColor(QString::fromStdString(test.resolutionColour)) ==
-                                              QColor(QString::fromStdString(test.warningColour)) &&
+    expect(!test.warningColour.empty() &&
                QColor(QString::fromStdString(test.subtitlesColour)) == QColor(QString::fromStdString(test.warningColour)),
-           "the differing resolutions in the warning colour");
+           "the subtitles' resolution in the warning colour when it differs");
+    expect(QColor(QString::fromStdString(test.resolutionColour)) != QColor(QString::fromStdString(test.warningColour)),
+           "the video's resolution keeps its colour");
     expect(QColor(QString::fromStdString(test.fpsColour)) != QColor(QString::fromStdString(test.warningColour)),
            "the other fields in the text colour");
     return failures == 0 ? 0 : 1;

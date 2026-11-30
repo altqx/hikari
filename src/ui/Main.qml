@@ -423,7 +423,7 @@ ApplicationWindow {
 
     function nodeEffectsLayout() {
         for (const dock of [gridDock, editorDock, audioDock, originalDock, referenceDock, postprocessorDock, stylesDock,
-                            templateDock, timingDock, searchDock, automationDock, spellDock, logDock, explorerDock])
+                            templateDock, timingDock, searchDock, automationDock, spellDock, logDock, explorerDock, historyDock])
             if (dock.isOpen)
                 dock.close()
         const width = dockingArea.width
@@ -492,6 +492,31 @@ ApplicationWindow {
             root.showInSideBar(postprocessorDock, false)
         else
             postprocessorDock.open()
+        root.addHistory(false)
+    }
+    function addHistory(shown) {
+        if (root.inSideBar(historyDock) || Docking.hasPlace(historyDock.uniqueName) || root.layoutLocked)
+            return
+        const postprocessor = root.panelName(postprocessorDock)
+        const side = root.sideBarOf(postprocessorDock)
+        if (side === "") {
+            if (postprocessorDock.isOpen) {
+                postprocessorDock.addDockWidgetAsTab(historyDock)
+                if (!shown)
+                    postprocessorDock.setAsCurrentTab()
+            }
+            return
+        }
+        const panels = root.sideBarsState[side].panels
+        const json = SideBarModel.moved(root.sideBarsJson, root.panelName(historyDock), side === "second",
+                                        panels.indexOf(postprocessor) + 1)
+        root.setSideBars(shown ? json : SideBarModel.shown(json, postprocessor))
+        root.placeSideBarPanels()
+    }
+    function showHistory() {
+        root.addHistory(true)
+        root.showPanel(historyDock)
+        historyTool.focusCurrentStep()
     }
     function karaokeLayout() {
         dockingArea.addDockWidget(audioDock, KDDW.KDDockWidgets.Location_OnTop, gridDock,
@@ -718,7 +743,7 @@ ApplicationWindow {
     }
     function panelIcon(dock) {
         const icons = { Agent: "ai-assistant", Review: "review-panel", Search: "search", Timing: "timing-assistant",
-                        Postprocessor: "timing-postprocessor", Styles: "styles", QcNotes: "qc-notes", Explorer: "explorer",
+                        Postprocessor: "timing-postprocessor", History: "history", Styles: "styles", QcNotes: "qc-notes", Explorer: "explorer",
                         Spellchecker: "spellchecker", Log: "log", Template: "template-editor", Automation: "automation-manager",
                         NodeGraph: "node-editor", NodeInspector: "node-editor", NodeSources: "node-library",
                         Reference: "reference", Original: "comment-original" }
@@ -977,7 +1002,7 @@ ApplicationWindow {
     readonly property var builtIns: [
         [videoDock, videoPanel], [audioDock, audioPanel], [originalDock, originalPanel], [editorDock, editorPanel],
         [gridDock, gridPanel], [referenceDock, referencePanel], [timingDock, timingPanel],
-        [postprocessorDock, postprocessorPanel], [searchDock, searchPanel], [automationDock, automationPanel],
+        [postprocessorDock, postprocessorPanel], [historyDock, historyPanel], [searchDock, searchPanel], [automationDock, automationPanel],
         [spellDock, spellPanel], [logDock, logPanel], [stylesDock, stylesPanel], [templateDock, templatePanel],
         [qcNotesDock, qcNotesPanel], [reviewDock, reviewPanel], [agentDock, agentPanel], [nodeGraphDock, nodeGraphPanel],
         [nodeInspectorDock, nodeInspectorPanel], [nodeSourcesDock, nodeSourcesPanel], [explorerDock, explorerPanel]
@@ -985,7 +1010,7 @@ ApplicationWindow {
     readonly property var builtInDocks: builtIns.map(([dock]) => dock)
     readonly property var panelMenuGroups: [
         [videoDock, audioDock, gridDock, editorDock, originalDock, referenceDock],
-        [timingDock, postprocessorDock, searchDock, spellDock, stylesDock, qcNotesDock, templateDock, automationDock, explorerDock, logDock],
+        [timingDock, postprocessorDock, historyDock, searchDock, spellDock, stylesDock, qcNotesDock, templateDock, automationDock, explorerDock, logDock],
         [reviewDock, agentDock],
         [nodeGraphDock, nodeInspectorDock, nodeSourcesDock]
     ].map(group => group.filter(dock => root.builtInDocks.includes(dock)))
@@ -1232,6 +1257,8 @@ ApplicationWindow {
             Qt.callLater(root.placeOriginal)
         }
         function onPresetApplied(name) {
+            if (name === "Timing")
+                root.addHistory(false)
             if (name === "Timing" && root.shiftTimes.timingPreset !== "")
                 root.shiftTimes.applyPreset("postprocessor", root.shiftTimes.timingPreset)
         }
@@ -2558,7 +2585,7 @@ ApplicationWindow {
             id: historyAction
             text: qsTr("&History")
             enabled: root.editor.hasLine
-            onTriggered: if (!root.hotkeyGesture("GLOBAL_HISTORY")) root.lazy(historyWindowLoader).open()
+            onTriggered: if (!root.hotkeyGesture("GLOBAL_HISTORY")) root.showHistory()
         }
         Action {
             id: selectLinesAction
@@ -2757,7 +2784,7 @@ ApplicationWindow {
         }
         Action {
             id: fontCollectorAction
-            text: qsTr("&Font collector")
+            text: qsTr("Collect &fonts…")
             enabled: root.shell.hasEditingTarget && root.shell.assColumns
             onTriggered: if (!root.hotkeyGesture("GLOBAL_OPEN_FONT_COLLECTOR")) root.openFontCollector()
         }
@@ -5106,6 +5133,17 @@ ApplicationWindow {
             color: palette.base
         }
     }
+    component AsItWasText: Label {
+        required property int role
+        Layout.fillWidth: true
+        leftPadding: 6
+        rightPadding: 6
+        wrapMode: Text.Wrap
+        textFormat: Text.RichText
+        color: Theme.muted
+        text: root.editor.asItWasDiffs[role] ?? ""
+        Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
+    }
     component RoleField: TextArea {
         id: field
         // MUST KILL: role is a magic int (0 Original, 1 Translated)
@@ -5639,6 +5677,7 @@ ApplicationWindow {
             onAboutToShow: {
                 const row = (root.app.settings.value("workspace.saveTiers") || []).find(r => r.startsWith("dictionary\t"))
                 dictionaryTier = row && row.endsWith("\tmine") ? "mine" : "project"
+                showAsItWasItem.checked = root.editor.showAsItWas
             }
             function wordToTier(word, tier) {
                 return tier === "project" ? qsTranslate("HikariSub.Spelling", "Add “%1” to project dictionary").arg(word)
@@ -5798,6 +5837,30 @@ ApplicationWindow {
                     enabled: splitHereMenu.canSplit && root.video.hasVideo
                     onTriggered: splitHereMenu.run(command, "video")
                 }
+            }
+            ShellMenuItem {
+                command: "EDITBOX_REVERT_LINE"
+                iconRole: "undo"
+                objectName: field.objectName + "RevertLine"
+                text: qsTranslate("HikariSub.Editor", "Revert the line")
+                enabled: !field.readOnly && root.editor.changedSinceActive
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.revertLine()
+            }
+            ShellMenuItem {
+                command: "EDITBOX_INSERT_AS_IT_WAS"
+                iconRole: "edit-paste"
+                objectName: field.objectName + "InsertAsItWas"
+                text: qsTranslate("HikariSub.Editor", "Insert the line as it was")
+                enabled: !field.readOnly && root.editor.hasLine
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd)
+            }
+            ShellMenuItem {
+                id: showAsItWasItem
+                command: "EDITBOX_SHOW_AS_IT_WAS"
+                objectName: field.objectName + "ShowAsItWas"
+                text: qsTranslate("HikariSub.Editor", "Show the line as it was")
+                checkable: true
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.showAsItWas = checked
             }
             ChangeCaseMenu {
                 shellRoot: root
@@ -8193,6 +8256,11 @@ ApplicationWindow {
                         onKeepRequested: root.review.keepLine()
                     }
 
+                    AsItWasText {
+                        objectName: "lineTextAsItWas"
+                        role: 0
+                        visible: root.editor.showAsItWas && root.editor.hasLine && lineTextSlot.visible
+                    }
                     Item {
                         id: lineTextSlot
                         objectName: "lineTextSlot"
@@ -8224,6 +8292,11 @@ ApplicationWindow {
                             visible: root.editor.translationMode
                             text: qsTranslate("HikariSub.Editor", "Original text")
                         }
+                    }
+                    AsItWasText {
+                        objectName: "translationTextAsItWas"
+                        role: 1
+                        visible: root.editor.showAsItWas && root.editor.hasLine && translationTextSlot.visible
                     }
                     Item {
                         id: translationTextSlot
@@ -9006,6 +9079,36 @@ ApplicationWindow {
             }
         }
 
+
+        PanelDock {
+            id: historyDock
+            objectName: "historyDock"
+            uniqueName: root.engineName("History")
+            affinities: root.dockAffinities
+            title: qsTr("History")
+            Panel {
+                id: historyPanel
+                objectName: "historyPanel"
+                dockName: root.engineName("History")
+                minimumBodySize: historyTool.minimumBodySize
+                anchors.fill: parent
+                title: qsTr("History")
+                HistoryPanel {
+                    id: historyTool
+                    objectName: "historyTool"
+                    anchors.fill: parent
+                    focus: true
+                    editor: root.editor
+                    review: root.review
+                    documentName: root.shell.editingTitle
+                    target: {
+                        const tab = root.app.tabs[root.app.currentTab]
+                        return tab ? tab.id : null
+                    }
+                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                }
+            }
+        }
         PanelDock {
             id: qcNotesDock
             objectName: "qcNotesDock"
@@ -9834,9 +9937,40 @@ ApplicationWindow {
             }
         }
         PluginJobCards {
+            id: pluginJobCards
             width: parent ? parent.width : implicitWidth
             y: automationProgress.shown ? automationProgress.implicitHeight + 8 : 0
             runtime: root.app.pluginRuntime
+        }
+        RunCard {
+            id: exportRunCard
+            objectName: "exportRunCard"
+            readonly property var window: exportLoader.item
+            x: parent ? parent.width - width : 0
+            y: pluginJobCards.y + (pluginJobCards.shown ? pluginJobCards.implicitHeight + 8 : 0)
+            width: implicitWidth
+            iconRole: "export"
+            title: window ? window.runTitle : ""
+            doing: window ? window.doingText : ""
+            progress: window ? window.runProgress : -1
+            canStop: window !== null && window.canStop
+            running: window !== null && window.exporting && !window.visible
+            onStopRequested: root.app.stopExport()
+            onOpenRequested: root.openExportDialog()
+        }
+        RunCard {
+            objectName: "fontsRunCard"
+            readonly property var window: fontCollectorLoader.item
+            x: parent ? parent.width - width : 0
+            y: exportRunCard.y + (exportRunCard.shown ? exportRunCard.implicitHeight + 8 : 0)
+            width: implicitWidth
+            iconRole: "font-collector"
+            title: window ? window.runTitle : ""
+            doing: window ? window.doingText : ""
+            progress: window ? window.runProgress : -1
+            running: window !== null && window.working && !window.visible
+            onStopRequested: root.fontCollector.cancel()
+            onOpenRequested: root.openFontCollector()
         }
     }
     readonly property alias notices: notices
@@ -9932,22 +10066,6 @@ ApplicationWindow {
         }
     }
 
-    Loader {
-        id: historyWindowLoader
-        objectName: "historyWindowLoader"
-        active: false
-        sourceComponent: HistoryWindow {
-            id: historyWindow
-            editor: root.editor
-            review: root.review
-            documentName: root.shell.editingTitle
-            target: {
-                const tab = root.app.tabs[root.app.currentTab]
-                return tab ? tab.id : null
-            }
-            settings: root.app.settings
-        }
-    }
 
     function saveSubtitles(id, overDisk) {
         const document = id ?? 0
@@ -11143,33 +11261,31 @@ ApplicationWindow {
         }
     }
     function askResolutionMismatch(sizes) {
-        const choices = [{ id: "keep", text: qsTranslate("HikariSub.Conversion", "Keep as is"), role: "reject" },
-                         { id: "only", text: qsTranslate("HikariSub.Conversion", "Change resolution only"), role: "action" }]
-        if (sizes.videoWidth / sizes.subsWidth !== sizes.videoHeight / sizes.subsHeight)
-            choices.push({ id: "stretch", text: qsTranslate("HikariSub.Conversion", "Resample and stretch"), role: "action" })
-        choices.push({ id: "resample", text: qsTranslate("HikariSub.Conversion", "Resample"), role: "accept", isDefault: true })
-        const document = root.app.editingDocument()
-        const shown = () => {
-            const now = root.app.resampleValues()
-            return root.app.editingDocument() === document && now.hasVideo === true
-                && now.videoWidth === sizes.videoWidth && now.videoHeight === sizes.videoHeight
-                && now.subsWidth === sizes.subsWidth && now.subsHeight === sizes.subsHeight
+        resolutionQuestionLoader.active = true
+        resolutionQuestionLoader.askedDocument = root.app.editingDocument()
+        resolutionQuestionLoader.item.ask(sizes)
+    }
+    Loader {
+        id: resolutionQuestionLoader
+        property var askedDocument: null
+        active: false
+        sourceComponent: ResolutionQuestion {
+            id: resolutionQuestion
+            settings: root.app.settings
+            onAnswered: (choice, setLayout, dontAsk) => {
+                if (dontAsk)
+                    root.app.askForBadResolution = false
+                const now = root.app.resampleValues()
+                const asked = resolutionQuestion.sizes
+                if (root.app.editingDocument() !== resolutionQuestionLoader.askedDocument || now.hasVideo !== true
+                    || now.videoWidth !== asked.videoWidth || now.videoHeight !== asked.videoHeight
+                    || now.subsWidth !== asked.subsWidth || now.subsHeight !== asked.subsHeight)
+                    return
+                const option = ({ sizeOnly: 0, resample: 1, stretch: 2, keep: 3 })[choice]
+                if (option !== undefined)
+                    root.app.matchVideoResolution(option, setLayout)
+            }
         }
-        root.messages.ask({
-            title: qsTranslate("HikariSub.Conversion", "Open video"),
-            text: qsTranslate("HikariSub.Conversion", "The video is %1 × %2 and the subtitles are %3 × %4.")
-                      .arg(sizes.videoWidth, sizes.videoHeight, sizes.subsWidth, sizes.subsHeight),
-            detail: qsTranslate("HikariSub.Conversion", "Resample the subtitles to the video? Subtitles › Resample subtitles does it later too."),
-            severity: "info",
-            choices: choices,
-            dontAsk: true
-        }, (id, dontAskAgain) => {
-            if (dontAskAgain)
-                root.app.askForBadResolution = false
-            const option = ({ only: 0, resample: 1, stretch: 2 })[id]
-            if (option !== undefined && shown())
-                root.app.matchVideoResolution(option)
-        })
     }
     function askVideoProperty(question) {
         const size = s => s.width + " × " + s.height
@@ -12355,6 +12471,9 @@ ApplicationWindow {
         case "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE": root.app.splitAtCursor("estimate", field.role, field.selectionStart); return true
         case "EDITBOX_SPLIT_AT_CURSOR_KEEP": root.app.splitAtCursor("keep", field.role, field.selectionStart); return true
         case "EDITBOX_SPLIT_AT_CURSOR_VIDEO": if (root.video.hasVideo) root.app.splitAtCursor("video", field.role, field.selectionStart); return true
+        case "EDITBOX_SHOW_AS_IT_WAS": root.editor.showAsItWas = !root.editor.showAsItWas; return true
+        case "EDITBOX_REVERT_LINE": root.editor.revertLine(); return true
+        case "EDITBOX_INSERT_AS_IT_WAS": root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd); return true
         case "EDITBOX_SET_DOUBTFUL": root.editor.toggleUnconfirmedAndAdvance(); return true
         case "EDITBOX_TRIGGER_COMPLETION":
             root.editor.tagList.trigger(field.text, field.cursorPosition, field.role)

@@ -256,14 +256,13 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
 
     void keepMismatchedResolution()
     {
-        QObject *host = root()->findChild<QObject *>(QStringLiteral("messages"));
-        QQuickWindow *box = nullptr;
+        QQuickWindow *question = nullptr;
         if (QTest::qWaitFor([&] {
-                box = host ? qvariant_cast<QQuickWindow *>(host->property("box")) : nullptr;
-                return box && box->isVisible() && box->title() == QLatin1String("Open video");
+                question = root()->findChild<QQuickWindow *>(QStringLiteral("resolutionQuestion"));
+                return question && question->isVisible();
             }, 3000)) {
-            QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep")));
-            QTRY_VERIFY(!box->isVisible());
+            QMetaObject::invokeMethod(question, "reject");
+            QTRY_VERIFY(!question->isVisible());
         }
     }
 

@@ -298,6 +298,19 @@ TEST(SettingsImport, AegisubSplitAtCursorGoesToTheLineEditor)
     EXPECT_EQ(rowOf(plan, "aegisub:Default:edit/line/split/after:Ctrl-Shift-D").reason, "HikariSub has no such command");
 }
 
+TEST(SettingsImport, AegisubRevertAndInsertOriginalGoToTheLineAsItWas)
+{
+    const Plan plan = buildPlan({aegisub(R"({
+        "Subtitle Edit Box": {"edit/revert": ["Ctrl-F8"], "edit/insert_original": ["Ctrl-F9"],
+                              "tool/translation_assistant/insert_original": ["Ctrl-F10"]}
+    })")},
+                                linuxHost());
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_REVERT_LINE:E").value, SettingValue(std::string("Ctrl-F8")));
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_INSERT_AS_IT_WAS:E").value, SettingValue(std::string("Ctrl-F9")));
+    EXPECT_EQ(rowOf(plan, "aegisub:Subtitle Edit Box:tool/translation_assistant/insert_original:Ctrl-F10").reason,
+              "HikariSub has no Translation Assistant");
+}
+
 TEST(SettingsImport, AegisubKaraokeSplitAndJoinGoToTheGrid)
 {
     const Plan plan = buildPlan({aegisub(R"({
@@ -597,7 +610,7 @@ TEST(SettingsImport, EveryWorksheetActionReachesADestinationOrADisposition)
         ASSERT_NE(it, map.end()) << a.symbol;
         bound += it->second.accel == "Ctrl-Alt-Shift-F12";
     }
-    EXPECT_EQ(bound, 464);
+    EXPECT_EQ(bound, 469);
 }
 
 TEST(SettingsImport, ConfigRecordsAreReadAsSetRawOptionsReadsThem)

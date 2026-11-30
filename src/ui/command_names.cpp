@@ -139,7 +139,7 @@ constexpr const char *kHotkeyCommands[] = {
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Shift times…"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Close audio"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Replace…"),
-    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Font collector"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Collect fonts…"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "User guide"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Credits"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Cycle tags in the Grid"),
@@ -255,6 +255,9 @@ constexpr const char *kHotkeyCommands[] = {
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Split at the cursor, estimating times"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Split at the cursor, keeping times"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Split at the cursor, at the video frame"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Show the line as it was"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Revert the line"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Insert the line as it was"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Split syllable at the cursor"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Switch long syllables between \\k and \\kf"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Position pointer"),
@@ -461,6 +464,8 @@ constexpr const char *kHotkeyCommands[] = {
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Move the selection right"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Move the selection up"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Move the selection down"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Rename…"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "About this node"),
 };
 
 constexpr const char *kHotkeyWindows[] = {

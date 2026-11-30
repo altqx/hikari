@@ -11,6 +11,7 @@
 #include <QSize>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -107,6 +108,8 @@ public:
     void setLuaNodes(LuaNodesSource source);
     void setAudio(AudioSource source) { m_audio = std::move(source); }
     void setGlyphs(GlyphsSource source) { m_glyphs = std::move(source); }
+    using UrlOpener = std::function<bool(const QUrl &url)>;
+    void setUrlOpener(UrlOpener open) { m_openUrl = std::move(open); }
     void setLibraryFolder(std::filesystem::path folder);
     void setSettings(application::Settings *settings);
     void setEditable(bool editable);
@@ -189,6 +192,24 @@ public:
     Q_INVOKABLE QString connectPorts(const QString &fromNode, const QString &fromPort, const QString &toNode,
                                      const QString &toPort);
     Q_INVOKABLE void disconnectInput(const QString &node, const QString &port);
+    // Puts a new node into the wire, as one "Edit graph" step: the wire's source feeds its first
+    // input that fits and its first output that fits feeds the wire's end. Its id, or empty when
+    // nothing fits.
+    Q_INVOKABLE QString insertNodeOnWire(const QString &type, double x, double y, const QString &fromNode,
+                                         const QString &fromPort, const QString &toNode, const QString &toPort);
+    // insertNodeOnWire for a node already in the graph, which keeps its other wires.
+    Q_INVOKABLE bool putNodeOnWire(const QString &node, const QString &fromNode, const QString &fromPort,
+                                   const QString &toNode, const QString &toPort);
+    Q_INVOKABLE bool fitsOnWire(const QString &node, const QString &fromNode, const QString &fromPort,
+                                const QString &toNode, const QString &toPort) const;
+    Q_INVOKABLE void disconnectAll(const QString &node);
+    // {node, port, title, type} for each port a wire to or from this one can reach: outputs for an
+    // input, inputs for an output.
+    Q_INVOKABLE QVariantList connectChoices(const QString &node, const QString &port, bool input) const;
+    Q_INVOKABLE void resetField(const QString &node, const QString &field);
+    Q_INVOKABLE QString nodeGuideUrl(const QString &type) const;
+    Q_INVOKABLE bool openNodeGuide(const QString &type) const;
+    Q_INVOKABLE void disconnectOutput(const QString &node, const QString &port);
     // The catalogue's node types with an input a `portType` output can feed.
     Q_INVOKABLE QStringList nodeTypesTaking(const QString &portType) const;
     Q_INVOKABLE void setField(const QString &node, const QString &field, const QVariant &value);
@@ -279,6 +300,7 @@ private:
     LuaNodesSource m_luaNodes;
     AudioSource m_audio;
     GlyphsSource m_glyphs;
+    UrlOpener m_openUrl;
     QtTextMeasurePort m_qtMeasure;
     application::TextMeasurePort *m_measure = &m_qtMeasure;
     application::Settings *m_settings = nullptr;

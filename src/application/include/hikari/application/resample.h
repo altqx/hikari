@@ -3,9 +3,13 @@
 #include "hikari/application/edit_session.h"
 #include "hikari/application/visual_perspective.h"
 
+#include <cstddef>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace hikari::application {
 
@@ -16,6 +20,9 @@ struct Resolution {
 
 // PlayResX/Y as the players render them; see playersScriptResolution.
 Resolution scriptResolution(const core::Document &document);
+
+// The same shape when the two axes' scale factors differ by less than 1 %.
+bool sameShape(Resolution subs, Resolution video);
 
 // Pixels added to (+) or cut from (−) each edge of the subtitles' picture before it is scaled.
 struct Edges {
@@ -52,6 +59,8 @@ struct ResampleOptions {
     ResampleWarning unscaled;
     // A Line adjustRotations would change but cannot: it moves, animates its shape or cannot be measured.
     std::function<void(int row)> unadjusted;
+    // Sets LayoutResX/Y to this in the same step, over any value the resample scaled.
+    std::optional<Resolution> layout;
 };
 
 // Sets PlayResX/Y to `to`. When `resample` it resizes from `from` grown by the edges and, as Aegisub 3.5.1
@@ -60,5 +69,13 @@ struct ResampleOptions {
 // converted to.
 std::expected<void, CommandRefusal> changeResolution(EditSession &session, Resolution from, Resolution to,
                                                      bool resample, const ResampleOptions &options = {});
+
+enum class ResolutionChoice { AsMade, Resample, Keep, Stretch, SizeOnly };
+
+// A script laid out at `subs` holding one dialogue line and one sign, as `choice` leaves it for a `video`
+// picture: resampled by resizeSubtitles, or with only PlayResX/Y changed, when SizeOnly also dashes where
+// the sign was on the picture. AsMade and Keep leave it as laid out.
+std::vector<std::byte> resolutionPreviewScript(Resolution subs, Resolution video, ResolutionChoice choice,
+                                               std::u8string_view line, std::u8string_view sign);
 
 }

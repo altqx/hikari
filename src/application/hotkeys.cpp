@@ -286,6 +286,9 @@ constexpr HotkeyAction kActions[] = {
         {"EDITBOX_SPLIT_AT_CURSOR_ESTIMATE", 3120},
         {"EDITBOX_SPLIT_AT_CURSOR_KEEP", 3121},
         {"EDITBOX_SPLIT_AT_CURSOR_VIDEO", 3122},
+        {"EDITBOX_SHOW_AS_IT_WAS", 3123},
+        {"EDITBOX_REVERT_LINE", 3124},
+        {"EDITBOX_INSERT_AS_IT_WAS", 3125},
         {"EDITBOX_TRIGGER_COMPLETION", 3126},
         // MUST KILL: ids 1005-1009 run as id + 10, so new audio ids start past 1027
         {"AUDIO_KARAOKE_SPLIT", 1028},
@@ -476,6 +479,7 @@ constexpr HotkeyAction kActions[] = {
         {"GLOBAL_IMPORT_TEXT", 5375},
         {"NODE_GRAPH_ADD_NODE", 6001},
         {"NODE_GRAPH_SELECT_ALL", 6006},
+        {"NODE_GRAPH_RENAME", 6007},
         {"NODE_GRAPH_DELETE", 6008},
         {"NODE_GRAPH_GROUP", 6011},
         {"NODE_GRAPH_ENTER_GROUP", 6013},
@@ -493,6 +497,7 @@ constexpr HotkeyAction kActions[] = {
         {"NODE_GRAPH_MOVE_RIGHT", 6025},
         {"NODE_GRAPH_MOVE_UP", 6026},
         {"NODE_GRAPH_MOVE_DOWN", 6027},
+        {"NODE_GRAPH_ABOUT", 6028},
 };
 
 struct NameRow {
@@ -567,6 +572,9 @@ constexpr NameRow kNames[] = {
         {3120, "Split at the cursor, estimating times"},
         {3121, "Split at the cursor, keeping times"},
         {3122, "Split at the cursor, at the video frame"},
+        {3123, "Show the line as it was"},
+        {3124, "Revert the line"},
+        {3125, "Insert the line as it was"},
         {3126, "Trigger completion"},
         {4552, "Make times continuous with the next line"},
         {4551, "Make times continuous with the previous line"},
@@ -633,7 +641,7 @@ constexpr NameRow kNames[] = {
         {5030, "Shift times…"},
         {5019, "Close audio"},
         {5010, "Replace…"},
-        {5028, "Font collector"},
+        {5028, "Collect fonts…"},
         {5112, "User guide"},
         {5111, "Credits"},
         {5029, "Cycle tags in the Grid"},
@@ -938,6 +946,7 @@ constexpr NameRow kNames[] = {
         {5375, "Import text…"},
         {6001, "Add node…"},
         {6006, "Select all"},
+        {6007, "Rename…"},
         {6008, "Delete"},
         {6011, "Group"},
         {6013, "Go into the group"},
@@ -955,6 +964,7 @@ constexpr NameRow kNames[] = {
         {6025, "Move the selection right"},
         {6026, "Move the selection up"},
         {6027, "Move the selection down"},
+        {6028, "About this node"},
 };
 
 struct DefaultRow {
@@ -1067,6 +1077,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {5338, GlobalHotkey, "Typesetting graph…", "Ctrl-Shift-G"},
         {6001, NodeGraphHotkey, "Add node…", "Shift-A"},
         {6006, NodeGraphHotkey, "Select all", "Ctrl-A"},
+        {6007, NodeGraphHotkey, "Rename…", "F2"},
         {6008, NodeGraphHotkey, "Delete", "Delete"},
         {6011, NodeGraphHotkey, "Group", "Ctrl-G"},
         {6013, NodeGraphHotkey, "Go into the group", "Enter"},
@@ -1084,6 +1095,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {6025, NodeGraphHotkey, "Move the selection right", "Ctrl-Right"},
         {6026, NodeGraphHotkey, "Move the selection up", "Ctrl-Up"},
         {6027, NodeGraphHotkey, "Move the selection down", "Ctrl-Down"},
+        {6028, NodeGraphHotkey, "About this node", "F1"},
 };
 constexpr DefaultRow kAudioDefaults[] = {
         {1010, AudioHotkey, "Apply changes", "Enter"},
