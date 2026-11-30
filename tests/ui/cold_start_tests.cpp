@@ -160,10 +160,11 @@ private slots:
     {
         load(true);
         QVERIFY(application->gettingStartedDue());
+        QObject firstFrame;
         bool framed = false;
         bool openBeforeTheFrame = false;
         connect(
-            window, &QQuickWindow::frameSwapped, this,
+            window, &QQuickWindow::frameSwapped, &firstFrame,
             [&] {
                 if (std::exchange(framed, true))
                     return;
@@ -225,7 +226,23 @@ private slots:
 
     void menuRowsDrawOnTheirMenusFirstOpen()
     {
-        start();
+        load();
+        auto *menu = window->findChild<QObject *>(QStringLiteral("gridMenu"));
+        QVERIFY(menu);
+        QObject firstFrame;
+        int gridRowsAtTheFirstFrame = -1;
+        connect(
+            window, &QQuickWindow::frameSwapped, &firstFrame,
+            [&] {
+                if (gridRowsAtTheFirstFrame < 0)
+                    gridRowsAtTheFirstFrame = menu->property("count").toInt();
+            },
+            Qt::QueuedConnection);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(gridRowsAtTheFirstFrame >= 0);
+        QCOMPARE(gridRowsAtTheFirstFrame, 0);
+        QTRY_VERIFY2(menu->property("count").toInt() > 30, "the grid menu is built after the first frame");
+
         const QList<QObject *> everything = window->findChildren<QObject *>();
         qInfo("%lld objects at start", static_cast<long long>(everything.size()));
         QList<QObject *> waiting;
@@ -235,13 +252,12 @@ private slots:
         QVERIFY2(waiting.size() > 100, qPrintable(QString::number(waiting.size())));
         for (QObject *row : waiting)
             QVERIFY2(!drawn(row), qPrintable(row->property("text").toString()));
-        for (const char *name : {"gridMenu", "videoContextMenu", "audioMoreMenu", "lineTextMenu"}) {
+        for (const char *name : {"videoContextMenu", "audioMoreMenu", "lineTextMenu"}) {
             auto *lazy = window->findChild<QObject *>(QLatin1StringView(name));
             QVERIFY2(lazy && lazy->property("count").toInt() == 0, name);
         }
 
-        auto *menu = window->findChild<QObject *>(QStringLiteral("gridMenu"));
-        QVERIFY(menu && menu->property("hasOpened") == false);
+        QVERIFY(menu->property("hasOpened") == false);
         QElapsedTimer opening;
         opening.start();
         QVERIFY(QMetaObject::invokeMethod(menu, "open"));

@@ -11876,6 +11876,7 @@ ApplicationWindow {
             root.workspaceLayout.resumeMode("Karaoke")
         if (root.app.gettingStartedDue())
             root.afterFirstFrame(() => root.lazy(gettingStartedDialogLoader).openSetup())
+        root.afterFirstFrame(() => gridMenu.build())
         if (root.shellWindow === 0 && root.automationReset?.due)
             Qt.callLater(() => root.lazy(automationResetDialogLoader).open())
         if (root.shellWindow === 0 && root.crashReports.pending.length > 0
