@@ -918,6 +918,51 @@ Window {
         QCOMPARE(window->property("chipOn").value<QColor>(), window->property("accent").value<QColor>());
     }
 
+    void aJoinedPrimaryButtonPairHasNoNotchAtTheSeam()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import Hikari.Ui
+Window {
+    width: 200; height: 60
+    color: "magenta"
+    property color accent: Theme.accent
+    property alias apply: apply
+    property alias arrow: arrow
+    Row {
+        PrimaryButton { id: apply; text: "Apply"; joinedEdges: Qt.RightEdge }
+        PrimaryButton { id: arrow; text: "⌄"; implicitWidth: 24; joinedEdges: Qt.LeftEdge }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/joined-buttons.qml")));
+        std::unique_ptr<QObject> created(component.create());
+        QVERIFY2(created, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(created.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *apply = window->property("apply").value<QQuickItem *>();
+        auto *arrow = window->property("arrow").value<QQuickItem *>();
+        const QColor accent = window->property("accent").value<QColor>();
+        QCOMPARE(arrow->x(), apply->width());
+        const QImage shot = window->grabWindow();
+        const qreal dpr = window->effectiveDevicePixelRatio();
+        const auto at = [&](qreal x, qreal y) { return shot.pixelColor(QPoint(int(x * dpr), int(y * dpr))); };
+        const qreal seam = apply->width();
+        const qreal bottom = apply->height() - 0.5;
+        for (const qreal x : {seam - 0.5, seam + 0.5})
+            for (const qreal y : {0.5, bottom})
+                QVERIFY2(at(x, y) == accent, qPrintable(QStringLiteral("seam %1,%2 is %3").arg(x).arg(y).arg(at(x, y).name())));
+        QVERIFY(at(0.5, 0.5) != accent);
+        QVERIFY(at(seam + arrow->width() - 0.5, 0.5) != accent);
+        auto *divider = arrow->findChild<QQuickItem *>(QStringLiteral("primaryButtonDivider"));
+        QVERIFY(divider);
+        QVERIFY(divider->isVisible());
+        QVERIFY(!apply->findChild<QQuickItem *>(QStringLiteral("primaryButtonDivider"))->isVisible());
+    }
+
     void comboBoxFieldCarriesTheBoxName()
     {
         QCOMPARE(QQuickStyle::name(), QStringLiteral("HikariStyle"));
