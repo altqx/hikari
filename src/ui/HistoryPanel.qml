@@ -162,7 +162,7 @@ FocusScope {
                                 objectName: "historyTouched"
                                 text: step.modelData.touched
                                 visible: text.length > 0
-                                color: step.undone ? Theme.disabled : Theme.muted
+                                color: step.undone ? Theme.disabled : step.current ? Theme.text : Theme.muted
                             }
                         }
                     }

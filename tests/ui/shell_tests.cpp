@@ -3864,17 +3864,23 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "showHistory"));
         QTRY_VERIFY(panelShown("historyDock"));
         auto *list = item("historyList");
-        const auto shownTouched = [&] {
-            QStringList out;
+        const auto touchedLabels = [&] {
+            QList<QQuickItem *> out;
             std::vector<QQuickItem *> pending{list};
             while (!pending.empty()) {
                 QQuickItem *at = pending.back();
                 pending.pop_back();
                 if (at->objectName() == QLatin1String("historyTouched") && at->isVisible())
-                    out << at->property("text").toString();
+                    out << at;
                 for (auto *child : at->childItems())
                     pending.push_back(child);
             }
+            return out;
+        };
+        const auto shownTouched = [&] {
+            QStringList out;
+            for (auto *label : touchedLabels())
+                out << label->property("text").toString();
             out.sort();
             return out;
         };
@@ -3887,6 +3893,22 @@ private slots:
         QCOMPARE(steps[0].toMap().value(QStringLiteral("touched")).toString(), QString());
         const QStringList expected{QStringLiteral("6 lines"), QStringLiteral("line 46")};
         QTRY_COMPARE(shownTouched(), expected);
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
+        for (const auto code : ui::theme::kCodes) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            const auto labels = touchedLabels();
+            const auto current = std::ranges::find_if(labels, [](QQuickItem *label) {
+                return label->property("text").toString() == QLatin1String("6 lines");
+            });
+            QVERIFY(current != labels.end());
+            const double ratio = ui::theme::contrastRatio((*current)->property("color").value<QColor>(),
+                                                          ui::theme::current().roles.select);
+            QVERIFY2(ratio >= 4.5, qPrintable(ui::theme::codeName(code) + QStringLiteral(": %1:1").arg(ratio)));
+        }
+        settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(ui::theme::kCodes.front()));
 
         QVERIFY(editor.undo());
         QTRY_COMPARE(editor.historyCursor(), 1);
@@ -3980,6 +4002,17 @@ private slots:
             QTRY_VERIFY2(panelShown("historyDock"), qPrintable(sideBars()));
             shoot(QStringLiteral("editing-menu"), size);
         }
+        const QSize size(1366, 768);
+        window->resize(size);
+        QTRY_COMPARE(window->size(), size);
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Timing")));
+        QVERIFY(application->workspaceLayout().resetCurrentLayout());
+        QVERIFY(application->editor().undo());
+        QVERIFY(application->editor().undo());
+        QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(panelShown("historyDock"));
+        shoot(QStringLiteral("timing-undone"), size);
         restoreSideBars(bars);
     }
 
