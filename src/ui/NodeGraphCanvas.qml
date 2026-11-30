@@ -127,6 +127,18 @@ Pane {
         }
         return best
     }
+    function wireLength(w) {
+        const ends = w ? wireEnds(w) : null
+        if (!ends)
+            return 0
+        let length = 0, last = ends.a
+        for (let i = 1; i <= 16; ++i) {
+            const next = wirePoint(ends, i / 16)
+            length += Math.hypot(next.x - last.x, next.y - last.y)
+            last = next
+        }
+        return length * zoom
+    }
     function wireMiddle(w) {
         const ends = w ? wireEnds(w) : null
         if (!ends)
@@ -784,7 +796,6 @@ Pane {
                         z: 2
                         width: parent.width - 8
                         sourceComponent: Column {
-                            spacing: 2
                             TextField {
                                 id: renameField
                                 objectName: "nodeRenameField"
@@ -792,8 +803,16 @@ Pane {
                                 font.pixelSize: 11
                                 text: card.node.id
                                 selectByMouse: true
+                                readonly property string problem: text === card.node.id ? "" : root.controller.nodeNameRefusal(card.node.id, text)
                                 Accessible.name: qsTr("Node name")
-                                readonly property string problem: root.controller.nodeNameRefusal(card.node.id, text)
+                                Accessible.description: problem
+                                background: Rectangle {
+                                    color: Theme.field
+                                    radius: 2
+                                    border.width: renameField.problem !== "" || renameField.activeFocus ? 2 : 1
+                                    border.color: renameField.problem !== "" ? Theme.danger
+                                                : renameField.activeFocus ? Theme.focus : Theme.line
+                                }
                                 Component.onCompleted: {
                                     forceActiveFocus()
                                     selectAll()
@@ -804,21 +823,31 @@ Pane {
                                 Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
                             }
                             Rectangle {
-                                visible: renameField.problem !== "" && renameField.text !== card.node.id
+                                visible: renameField.problem !== ""
                                 width: parent.width
-                                height: visible ? renameProblem.implicitHeight + 6 : 0
-                                radius: 3
-                                color: Theme.panel
+                                height: visible ? Math.max(renameProblemIcon.height, renameProblem.implicitHeight) + 12 : 0
+                                radius: 6
+                                color: Theme.raised
                                 border.width: 1
-                                border.color: Theme.danger
+                                border.color: Theme.line
+                                Icon {
+                                    id: renameProblemIcon
+                                    x: 6
+                                    y: 6
+                                    iconRole: "notice-warning"
+                                    size: 14
+                                    color: Theme.danger
+                                    accentColor: Theme.danger
+                                }
                                 Label {
                                     id: renameProblem
                                     objectName: "nodeRenameProblem"
-                                    x: 4
-                                    y: 3
-                                    width: parent.width - 8
+                                    x: renameProblemIcon.x + renameProblemIcon.width + 6
+                                    y: 6
+                                    width: parent.width - x - 6
                                     wrapMode: Text.Wrap
                                     font.pixelSize: 11
+                                    color: Theme.text
                                     textFormat: Text.PlainText
                                     text: renameField.problem
                                 }
@@ -1013,6 +1042,7 @@ Pane {
             readonly property var wire: root.hoveredWire ?? root.selectedWire
             readonly property point middle: wire ? root.wireMiddle(wire) ?? Qt.point(0, 0) : Qt.point(0, 0)
             visible: wire !== null && root.editable && root.pending === null && root.landingWire === null
+                     && root.wireLength(wire) >= 64
             x: middle.x - width / 2
             y: middle.y - height / 2
             width: 22

@@ -266,11 +266,19 @@ private slots:
     {
         QString from, to;
         wireTwoNodes(from, to);
+        auto *plus = named(m_view->contentItem(), QStringLiteral("nodeWireInsert"));
+        QVERIFY(plus);
+        canvas()->setProperty("zoom", 0.15);
+        canvas()->setProperty("hoveredWire", wireInto(to, QStringLiteral("a")));
+        QVERIFY(!plus->isVisible());
+        canvas()->setProperty("zoom", 1.0);
+        QVERIFY(plus->isVisible());
+        canvas()->setProperty("hoveredWire", QVariant::fromValue(nullptr));
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "centreOn", Q_ARG(QVariant, to)));
+
         const QPoint middle = alongWire(wireInto(to, QStringLiteral("a")), 0.5).toPoint();
         QTest::mouseMove(m_view.get(), middle - QPoint(0, 1));
         QTest::mouseMove(m_view.get(), middle);
-        auto *plus = named(m_view->contentItem(), QStringLiteral("nodeWireInsert"));
-        QVERIFY(plus);
         QTRY_VERIFY(plus->isVisible());
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, middle);
         QObject *add = popup(QStringLiteral("nodeAddPopup"));
