@@ -850,7 +850,8 @@ ApplicationWindow {
     }
     function sideBarRoom() {
         const shown = (root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)
-        const middleLeast = root.arrangementSettled ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
+        const middleLeast = root.arrangementSettled && Docking.layoutMinimumRevision >= 0
+                            ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
         return Math.floor(Math.max(SideBarModel.minimumWidth, (root.width - middleLeast) / Math.max(1, shown)))
     }
     function sideBarWidth(width) {
