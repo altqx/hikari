@@ -1,7 +1,7 @@
 # Owned overlay of the vcpkg kddockwidgets port (docs/docking.md, ADR 0017):
 # release v2.5.1 at commit 674f28453219dddedafd4b8f33cf094e8e546be3, the QtQuick
 # frontend only, built against the provisioned official Qt (HIKARI_QT_PREFIX,
-# passed through by the Hikari triplets and part of the package ABI). Used under
+# passed through by the Hikari triplets; HIKARI_QT_ABI is the package ABI). Used under
 # its GPL-3.0 option with the repository's GPLv3 distribution.
 if(NOT DEFINED ENV{HIKARI_QT_PREFIX} OR NOT EXISTS "$ENV{HIKARI_QT_PREFIX}/lib/cmake/Qt6/Qt6Config.cmake")
     message(FATAL_ERROR "kddockwidgets needs HIKARI_QT_PREFIX pointing at the provisioned Qt")

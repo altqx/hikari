@@ -3,9 +3,12 @@ set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_CMAKE_SYSTEM_NAME Linux)
 set(VCPKG_BUILD_TYPE release)
-# The provisioned Qt prefix reaches ports that build against Qt (spix); tracked,
-# so a different Qt changes the package ABI hash.
-set(VCPKG_ENV_PASSTHROUGH HIKARI_QT_PREFIX)
+# Only the ports built against the provisioned Qt see it. Its path lives in the workspace, so it stays out of the
+# ABI hash; HIKARI_QT_ABI (Qt version and lock file hash) is hashed instead.
+if(PORT MATCHES "^(kddockwidgets|qtkeychain|spix)$")
+    set(VCPKG_ENV_PASSTHROUGH HIKARI_QT_ABI)
+    set(VCPKG_ENV_PASSTHROUGH_UNTRACKED HIKARI_QT_PREFIX)
+endif()
 # Test frameworks are compiled with the project's language standard, so their
 # library and the tests agree on char8_t and other C++20+ features regardless
 # of each compiler's default standard.
