@@ -1,5 +1,5 @@
 qt_add_library(hikari_ui STATIC line_table_model.cpp line_table_model.h line_grid.cpp line_grid.h line_grid_accessible.cpp line_grid_accessible.h
-    shell_controller.cpp shell_controller.h line_editor_controller.cpp line_editor_controller.h
+    shell_controller.cpp shell_controller.h line_editor_controller.cpp line_editor_controller.h diff_html.cpp diff_html.h
     automation_dialog_controller.cpp automation_dialog_controller.h script_dialog_memory.cpp script_dialog_memory.h video_presenter.cpp video_presenter.h
     automation_manager_controller.cpp automation_manager_controller.h template_editor_controller.cpp template_editor_controller.h node_effects_controller.cpp node_effects_controller.h node_effects_controller_form.cpp node_effects_controller_canvas.cpp node_field_values.cpp node_field_values.h node_catalogue_text.cpp node_catalogue_text.h
     automation_services_qt.cpp automation_services_qt.h video_controller.cpp video_controller.h
@@ -66,7 +66,7 @@ list(APPEND hikari_ui_qml_files AlignToVideoDialog.qml)
 list(APPEND hikari_ui_qml_files TrackColourDialog.qml FindFadeDialog.qml VideoPointPicker.qml)
 list(APPEND hikari_ui_qml_files LyricsImportDialog.qml)
 list(APPEND hikari_ui_qml_files TextImportDialog.qml)
-list(APPEND hikari_ui_qml_files ExportDialog.qml)
+list(APPEND hikari_ui_qml_files ExportDialog.qml ExportReport.qml RunCard.qml)
 list(APPEND hikari_ui_qml_files SettingsImportDialog.qml SettingsImportReview.qml)
 list(APPEND hikari_ui_qml_files GettingStartedDialog.qml)
 list(APPEND hikari_ui_qml_files FontCatalogBar.qml FontCatalogWindow.qml FontsFromSubtitlesDialog.qml)
