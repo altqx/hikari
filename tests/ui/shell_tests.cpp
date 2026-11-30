@@ -5916,7 +5916,7 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, at);
         QTRY_VERIFY2(popup->property("opened").toBool(),
                      qPrintable(QStringLiteral("arrow at %1,%2 in %3x%4").arg(at.x()).arg(at.y()).arg(window->width()).arg(window->height())));
-        QVERIFY(box->hasActiveFocus());
+        QTRY_VERIFY(box->hasActiveFocus());
         QCOMPARE(shown(), all);
         QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
         typeText(window, QStringLiteral("t"));
@@ -39434,6 +39434,20 @@ private slots:
         auto *window = qobject_cast<QQuickWindow *>(dialog);
         QTRY_VERIFY(window->isVisible());
         QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *rows = dialogItem("settingsDialog", "settingsRows");
+        auto *footer = dialogItem("settingsDialog", "dialogFooter");
+        QVERIFY(rows && footer);
+        QFile sizes(out + QStringLiteral("/pf1-sizes.txt"));
+        QVERIFY(sizes.open(QIODevice::WriteOnly | QIODevice::Text));
+        sizes.write(QStringLiteral("window %1x%2\npage %3x%4\nfooter %5 high, %6 from the bottom\n")
+                        .arg(window->width())
+                        .arg(window->height())
+                        .arg(rows->width())
+                        .arg(rows->height())
+                        .arg(footer->height())
+                        .arg(window->height() - footer->mapToScene(QPointF(0, footer->height())).y())
+                        .toUtf8());
+        sizes.close();
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
         QTRY_VERIFY(!window->isVisible());
         const auto shoot = [&](QQuickWindow *shown, const QString &file) {
