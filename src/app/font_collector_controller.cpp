@@ -663,7 +663,7 @@ void FontCollectorController::logRenderer(const CollectorReview &review)
              kWarning);
     send(problems, kWarning);
     if (reproduced)
-        send(QCoreApplication::translate("HikariSub.Fonts", "The collected fonts alone reproduce every frame.") + u'\n', kNormal);
+        send(QCoreApplication::translate("HikariSub.Fonts", "With the collected fonts alone, every frame looks as it does on this computer.") + u'\n', kNormal);
 }
 
 void FontCollectorController::logSummary(const CollectorReview &review, const CollectorResult &result)
@@ -722,7 +722,7 @@ void FontCollectorController::logSummary(const CollectorReview &review, const Co
 
 void FontCollectorController::logFinished()
 {
-    send(QStringLiteral("\n") + QCoreApplication::translate("HikariSub.Fonts", "Finished in %1ms").arg(srtTime(m_elapsed)), kNormal);
+    send(QStringLiteral("\n") + QCoreApplication::translate("HikariSub.Fonts", "Finished in %1").arg(srtTime(m_elapsed)), kNormal);
 }
 
 void FontCollectorController::prepared(std::expected<CollectorReview, application::FontError> review)

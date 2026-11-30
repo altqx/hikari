@@ -28355,7 +28355,7 @@ private slots:
         QVERIFY(automation.keepLog());
         QTRY_VERIFY(card->isVisible());
         QCOMPARE(automation.cardState(), QStringLiteral("problems"));
-        QCOMPARE(item("automationCardTitle")->property("text").toString(), QStringLiteral("Templated named problems"));
+        QCOMPARE(item("automationCardTitle")->property("text").toString(), QStringLiteral("Templated reported problems"));
         QVERIFY(card->property("logOpen").toBool());
         QTRY_VERIFY(item("automationCardLogToggle")->isVisible());
         QVERIFY(item<QObject>("automationCardLog")->property("count").toInt() > 0);

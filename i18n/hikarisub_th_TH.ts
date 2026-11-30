@@ -1953,7 +1953,7 @@ Output device: %2</source>
         <translation>ยกเลิก %1 แล้ว</translation>
     </message>
     <message>
-        <source>%1 named problems</source>
+        <source>%1 reported problems</source>
         <translation>%1 แจ้งปัญหา</translation>
     </message>
     <message>
@@ -6850,8 +6850,8 @@ Output device: %2</source>
         <translation>วิดีโอแสดงคำบรรยายผ่าน %1 ซึ่งการตรวจนี้ไม่ได้ยืนยันผลลัพธ์ของตัวนั้น</translation>
     </message>
     <message>
-        <source>The collected fonts alone reproduce every frame.</source>
-        <translation>แบบอักษรที่รวบรวมไว้เพียงอย่างเดียวแสดงผลได้ตรงทุกเฟรม</translation>
+        <source>With the collected fonts alone, every frame looks as it does on this computer.</source>
+        <translation>เมื่อใช้แบบอักษรที่รวบรวมไว้เพียงอย่างเดียว ทุกเฟรมจะแสดงผลเหมือนบนคอมพิวเตอร์เครื่องนี้</translation>
     </message>
     <message>
         <source>found</source>
@@ -6930,8 +6930,8 @@ Output device: %2</source>
         <translation>เลิกทำจะนำออกจาก “%1” ในขั้นตอนเดียว</translation>
     </message>
     <message>
-        <source>Finished in %1ms</source>
-        <translation>เสร็จสิ้นใน %1 มิลลิวินาที</translation>
+        <source>Finished in %1</source>
+        <translation>เสร็จสิ้นใน %1</translation>
     </message>
     <message>
         <source>Cancelled; nothing was written.</source>

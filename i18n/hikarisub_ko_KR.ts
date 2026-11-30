@@ -1953,7 +1953,7 @@ Output device: %2</source>
         <translation>%1 취소됨</translation>
     </message>
     <message>
-        <source>%1 named problems</source>
+        <source>%1 reported problems</source>
         <translation>%1: 문제 보고됨</translation>
     </message>
     <message>
@@ -6850,8 +6850,8 @@ Output device: %2</source>
         <translation>영상은 %1(으)로 자막을 표시하며, 이 검사는 그 출력을 확인하지 않습니다.</translation>
     </message>
     <message>
-        <source>The collected fonts alone reproduce every frame.</source>
-        <translation>수집한 글꼴만으로 모든 프레임이 재현됩니다.</translation>
+        <source>With the collected fonts alone, every frame looks as it does on this computer.</source>
+        <translation>수집한 글꼴만으로도 모든 프레임이 이 컴퓨터에서와 똑같이 보입니다.</translation>
     </message>
     <message>
         <source>found</source>
@@ -6930,8 +6930,8 @@ Output device: %2</source>
         <translation>실행 취소하면 “%1”에서 한 번에 제거됩니다.</translation>
     </message>
     <message>
-        <source>Finished in %1ms</source>
-        <translation>%1ms 만에 완료</translation>
+        <source>Finished in %1</source>
+        <translation>%1 만에 완료</translation>
     </message>
     <message>
         <source>Cancelled; nothing was written.</source>
