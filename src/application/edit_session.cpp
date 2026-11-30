@@ -3,6 +3,7 @@
 #include "hikari/core/line_groups.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -161,7 +162,7 @@ struct LinesTouched {
     std::size_t row = 0;
 };
 
-std::vector<bool> outsideLongestIncreasingRun(const std::vector<std::size_t> &order)
+boost::dynamic_bitset<> outsideLongestIncreasingRun(const std::vector<std::size_t> &order)
 {
     std::vector<std::size_t> tails;
     std::vector<std::ptrdiff_t> previous(order.size(), -1);
@@ -174,9 +175,10 @@ std::vector<bool> outsideLongestIncreasingRun(const std::vector<std::size_t> &or
         else
             tails[std::size_t(at)] = i;
     }
-    std::vector<bool> moved(order.size(), true);
+    boost::dynamic_bitset<> moved(order.size());
+    moved.set();
     for (auto i = tails.empty() ? std::ptrdiff_t(-1) : std::ptrdiff_t(tails.back()); i >= 0; i = previous[std::size_t(i)])
-        moved[std::size_t(i)] = false;
+        moved.reset(std::size_t(i));
     return moved;
 }
 
@@ -193,7 +195,7 @@ LinesTouched linesTouched(const core::Document &before, const core::Document &af
         ++touched.lines;
         touched.row = row + 1;
     };
-    std::vector<bool> kept(old.size(), false);
+    boost::dynamic_bitset<> kept(old.size());
     std::vector<std::size_t> keptOrder;
     std::vector<std::size_t> keptRows;
     const auto now = after.lines();
@@ -203,7 +205,7 @@ LinesTouched linesTouched(const core::Document &before, const core::Document &af
             touch(row);
             continue;
         }
-        kept[it->second] = true;
+        kept.set(it->second);
         if (!sameLine(*old[it->second], *now[row])) {
             touch(row);
             continue;
