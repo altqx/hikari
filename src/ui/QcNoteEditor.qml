@@ -173,12 +173,16 @@ Pane {
             Button {
                 objectName: "qcNoteCancel"
                 text: qsTr("Cancel")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Cancel (Esc)")
                 onClicked: editor.cancel()
             }
             PrimaryButton {
                 objectName: "qcNoteSave"
                 text: editor.adding ? qsTr("Add note") : qsTr("Save")
                 enabled: editor.canSave
+                ToolTip.visible: hovered
+                ToolTip.text: editor.adding ? qsTr("Add note (Ctrl+Enter)") : qsTr("Save (Ctrl+Enter)")
                 onClicked: editor.trySave()
             }
         }
