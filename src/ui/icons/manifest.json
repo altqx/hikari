@@ -4506,18 +4506,6 @@
    ]
   },
   {
-   "role": "recent-projects",
-   "file": "recent-projects.svg",
-   "label": "Recent projects",
-   "accent": true,
-   "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "menu:file",
-    "home"
-   ]
-  },
-  {
    "role": "close-project",
    "file": "close-project.svg",
    "label": "Close project",
