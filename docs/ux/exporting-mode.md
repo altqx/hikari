@@ -55,9 +55,11 @@ Q767–Q772 ([#1216](https://github.com/altqx/hikari/issues/1216) PM-4). Export 
 
 ## Collect fonts
 
-Q754. The window and its command are named **Collect fonts** (today "Font collector"), as [text-style.md](text-style.md) names a window after the command that opens it. Action is **Check fonts | Copy to a folder | Link to a folder | Zip archive** (PS-3, #1215: Link joins Q754's three, next to Copy because both fill a folder) and Save to with **Browse…**. The footer holds **Close** and **Start ▾** (primary), whose menu has **Start on all tabs**.
+Q754. The window and its command are named **Collect fonts** (today "Font collector"), as [text-style.md](text-style.md) names a window after the command that opens it. Action is **Check fonts | Copy to a folder | Link to a folder | Zip archive | Attach to subtitles** (PS-3, #1215: Link joins Q754's three, next to Copy because both fill a folder; PF-5, #1214: Attach comes last because it writes no file) and Save to with **Browse…**. The footer holds **Close** and **Start ▾** (primary), whose menu has **Start on all tabs**.
 
 **Link to a folder** works as Copy to a folder (Save to, Browse…, the Replace / Keep existing / Cancel question, the incomplete label), but links each font file into the folder. Its hint is "Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted."; with the MKV option on, a second line says "Fonts from the MKV file are copied: there's no file to link to." Start is **Link fonts**, the incomplete choice **Link it, labelled incomplete**, and the ready line "Ready to link into %1". A font with no file on this computer (an MKV attachment, a font handed over as bytes) is copied, and the summary says so. On Linux and macOS a link is a symlink to the absolute path. On Windows HikariSub tries a symlink (Developer Mode or an administrator), then a hard link (same drive only); if neither works the font isn't written and the folder gets the incomplete label.
+
+**Attach to subtitles** puts each font file into the active tab's `[Fonts]` section, under Aegisub's `_0` name, as one undo step "Attach fonts". Its hint is "Adds each font file the subtitles use to their [Fonts] section, as one step you can undo." Save to, Browse… and "Write beside the subtitles" are disabled. The MKV option is disabled too, with the line "Not with Attach to subtitles: fonts in the MKV file already travel with the video." under it. Start on all tabs is disabled, and subtitles that aren't ASS are refused with "Attachments need ASS subtitles." The ready line is "Ready to attach to %1" with the subtitles' file name. Over the ready bar, each warning of the Attachments window gets a `notice-warning` row in `warning`: a file over 10 MB, attachments that would total over 50 MB, and a font whose licence restricts embedding. Attach still goes on with every file. A font already attached under the same name asks "%n font(s) already attached to “%1”." with Replace / Keep existing / Cancel; Replace stays inside the one undo step. Start is **Attach fonts** and the incomplete choice **Attach it, incomplete**; nothing is labelled. The log says "Attached font “%1”." for each font and ends with "Undo removes them from “%1” in one step." There is no Show folder.
 
 **The list** (Q753) replaces the log. A panel with a 1-unit `line` boundary, radius 6, with a header row on `raised` (Font and style, File, Lines) and one row per font and style:
 
@@ -101,6 +103,12 @@ DS decided Link to a folder on 2026-11-24 as part of [#1215](https://github.com/
 | Card | Decision |
 | --- | --- |
 | PS-3 | Link to a folder is the third Action, next to Copy; a font with no file is copied and the summary says so; on Windows a symlink, then a hard link, else the font isn't written |
+
+The coordinator approved Attach to subtitles on 2026-11-25 as the last row of [#1214](https://github.com/altqx/hikari/issues/1214), with the Attachments window's decisions:
+
+| Card | Decision |
+| --- | --- |
+| PF-5 | Attach to subtitles is the last Action; it attaches to the active tab only, as one undo step; same-name fonts ask Replace / Keep existing; the MKV option is disabled with a line saying why; the Attachments window's size and licence warnings show in the review, and Attach still goes on |
 
 The owner said "yes to all lgtm" to the Before export board on 2026-11-18 ([#1209](https://github.com/altqx/hikari/issues/1209#issuecomment-6957457130)); the step names Remove tags and Set unknown styles to Default were approved with it:
 

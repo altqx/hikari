@@ -7,6 +7,7 @@
 #include "hikari/app/ai_plugins.h"
 #include "hikari/app/ai_scripts.h"
 #include "hikari/app/api_host.h"
+#include "hikari/app/attachment_files.h"
 #include "hikari/app/automation_hotkeys_controller.h"
 #include "hikari/app/settings_import_controller.h"
 #include "hikari/app/settings_import_store.h"
@@ -1748,6 +1749,8 @@ private:
     std::vector<std::pair<std::shared_ptr<const std::vector<std::byte>>, std::vector<std::string>>> m_leasedFontNames;
     ui::GdiFontLeases m_gdiFonts;
     bool runFilter(const std::function<std::expected<void, application::CommandRefusal>(application::EditSession &)> &command);
+    bool attachFonts(int tab, const std::vector<AttachmentFile> &files);
+    bool attach(core::AttachmentKind kind, const std::vector<AttachmentFile> &files, bool replaceSameName);
     std::uint64_t m_seenGroupBreaks = 0;
     std::unique_ptr<application::RecoveryStore> m_recovery;
     std::unique_ptr<application::RecoveryStore> m_earlierSaves;

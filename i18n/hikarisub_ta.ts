@@ -6340,6 +6340,13 @@ Output device: %2</source>
             <numerusform>கோப்புறைக்கு நகலெடு %n கோப்புகளை நகலெடுக்கும்.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>வசன வரிகளுடன் இணை %n கோப்பைச் சேர்க்கும்.</numerusform>
+            <numerusform>வசன வரிகளுடன் இணை %n கோப்புகளைச் சேர்க்கும்.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>எழுத்துருக்களைச் சேகரிக்கிறது</translation>
@@ -6374,6 +6381,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>Zip காப்பகம்</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>வசன வரிகளுடன் இணை</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6468,8 +6479,23 @@ Output device: %2</source>
         <translation>தொடங்கு</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>வசன வரிகள் பயன்படுத்தும் ஒவ்வொரு எழுத்துரு கோப்பையும் அவற்றின் [Fonts] பகுதியில் சேர்க்கும்; இதை ஒரே படியில் செயல்தவிர்க்கலாம்.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>“%1” இல் %n எழுத்துரு ஏற்கனவே இணைக்கப்பட்டுள்ளது.</numerusform>
+            <numerusform>“%1” இல் %n எழுத்துருக்கள் ஏற்கனவே இணைக்கப்பட்டுள்ளன.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>தடிமன் சாய்வு</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>வசன வரிகளுடன் இணை என்பதுடன் கிடைக்காது: MKV கோப்பிலுள்ள எழுத்துருக்கள் ஏற்கனவே வீடியோவுடன் செல்கின்றன.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6494,6 +6520,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>நிறுத்து</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>%1 உடன் இணைக்கத் தயார்</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>முழுமையற்றதாக இணை</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>எழுத்துருக்களை இணை</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6774,6 +6812,14 @@ Output device: %2</source>
         <translation>“%1” எழுத்துரு இணைக்கப்பட்டது.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>“%1” எழுத்துரு இணைக்கப்பட்டது.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>“%1” எழுத்துருவை இணைக்க முடியாது.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>“%1” எழுத்துருவை இணைக்க முடியவில்லை: டெவலப்பர் பயன்முறையை இயக்கவும், அல்லது எழுத்துருவின் இயக்ககத்தில் உள்ள கோப்புறையைப் பயன்படுத்தவும்.</translation>
     </message>
@@ -6784,6 +6830,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>பாணிகள்: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>இணைப்புகளுக்கு ASS வசன வரிகள் தேவை.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6881,6 +6931,10 @@ Output device: %2</source>
         <translation>காணப்பட்டது</translation>
     </message>
     <message>
+        <source>attached</source>
+        <translation>இணைக்கப்பட்டது</translation>
+    </message>
+    <message>
         <source>copied</source>
         <translation>நகலெடுக்கப்பட்டது</translation>
     </message>
@@ -6905,8 +6959,16 @@ Output device: %2</source>
         <translation>%1 ஐ இணைக்க முடியாது.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>%1 ஐ இணைக்க முடியாது.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>%1 ஐ நகலெடுக்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>எதுவும் இணைக்கப்படவில்லை: “%1” இப்போது இணைப்புகளை ஏற்க முடியாது.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6937,6 +6999,10 @@ Output device: %2</source>
         <translation>வெற்றிகரமாக முடிந்தது, %1 %2.</translation>
     </message>
     <message>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>செயல்தவிர் அவற்றை “%1” இலிருந்து ஒரே படியில் நீக்கும்.</translation>
+    </message>
+    <message>
         <source>Finished in %1ms</source>
         <translation>%1ms இல் முடிந்தது</translation>
     </message>
@@ -6957,6 +7023,10 @@ Output device: %2</source>
         <translation>%1 எழுத்துருக்களின் அளவுகளும் பெயர்களும் பெறப்பட்டன, எடுத்த நேரம் %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>%1 ஐ “%2” உடன் இணைக்கத் தயார்.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>%1 ஐ “%2” காப்பகத்தில் சேர்க்கத் தயார்.</translation>
     </message>
@@ -6969,8 +7039,16 @@ Output device: %2</source>
         <translation>%1 ஐ “%2” க்கு நகலெடுக்கத் தயார்.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>இந்தச் சேகரிப்பு முழுமையடையவில்லை. நீங்கள் அதை ஏற்றுக்கொண்டால் மட்டுமே இது இணைக்கப்படும்.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>இந்தச் சேகரிப்பு முழுமையடையவில்லை. நீங்கள் அதை ஏற்றுக்கொண்டால் மட்டுமே இது எழுதப்படும், அப்போது வெளியீடு முழுமையற்றது எனக் குறிக்கப்படும்.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” ஏற்கனவே இணைக்கப்பட்டுள்ளது; அது மாற்றப்படவில்லை.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
