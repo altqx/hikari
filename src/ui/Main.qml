@@ -5892,7 +5892,8 @@ ApplicationWindow {
                 MenuSeparator { visible: fieldAiMenu.shown; height: visible ? implicitHeight : 0 }
                 InlineAiMenu {
                     id: fieldAiMenu
-                    objectName: field.objectName + "AiMenu"
+                    // MUST KILL: `field` here is InlineAiMenu's own property, which goes null when the field is destroyed first
+                    objectName: editMenu.objectName.replace(/Menu$/, "AiMenu")
                     controller: root.inlineAi
                     editor: true
                     field: field

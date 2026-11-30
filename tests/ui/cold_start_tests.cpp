@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QQmlApplicationEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
@@ -15,6 +16,7 @@
 #include <windows.h>
 #endif
 
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -46,6 +48,27 @@ public:
         });
         clock.start();
         timer.start();
+    }
+};
+
+class FirstFrame : public QObject {
+    Q_OBJECT
+    std::function<void()> atTheFirstFrame;
+
+public:
+    bool seen = false;
+
+    FirstFrame(QObject *window, std::function<void()> check)
+        : atTheFirstFrame(std::move(check))
+    {
+        QQmlProperty(window, QStringLiteral("framed")).connectNotifySignal(this, SLOT(framed()));
+    }
+
+private slots:
+    void framed()
+    {
+        if (!std::exchange(seen, true))
+            atTheFirstFrame();
     }
 };
 
@@ -160,18 +183,9 @@ private slots:
     {
         load(true);
         QVERIFY(application->gettingStartedDue());
-        QObject firstFrame;
-        bool framed = false;
         bool openBeforeTheFrame = false;
-        connect(
-            window, &QQuickWindow::frameSwapped, &firstFrame,
-            [&] {
-                if (std::exchange(framed, true))
-                    return;
-                openBeforeTheFrame = gettingStarted() != nullptr;
-            },
-            Qt::QueuedConnection);
-        QTRY_VERIFY(framed);
+        FirstFrame firstFrame(window, [&] { openBeforeTheFrame = gettingStarted() != nullptr; });
+        QTRY_VERIFY(firstFrame.seen);
         QVERIFY2(!openBeforeTheFrame, "the setup opened before the main window's first frame");
         QTRY_VERIFY(gettingStarted());
     }
@@ -229,17 +243,10 @@ private slots:
         load();
         auto *menu = window->findChild<QObject *>(QStringLiteral("gridMenu"));
         QVERIFY(menu);
-        QObject firstFrame;
         int gridRowsAtTheFirstFrame = -1;
-        connect(
-            window, &QQuickWindow::frameSwapped, &firstFrame,
-            [&] {
-                if (gridRowsAtTheFirstFrame < 0)
-                    gridRowsAtTheFirstFrame = menu->property("count").toInt();
-            },
-            Qt::QueuedConnection);
+        FirstFrame firstFrame(window, [&] { gridRowsAtTheFirstFrame = menu->property("count").toInt(); });
         QVERIFY(QTest::qWaitForWindowExposed(window));
-        QTRY_VERIFY(gridRowsAtTheFirstFrame >= 0);
+        QTRY_VERIFY(firstFrame.seen);
         QCOMPARE(gridRowsAtTheFirstFrame, 0);
         QTRY_VERIFY2(menu->property("count").toInt() > 30, "the grid menu is built after the first frame");
 
