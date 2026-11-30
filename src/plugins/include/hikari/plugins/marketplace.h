@@ -103,6 +103,23 @@ struct IndexRefusal {
 std::expected<MarketIndex, IndexRefusal> readIndex(std::span<const std::byte> bytes, std::string_view signature,
                                                    std::span<const minisign::PublicKey> trusted, std::int64_t highestSeen);
 
+inline constexpr std::size_t kMaxIndexTextsBytes = 8 * 1024 * 1024;
+
+// index-i18n.json: the marketplace's text in other languages, for the index.json of the same serial.
+struct MarketTexts {
+    // By plugin id, version and language, the text at a JSON pointer into the version's entry in index.json.
+    api::Json plugins = api::Json::object();
+};
+
+// The texts when `bytes` is at most kMaxIndexTextsBytes, the signature verifies with `trusted`, and its trusted comment
+// names index-i18n.json and `serial`; nothing otherwise, and the marketplace shows English.
+std::optional<MarketTexts> readIndexTexts(std::span<const std::byte> bytes, std::string_view signature,
+                                          std::span<const minisign::PublicKey> trusted, std::int64_t serial);
+
+// `listed` in `locale` ("" for English), looked up as hikari.i18n.t does. Only the name, summary, description, screenshot
+// captions, permission reasons and files titles change, and only where the listing already has that text.
+ListedVersion inLanguage(ListedVersion listed, std::string_view id, const MarketTexts &texts, std::string_view locale);
+
 // Why downloaded bytes aren't the package the index lists, or nothing.
 std::optional<std::string> listedPackageProblem(const ListedVersion &listed, std::span<const std::byte> bytes);
 // Why the package's manifest doesn't match its listing: another id, version, tier or API, or
