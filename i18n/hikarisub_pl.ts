@@ -4759,6 +4759,26 @@ Urządzenie wyjściowe: %2</translation>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>Znaki na sekundę. Wartość powinna wynosić %1 lub mniej.</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>Podziel tutaj</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>Oszacuj czasy</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>Zachowaj czasy</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>Na klatce wideo</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>Nie ma nic do podzielenia: obie części muszą zawierać tekst.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -8049,6 +8069,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>Tagi na liście napisów: Ukryj</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>Jako karaoke</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>Według sylab karaoke</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>Zachowaj układ</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -10315,6 +10347,26 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>Move lines down</source>
         <translation>Przenieś linijki w dół</translation>
     </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>Podziel w miejscu kursora, szacując czasy</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>Podziel w miejscu kursora, zachowując czasy</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>Podziel w miejscu kursora, na klatce wideo</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>Podziel według sylab karaoke</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>Złącz jako karaoke</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.InlineAi</name>
@@ -11021,6 +11073,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Wybierz dwa różne style.</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>Tutaj pojawiają się pary linijek romaji i kanji.</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>Brak linijek karaoke w “%1”</translation>
     </message>
@@ -11055,6 +11111,10 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%1 z %2 grup</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>Tutaj pojawiają się sylaby pary i ich kanji.</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -18766,6 +18826,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>Nie można zapisać project.toml.</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>Zachowuj układ przy dzieleniu według sylab karaoke</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18832,6 +18896,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1 wskazuje tekst %2 w %3, ale i18n/en.json go nie zawiera.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -22628,6 +22696,10 @@ ponieważ została zmieniona.</translation>
     <message>
         <source>Autosaves</source>
         <translation>Autozapisy</translation>
+    </message>
+    <message>
+        <source>Delete old autosaves</source>
+        <translation>Usuń stare autozapisy</translation>
     </message>
     <message>
         <source>Search autosaves</source>
@@ -30409,6 +30481,30 @@ bądź brakuje kodeków czy też splittera</translation>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>Rysuj odręcznie: przytrzymaj i rysuj.</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>Przeciągnij, aby narysować prostokąt, według którego linijka zostanie ustawiona zgodnie z wyrównaniem. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>Kliknij punkt, za którym podąża linijka, przewiń wideo dalej i kliknij ten sam punkt ponownie. Przeciągnij dowolny z punktów, aby go poprawić.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>Przeciągnij prostokąt, w który ma się zmieścić tekst; prawym przyciskiem – prostokąt wokół tekstu w obecnej postaci. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>Przeciągnij prostokąt, w który ma się zmieścić tekst. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>Kliknij dwa punkty wzdłuż krawędzi na obrazie; tekst obróci się do niej. Przeciągnij dowolny z punktów, aby go poprawić.</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>Przeciągnij prostokąt, aby narysować kształt. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>

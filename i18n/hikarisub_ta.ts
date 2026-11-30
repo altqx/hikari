@@ -4718,6 +4718,26 @@ Output device: %2</source>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>நொடிக்கு எழுத்துகள். அதை %1 அல்லது அதற்குக் குறைவாக வைக்கவும்.</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>இங்கே பிரி</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>நேரங்களை மதிப்பிடு</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>நேரங்களை வைத்திரு</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>வீடியோ சட்டகத்தில்</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>பிரிக்க எதுவும் இல்லை: இரு பாதிகளிலும் உரை தேவை.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -7971,6 +7991,18 @@ Failed to copy %2 fonts.</source>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>கட்டத்தில் குறிச்சொற்கள்: மறை</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>கரோக்கியாக</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>கரோக்கி அசைகளின்படி</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>தளவமைப்பை வைத்திரு</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -10232,6 +10264,26 @@ Failed to copy %2 fonts.</source>
         <source>Move lines down</source>
         <translation>வரிகளைக் கீழே நகர்த்து</translation>
     </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>கர்சரில் பிரி, நேரங்களை மதிப்பிடு</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>கர்சரில் பிரி, நேரங்களை வைத்திரு</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>கர்சரில் பிரி, வீடியோ சட்டகத்தில்</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>கரோக்கி அசைகளின்படி பிரி</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>கரோக்கியாக இணை</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.InlineAi</name>
@@ -10914,6 +10966,10 @@ Failed to copy %2 fonts.</source>
         <translation>இரண்டு வெவ்வேறு பாணிகளைத் தேர்வுசெய்யவும்.</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>ரோமாஜி மற்றும் காஞ்சி வரிகளின் இணைகள் இங்கே தோன்றும்.</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>“%1” இல் கரோக்கி வரிகள் இல்லை</translation>
     </message>
@@ -10948,6 +11004,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%2 குழுக்களில் %1</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>ஒரு இணையின் அசைகளும் அவற்றின் காஞ்சியும் இங்கே தோன்றும்.</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -18622,6 +18682,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>project.toml இல் எழுத முடியாது.</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>கரோக்கி அசைகளின்படி பிரிக்கும்போது தளவமைப்பை வைத்திரு</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18688,6 +18752,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1, %3 இல் உள்ள %2 உரையைக் குறிப்பிடுகிறது, ஆனால் i18n/en.json இல் அது இல்லை.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -22440,6 +22508,10 @@ because it was edited.</source>
     <message>
         <source>Autosaves</source>
         <translation>தானியங்கு சேமிப்புகள்</translation>
+    </message>
+    <message>
+        <source>Delete old autosaves</source>
+        <translation>பழைய தானியங்கு சேமிப்புகளை நீக்கு</translation>
     </message>
     <message>
         <source>Search autosaves</source>
@@ -30142,6 +30214,30 @@ or codecs or a splitter may be missing</source>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>கையால் வரைதல்: அழுத்திப் பிடித்து வரையவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>சீரமைப்பின்படி வரியை வைக்க ஒரு பெட்டியை இழுக்கவும். அளவை மாற்ற அதன் ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>வரி பின்தொடரும் ஒரு புள்ளியைச் சொடுக்கி, வீடியோவை முன்னே நகர்த்தி, அதே புள்ளியை மீண்டும் சொடுக்கவும். சரிசெய்ய எந்தப் புள்ளியையும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>உரை பொருந்த வேண்டிய பெட்டியை இழுக்கவும்; இப்போதுள்ள உரையைச் சுற்றி ஒரு பெட்டியை வலது பொத்தானால் இழுக்கவும். அளவை மாற்ற ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>உரை பொருந்த வேண்டிய பெட்டியை இழுக்கவும். அளவை மாற்ற அதன் ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>படத்தில் ஒரு விளிம்பின் வழியே இரண்டு புள்ளிகளைச் சொடுக்கவும்; உரை அதற்கேற்பச் சுழலும். சரிசெய்ய எந்தப் புள்ளியையும் இழுக்கவும்.</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>வடிவத்தை வரைய ஒரு பெட்டியை இழுக்கவும். அளவை மாற்ற அதன் ஓரங்களையும், நகர்த்த உள்ளேயும் இழுக்கவும்.</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
