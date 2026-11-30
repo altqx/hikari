@@ -342,6 +342,7 @@ std::vector<SettingDefinition> &definitions()
         {"audio.onsetSnap", "", Bool, Profile, Mapped, false, false},
         {"audio.kanjiTimerSuggest", "", Bool, Profile, Mapped, false, true},
         {"editor.softLineBreak", "", Bool, Profile, Mapped, false, false},
+        {"editor.showAsItWas", "", Bool, Profile, Mapped, false, false},
         {"grid.splitFramesBakeAnimations", "", Bool, Profile, Mapped, false, true},
         {"grid.splitKaraokeKeepLayout", "", Bool, Profile, Mapped, false, false},
         {"grid.alignToVideoFrame", "", Bool, Profile, Mapped, false, false},

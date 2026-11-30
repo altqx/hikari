@@ -20635,6 +20635,73 @@ private slots:
         QCOMPARE(lines[2]->end.value.microseconds(), 2'560'000);
     }
 
+    void theLineAsItWasShowsRevertsAndInserts()
+    {
+        application->editor().setShowTags(true);
+        QVERIFY(application->openFile(writeStyled("as-it-was.ass",
+                                                  "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one two\n"
+                                                  "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,three\n")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one two"));
+        auto *session = targetSession();
+        auto &editor = application->editor();
+        auto *box = item("lineTextAsItWas");
+        auto *show = text->findChild<QObject *>(QStringLiteral("lineTextShowAsItWas"));
+        auto *revert = text->findChild<QObject *>(QStringLiteral("lineTextRevertLine"));
+        auto *insert = text->findChild<QObject *>(QStringLiteral("lineTextInsertAsItWas"));
+        QVERIFY(box && show && revert && insert);
+        QVERIFY(!box->isVisible());
+        QVERIFY(!revert->property("enabled").toBool());
+
+        show->setProperty("checked", true);
+        QVERIFY(QMetaObject::invokeMethod(show, "triggered"));
+        QVERIFY(editor.showAsItWas());
+        QCOMPARE(application->settingsStore()->value(QStringLiteral("editor.showAsItWas")).toBool(), true);
+        QTRY_VERIFY(box->isVisible());
+        QCOMPARE(box->property("text").toString(), QStringLiteral("one two"));
+
+        editor.textEdited(QStringLiteral("one three"), 9);
+        QVERIFY(editor.commit());
+        const auto steps = session->history().size();
+        QTRY_VERIFY(revert->property("enabled").toBool());
+        const QString diff = box->property("text").toString();
+        QVERIFY2(diff.contains(QStringLiteral(">two</s>")) && diff.contains(QStringLiteral(">three</span>")), qPrintable(diff));
+
+        QVERIFY(QMetaObject::invokeMethod(revert, "triggered"));
+        QTRY_COMPARE(session->document().lines()[0]->text, std::u8string(u8"one two"));
+        QCOMPARE(session->history().size(), steps + 1);
+        QCOMPARE(session->history().back().name, std::string("Reverting the line"));
+        QVERIFY(!editor.revertLine());
+        QCOMPARE(session->history().size(), steps + 1);
+        QCOMPARE(editor.problem(), QStringLiteral("Nothing to revert: the line is as it was."));
+
+        editor.textEdited(QStringLiteral("one"), 3);
+        QVERIFY(editor.revertLine());
+        QCOMPARE(session->history().size(), steps + 1);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one two"));
+
+        QVERIFY(editor.undo());
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("one three"));
+        QCOMPARE(box->property("text").toString().contains(QStringLiteral(">two</s>")), true);
+
+        text->forceActiveFocus();
+        text->setProperty("cursorPosition", 3);
+        QVERIFY(QMetaObject::invokeMethod(insert, "triggered"));
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("oneone two three"));
+
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_End);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("three"));
+        QCOMPARE(session->document().lines()[0]->text, std::u8string(u8"oneone two three"));
+        QCOMPARE(box->property("text").toString(), QStringLiteral("three"));
+        QVERIFY(!revert->property("enabled").toBool());
+        editor.setShowAsItWas(false);
+        QTRY_VERIFY(!box->isVisible());
+        QCOMPARE(application->settingsStore()->value(QStringLiteral("editor.showAsItWas")).toBool(), false);
+    }
+
     void enterOnTheLastMicroDvdLineCountsFrames()
     {
         for (const bool withRate : {true, false}) {
@@ -20883,6 +20950,7 @@ private slots:
             {"settingsPageLineEditor",
              {{"editor.hideTags", "Hide tags"},
               {"editor.timesToFramesSwitch", "Show video frames instead of times"},
+              {"editor.showAsItWas", "Show the line as it was"},
               {"editor.dontGoToNextLineOnTimesEdit", "Stay on the line when editing times"},
               {"editor.allowNumpadHotkeys", "Use numpad shortcuts in text fields"},
               {"editor.softLineBreak", "Shift+Enter inserts a soft line break (\\n)"},

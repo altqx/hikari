@@ -2092,6 +2092,8 @@ void Application::makeViews(WindowViews &v, int shellWindow)
                                    [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
     v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
                                  [this](bool show) { m_settings->set("editor.hideTags", !show); });
+    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
+                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
     v.editor->setMoveTags(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     v.shell->setRunMarks(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     connect(v.editor.get(), &ui::LineEditorController::frameDisplayChanged, this, [&v] {
@@ -7879,6 +7881,9 @@ void Application::settingChanged(const QString &id)
     else if (id == QLatin1String("editor.hideTags") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowTags(!m_settings->boolean("editor.hideTags"));
+    else if (id == QLatin1String("editor.showAsItWas") && !m_resettingSettings)
+        for (auto *views : allViews())
+            views->editor->setShowAsItWas(m_settings->boolean("editor.showAsItWas"));
     else if (id == QLatin1String("editor.timesToFramesSwitch") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowFrames(m_settings->boolean("editor.timesToFramesSwitch"));
