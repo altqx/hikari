@@ -533,8 +533,8 @@ private slots:
             QCOMPARE(editorText(second), QStringLiteral("second"));
             QCOMPARE(controller(first(), "shell")->property("editingTitle").toString(), QStringLiteral("first.ass"));
             QCOMPARE(controller(second, "shell")->property("editingTitle").toString(), QStringLiteral("second.ass"));
-            QVERIFY2(statusFields(first()).contains(QStringLiteral("640 x 360")), qPrintable(statusFields(first()).join(u'|')));
-            QVERIFY2(statusFields(second).contains(QStringLiteral("1280 x 720")), qPrintable(statusFields(second).join(u'|')));
+            QVERIFY2(statusFields(first()).contains(QStringLiteral("640 \u00D7 360")), qPrintable(statusFields(first()).join(u'|')));
+            QVERIFY2(statusFields(second).contains(QStringLiteral("1280 \u00D7 720")), qPrintable(statusFields(second).join(u'|')));
         }
     }
 
