@@ -17,6 +17,7 @@
 #include <QAbstractItemModel>
 #include <QDir>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -468,8 +469,14 @@ private slots:
         start();
         openSong();
         QCOMPARE(gridRows().size(), 13);
+        auto *lineGrid = qobject_cast<ui::LineGrid *>(grid());
+        QVERIFY(lineGrid);
+        const double unfoldedNumber = lineGrid->cellRect(0, 0).width();
         shell().setFoldGenerated(true);
         QCOMPARE(gridRows(), (QList<int>{0, 1, 2, 3, 4, 5, 10, 11}));
+        QTRY_VERIFY(lineGrid->cellRect(0, 0).width() > unfoldedNumber);
+        const double range = QFontMetricsF(QFont{}).horizontalAdvance(QStringLiteral("000–000"));
+        QVERIFY(lineGrid->cellRect(0, 0).width() >= range + 8);
         QCOMPARE(fold(5), 1);
         QCOMPARE(fold(11), 1);
         QCOMPARE(fold(4), 0);

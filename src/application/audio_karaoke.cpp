@@ -722,6 +722,21 @@ std::optional<std::pair<int, int>> AudioKaraoke::letterAt(int x, const AudioView
     return std::pair(syl, letter);
 }
 
+std::optional<std::pair<int, int>> AudioKaraoke::splitPointAt(int x, const AudioView &view, int curStartMs,
+                                                              const KaraokeMeasure &measure) const
+{
+    const auto letter = letterAt(x, view, curStartMs, measure);
+    if (!letter || letter->first != current)
+        return std::nullopt;
+    const int width = legacyTextExtent(measure, stripped(current));
+    const auto [start, end] = syllableTimes(current, curStartMs);
+    const int left = static_cast<int>(view.xAtMs(start)), right = static_cast<int>(view.xAtMs(end));
+    const int from = left + ((right - left) - width) / 2;
+    if (x < from - 2 || x > from + width + 2)
+        return std::nullopt;
+    return letter;
+}
+
 std::size_t karaokeLetterEnd(std::u16string_view text, std::size_t at)
 {
     return at < text.size() ? letterEnd(text, at) : text.size();
@@ -821,16 +836,16 @@ KaraokeMeasure karaokeLabelMeasure(const AudioTextWidth &textWidth)
             return 0;
         const auto last = text.find_last_not_of(u' ');
         const auto utf8 = core::toUtf8(text.substr(first, last - first + 1));
-        return textWidth(AudioShape::Font::Label,
+        return textWidth(AudioShape::Font::CurrentSyllable,
                          std::string_view(reinterpret_cast<const char *>(utf8.data()), utf8.size()));
     };
 }
 
 void karaokeShapes(std::vector<AudioShape> &out, const AudioView &view, std::int64_t lineStart,
-                   const AudioKaraokeMarks &marks, const KaraokeMeasure &measure, int textHeight,
-                   std::uint32_t boundaryColour, std::uint32_t textColour)
+                   const AudioKaraokeMarks &marks, const KaraokeMeasure &measure, const AudioDisplayOptions &options)
 {
     const int h = view.height();
+    constexpr float row = kKaraokeRowHeight;
     auto line = [&](float x1, float y1, float x2, float y2, std::uint32_t colour, float width) {
         AudioShape s;
         s.kind = AudioShape::Kind::Line;
@@ -842,34 +857,51 @@ void karaokeShapes(std::vector<AudioShape> &out, const AudioView &view, std::int
         s.width = width;
         out.push_back(std::move(s));
     };
+    auto fill = [&](float x1, float y1, float x2, float y2, std::uint32_t colour) {
+        AudioShape s;
+        s.kind = AudioShape::Kind::Fill;
+        s.colour = colour;
+        s.x1 = x1;
+        s.y1 = y1;
+        s.x2 = x2;
+        s.y2 = y2;
+        out.push_back(std::move(s));
+    };
+    auto frame = [&](float l, float t, float r, float b, std::uint32_t colour) {
+        if ((colour >> 24) == 0)
+            return;
+        fill(l, t, r, t + 1, colour);
+        fill(l, b - 1, r, b, colour);
+        fill(l, t + 1, l + 1, b - 1, colour);
+        fill(r - 1, t + 1, r, b - 1, colour);
+    };
     int karstart = static_cast<int>(lineStart);
     for (std::size_t j = 0; j < marks.times.size(); j++) {
         const u16 acsyl = j < marks.stripped.size() ? marks.stripped[j] : u16();
-        int fw = 0, fh = 0;
-        if (!acsyl.empty()) {
-            fw = legacyTextExtent(measure, acsyl);
-            fh = textHeight;
-        }
+        const bool current = static_cast<int>(j) == marks.current;
         const float XX = view.xAtMs(marks.times[j]);
         if (XX >= 0)
-            line(XX, 0, XX, float(h), boundaryColour, 1);
-        if (fh != 0) {
-            const int center = static_cast<int>(((XX - karstart) - fw) / 2);
-            const float barY = float(fh / 2 + 1);
-            line(float(center + karstart - 1), barY, float(center + karstart + fw + 2), barY, boundaryColour, float(fh));
+            line(XX, row, XX, float(h), options.syllableBoundaries, 1);
+        const float l = float(karstart + 1), r = XX - 1;
+        if (r > l) {
+            fill(l, 1, r, row - 1, current ? options.currentSyllable : options.syllableBox);
+            frame(l, 1, r, row - 1, current ? options.currentSyllableEdge : options.syllableBoxEdge);
+        }
+        if (!acsyl.empty()) {
             AudioShape label;
             label.kind = AudioShape::Kind::Text;
-            label.colour = textColour;
-            label.x1 = float(center + karstart);
+            label.colour = static_cast<int>(j) < marks.played ? options.syllableDone : options.syllableLabel;
+            label.x1 = float(karstart);
             label.y1 = 0;
-            label.x2 = float(center + karstart + fw);
-            label.y2 = float(fh);
+            label.x2 = XX;
+            label.y2 = row;
             const auto utf8 = core::toUtf8(acsyl);
             label.text.assign(reinterpret_cast<const char *>(utf8.data()), utf8.size());
-            label.font = AudioShape::Font::Label;
-            label.align = AudioShape::Align::TopLeft;
+            label.font = current ? AudioShape::Font::CurrentSyllable : AudioShape::Font::Syllable;
+            label.align = AudioShape::Align::Center;
             out.push_back(std::move(label));
-            if (marks.character >= 0 && marks.hover >= 0 && static_cast<std::size_t>(marks.hover) == j) {
+            if (current && marks.character >= 0 && marks.hover == marks.current) {
+                const int fw = legacyTextExtent(measure, acsyl);
                 const int fwl = marks.character == 0
                                     ? 0
                                     : legacyTextExtent(measure, wxMid(acsyl, 0, karaokeGraphemePrefix(acsyl, marks.character)));
@@ -877,18 +909,25 @@ void karaokeShapes(std::vector<AudioShape> &out, const AudioView &view, std::int
                 const int start = static_cast<int>(view.xAtMs(from));
                 const int end = static_cast<int>(view.xAtMs(marks.times[j]));
                 const int c = start + ((end - start - fw) / 2);
-                line(float(c + fwl), 1, float(c + fwl), float(fh), textColour, 1);
+                line(float(c + fwl), 4, float(c + fwl), row - 4, options.currentSyllableEdge, 1);
             }
         }
-        if (static_cast<int>(j) == marks.current) {
-            const float l = float(karstart + 2), r = XX - 2, t = 1, b = float(h - 2);
-            line(l, t, l, b, textColour, 1);
-            line(l, b, r, b, textColour, 1);
-            line(r, b, r, t, textColour, 1);
-            line(r, t, l, t, textColour, 1);
+        if (current) {
+            const float l = float(karstart + 2), r = XX - 2, t = row + 1, b = float(h - 2);
+            line(l, t, l, b, options.syllableText, 1);
+            line(l, b, r, b, options.syllableText, 1);
+            line(r, b, r, t, options.syllableText, 1);
+            line(r, t, l, t, options.syllableText, 1);
         }
         karstart = static_cast<int>(XX);
     }
+}
+
+int karaokeSyllablesPlayed(const std::vector<int> &endTimes, std::optional<double> playingMs)
+{
+    if (!playingMs)
+        return 0;
+    return static_cast<int>(std::upper_bound(endTimes.begin(), endTimes.end(), *playingMs) - endTimes.begin());
 }
 
 }
