@@ -4677,6 +4677,26 @@ Output device: %2</source>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>초당 문자 수입니다. %1 이하로 유지해야 합니다.</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>여기서 분할</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>시간 추정</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>시간 유지</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>영상 프레임에서</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>분할할 수 없습니다: 두 부분 모두 글자가 있어야 합니다.</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -7893,6 +7913,18 @@ Failed to copy %2 fonts.</source>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>자막 목록의 태그: 숨기기</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>노래방 줄로</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>노래방 음절 단위로</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>레이아웃 유지</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -8080,6 +8112,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio shortcut</source>
         <translation>소리 단축키</translation>
+    </message>
+    <message>
+        <source>Node graph shortcut</source>
+        <translation>노드 그래프 단축키</translation>
     </message>
     <message>
         <source>Press the keys</source>
@@ -9694,6 +9730,74 @@ Failed to copy %2 fonts.</source>
         <translation>첨부 파일…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>노드 추가…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>그룹으로 묶기</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>그룹 안으로 들어가기</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>그룹 밖으로 나가기</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>그래프 맞춤</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>선택 항목 맞춤</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>100%로 확대/축소</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>왼쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>오른쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>위쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>아래쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>선택 항목을 왼쪽으로 이동</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>선택 항목을 오른쪽으로 이동</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>선택 항목을 위로 이동</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>선택 항목을 아래로 이동</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>전역</translation>
     </message>
@@ -9712,6 +9816,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>소리</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>노드 그래프</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -9948,6 +10056,26 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Move lines down</source>
         <translation>줄 아래로 이동</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>커서 위치에서 분할, 시간 추정</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>커서 위치에서 분할, 시간 유지</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>커서 위치에서 분할, 영상 프레임에서</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>노래방 음절 단위로 분할</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>노래방 줄로 병합</translation>
     </message>
 </context>
 <context>
@@ -10205,9 +10333,9 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>%1번 줄이 실패했습니다: %2.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -10607,6 +10735,10 @@ Failed to copy %2 fonts.</source>
         <translation>서로 다른 스타일 두 개를 선택하십시오.</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>로마자 줄과 한자 줄의 쌍이 여기에 표시됩니다.</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>“%1”에 노래방 줄 없음</translation>
     </message>
@@ -10641,6 +10773,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>그룹 %1/%2</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>쌍의 음절과 해당 한자가 여기에 표시됩니다.</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -16551,6 +16687,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>도형 매끄러움</translation>
     </message>
     <message>
+        <source>Node graph shortcuts</source>
+        <translation>노드 그래프 단축키</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>노드 그래프</translation>
+    </message>
+    <message>
         <source>No plugin has settings.</source>
         <translation>설정이 있는 플러그인이 없습니다.</translation>
     </message>
@@ -18270,6 +18414,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>project.toml에 쓸 수 없습니다.</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>노래방 음절 단위로 분할할 때 레이아웃 유지</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18336,6 +18484,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1의 %3에 있는 텍스트 %2(이)가 i18n/en.json에 없습니다.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -22044,6 +22196,10 @@ because it was edited.</source>
     <message>
         <source>Autosaves</source>
         <translation>자동 저장 파일</translation>
+    </message>
+    <message>
+        <source>Delete old autosaves</source>
+        <translation>오래된 자동 저장 파일 삭제</translation>
     </message>
     <message>
         <source>Search autosaves</source>
@@ -29671,6 +29827,30 @@ or codecs or a splitter may be missing</source>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>자유 곡선: 누른 채로 그리십시오.</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>끌어서 상자를 만들면 정렬에 맞춰 줄이 배치됩니다. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>줄이 따라갈 지점을 클릭하고 영상을 앞으로 넘긴 뒤 같은 지점을 다시 클릭하십시오. 어느 점이든 끌어서 조정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>텍스트가 맞춰질 상자를 끌어서 만들고, 오른쪽 끌기로 지금 텍스트를 둘러싼 상자를 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>텍스트가 맞춰질 상자를 끌어서 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>화면 속 가장자리를 따라 두 점을 클릭하면 텍스트가 그에 맞게 회전합니다. 어느 점이든 끌어서 조정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>끌어서 상자를 만들면 도형이 그려집니다. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
