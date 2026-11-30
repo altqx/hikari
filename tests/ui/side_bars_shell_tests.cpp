@@ -175,7 +175,7 @@ private slots:
         QVERIFY(right);
         QVERIFY(right->isVisible());
         for (const char *panel : {"sideBarIcon_Search", "sideBarIcon_Timing", "sideBarIcon_Postprocessor",
-                                  "sideBarIcon_Styles", "sideBarIcon_QcNotes"})
+                                  "sideBarIcon_History", "sideBarIcon_Styles", "sideBarIcon_QcNotes"})
             QVERIFY2(in("rightSideBar", QLatin1String(panel)), panel);
         QCOMPARE(parentOf("searchPanel"), slotOf("rightSideBar"));
         QVERIFY(!item<QObject>("searchDock")->property("isOpen").toBool());
@@ -433,6 +433,7 @@ private slots:
         QTest::newRow("Search") << "root.openFind(false)" << "searchPanel" << "searchDock" << "findText";
         QTest::newRow("Shift times") << "showShiftTimesAction.trigger()" << "timingPanel" << "timingDock" << "";
         QTest::newRow("Postprocessor") << "showPostprocessorAction.trigger()" << "postprocessorPanel" << "postprocessorDock" << "";
+        QTest::newRow("History") << "root.showHistory()" << "historyPanel" << "historyDock" << "historyList";
         QTest::newRow("Styles") << "root.showPanel(stylesDock)" << "stylesPanel" << "stylesDock" << "stylesTool";
         QTest::newRow("QC notes") << "showQcNotesAction.trigger()" << "qcNotesPanel" << "qcNotesDock" << "";
     }
@@ -455,7 +456,7 @@ private slots:
             QTRY_VERIFY(in("rightSideBar", control) && in("rightSideBar", control)->isVisible());
             QVERIFY(ui::shownObjects(window).contains(in("rightSideBar", control)));
         }
-        if (control == QLatin1String("findText"))
+        if (control == QLatin1String("findText") || control == QLatin1String("historyList"))
             QTRY_VERIFY(in("rightSideBar", control)->hasActiveFocus());
     }
 

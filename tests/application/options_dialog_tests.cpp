@@ -441,9 +441,14 @@ TEST(OptionsDialog, BindsTheLegacyControlsInOrder)
     EXPECT_EQ(keepLayout.control, OptionsControl::Check);
     EXPECT_EQ(keepLayout.page, OptionsPage::Grid);
     EXPECT_FALSE(std::get<bool>(findSetting("grid.splitKaraokeKeepLayout")->defaultValue));
+    const auto &asItWas = all[std::size(kLegacy) + 110];
+    EXPECT_EQ(asItWas.setting, "editor.showAsItWas");
+    EXPECT_EQ(asItWas.control, OptionsControl::Check);
+    EXPECT_EQ(asItWas.page, OptionsPage::LineEditor);
+    EXPECT_FALSE(std::get<bool>(findSetting("editor.showAsItWas")->defaultValue));
 #ifdef _WIN32
-    ASSERT_EQ(all.size(), std::size(kLegacy) + 112);
-    const auto &hostApi = all[std::size(kLegacy) + 110];
+    ASSERT_EQ(all.size(), std::size(kLegacy) + 113);
+    const auto &hostApi = all[std::size(kLegacy) + 111];
     EXPECT_EQ(hostApi.setting, "audio.outputHostApi");
     EXPECT_EQ(hostApi.control, OptionsControl::IndexChoice);
     EXPECT_EQ(hostApi.page, OptionsPage::Audio);
@@ -454,7 +459,7 @@ TEST(OptionsDialog, BindsTheLegacyControlsInOrder)
     EXPECT_EQ(all.back().entries, 2);
     const auto bindings = all.first(std::size(kLegacy));
 #else
-    ASSERT_EQ(all.size(), std::size(kLegacy) + 110);
+    ASSERT_EQ(all.size(), std::size(kLegacy) + 111);
     EXPECT_EQ(findOptionsBinding("audio.outputHostApi"), nullptr);
     EXPECT_EQ(findOptionsBinding("video.playbackPlayer"), nullptr);
     const auto bindings = all.first(std::size(kLegacy));

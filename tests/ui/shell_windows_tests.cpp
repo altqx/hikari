@@ -393,11 +393,30 @@ class ShellWindowsTest : public QObject {
         const auto found = itemsNamed(window, QStringLiteral("documentTab%1").arg(index));
         return found.isEmpty() ? nullptr : found.front();
     }
+    static QRectF sceneRect(const QQuickItem *item)
+    {
+        return item ? item->mapRectToScene(QRectF(0, 0, item->width(), item->height())) : QRectF();
+    }
     QPoint tabCentre(QQuickWindow *window, int index) const
     {
-        QQuickTest::qWaitForPolish(window);
-        QQuickItem *tab = ShellWindowsTest::tab(window, index);
-        return tab ? window->mapToGlobal(tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2))).toPoint() : QPoint();
+        QRectF settled;
+        for (int polish = 0; polish < 50; ++polish) {
+            QQuickTest::qWaitForPolish(window);
+            const QRectF now = sceneRect(tab(window, index));
+            if (!now.isEmpty() && now == settled)
+                return window->mapToGlobal(now.center()).toPoint();
+            settled = now;
+            QTest::qWait(20);
+        }
+        return {};
+    }
+    static bool onATab(QQuickWindow *window, QPoint global)
+    {
+        const QPointF local = window->mapFromGlobal(QPointF(global));
+        for (int index = 0; QQuickItem *item = tab(window, index); ++index)
+            if (sceneRect(item).contains(local))
+                return true;
+        return false;
     }
     void sideBySide()
     {
@@ -408,6 +427,7 @@ class ShellWindowsTest : public QObject {
     }
     static void dragTab(QQuickWindow *window, QPoint from, QPoint to)
     {
+        QVERIFY2(onATab(window, from), "the drag starts on a Document tab");
         const QPoint below = from + QPoint(0, 80);
         sendMouse(window, QEvent::MouseButtonPress, from, Qt::LeftButton);
         for (int i = 1; i <= 8; ++i)
@@ -513,8 +533,8 @@ private slots:
             QCOMPARE(editorText(second), QStringLiteral("second"));
             QCOMPARE(controller(first(), "shell")->property("editingTitle").toString(), QStringLiteral("first.ass"));
             QCOMPARE(controller(second, "shell")->property("editingTitle").toString(), QStringLiteral("second.ass"));
-            QVERIFY2(statusFields(first()).contains(QStringLiteral("640 x 360")), qPrintable(statusFields(first()).join(u'|')));
-            QVERIFY2(statusFields(second).contains(QStringLiteral("1280 x 720")), qPrintable(statusFields(second).join(u'|')));
+            QVERIFY2(statusFields(first()).contains(QStringLiteral("640 \u00D7 360")), qPrintable(statusFields(first()).join(u'|')));
+            QVERIFY2(statusFields(second).contains(QStringLiteral("1280 \u00D7 720")), qPrintable(statusFields(second).join(u'|')));
         }
     }
 
