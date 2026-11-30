@@ -1,0 +1,24 @@
+Found font “Arial”
+Found “/home/altq/.t3/worktrees/hikari/w9-pf-1290-c89e9724fb3e3d0d/out/tmp/hikari_ui_shell_tests-VnOkcg/arial.ttf” font file.
+Attached font “arial.ttf”.
+In styles:
+ - Default tabs: 1
+Font “Arial” is missing italics.
+
+Found font “Times”
+Found “/home/altq/.t3/worktrees/hikari/w9-pf-1290-c89e9724fb3e3d0d/out/tmp/hikari_ui_shell_tests-VnOkcg/times.ttf” font file.
+Attached font “times.ttf”.
+In lines: 3
+Font “Times” is missing bold.
+
+Font not found “Nowhere”.
+In styles:
+ - Sign tabs: 1
+
+The collected fonts alone reproduce every frame.
+
+Finished, attached 2 fonts.
+Not found 1 font.
+Undo removes them from “shots.ass” in one step.
+
+Finished in 00:00:00,061ms
