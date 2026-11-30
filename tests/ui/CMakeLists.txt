@@ -277,7 +277,9 @@ target_compile_definitions(hikari_ui_node_form_tests PRIVATE
 target_include_directories(hikari_ui_node_form_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_node_add_tests SOURCES node_add_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
 target_compile_definitions(hikari_ui_node_add_tests PRIVATE
-    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets"
+    HIKARI_EN_CATALOG="${CMAKE_BINARY_DIR}/i18n/qm/hikarisub_en.qm")
+add_dependencies(hikari_ui_node_add_tests hikari_lrelease)
 target_include_directories(hikari_ui_node_add_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_tag_list_controller_tests SOURCES tag_list_controller_tests.cpp LIBRARIES hikari_ui OFFSCREEN_ONLY)
 target_include_directories(hikari_ui_tag_list_controller_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")

@@ -10,6 +10,7 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QtTest>
 
 #include <cstring>
@@ -297,11 +298,27 @@ private slots:
         QVERIFY(controller().saveToLibrary(QStringLiteral("user")));
         const int nodes = controller().snippetNodeCount(QStringLiteral("user"), QStringLiteral("Sparkle"));
         QVERIFY(nodes > 1);
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         showCanvas();
         openAt({}, {}, {});
         type(QStringLiteral("sparkle"));
         QCOMPARE(item(QStringLiteral("nodeAddPreviewSummary"))->property("text").toString(),
-                 QStringLiteral("Saved in your library. Its %1 node(s) go in as one group.").arg(nodes));
+                 QStringLiteral("Saved in your library. Its %1 nodes go in as one group.").arg(nodes));
+    }
+
+    void aTallPreviewScrollsInsideThePopup()
+    {
+        showCanvas();
+        openAt({}, {}, {});
+        type(QStringLiteral("particles"));
+        QCOMPARE(current().value(QStringLiteral("entry")).toMap().value(QStringLiteral("type")).toString(), QStringLiteral("units.particles"));
+        QQuickItem *scroller = item(QStringLiteral("nodeAddPreviewScroller"));
+        QTRY_VERIFY(scroller->property("contentHeight").toReal() > scroller->height());
+        auto *box = qobject_cast<QQuickItem *>(popup()->property("contentItem").value<QObject *>());
+        QVERIFY(scroller->mapToItem(box, QPointF(0, scroller->height())).y() <= box->height());
     }
 
     void insertingSaysWhereTheNodeGoes()
