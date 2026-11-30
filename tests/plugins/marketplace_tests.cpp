@@ -281,6 +281,94 @@ TEST(Marketplace, APackageMustBeTheListedPluginSignedByTheListedKey)
     EXPECT_TRUE(listedManifestProblem(listing, listed, manifest("com.example.hello", "1.1.0", kAuthor), kMarket.key));
 }
 
+namespace {
+
+std::string textsFile(std::int64_t serial, std::string_view korean)
+{
+    return R"({"format": 1, "serial": )" + std::to_string(serial) +
+           R"(, "generated": "2026-11-02T10:00:00Z", "plugins": {"com.example.hello": {"1.0.0": {"ko": )" + std::string(korean) +
+           "}}}}";
+}
+
+std::string textsComment(std::int64_t serial)
+{
+    return "file:index-i18n.json serial:" + std::to_string(serial) + " generated:2026-11-02T10:00:00Z";
+}
+
+std::optional<MarketTexts> readTexts(const std::string &json, const std::string &trustedComment, std::int64_t serial,
+                                     const Signer &by = kMarket)
+{
+    const auto data = bytes(json);
+    const std::array trusted{kMarket.key};
+    return readIndexTexts(data, sign(by, data, trustedComment), trusted, serial);
+}
+
+ListedVersion listedHello(std::string_view permissions)
+{
+    std::string listed = version("1.0.0", 1);
+    const std::string none = R"("permissions": {})";
+    listed.replace(listed.find(none), none.size(), R"("permissions": )" + std::string(permissions));
+    const auto market = read(index(3, plugin(listed)), comment(3));
+    EXPECT_TRUE(market.has_value());
+    return market ? market->plugins.at(0).versions.at(0) : ListedVersion{};
+}
+
+}
+
+TEST(MarketplaceTexts, ReadsTheTextsSignedForTheIndexsSerial)
+{
+    const std::string korean = R"({"/name": "안녕"})";
+    EXPECT_TRUE(readTexts(textsFile(3, korean), textsComment(3), 3));
+    EXPECT_FALSE(readTexts(textsFile(3, korean), textsComment(3), 4));
+    EXPECT_FALSE(readTexts(textsFile(3, korean), comment(3), 3));
+    EXPECT_FALSE(readTexts(textsFile(3, korean), textsComment(3), 3, kAuthor));
+    EXPECT_FALSE(readTexts("not json", textsComment(3), 3));
+    const std::string big = textsFile(3, R"({"/description": ")" + std::string(kMaxIndexTextsBytes, 'a') + R"("})");
+    EXPECT_FALSE(readTexts(big, textsComment(3), 3));
+}
+
+TEST(MarketplaceTexts, TheLocaleOverridesTheLanguageOverEnglish)
+{
+    const auto texts = readTexts(textsFile(3, R"({"/name": "안녕", "/summary": "인사합니다", "/screenshots/0/caption": "기본"})"),
+                                 textsComment(3), 3);
+    ASSERT_TRUE(texts);
+    const ListedVersion english = listedHello("{}");
+    const ListedVersion korean = inLanguage(english, "com.example.hello", *texts, "ko_KR");
+    EXPECT_EQ(korean.name, "안녕");
+    EXPECT_EQ(korean.summary, "인사합니다");
+    EXPECT_EQ(korean.screenshots.at(0).caption, "기본");
+    EXPECT_EQ(inLanguage(english, "com.example.hello", *texts, "").name, "Hello");
+    EXPECT_EQ(inLanguage(english, "com.example.hello", *texts, "pl").name, "Hello");
+    EXPECT_EQ(inLanguage(english, "com.example.other", *texts, "ko").name, "Hello");
+}
+
+TEST(MarketplaceTexts, OnlyTextPointersApply)
+{
+    const std::string permissions =
+        R"({"network": {"hosts": ["example.com"], "reason": "Talks to example.com"}, "files": [{"id": "in", "title": "Input", "reason": "Reads it"}]})";
+    const auto texts = readTexts(textsFile(3, R"({"/permissions/network": "x", "/permissions/network/hosts/0": "evil.com",)"
+                                              R"( "/url": "https://evil.com/p.hikariplugin", "/sha256": "00", "/version": "9.9.9",)"
+                                              R"( "/permissions/files/0/id": "out", "/screenshots/0/url": "https://evil.com/a.png",)"
+                                              R"( "/permissions/network/reason": "번역", "/permissions/files/0/title": "입력",)"
+                                              R"( "/permissions/files/5/title": "없음", "/permissions/background": "늘"})"),
+                                 textsComment(3), 3);
+    ASSERT_TRUE(texts);
+    const ListedVersion english = listedHello(permissions);
+    const ListedVersion korean = inLanguage(english, "com.example.hello", *texts, "ko");
+    EXPECT_EQ(korean.url, english.url);
+    EXPECT_EQ(korean.sha256, english.sha256);
+    EXPECT_EQ(korean.version, english.version);
+    EXPECT_EQ(korean.screenshots.at(0).url, english.screenshots.at(0).url);
+    const auto &network = *korean.permissions.find("network");
+    EXPECT_EQ(network.find("hosts")->asArray().at(0).asString(), "example.com");
+    EXPECT_EQ(network.find("reason")->asString(), "번역");
+    const auto &files = korean.permissions.find("files")->asArray();
+    EXPECT_EQ(files.size(), 1u);
+    EXPECT_EQ(files.at(0).find("id")->asString(), "in");
+    EXPECT_EQ(files.at(0).find("title")->asString(), "입력");
+    EXPECT_EQ(korean.permissions.find("background"), nullptr);
+}
+
 TEST(Marketplace, KeepsTheHighestSerialSeen)
 {
     const fs::path dir = fs::temp_directory_path() / ("hikari-marketplace-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));

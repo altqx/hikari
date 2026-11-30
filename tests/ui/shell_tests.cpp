@@ -8109,7 +8109,7 @@ private slots:
     {
         QObject *autosaves = engine->rootObjects().first()->findChild<QObject *>(QStringLiteral("autosaves"));
         QVERIFY(autosaves);
-        QVERIFY(QMetaObject::invokeMethod(autosaves, "show", Q_ARG(QVariant, true)));
+        QVERIFY(QMetaObject::invokeMethod(autosaves, "showDeleting"));
         auto *window = engine->rootObjects().first()->findChild<QQuickWindow *>(QStringLiteral("autosavesWindow"));
         QVERIFY(window);
         auto close = qScopeGuard([&] { window->close(); });
@@ -8122,6 +8122,16 @@ private slots:
         QDate monthAgo = QDate::currentDate().addMonths(-1);
         QCOMPARE(picker->property("date").toDateTime().date(), monthAgo);
         QVERIFY(window->findChild<QObject *>(QStringLiteral("datePickerOpen")));
+        QCOMPARE(window->title(), QStringLiteral("Delete old autosaves"));
+        QTRY_VERIFY(window->activeFocusItem());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(autosaves, "show"));
+        QTRY_VERIFY(window->isVisible());
+        QCOMPARE(window->title(), QStringLiteral("Autosaves"));
+        QTRY_VERIFY(window->activeFocusItem());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->isVisible());
     }
 
     void everyMenuItemHasAnIcon()
@@ -11531,6 +11541,59 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
+    void splitByKaraokeAndJoinAsKaraokeFromTheGridMenu()
+    {
+        application->setAskForBadResolution(false);
+        QVERIFY(application->openFile(writeFile(dir, "karaoke-split.ass",
+                                                "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\k20}ab{\\k30}cd\n"
+                                                "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,x\n")));
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        auto *settings = application->settingsStore();
+        auto *byKaraoke = named("splitByKaraoke");
+        auto *keepLayout = named("splitKaraokeKeepLayout");
+        auto *asKaraoke = named("joinAsKaraoke");
+        QVERIFY(byKaraoke && keepLayout && asKaraoke);
+        QCOMPARE(byKaraoke->property("command").toString(), QStringLiteral("GLOBAL_SPLIT_BY_KARAOKE"));
+        QCOMPARE(byKaraoke->property("text").toString(), QStringLiteral("By karaoke syllables"));
+        QCOMPARE(keepLayout->property("text").toString(), QStringLiteral("Keep layout"));
+        QCOMPARE(asKaraoke->property("command").toString(), QStringLiteral("GLOBAL_JOIN_AS_KARAOKE"));
+        QCOMPARE(asKaraoke->property("text").toString(), QStringLiteral("As karaoke"));
+        const auto first = session->document().lines()[0]->id;
+        session->setSelection(application::Selection{first, {first}, first, {}});
+
+        settings->set("grid.splitKaraokeKeepLayout", false);
+        const auto steps = session->historySize();
+        QVERIFY(QMetaObject::invokeMethod(byKaraoke, "triggered"));
+        QTRY_COMPARE(session->document().lines().size(), std::size_t(3));
+        QCOMPARE(session->historySize(), steps + 1);
+        QCOMPARE(session->history().back().name, std::string("Splitting lines by karaoke"));
+        QCOMPARE(text(session->document().lines()[0]), QStringLiteral("ab"));
+        QCOMPARE(text(session->document().lines()[1]), QStringLiteral("cd"));
+        QCOMPARE(session->document().lines()[1]->start.value.microseconds(), 200'000);
+        QCOMPARE(session->selection().selected.size(), std::size_t(2));
+
+        QVERIFY(application->editor().undo());
+        QTRY_COMPARE(session->document().lines().size(), std::size_t(2));
+        session->setSelection(application::Selection{first, {first}, first, {}});
+        settings->set("grid.splitKaraokeKeepLayout", true);
+        QVERIFY(QMetaObject::invokeMethod(byKaraoke, "triggered"));
+        QTRY_COMPARE(session->document().lines().size(), std::size_t(3));
+        QVERIFY(text(session->document().lines()[1]).startsWith(QStringLiteral("{\\pos(")));
+        settings->set("grid.splitKaraokeKeepLayout", false);
+
+        std::set<core::LineId> all;
+        for (const auto *line : session->document().lines())
+            all.insert(line->id);
+        session->setSelection(application::Selection{first, all, first, {}});
+        QVERIFY(QMetaObject::invokeMethod(asKaraoke, "triggered"));
+        QTRY_COMPARE(session->document().lines().size(), std::size_t(1));
+        QCOMPARE(session->history().back().name, std::string("Joining lines as karaoke"));
+        const QString joined = text(session->document().lines()[0]);
+        QVERIFY(joined.startsWith(QStringLiteral("{\\k20}")));
+        QVERIFY(joined.endsWith(QStringLiteral("{\\k100}{\\k100}x")));
+        QCOMPARE(session->document().lines()[0]->end.value.microseconds(), 3'000'000);
+    }
+
     void motionDataScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
@@ -13983,6 +14046,18 @@ private slots:
         QTRY_VERIFY(dialogItem("kanjiTimerDialog", "kanjiSameStyle")->isVisible());
         QCOMPARE(dialogItem("kanjiTimerDialog", "kanjiPairs")->property("count").toInt(), 0);
         QVERIFY(dialogItem("kanjiTimerDialog", "kanjiNoPair")->isVisible());
+        QCOMPARE(dialogItem("kanjiTimerDialog", "kanjiPairsWhat")->property("text").toString(),
+                 QStringLiteral("Pairs of romaji and kanji lines show here."));
+        QVERIFY(dialogItem("kanjiTimerDialog", "kanjiPairsWhat")->isVisible());
+        QCOMPARE(dialogItem("kanjiTimerDialog", "kanjiPairWhat")->property("text").toString(),
+                 QStringLiteral("A pair’s syllables and their kanji show here."));
+        QVERIFY(dialogItem("kanjiTimerDialog", "kanjiPairWhat")->isVisible());
+        const auto above = [&](const char *state, const char *what) {
+            return dialogItem("kanjiTimerDialog", state)->mapToScene(QPointF()).y()
+                   < dialogItem("kanjiTimerDialog", what)->mapToScene(QPointF()).y();
+        };
+        QTRY_VERIFY(above("kanjiPairsEmpty", "kanjiPairsWhat"));
+        QTRY_VERIFY(above("kanjiNoPair", "kanjiPairWhat"));
         QVERIFY(QMetaObject::invokeMethod(dialogItem("kanjiTimerDialog", "kanjiClose"), "click"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
@@ -18380,6 +18455,118 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphWiresAndMenusScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_MENUS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_MENUS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1b-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1b.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 1.0);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        effects.setSelection({});
+
+        QVariantMap wire;
+        for (const QVariant &w : effects.wires())
+            if (w.toMap().value(QStringLiteral("toNode")).toString() == "palette")
+                wire = w.toMap();
+        QVERIFY(!wire.isEmpty());
+        QVariantMap index;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == "palette")
+                for (const QVariant &p : n.toMap().value(QStringLiteral("inputs")).toList())
+                    if (p.toMap().value(QStringLiteral("name")).toString() == "index")
+                        index = p.toMap();
+        QVERIFY(!index.isEmpty());
+        const auto middle = [&] {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "wireMiddle", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, wire));
+            return at.toPointF();
+        };
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        const auto shown = [&](const char *name, const QString &shot) {
+            auto *popup = item<QObject>(name);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            save(shot);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+
+            canvas->setProperty("hoveredWire", wire);
+            save(QStringLiteral("wire-hover-") + code);
+            canvas->setProperty("hoveredWire", QVariant());
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectWire", Q_ARG(QVariant, wire)));
+            QVERIFY(QMetaObject::invokeMethod(menus, "openWire", Q_ARG(QVariant, wire), Q_ARG(QVariant, middle())));
+            shown("nodeWireMenu", QStringLiteral("wire-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectWire", Q_ARG(QVariant, QVariant())));
+
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("node-menu-") + code);
+            effects.setSelection({QStringLiteral("palette"), QStringLiteral("place")});
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, effects.selection()),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeMenu", QStringLiteral("nodes-menu-") + code);
+            effects.setSelection({});
+
+            QVERIFY(QMetaObject::invokeMethod(menus, "openPort", Q_ARG(QVariant, QStringLiteral("palette")), Q_ARG(QVariant, index),
+                                              Q_ARG(QVariant, true), Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodePortMenu", QStringLiteral("port-menu-") + code);
+            auto *connect = item<QObject>("nodeConnectPopup");
+            QVariantMap port{{QStringLiteral("node"), QStringLiteral("palette")}, {QStringLiteral("name"), QStringLiteral("index")},
+                             {QStringLiteral("input"), true}};
+            QVERIFY(QMetaObject::invokeMethod(connect, "openFor", Q_ARG(QVariant, port), Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            shown("nodeConnectPopup", QStringLiteral("connect-") + code);
+
+            QVERIFY(QMetaObject::invokeMethod(canvas, "startRename", Q_ARG(QVariant, QStringLiteral("palette"))));
+            QQuickItem *field = nullptr;
+            QTRY_VERIFY((field = visualItem("nodeRenameField")) != nullptr);
+            field->setProperty("text", QStringLiteral("place"));
+            save(QStringLiteral("rename-taken-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "cancelRename"));
+            QTRY_VERIFY(visualItem("nodeRenameField") == nullptr);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
@@ -20619,6 +20806,56 @@ private slots:
         application->settingsStore()->setValue(QStringLiteral("editor.softLineBreak"), false);
     }
 
+    void splitHereSplitsTheLineAtTheCaret()
+    {
+        application->editor().setShowTags(true);
+        QVERIFY(application->openFile(writeStyled("split-here.ass",
+                                                  "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\b1}one {\\i1}two\n"
+                                                  "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,three four\n")));
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_Home);
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("{\\b1}one {\\i1}two"));
+        auto *session = targetSession();
+        auto *splitHere = text->findChild<QObject *>(QStringLiteral("lineTextSplitHereMenu"));
+        auto *estimate = text->findChild<QObject *>(QStringLiteral("lineTextSplitEstimate"));
+        QVERIFY(splitHere && estimate);
+
+        text->forceActiveFocus();
+        text->setProperty("cursorPosition", 2);
+        QVERIFY(QMetaObject::invokeMethod(splitHere, "aboutToShow"));
+        QVERIFY(!estimate->property("enabled").toBool());
+        text->setProperty("cursorPosition", 9);
+        QVERIFY(QMetaObject::invokeMethod(splitHere, "aboutToShow"));
+        QVERIFY(estimate->property("enabled").toBool());
+        QVERIFY(!text->findChild<QObject *>(QStringLiteral("lineTextSplitVideo"))->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(estimate, "triggered"));
+        QTRY_COMPARE(session->document().lines().size(), std::size_t(3));
+        auto lines = session->document().lines();
+        QCOMPARE(lines[0]->text, std::u8string(u8"{\\b1}one"));
+        QCOMPARE(lines[1]->text, std::u8string(u8"{\\b1\\i1}two"));
+        QCOMPARE(lines[0]->end.value.microseconds(), 500'000);
+        QCOMPARE(lines[1]->start.value.microseconds(), 500'000);
+        QCOMPARE(session->history().back().name, std::string("Splitting lines"));
+        QCOMPARE(*session->selection().active, lines[0]->id);
+
+        item("editingGrid")->forceActiveFocus();
+        press(Qt::Key_End);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("three four"));
+        text->forceActiveFocus();
+        text->setProperty("cursorPosition", 0);
+        press(Qt::Key_Return, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(session->document().lines().size(), std::size_t(3));
+        QCOMPARE(application->shell().statusText(), QStringLiteral("Nothing to split: both halves need text."));
+        text->setProperty("cursorPosition", 6);
+        press(Qt::Key_Return, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(session->document().lines().size(), std::size_t(4));
+        lines = session->document().lines();
+        QCOMPARE(lines[2]->text, std::u8string(u8"three"));
+        QCOMPARE(lines[3]->text, std::u8string(u8"four"));
+        QCOMPARE(lines[2]->end.value.microseconds(), 2'560'000);
+    }
+
     void enterOnTheLastMicroDvdLineCountsFrames()
     {
         for (const bool withRate : {true, false}) {
@@ -20915,6 +21152,7 @@ private slots:
               {"grid.maxLines", nullptr},
               {"problems.reading", "Show reading-limit problems"},
               {"grid.splitFramesBakeAnimations", "Bake animations when splitting into frames"},
+              {"grid.splitKaraokeKeepLayout", "Keep the layout when splitting by karaoke syllables"},
               {"grid.insertStartOffset", nullptr},
               {"grid.insertEndOffset", nullptr}}},
             {"settingsPageVideo",
@@ -31200,6 +31438,7 @@ private slots:
 
         QVERIFY(QMetaObject::invokeMethod(visualItem("visualTool1"), "click"));
         QCOMPARE(tools.activeFamily(), 1);
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QQuickItem *byRect = visualItem("visualOption_byRectangle");
         QVERIFY(byRect);
         QCOMPARE(byRect->property("iconRole").toString(), QStringLiteral("frame-to-scale"));
@@ -34268,6 +34507,7 @@ private slots:
 
     void visualToolRailFoldsUnderMoreTools()
     {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop")));
         auto &tools = application->visualTools();
         QVERIFY(application->openFile(
             visualDocument("rail.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(160,120)}Rail\n")));
@@ -34355,6 +34595,7 @@ private slots:
 
     void visualInspectorBarFitsOneLine()
     {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop")));
         auto &tools = application->visualTools();
         QVERIFY(application->openFile(visualDocument(
             "one-line.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(160,120)}One line\n"
@@ -38574,6 +38815,87 @@ private slots:
         }
     }
 
+    void styleManagerAndRemoveTagsFitASmallScreenWithRoom()
+    {
+        QTemporaryDir folder;
+        QVERIFY(v5Open(folder));
+        auto *root = engine->rootObjects().first();
+        for (const auto &[name, menuItem] : {std::pair{"styleManager", "styleManagerMenuItem"},
+                                             std::pair{"removeTagsDialog", "gridRemoveTags"}}) {
+            QVERIFY(QMetaObject::invokeMethod(named(menuItem)->property("action").value<QObject *>(), "trigger"));
+            QQuickWindow *window = nullptr;
+            QTRY_VERIFY((window = root->findChild<QQuickWindow *>(QLatin1String(name))) && window->isVisible());
+            QTRY_VERIFY(window->property("naturalHeight").toInt() > 0);
+            QVERIFY2(window->property("naturalHeight").toInt() <= 640, name);
+            QVERIFY2(window->property("naturalWidth").toInt() <= 1366 - 160, name);
+            QVERIFY(window->close());
+            QTRY_VERIFY(!window->isVisible());
+        }
+        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show"));
+        QQuickWindow *autosaves = nullptr;
+        QTRY_VERIFY((autosaves = root->findChild<QQuickWindow *>(QStringLiteral("autosavesWindow"))) && autosaves->isVisible());
+        auto *empty = autosaves->findChild<QQuickItem *>(QStringLiteral("autosavesEmpty"));
+        QVERIFY(empty);
+        QTRY_VERIFY(empty->isVisible());
+        QVERIFY2(autosaves->property("naturalHeight").toInt() <= 300, "an empty Autosaves window is no bigger than its empty state");
+        auto *body = autosaves->findChild<QQuickItem *>(QStringLiteral("dialogBody"));
+        QVERIFY(body);
+        QCOMPARE(body->mapToScene(QPointF()).x(), 24.0);
+        QCOMPARE(body->width(), autosaves->width() - 48.0);
+        QVERIFY(autosaves->close());
+        QTRY_VERIFY(!autosaves->isVisible());
+    }
+
+    void settingsAndDialogsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_AREA9_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_AREA9_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        restartWithoutSound();
+        QTemporaryDir folder;
+        QVERIFY(v5Open(folder));
+        QVERIFY(application->video().showFrameAt(0));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto trigger = [&](const char *menuItem) {
+            return [&, menuItem] {
+                QVERIFY(QMetaObject::invokeMethod(named(menuItem)->property("action").value<QObject *>(), "trigger"));
+            };
+        };
+        const std::vector<std::pair<QString, std::function<void()>>> windows{
+            {QStringLiteral("styleManager"), trigger("styleManagerMenuItem")},
+            {QStringLiteral("removeTagsDialog"), trigger("gridRemoveTags")},
+            {QStringLiteral("kanjiTimerDialog"), trigger("kanjiTimerMenuItem")},
+            {QStringLiteral("findFadeDialog"), trigger("findFadeMenuItem")},
+            {QStringLiteral("trackColourDialog"), trigger("trackColourMenuItem")},
+            {QStringLiteral("autosavesWindow"),
+             [&] { QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "showDeleting")); }},
+        };
+        QFile sizes(out + QStringLiteral("/area9-sizes.txt"));
+        QVERIFY(sizes.open(QIODevice::WriteOnly | QIODevice::Text));
+        for (const auto code : ui::theme::kCodes) {
+            const QString theme = ui::theme::codeName(code);
+            settings.setValue(QStringLiteral("appearance.theme"), theme);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            for (const auto &[name, open] : windows) {
+                open();
+                QQuickWindow *window = nullptr;
+                QTRY_VERIFY((window = root->findChild<QQuickWindow *>(name)) && window->isVisible());
+                QVERIFY(QTest::qWaitForWindowExposed(window));
+                QTest::qWait(300);
+                QVERIFY(window->grabWindow().save(QStringLiteral("%1/area9-%2-%3.png").arg(out, name, theme)));
+                if (code == ui::theme::kCodes.front())
+                    sizes.write(QStringLiteral("%1 %2x%3\n").arg(name).arg(window->width()).arg(window->height()).toUtf8());
+                QVERIFY(window->close());
+                QTRY_VERIFY(!window->isVisible());
+            }
+        }
+    }
+
     void pu7Screenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_PU7_SHOT_DIR");
@@ -40006,7 +40328,7 @@ private slots:
         });
         int reports = 0;
         double shown = -1;
-        const auto counter = connect(&video, &hikari::ui::VideoController::changed, this, [&] {
+        const auto counter = connect(&video, &hikari::ui::VideoController::indexingProgressChanged, this, [&] {
             if (video.indexing() && video.indexingProgress() != shown) {
                 shown = video.indexingProgress();
                 ++reports;
@@ -42403,6 +42725,42 @@ private slots:
             shoot("vt8f-scale-rectangle.png");
             QVERIFY(tools.setOption(QStringLiteral("rectangle"), 0));
             QTRY_VERIFY(fullscreenItem("visualInspectorHandle2"));
+        }
+        {
+            const auto hint = [&] { return fullscreenItem("visualInspectorHintText")->property("text").toString(); };
+            struct Mode {
+                int family;
+                QStringList options;
+                QString hint;
+            };
+            const QList<Mode> modes{
+                {1, {QStringLiteral("byRectangle")},
+                 QStringLiteral("Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.")},
+                {2, {QStringLiteral("twoPoints")},
+                 QStringLiteral("Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.")},
+                {3, {QStringLiteral("rectangle")},
+                 QStringLiteral("Drag a box the text should fit. Drag its edges to resize, inside to move.")},
+                {3, {QStringLiteral("rectangle"), QStringLiteral("originalRectangle")},
+                 QStringLiteral("Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.")},
+                {4, {QStringLiteral("twoPoints")},
+                 QStringLiteral("Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.")},
+                {8, {QStringLiteral("shape")}, QStringLiteral("Drag a box to draw the shape. Drag its edges to resize, inside to move.")},
+            };
+            for (const Mode &mode : modes) {
+                if (tools.activeFamily() != mode.family)
+                    tools.selectFamily(mode.family);
+                QTRY_COMPARE(tools.activeFamily(), mode.family);
+                const QString plain = hint();
+                QVERIFY(!plain.isEmpty());
+                for (const QString &option : mode.options)
+                    QVERIFY2(tools.setOption(option, 1), qPrintable(option));
+                QTRY_COMPARE(hint(), mode.hint);
+                for (auto it = mode.options.crbegin(); it != mode.options.crend(); ++it)
+                    QVERIFY(tools.setOption(*it, 0));
+                QTRY_COMPARE(hint(), plain);
+            }
+            tools.selectFamily(3);
+            QTRY_COMPARE(tools.activeFamily(), 3);
         }
         {
             auto *keys = fullscreenItem("videoFullscreenKeys");

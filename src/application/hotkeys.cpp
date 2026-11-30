@@ -283,6 +283,9 @@ constexpr HotkeyAction kActions[] = {
         {"EDITBOX_PLACE_RUN_8", 3027},
         {"EDITBOX_PLACE_RUN_9", 3028},
         {"EDITBOX_PLACE_NEXT_RUN", 3029},
+        {"EDITBOX_SPLIT_AT_CURSOR_ESTIMATE", 3120},
+        {"EDITBOX_SPLIT_AT_CURSOR_KEEP", 3121},
+        {"EDITBOX_SPLIT_AT_CURSOR_VIDEO", 3122},
         {"EDITBOX_TRIGGER_COMPLETION", 3126},
         // MUST KILL: ids 1005-1009 run as id + 10, so new audio ids start past 1027
         {"AUDIO_KARAOKE_SPLIT", 1028},
@@ -454,6 +457,8 @@ constexpr HotkeyAction kActions[] = {
         {"GLOBAL_GRID_TAGS_HIDE", 5356},
         {"GLOBAL_REMOVE_TEXT_KEEP_TAGS", 5357},
         {"GLOBAL_GRID_MARK_CURRENT_FRAME", 5358},
+        {"GLOBAL_SPLIT_BY_KARAOKE", 5359},
+        {"GLOBAL_JOIN_AS_KARAOKE", 5360},
         {"GLOBAL_JUMP_TO", 5361},
         {"GLOBAL_VIDEO_ZOOM_50", 5362},
         {"GLOBAL_VIDEO_ZOOM_100", 5363},
@@ -471,6 +476,7 @@ constexpr HotkeyAction kActions[] = {
         {"GLOBAL_IMPORT_TEXT", 5375},
         {"NODE_GRAPH_ADD_NODE", 6001},
         {"NODE_GRAPH_SELECT_ALL", 6006},
+        {"NODE_GRAPH_RENAME", 6007},
         {"NODE_GRAPH_DELETE", 6008},
         {"NODE_GRAPH_GROUP", 6011},
         {"NODE_GRAPH_ENTER_GROUP", 6013},
@@ -488,6 +494,7 @@ constexpr HotkeyAction kActions[] = {
         {"NODE_GRAPH_MOVE_RIGHT", 6025},
         {"NODE_GRAPH_MOVE_UP", 6026},
         {"NODE_GRAPH_MOVE_DOWN", 6027},
+        {"NODE_GRAPH_ABOUT", 6028},
 };
 
 struct NameRow {
@@ -559,6 +566,9 @@ constexpr NameRow kNames[] = {
         {3117, "18th tag button"},
         {3118, "19th tag button"},
         {3119, "20th tag button"},
+        {3120, "Split at the cursor, estimating times"},
+        {3121, "Split at the cursor, keeping times"},
+        {3122, "Split at the cursor, at the video frame"},
         {3126, "Trigger completion"},
         {4552, "Make times continuous with the next line"},
         {4551, "Make times continuous with the previous line"},
@@ -911,6 +921,8 @@ constexpr NameRow kNames[] = {
         {5356, "Hide tags in the Grid"},
         {5357, "Delete text, keep tags"},
         {5358, "Mark lines on the current frame"},
+        {5359, "Split by karaoke syllables"},
+        {5360, "Join as karaoke"},
         {5361, "Jump to"},
         {5362, "Zoom 50 %"},
         {5363, "Zoom 100 %"},
@@ -928,6 +940,7 @@ constexpr NameRow kNames[] = {
         {5375, "Import text…"},
         {6001, "Add node…"},
         {6006, "Select all"},
+        {6007, "Rename…"},
         {6008, "Delete"},
         {6011, "Group"},
         {6013, "Go into the group"},
@@ -945,6 +958,7 @@ constexpr NameRow kNames[] = {
         {6025, "Move the selection right"},
         {6026, "Move the selection up"},
         {6027, "Move the selection down"},
+        {6028, "About this node"},
 };
 
 struct DefaultRow {
@@ -1037,6 +1051,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {3014, EditorHotkey, "Add line wrap", "Shift-Enter"},
         {3015, EditorHotkey, "Insert difference from the start", "Ctrl-,"},
         {3016, EditorHotkey, "Insert difference to the end", "Ctrl-."},
+        {3120, EditorHotkey, "Split at the cursor, estimating times", "Ctrl-Alt-Enter"},
         {3126, EditorHotkey, "Trigger completion", "Ctrl-Space"},
         {3017, EditorHotkey, "Next unconfirmed line", "Ctrl-D"},
         {3018, EditorHotkey, "Next untranslated line", "Ctrl-R"},
@@ -1056,6 +1071,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {5338, GlobalHotkey, "Typesetting graph…", "Ctrl-Shift-G"},
         {6001, NodeGraphHotkey, "Add node…", "Shift-A"},
         {6006, NodeGraphHotkey, "Select all", "Ctrl-A"},
+        {6007, NodeGraphHotkey, "Rename…", "F2"},
         {6008, NodeGraphHotkey, "Delete", "Delete"},
         {6011, NodeGraphHotkey, "Group", "Ctrl-G"},
         {6013, NodeGraphHotkey, "Go into the group", "Enter"},
@@ -1073,6 +1089,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {6025, NodeGraphHotkey, "Move the selection right", "Ctrl-Right"},
         {6026, NodeGraphHotkey, "Move the selection up", "Ctrl-Up"},
         {6027, NodeGraphHotkey, "Move the selection down", "Ctrl-Down"},
+        {6028, NodeGraphHotkey, "About this node", "F1"},
 };
 constexpr DefaultRow kAudioDefaults[] = {
         {1010, AudioHotkey, "Apply changes", "Enter"},

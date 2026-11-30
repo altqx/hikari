@@ -4677,6 +4677,26 @@ Output device: %2</source>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>อักขระต่อวินาที ควรไม่เกิน %1</translation>
     </message>
+    <message>
+        <source>Split here</source>
+        <translation>แบ่งตรงนี้</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>ประมาณเวลา</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>คงเวลาเดิม</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>ที่เฟรมวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>ไม่มีอะไรต้องแบ่ง: ทั้งสองส่วนต้องมีข้อความ</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Explorer</name>
@@ -8151,6 +8171,18 @@ Failed to copy %2 fonts.</source>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>แท็กในตาราง: ซ่อน</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>เป็นคาราโอเกะ</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>ตามพยางค์คาราโอเกะ</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>คงเค้าโครง</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -10028,6 +10060,14 @@ Failed to copy %2 fonts.</source>
         <translation>ย้ายส่วนที่เลือกลง</translation>
     </message>
     <message>
+        <source>Rename…</source>
+        <translation>เปลี่ยนชื่อ…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>เกี่ยวกับโหนดนี้</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>ส่วนกลาง</translation>
     </message>
@@ -10286,6 +10326,26 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Move lines down</source>
         <translation>ย้ายบรรทัดลง</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>แบ่งที่เคอร์เซอร์ โดยประมาณเวลา</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>แบ่งที่เคอร์เซอร์ โดยคงเวลาเดิม</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>แบ่งที่เคอร์เซอร์ ที่เฟรมวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>แบ่งตามพยางค์คาราโอเกะ</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>ต่อเป็นคาราโอเกะ</translation>
     </message>
 </context>
 <context>
@@ -10945,6 +11005,10 @@ Failed to copy %2 fonts.</source>
         <translation>เลือกสไตล์สองแบบที่ต่างกัน</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>คู่บรรทัดโรมาจิและคันจิจะแสดงที่นี่</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>ไม่มีบรรทัดคาราโอเกะใน “%1”</translation>
     </message>
@@ -10979,6 +11043,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%1 จาก %2 กลุ่ม</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>พยางค์ของคู่และคันจิของพยางค์จะแสดงที่นี่</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -13678,6 +13746,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>โหนดนั้นใส่ลงในเส้นเชื่อมนี้ไม่ได้</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13688,6 +13760,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
@@ -13716,6 +13789,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Node name</source>
+        <translation>ชื่อโหนด</translation>
+    </message>
+    <message>
         <source>Not trusted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13732,6 +13809,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>แทรกโหนดที่นี่</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13883,12 +13964,85 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>การเลือก</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>จัดกลุ่ม</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>เกี่ยวกับ “%1”</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>ซูมให้พอดีกับกราฟ</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>ซูม 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>แทรกโหนดที่นี่…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>เชื่อมต่อไปยัง…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>เชื่อมต่อจาก…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>รีเซ็ตเป็น %1</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>ค้นหาอินพุต</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>ค้นหาเอาต์พุต</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>ไม่มีอินพุตใดรับเอาต์พุตนี้ได้</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>ไม่มีเอาต์พุตใดป้อนให้อินพุตนี้ได้</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -18616,6 +18770,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>เขียน project.toml ไม่ได้</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>คงเค้าโครงเมื่อแบ่งตามพยางค์คาราโอเกะ</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18682,6 +18840,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1 อ้างถึงข้อความ %2 ที่ %3 แต่ i18n/en.json ไม่มีข้อความนี้</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -22390,6 +22552,10 @@ because it was edited.</source>
     <message>
         <source>Autosaves</source>
         <translation>ไฟล์บันทึกอัตโนมัติ</translation>
+    </message>
+    <message>
+        <source>Delete old autosaves</source>
+        <translation>ลบไฟล์บันทึกอัตโนมัติเก่า</translation>
     </message>
     <message>
         <source>Search autosaves</source>
@@ -30013,6 +30179,30 @@ or codecs or a splitter may be missing</source>
         <source>Freehand: hold and draw.</source>
         <extracomment>The hint of the vector clip and drawing tools, after their own; Freehand is a mode button</extracomment>
         <translation>วาดมือเปล่า: กดค้างแล้ววาด</translation>
+    </message>
+    <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวางบรรทัดตามการจัดแนว ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>คลิกจุดที่บรรทัดจะเคลื่อนตาม เลื่อนวิดีโอไปข้างหน้า แล้วคลิกจุดเดิมอีกครั้ง ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากด้วยปุ่มขวาเพื่อสร้างกรอบรอบข้อความตามที่เป็นอยู่ ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>คลิกสองจุดตามแนวขอบในภาพ ข้อความจะหมุนให้ตรงกัน ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวาดรูปทรง ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
     </message>
     <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>

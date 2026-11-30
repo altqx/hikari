@@ -134,6 +134,40 @@ NodeGraph withoutNode(NodeGraph graph, std::string_view node)
     return graph;
 }
 
+std::optional<NodeGraph> withNodeOnWire(NodeGraph graph, std::string_view node, const GraphWire &wire)
+{
+    const GraphNode *n = nodeOf(graph, node);
+    if (!n || n->id == wire.from.node || n->id == wire.to.node)
+        return std::nullopt;
+    const auto wired = std::ranges::find_if(graph.wires, [&](const GraphWire &w) {
+        return w.from.node == wire.from.node && w.from.port == wire.from.port && feeds(w, wire.to);
+    });
+    const auto ports = nodePorts(*n);
+    if (wired == graph.wires.end() || !ports)
+        return std::nullopt;
+    const std::string id = n->id;
+    graph.wires.erase(wired);
+    for (const PortSpec &in : ports->inputs) {
+        const GraphWire into{wire.from, {id, in.name}};
+        if (std::ranges::any_of(graph.wires, [&](const GraphWire &w) { return feeds(w, into.to); }) ||
+            wireRefusal(graph, into))
+            continue;
+        NodeGraph fed = withWire(graph, into);
+        for (const PortSpec &out : ports->outputs) {
+            const GraphWire onward{{id, out.name}, wire.to};
+            if (!wireRefusal(fed, onward))
+                return withWire(std::move(fed), onward);
+        }
+    }
+    return std::nullopt;
+}
+
+NodeGraph withNodeDisconnected(NodeGraph graph, std::string_view node)
+{
+    std::erase_if(graph.wires, [&](const GraphWire &w) { return w.from.node == node || w.to.node == node; });
+    return graph;
+}
+
 std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from, std::string_view to)
 {
     if (!isNodeId(to) || nodeOf(graph, to) || !nodeOf(graph, from))

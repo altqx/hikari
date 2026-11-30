@@ -29,6 +29,14 @@ NodeGraph withWire(NodeGraph graph, const GraphWire &wire);
 // The graph without the node and every wire to or from it.
 NodeGraph withoutNode(NodeGraph graph, std::string_view node);
 
+// The graph with `node` put into `wire`, which it replaces: the wire's source feeds the node's
+// first unwired input that takes it, and the node's first output that fits feeds the wire's end.
+// Nothing when no input or output fits, the wire isn't in the graph, or `node` is one of its ends.
+std::optional<NodeGraph> withNodeOnWire(NodeGraph graph, std::string_view node, const GraphWire &wire);
+
+// The graph without any wire to or from the node.
+NodeGraph withNodeDisconnected(NodeGraph graph, std::string_view node);
+
 // The graph with node `from` renamed, its wires following; unchanged when `to` is taken or not an id.
 std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from, std::string_view to);
 

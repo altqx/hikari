@@ -1,6 +1,7 @@
 #include "hikari/plugins/marketplace.h"
 
 #include "hikari/api/schema.h"
+#include "hikari/plugins/text.h"
 
 #include <algorithm>
 #include <fstream>
@@ -167,6 +168,109 @@ std::expected<MarketIndex, IndexRefusal> readIndex(std::span<const std::byte> by
         index.plugins.push_back(std::move(listing));
     }
     return index;
+}
+
+std::optional<MarketTexts> readIndexTexts(std::span<const std::byte> bytes, std::string_view signature,
+                                          std::span<const minisign::PublicKey> trusted, std::int64_t serial)
+{
+    if (bytes.size() > kMaxIndexTextsBytes)
+        return std::nullopt;
+    const auto verified = minisign::verify(bytes, signature, trusted);
+    if (!verified)
+        return std::nullopt;
+    auto json = Json::parse(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+    if (!json || !json->isObject())
+        return std::nullopt;
+    const Json *format = json->find("format");
+    const Json *serialOf = json->find("serial");
+    const Json *generated = json->find("generated");
+    const Json *plugins = json->find("plugins");
+    if (!format || !format->isInt() || format->asInt() != 1 || !serialOf || !serialOf->isInt() || serialOf->asInt() != serial ||
+        !generated || !generated->isString() || !plugins || !plugins->isObject())
+        return std::nullopt;
+    if (verified->trustedComment != "file:index-i18n.json serial:" + std::to_string(serial) + " generated:" + generated->asString())
+        return std::nullopt;
+    return MarketTexts{*plugins};
+}
+
+namespace {
+
+std::vector<std::string_view> pointerParts(std::string_view pointer)
+{
+    std::vector<std::string_view> parts;
+    if (!pointer.starts_with('/'))
+        return parts;
+    pointer.remove_prefix(1);
+    for (std::size_t cut; (cut = pointer.find('/')) != std::string_view::npos; pointer.remove_prefix(cut + 1))
+        parts.push_back(pointer.substr(0, cut));
+    parts.push_back(pointer);
+    return parts;
+}
+
+std::optional<std::size_t> position(std::string_view part)
+{
+    if (part.empty() || part.size() > 4 || (part.size() > 1 && part.front() == '0') ||
+        !std::ranges::all_of(part, [](char c) { return c >= '0' && c <= '9'; }))
+        return std::nullopt;
+    return std::stoul(std::string(part));
+}
+
+void replaceText(Json &holder, std::string_view key, const std::string &text)
+{
+    if (const Json *existing = holder.find(key); existing && existing->isString())
+        holder[key] = Json(text);
+}
+
+void overlayPermission(Json &permissions, std::span<const std::string_view> parts, const std::string &text)
+{
+    constexpr std::string_view kReasons[] = {"documents.all", "vcs.read", "background", "programs", "presence"};
+    if (parts.size() == 1 && std::ranges::find(kReasons, parts[0]) != std::end(kReasons))
+        replaceText(permissions, parts[0], text);
+    else if (parts.size() == 2 && parts[0] == "network" && parts[1] == "reason") {
+        if (const Json *network = permissions.find("network"); network && network->isObject())
+            replaceText(permissions["network"], "reason", text);
+    } else if (parts.size() == 3 && parts[0] == "files" && (parts[2] == "title" || parts[2] == "reason")) {
+        const Json *files = permissions.find("files");
+        const auto at = position(parts[1]);
+        if (files && files->isArray() && at && *at < files->asArray().size() && files->asArray()[*at].isObject())
+            replaceText(permissions["files"].asArray()[*at], parts[2], text);
+    }
+}
+
+void overlay(ListedVersion &listed, std::string_view pointer, const std::string &text)
+{
+    const auto parts = pointerParts(pointer);
+    if (parts.size() == 1 && parts[0] == "name")
+        listed.name = text;
+    else if (parts.size() == 1 && parts[0] == "summary")
+        listed.summary = text;
+    else if (parts.size() == 1 && parts[0] == "description")
+        listed.description = text;
+    else if (parts.size() == 3 && parts[0] == "screenshots" && parts[2] == "caption") {
+        if (const auto at = position(parts[1]); at && *at < listed.screenshots.size())
+            listed.screenshots[*at].caption = text;
+    } else if (parts.size() >= 2 && parts[0] == "permissions" && listed.permissions.isObject())
+        overlayPermission(listed.permissions, std::span(parts).subspan(1), text);
+}
+
+}
+
+ListedVersion inLanguage(ListedVersion listed, std::string_view id, const MarketTexts &texts, std::string_view locale)
+{
+    const Json *plugin = texts.plugins.find(id);
+    const Json *version = plugin ? plugin->find(listed.version) : nullptr;
+    if (!version)
+        return listed;
+    for (const std::string &file : catalogFiles(locale)) {
+        const std::string language = file.substr(5, file.size() - 10);
+        const Json *strings = language == "en" ? nullptr : version->find(language);
+        if (!strings || !strings->isObject())
+            continue;
+        for (const Json::Member &text : strings->asObject())
+            if (text.value.isString())
+                overlay(listed, text.key, text.value.asString());
+    }
+    return listed;
 }
 
 std::optional<std::string> listedPackageProblem(const ListedVersion &listed, std::span<const std::byte> bytes)
