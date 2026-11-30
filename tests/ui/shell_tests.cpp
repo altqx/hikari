@@ -772,6 +772,37 @@ class ShellTest : public QObject {
         return nullptr;
     }
     QQuickItem *visualItem(const char *name) const { return findItem(window->contentItem(), QLatin1String(name)); }
+    QString fiftyLines() const
+    {
+        QByteArray events;
+        for (int i = 1; i <= 50; ++i)
+            events += QStringLiteral("Dialogue: 0,0:00:%1.00,0:00:%1.50,Default,,0,0,0,,line %2\n")
+                          .arg(i, 2, 10, QLatin1Char('0'))
+                          .arg(i)
+                          .toUtf8();
+        return writeFile(dir, "fifty-lines.ass", events.constData());
+    }
+    void editLine46AndShiftTheFirstSix()
+    {
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        const auto lines = session->document().lines();
+        const auto line46 = lines[45]->id;
+        QVERIFY(session->run(application::Command{"Set text", session->revision(), {line46},
+                                                  [&](core::Document &d) { return d.setLineText(line46, u8"changed"); }}));
+        std::set<core::LineId> firstSix;
+        for (std::size_t row = 0; row < 6; ++row)
+            firstSix.insert(lines[row]->id);
+        QVERIFY(session->run(application::Command{"Shift times", session->revision(), firstSix, [&](core::Document &d) {
+            for (const auto id : firstSix)
+                d.editLine(id, [](core::LineRecord &line) {
+                    line.start.value = core::DocumentTime(line.start.value.microseconds() + 100'000);
+                    line.end.value = core::DocumentTime(line.end.value.microseconds() + 100'000);
+                });
+            return true;
+        }}));
+        application->shell().refresh(&session->document(), nullptr);
+        application->editor().reloadFromSession();
+    }
     bool runGlobal(const char *symbol) const
     {
         return QMetaObject::invokeMethod(window, "runGlobalHotkey", Q_ARG(QVariant, QString::fromLatin1(symbol)));
@@ -3824,30 +3855,10 @@ private slots:
 
     void historyRowsSayWhatEachStepTouched()
     {
-        QByteArray events;
-        for (int i = 1; i <= 50; ++i)
-            events += QStringLiteral("Dialogue: 0,0:00:%1.00,0:00:%1.50,Default,,0,0,0,,line %2\n")
-                          .arg(i, 2, 10, QLatin1Char('0'))
-                          .arg(i)
-                          .toUtf8();
-        QVERIFY(application->openFile(writeFile(dir, "history-touched.ass", events.constData())));
-        auto *session = application->files().session(*application->workspace().editingTarget());
-        const auto lines = session->document().lines();
-        const auto line46 = lines[45]->id;
-        QVERIFY(session->run(application::Command{"Set text", session->revision(), {line46},
-                                                  [&](core::Document &d) { return d.setLineText(line46, u8"changed"); }}));
-        std::set<core::LineId> firstSix;
-        for (std::size_t row = 0; row < 6; ++row)
-            firstSix.insert(lines[row]->id);
-        QVERIFY(session->run(application::Command{"Shift times", session->revision(), firstSix, [&](core::Document &d) {
-            for (const auto id : firstSix)
-                d.editLine(id, [](core::LineRecord &line) {
-                    line.start.value = core::DocumentTime(line.start.value.microseconds() + 100'000);
-                    line.end.value = core::DocumentTime(line.end.value.microseconds() + 100'000);
-                });
-            return true;
-        }}));
-        application->editor().reloadFromSession();
+        QVERIFY(application->openFile(fiftyLines()));
+        editLine46AndShiftTheFirstSix();
+        if (QTest::currentTestFailed())
+            return;
 
         const QString bars = sideBars();
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "showHistory"));
@@ -3927,7 +3938,7 @@ private slots:
         QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
         const QString bars = sideBars();
         QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
-        QVERIFY(application->openFile(episode));
+        QVERIFY(application->openFile(fiftyLines()));
         item("editingGrid")->forceActiveFocus();
         press(Qt::Key_Home);
         QTRY_VERIFY(application->editor().hasLine());
@@ -3935,20 +3946,9 @@ private slots:
             application->editor().setActorText(QString::fromLatin1(text));
             QVERIFY(application->editor().commit());
         }
-        auto *session = application->files().session(*application->workspace().editingTarget());
-        const auto lines = session->document().lines();
-        QVERIFY(lines.size() >= 6);
-        std::set<core::LineId> firstSix;
-        for (std::size_t row = 0; row < 6; ++row)
-            firstSix.insert(lines[row]->id);
-        QVERIFY(session->run(application::Command{"Shift times", session->revision(), firstSix, [&](core::Document &d) {
-            for (const auto id : firstSix)
-                d.editLine(id, [](core::LineRecord &line) {
-                    line.start.value = core::DocumentTime(line.start.value.microseconds() + 100'000);
-                });
-            return true;
-        }}));
-        application->editor().reloadFromSession();
+        editLine46AndShiftTheFirstSix();
+        if (QTest::currentTestFailed())
+            return;
         const QString tag = qEnvironmentVariable("HIKARI_SURFACE_SHOT_TAG");
         const auto shoot = [&](const QString &what, const QSize size) {
             for (const auto code : ui::theme::kCodes) {
