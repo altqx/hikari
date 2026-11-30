@@ -1422,6 +1422,10 @@
         <translation>แต่ละพยางค์</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>คลิกเพื่อแบ่งตรงนี้</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>กดปุ่มค้างไว้: ปล่อยปุ่มแล้วจะเว้นช่วง</translation>
     </message>

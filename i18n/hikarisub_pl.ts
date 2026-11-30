@@ -1448,6 +1448,10 @@
         <translation>Każda sylaba</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>Kliknij, aby podzielić tutaj</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>Przytrzymaj klawisz: puszczenie zostawia przerwę</translation>
     </message>

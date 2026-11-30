@@ -29601,6 +29601,8 @@ private slots:
         press(Qt::Key_K);
         QCOMPARE(editor.text(), QStringLiteral("{\\k40}sakura{\\k30}h{\\k90}ana"));
         QVERIFY(editor.undo());
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(hanaLeft, 8));
+        QCOMPARE(audio.currentSyllable(), 1);
         QTest::mouseMove(window, at(letter - 1, 8));
         QTest::mouseMove(window, at(letter, 8));
         QCOMPARE(audio.karaokeModel().hover, 1);
