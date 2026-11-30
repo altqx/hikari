@@ -3248,6 +3248,98 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Otwórz wideo</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>Zalecane</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>Zmień tylko rozmiar</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest o %1 % większe.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest o %1 % mniejsze.</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>Wideo jest szersze niż obraz, dla którego powstały napisy.</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>Wideo jest wyższe niż obraz, dla którego powstały napisy.</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>Wideo %1 × %2. Napisy rozmieszczono dla %3 × %4.</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>Wybierz, jak dopasować do niego napisy.</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>Jak zostały zrobione, na wideo %1 × %2</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>Dopasuj napisy do wideo. Wszystko zachowuje rozmiar i miejsce na obrazie, a nowe pozycje używają pikseli wideo.</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>Dopasuj napisy do wideo. Znaki zostają na tym, co oznaczają; tekst zachowuje proporcje.</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>Nic nie zmieniaj. Napisy nadal pasują do tego wideo podczas odtwarzania, ale dodawane pozycje są w starym rozmiarze.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>Nic nie zmieniaj. Obraz jest szerszy, więc odtwarzacz rozciąga napisy na boki.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>Nic nie zmieniaj. Obraz jest wyższy, więc odtwarzacz rozciąga napisy w górę.</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>Dopasuj je i rozciągnij tekst razem z obrazem. Dla wideo, które jest tym samym obrazem, tylko rozciągniętym.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst maleje, a znaki przesuwają się w górę i w lewo, poza to, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst rośnie, a znaki przesuwają się w dół i w prawo, poza to, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst maleje, a znaki zsuwają się z tego, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>Zmienia się tylko rozmiar pliku. Tekst rośnie, a znaki zsuwają się z tego, co oznaczają.</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>Linijka dialogu</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>Znak</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>Ustaw też rozdzielczość układu na rozdzielczość wideo (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>Nie pytaj ponownie</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
     </message>

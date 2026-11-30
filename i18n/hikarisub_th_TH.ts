@@ -3200,6 +3200,98 @@ Output device: %2</source>
         <translation>เปิดวิดีโอ</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>แนะนำ</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>เปลี่ยนเฉพาะขนาด</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่กว่า %1 %</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่เล็กกว่า %1 %</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>วิดีโอกว้างกว่าภาพที่ใช้ทำคำบรรยาย</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>วิดีโอสูงกว่าภาพที่ใช้ทำคำบรรยาย</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>วิดีโอ %1 × %2 คำบรรยายจัดวางไว้สำหรับ %3 × %4</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>เลือกวิธีให้คำบรรยายพอดีกับวิดีโอ</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>ตามที่ทำไว้ บนวิดีโอ %1 × %2</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>ปรับคำบรรยายให้พอดีกับวิดีโอ ทุกอย่างคงขนาดและตำแหน่งบนภาพไว้ และตำแหน่งใหม่ใช้พิกเซลของวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>ปรับคำบรรยายให้พอดีกับวิดีโอ ป้ายยังอยู่บนสิ่งที่กำกับ ส่วนข้อความคงสัดส่วนไว้</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>ไม่เปลี่ยนอะไร คำบรรยายยังพอดีกับวิดีโอนี้ตอนเล่น แต่ตำแหน่งที่คุณเพิ่มจะอยู่ในขนาดเดิม</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>ไม่เปลี่ยนอะไร ภาพกว้างกว่า โปรแกรมเล่นจึงยืดคำบรรยายออกด้านข้าง</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>ไม่เปลี่ยนอะไร ภาพสูงกว่า โปรแกรมเล่นจึงยืดคำบรรยายขึ้นด้านบน</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>ปรับให้พอดีและยืดข้อความไปตามภาพ สำหรับวิดีโอที่เป็นภาพเดิมแต่ถูกยืด</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะเล็กลง และป้ายจะเลื่อนขึ้นไปทางซ้าย หลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะใหญ่ขึ้น และป้ายจะเลื่อนลงไปทางขวา หลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะเล็กลง และป้ายจะหลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะใหญ่ขึ้น และป้ายจะหลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>บทพูดหนึ่งบรรทัด</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>ป้าย</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>ตั้งความละเอียดเค้าโครงเป็นของวิดีโอด้วย (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>ไม่ต้องถามอีก</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
     </message>

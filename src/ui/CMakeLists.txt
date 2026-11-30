@@ -190,6 +190,7 @@ list(APPEND hikari_ui_qml_files SpellingAddedWords.qml ResampleWindow.qml)
 list(APPEND hikari_ui_qml_files PerspectiveTrackingWindow.qml TrackingDataField.qml MotionDataWindow.qml InterpolateLinesWindow.qml
     ExtendTrackingWindow.qml BlurAndGlowLayersDialog.qml)
 list(APPEND hikari_ui_qml_files RemoveTagsDialog.qml)
+list(APPEND hikari_ui_qml_files ResolutionQuestion.qml)
 list(APPEND hikari_ui_qml_files SplitEveryDialog.qml)
 qt_target_qml_sources(hikari_ui QML_FILES ${hikari_ui_qml_files} RESOURCES ${hikari_ui_qml_resources})
 set(hikari_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/icons/dawn-peek/app.svg")

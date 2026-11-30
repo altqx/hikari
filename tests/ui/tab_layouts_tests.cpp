@@ -137,14 +137,13 @@ class TabLayoutsTest : public QObject {
     }
     void dismissMismatch()
     {
-        auto *host = window()->findChild<QObject *>(QStringLiteral("messages"));
-        QQuickWindow *box = nullptr;
-        if (host && QTest::qWaitFor([&] {
-                box = qvariant_cast<QQuickWindow *>(host->property("box"));
-                return box && box->isVisible() && box->title() == QLatin1String("Open video");
+        QQuickWindow *question = nullptr;
+        if (QTest::qWaitFor([&] {
+                question = window()->findChild<QQuickWindow *>(QStringLiteral("resolutionQuestion"));
+                return question && question->isVisible();
             }, 3000)) {
-            QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep")));
-            QTRY_VERIFY(!box->isVisible());
+            QMetaObject::invokeMethod(question, "reject");
+            QTRY_VERIFY(!question->isVisible());
         }
     }
     void loadSession(const QString &path)

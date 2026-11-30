@@ -1,4 +1,5 @@
 #include "hikari/app/application.h"
+#include "hikari/app/resolution_preview.h"
 #include "hikari/app/ai_features.h"
 #include "hikari/app/plugin_manager.h"
 #include "hikari/app/plugin_runtime.h"
@@ -1447,16 +1448,31 @@ private slots:
             collectAccessible(child, out);
         }
     }
+    QQuickWindow *resolutionQuestion() const
+    {
+        return engine->rootObjects().first()->findChild<QQuickWindow *>(QStringLiteral("resolutionQuestion"));
+    }
     void closeMismatchQuestion(int wait = 3000)
     {
-        QQuickWindow *box = nullptr;
-        if (QTest::qWaitFor([&] {
-                box = messageBox("messages");
-                return box && box->isVisible() && box->title() == QLatin1String("Open video");
-            }, wait)) {
-            QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep")));
-            QTRY_VERIFY(!box->isVisible());
+        QQuickWindow *question = nullptr;
+        if (QTest::qWaitFor([&] { return (question = resolutionQuestion()) && question->isVisible(); }, wait)) {
+            QMetaObject::invokeMethod(question, "reject");
+            QTRY_VERIFY(!question->isVisible());
         }
+    }
+    QStringList resolutionChoices() const
+    {
+        QStringList ids;
+        for (const QVariant &c : resolutionQuestion()->property("choices").toList())
+            ids << c.toMap().value(QStringLiteral("id")).toString();
+        return ids;
+    }
+    bool answerResolutionQuestion(const QString &choice)
+    {
+        auto *question = resolutionQuestion();
+        auto *card = question ? findItem(question->contentItem(), QStringLiteral("resolutionChoice_") + choice) : nullptr;
+        auto *answer = question ? findItem(question->contentItem(), QStringLiteral("resolutionQuestionAnswer")) : nullptr;
+        return card && answer && QMetaObject::invokeMethod(card, "click") && QMetaObject::invokeMethod(answer, "click");
     }
 
     void documentTabsSitInTheTitleBarRow()
@@ -10667,23 +10683,24 @@ private slots:
         auto *root = engine->rootObjects().first();
         application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QQuickWindow *box = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT((box = messageBox("messages")) && box->isVisible(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT((box = resolutionQuestion()) && box->isVisible(), 20000);
         const auto values = application->resampleValues();
         const int width = values.value(QStringLiteral("videoWidth")).toInt();
         const int height = values.value(QStringLiteral("videoHeight")).toInt();
         QVERIFY(width > 0 && height > 0);
         QVERIFY(values.value(QStringLiteral("hasVideo")).toBool());
         QCOMPARE(box->title(), QStringLiteral("Open video"));
-        QCOMPARE(box->property("text").toString(),
-                 QStringLiteral("The video is %1 × %2 and the subtitles are 100 × 100.").arg(width).arg(height));
-        QVERIFY(box->property("offerDontAsk").toBool());
-        QStringList ids;
-        for (const QVariant &c : box->property("choices").toList())
-            ids << c.toMap().value(QStringLiteral("id")).toString();
-        QCOMPARE(ids, width == height ? (QStringList{QStringLiteral("keep"), QStringLiteral("only"), QStringLiteral("resample")})
-                                      : (QStringList{QStringLiteral("keep"), QStringLiteral("only"), QStringLiteral("stretch"),
-                                                     QStringLiteral("resample")}));
-        QVERIFY(QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("resample"))));
+        QCOMPARE(dialogItem("resolutionQuestion", "resolutionQuestionSizes")->property("text").toString(),
+                 QStringLiteral("Video %1 × %2. The subtitles were laid out for 100 × 100.").arg(width).arg(height));
+        QVERIFY(dialogItem("resolutionQuestion", "resolutionQuestionDontAsk")->isVisible());
+        QVERIFY(!dialogItem("resolutionQuestion", "resolutionQuestionSetLayout")->isVisible());
+        QCOMPARE(box->property("chosen").toString(), QStringLiteral("resample"));
+        QCOMPARE(dialogItem("resolutionQuestion", "resolutionQuestionAnswer")->property("text").toString(), QStringLiteral("Resample"));
+        QCOMPARE(resolutionChoices(),
+                 width == height ? (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("sizeOnly")})
+                                 : (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("stretch"),
+                                                QStringLiteral("sizeOnly")}));
+        QVERIFY(answerResolutionQuestion(QStringLiteral("resample")));
         QTRY_VERIFY(!box->isVisible());
         QCOMPARE(session->history().back().name, std::string("Changing subtitles resolution"));
         QCOMPARE(session->document().scriptInfo(u8"PlayResX"), std::optional(std::u8string(
@@ -10778,9 +10795,9 @@ private slots:
                                                {QStringLiteral("videoWidth"), 999}, {QStringLiteral("videoHeight"), 555}};
             QVERIFY(QMetaObject::invokeMethod(root, "askResolutionMismatch", Q_ARG(QVariant, stale)));
             QQuickWindow *question = nullptr;
-            QTRY_VERIFY((question = messageBox("messages")) && question->isVisible());
+            QTRY_VERIFY((question = resolutionQuestion()) && question->isVisible());
             const auto before = session->historySize();
-            QVERIFY(QMetaObject::invokeMethod(question, "answer", Q_ARG(QVariant, QStringLiteral("resample"))));
+            QVERIFY(answerResolutionQuestion(QStringLiteral("resample")));
             QTRY_VERIFY(!question->isVisible());
             QCOMPARE(session->historySize(), before);
             QCOMPARE(session->document().scriptInfo(u8"PlayResX"), std::optional(std::u8string(u8"400")));
@@ -15131,9 +15148,9 @@ private slots:
                                                {QStringLiteral("subsWidth"), 1280}, {QStringLiteral("subsHeight"), 720}};
             QVERIFY(QMetaObject::invokeMethod(root, "askResolutionMismatch", Q_ARG(QVariant, sizes)));
             QQuickWindow *box = nullptr;
-            QTRY_VERIFY((box = messageBox("messages")) && box->isVisible());
+            QTRY_VERIFY((box = resolutionQuestion()) && box->isVisible());
             save(box, QStringLiteral("resolution-question-") + code);
-            QVERIFY(QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep"))));
+            QVERIFY(QMetaObject::invokeMethod(box, "reject"));
             QTRY_VERIFY(!box->isVisible());
         }
         application->editor().discard();
@@ -39016,6 +39033,145 @@ private slots:
         QVERIFY(session->document().lines().front()->text == u8"{\\c&H0019FF&}line");
         QCOMPARE(application->settingsStore()->integer("video.matrixMismatch"),
                  int(application::VideoPropertyAction::ConvertColours));
+        application->editor().discard();
+    }
+
+    void theResolutionQuestionAlsoSetsTheLayoutResolution()
+    {
+        app::Application::Options options;
+        options.playbackAudio = false;
+        options.askVideoProperties = true;
+        restartWith(options);
+        auto restart = qScopeGuard([&] { restartWithoutSound(); });
+        app::attachResolutionPreview(*engine, [&] { return application->shownFrame(); });
+        auto &settings = *application->settingsStore();
+        settings.set("video.missingMatrix", int(application::VideoPropertyAction::Ignore));
+        settings.set("video.untaggedMatrixWarning", false);
+        const QString path = dir.filePath(QStringLiteral("fold-layout.ass"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n[Events]\n"
+                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(64,36)}line\n");
+        }
+        QVERIFY(application->openFile(path));
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        auto info = [&](const char8_t *key) {
+            const auto value = session->document().scriptInfo(key);
+            return value ? QString::fromUtf8(reinterpret_cast<const char *>(value->data()), qsizetype(value->size())) : QString();
+        };
+        const auto noOtherQuestion = [&] {
+            return !QTest::qWaitFor([&] {
+                auto *box = messageBox("messages");
+                return box && box->isVisible();
+            }, 500);
+        };
+        QQuickWindow *question = nullptr;
+        const auto asked = [&] {
+            closeMismatchQuestion(0);
+            if (!application->video().reloadVideo())
+                application->video().openVideo(nativeFixture("colorhd.mkv"));
+            return QTest::qWaitFor([&] { return (question = resolutionQuestion()) && question->isVisible(); }, 20000);
+        };
+        QVERIFY(asked());
+        const QVariantMap sizes = question->property("sizes").toMap();
+        QCOMPARE(sizes.value(QStringLiteral("shape")).toString(), QStringLiteral("bigger"));
+        QCOMPARE(sizes.value(QStringLiteral("percent")).toInt(), 100);
+        QVERIFY(sizes.value(QStringLiteral("missingLayout")).toBool());
+        QCOMPARE(dialogItem("resolutionQuestion", "resolutionQuestionCase")->property("text").toString(),
+                 QStringLiteral("The video is the same shape as the subtitles, 100 % bigger."));
+        QCOMPARE(resolutionChoices(), (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("sizeOnly")}));
+        auto *layoutBox = dialogItem("resolutionQuestion", "resolutionQuestionSetLayout");
+        QVERIFY(layoutBox->isVisible());
+        QVERIFY(layoutBox->property("checked").toBool());
+        QCOMPARE(layoutBox->property("text").toString(), QStringLiteral("Also set the layout resolution to the video’s (1280 × 720)"));
+        QTRY_VERIFY(dialogItem("resolutionQuestion", "resolutionPreview_resample")->property("status").toInt() == 1);
+        QVERIFY(noOtherQuestion());
+
+        const std::size_t steps = session->historySize();
+        QVERIFY(answerResolutionQuestion(QStringLiteral("resample")));
+        QTRY_COMPARE(info(u8"PlayResX"), QStringLiteral("1280"));
+        QCOMPARE(info(u8"LayoutResX"), QStringLiteral("1280"));
+        QCOMPARE(info(u8"LayoutResY"), QStringLiteral("720"));
+        QCOMPARE(session->historySize(), steps + 1);
+        QVERIFY(noOtherQuestion());
+        QVERIFY(session->undo());
+        QCOMPARE(info(u8"PlayResX"), QStringLiteral("640"));
+        QVERIFY(info(u8"LayoutResX").isEmpty());
+
+        QVERIFY(asked());
+        QTRY_VERIFY(question->activeFocusItem());
+        QTest::keyClick(question, Qt::Key_Escape);
+        QTRY_VERIFY(!question->isVisible());
+        QTRY_COMPARE(info(u8"LayoutResX"), QStringLiteral("1280"));
+        QCOMPARE(info(u8"PlayResX"), QStringLiteral("640"));
+        QCOMPARE(session->history().back().name, std::string(application::kLayoutResolutionStep));
+        QVERIFY(session->undo());
+
+        QVERIFY(asked());
+        layoutBox = dialogItem("resolutionQuestion", "resolutionQuestionSetLayout");
+        QVERIFY(QMetaObject::invokeMethod(layoutBox, "click"));
+        QVERIFY(!layoutBox->property("checked").toBool());
+        const std::size_t before = session->historySize();
+        QVERIFY(answerResolutionQuestion(QStringLiteral("keep")));
+        QTRY_VERIFY(!question->isVisible());
+        QVERIFY(noOtherQuestion());
+        QCOMPARE(session->historySize(), before);
+
+        settings.set("video.missingLayoutRes", int(application::VideoPropertyAction::Set));
+        QVERIFY(asked());
+        QVERIFY(!dialogItem("resolutionQuestion", "resolutionQuestionSetLayout")->isVisible());
+        QTRY_COMPARE(info(u8"LayoutResX"), QStringLiteral("1280"));
+        QVERIFY(QMetaObject::invokeMethod(question, "reject"));
+        QTRY_VERIFY(!question->isVisible());
+        application->editor().discard();
+    }
+
+    void resolutionQuestionScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_RESOLUTION_QUESTION_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_RESOLUTION_QUESTION_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        app::attachResolutionPreview(*engine, [&] { return application->shownFrame(); });
+        QVERIFY(application->openFile(episode));
+        application->setAskForBadResolution(true);
+        application->video().openVideo(nativeFixture("colorhd.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo() && application->video().session().lastFrame(), 20000);
+        closeMismatchQuestion();
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const QList<std::pair<QString, QVariantMap>> cases{
+            {QStringLiteral("same"),
+             {{QStringLiteral("subsWidth"), 640}, {QStringLiteral("subsHeight"), 360}, {QStringLiteral("videoWidth"), 1280},
+              {QStringLiteral("videoHeight"), 720}, {QStringLiteral("sameShape"), true}, {QStringLiteral("shape"), QStringLiteral("bigger")},
+              {QStringLiteral("percent"), 100}, {QStringLiteral("missingLayout"), true}}},
+            {QStringLiteral("wider"),
+             {{QStringLiteral("subsWidth"), 640}, {QStringLiteral("subsHeight"), 480}, {QStringLiteral("videoWidth"), 1280},
+              {QStringLiteral("videoHeight"), 720}, {QStringLiteral("sameShape"), false}, {QStringLiteral("shape"), QStringLiteral("wider")},
+              {QStringLiteral("percent"), 1}, {QStringLiteral("missingLayout"), false}}},
+        };
+        for (const auto code : ui::theme::kCodes) {
+            const QString theme = ui::theme::codeName(code);
+            settings.setValue(QStringLiteral("appearance.theme"), theme);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            for (const auto &[name, sizes] : cases) {
+                QVERIFY(QMetaObject::invokeMethod(root, "askResolutionMismatch", Q_ARG(QVariant, QVariant(sizes))));
+                QQuickWindow *question = nullptr;
+                QTRY_VERIFY((question = resolutionQuestion()) && question->isVisible());
+                QVERIFY(QTest::qWaitForWindowExposed(question));
+                QTRY_VERIFY(dialogItem("resolutionQuestion", "resolutionPreview_sizeOnly")->property("status").toInt() == 1);
+                QTest::qWait(300);
+                QVERIFY(question->grabWindow().save(QStringLiteral("%1/resolution-question-%2-%3.png").arg(out, name, theme)));
+                QVERIFY(QMetaObject::invokeMethod(question, "reject"));
+                QTRY_VERIFY(!question->isVisible());
+            }
+        }
+        application->setAskForBadResolution(false);
         application->editor().discard();
     }
 
