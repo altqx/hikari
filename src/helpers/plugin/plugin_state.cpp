@@ -4,6 +4,7 @@
 
 #include "hikari/api/api.h"
 #include "hikari/api/base64.h"
+#include "hikari/plugins/text.h"
 
 extern "C" {
 #include <lauxlib.h>
@@ -25,7 +26,6 @@ using api::Json;
 namespace {
 
 constexpr std::size_t kMaxSourceBytes = 16u << 20;
-constexpr std::size_t kMaxCatalogBytes = 1u << 20;
 constexpr int kMaxDepth = 64;
 constexpr double kMaxExactInteger = 9007199254740992.0;
 
@@ -745,27 +745,16 @@ PluginState::~PluginState()
 
 std::expected<void, std::string> PluginState::readCatalog()
 {
-    std::vector<std::string> names{"en"};
-    const std::string &locale = m_options.locale;
-    if (const auto cut = locale.find('_'); cut != std::string::npos && cut > 0)
-        names.push_back(locale.substr(0, cut));
-    if (!locale.empty() && locale != "en")
-        names.push_back(locale);
-    for (const auto &name : names) {
-        const std::string shown = "i18n/" + name + ".json";
+    for (const std::string &shown : plugins::catalogFiles(m_options.locale)) {
         const auto path = m_options.root / fromUtf8(shown);
         std::error_code error;
         if (!std::filesystem::exists(path, error))
             continue;
-        auto text = readFile(path, kMaxCatalogBytes, shown);
+        auto text = readFile(path, plugins::kMaxCatalogBytes, shown);
         if (!text)
             return std::unexpected(text.error());
-        auto catalog = Json::parse(*text);
-        if (!catalog || !catalog->isObject() ||
-            !std::ranges::all_of(catalog->asObject(), [](const Json::Member &m) { return m.value.isString(); }))
-            return std::unexpected(shown + " must be a JSON object of strings");
-        for (auto &member : catalog->asObject())
-            m_catalog[member.key] = std::move(member.value);
+        if (auto merged = plugins::mergeCatalog(m_catalog, *text, shown); !merged)
+            return merged;
     }
     return {};
 }

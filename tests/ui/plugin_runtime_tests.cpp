@@ -1806,6 +1806,51 @@ end)
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
     }
 
+    void manifestTextFollowsTheLanguageAndAiToolsKeepTheirEnglish()
+    {
+        auto a = openEpisodes(1);
+        QVERIFY(a);
+        const QString id = QStringLiteral("com.example.words");
+        const QString folder = folders().plugins + QStringLiteral("/") + id;
+        write(folder + QStringLiteral("/hikari-plugin.json"), R"({"id": "com.example.words", "name": "%name%",
+            "version": "1.0.0", "api": 1, "main": "main.lua", "authors": ["Ana"], "contributes": {
+            "commands": [{"id": "count", "title": "%count.title%"}],
+            "aiTools": [{"command": "count", "description": "%count.about%", "mark": "read",
+                "parameters": {"type": "object", "additionalProperties": false}}]}})");
+        write(folder + QStringLiteral("/i18n/en.json"), R"({"name": "Words", "count.title": "Count words", "count.about": "Counts the words"})");
+        write(folder + QStringLiteral("/i18n/ko.json"), R"({"name": "단어", "count.title": "단어 세기", "count.about": "단어를 셉니다"})");
+        write(folder + QStringLiteral("/main.lua"), R"(hikari.commands.register("count", function() return hikari.i18n.locale end))");
+        m_registry[id] = QJsonObject{{QStringLiteral("version"), QStringLiteral("1.0.0")}, {QStringLiteral("enabled"), true}};
+        write(folders().registry,
+              QJsonDocument(QJsonObject{{QStringLiteral("format"), 1}, {QStringLiteral("plugins"), m_registry}}).toJson());
+        QString language = QStringLiteral("ko_KR");
+        app::PluginRuntime::Wiring w = wiring(*a);
+        w.language = [&] { return language; };
+        app::PluginRuntime runtime(std::move(w));
+        runtime.sync();
+        const auto command = [&] { return runtime.commands().value(0).toMap(); };
+        QCOMPARE(command().value(QStringLiteral("title")).toString(), QStringLiteral("단어 세기"));
+        QCOMPARE(command().value(QStringLiteral("pluginName")).toString(), QStringLiteral("단어"));
+        const auto tools = runtime.aiTools();
+        QCOMPARE(tools.size(), std::size_t(1));
+        QCOMPARE(tools[0].pluginName, std::string("단어"));
+        QCOMPARE(tools[0].englishPluginName, std::string("Words"));
+        QCOMPARE(tools[0].description, std::string("Counts the words"));
+        const auto locale = [&] {
+            std::optional<std::expected<api::Json, api::Error>> answer;
+            runtime.runAiTool(runtime.aiTools()[0], api::Json::object(), [&](auto result) { answer = std::move(result); });
+            [&] { QTRY_VERIFY(answer.has_value()); }();
+            return answer && answer->has_value() ? (*answer)->asString() : std::string();
+        };
+        QCOMPARE(locale(), std::string("ko_KR"));
+
+        language.clear();
+        runtime.sync();
+        QCOMPARE(command().value(QStringLiteral("title")).toString(), QStringLiteral("Count words"));
+        QCOMPARE(command().value(QStringLiteral("pluginName")).toString(), QStringLiteral("Words"));
+        QCOMPARE(locale(), std::string("ko_KR"));
+    }
+
     void aReadAiToolReadsButCantChangeAnythingAndItsHandlerAnswers()
     {
         auto a = openEpisodes(1);

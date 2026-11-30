@@ -629,6 +629,7 @@ std::expected<Manifest, ManifestProblem> parseManifest(std::string_view source, 
     Manifest m;
     m.id = text(json, "id");
     m.name = text(json, "name");
+    m.englishName = m.name;
     m.version = text(json, "version");
     m.api = json.find("api")->asInt();
     if (const Json *main = json.find("main"); main && main->isObject())
