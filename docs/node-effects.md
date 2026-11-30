@@ -167,7 +167,7 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 
 ### Every override tag
 
-- **`tags.tag`** lists every override tag libass renders: today's set plus `kt`, `fe`, `pbo`, `a` (legacy alignment), `fr` (as `frz`), `c` (as `1c`) and `fade` (the seven-value form). Each tag has its own editor in the Node panel by its kind (a number with its unit and range, a point, two points or a drawing, a colour, an alpha, a font name, a Style), instead of every field at once.
+- **`tags.tag`** lists every override tag libass renders: today's set plus `kt`, `fe`, `pbo`, `a` (legacy alignment), `fr` (as `frz`), `c` (as `1c`) and `fade` (the seven-value form). Each tag has its own editor in the Node panel by its kind (a number with its unit and range, a point, two points or a drawing in the monospace drawing field, a colour, an alpha, a font name, a Style), instead of every field at once.
 - **`tags.tags`** (new) writes several tags from one node: a list of rows, each a tag and its value. Each row's value can be shown as an input port named after the tag (`frz`, `1c`) **(open: recommended A, rows that can be inputs)**.
 - **Template form:** yes for both, as `tag` has today.
 

@@ -158,15 +158,15 @@ A reroute point is a 6-unit dot on a wire that the wire bends through. Double-cl
 
 Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)). One key flips the video between the graph's output and the source Line as it was, without the graph's Lines. A short press (under 300 ms) toggles; holding shows the source until the key is let go.
 
-- **Key.** `\` by default, in the Node graph context and, while the mode is shown, the Video context, so it works with either focused. The preview badge's dot is also a button that does the same.
-- **The badge** reads “Source · line 46” with its dot in `muted` while the source shows.
+- **Key.** `\` by default, in the Node graph context and, while the mode is shown, the Video context, so it works with either focused. Wherever the key is shown, its text comes from the bound key, so JIS and European layouts show their own.
+- **The badge** is the Compare button: the whole pill is a checkable, flat button with the tooltip “Compare with the source (\)”, the key taken from the hotkey. Checked, it reads “Source · line 46” with its dot in `muted`.
 - **Scrubbing.** While the preview is on, dragging the seek bar or stepping frames shows the preview for the frame the video stops on: a newer frame replaces a run still in progress, so the video never waits on an old frame.
 
 ## The Node panel for part 6
 
-- **Math.** `calculate` shows only the inputs its operation uses, with their names from [the math set](../node-effects.md#the-math-set), and one `muted` line under the operation on what it does.
-- **Tags.** `tag` shows one editor for the chosen tag, by its kind. `tags` (several tags) is a list of rows: the tag combo, its editor, a Show as input check and a remove button; + Add a tag under the list.
-- **Peaks, Array, Move, Random, Particles, For each.** Their new fields use the part 2 controls: `smoothing` a scrub field in ms, `anchor` and `scope` segmented, `relative` and `keep_tags` checks, `rotation` and `scale` scrub fields that show only with `relative`, Move's `path` a text field that takes `x1, y1, x2, y2…` and its expression a monospace field.
+- **Math.** `calculate` shows only the inputs its operation uses, directly under the operation, with their names from [the math set](../node-effects.md#the-math-set), and one `muted` line under the operation on what it does.
+- **Tags.** `tag` shows one editor for the chosen tag, by its kind; a drawing uses part 2's monospace drawing field. `tags` (several tags) is a list in part 2's row pattern: the tag combo and its editor, then Show as input and Remove as icon buttons at the row's trailing edge. A two-field editor (a point, two points) wraps inside its row. + Add a tag sits under the list.
+- **Peaks, Array, Move, Random, Particles, For each.** Their new fields use the part 2 controls: `smoothing` a scrub field in ms, `anchor` segmented, `scope` a combo (its four labels don't fit a segmented control at the panel's widths), `relative` and `keep_tags` checks, and `rotation` and `scale` scrub fields that show only with `relative`, directly under it. Move's `path` is a text field that takes `x1, y1, x2, y2…` and its expression a monospace field; either one, when malformed, shows part 2's problem line under the field.
 
 ## Feedback
 
