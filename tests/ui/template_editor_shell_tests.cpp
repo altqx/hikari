@@ -845,6 +845,7 @@ private slots:
                                    QStringLiteral("Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n")),
                          true));
         application->selectTab(1);
+        application->automation().dismissCard();
         QTRY_VERIFY(item(QStringLiteral("templateEmpty"))->isVisible());
         QTest::qWait(800);
         shoot(QStringLiteral("empty"));
