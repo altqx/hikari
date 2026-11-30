@@ -226,6 +226,7 @@ public:
     Q_INVOKABLE bool moveInLibrary(const QString &tier, const QString &name);
     // A snippet's nodes as one group at (x, y), in the graph on the canvas; its id, or empty.
     Q_INVOKABLE QString addSnippet(const QString &tier, const QString &name, double x, double y);
+    Q_INVOKABLE int snippetNodeCount(const QString &tier, const QString &name) const;
     // Node type → its first input a `portType` output feeds.
     Q_INVOKABLE QVariantMap inputsTaking(const QString &portType) const;
     // Node type → its first output that can feed `toNode`'s `toPort`.

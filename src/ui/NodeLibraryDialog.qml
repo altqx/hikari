@@ -88,8 +88,8 @@ DialogWindow {
         if (controller.moveInLibrary(row.tier, row.name))
             select(to, row.name)
         else
-            refusal = to === "project" ? qsTr("This project’s library already has “%1”.").arg(row.name)
-                                       : qsTr("Your library already has “%1”.").arg(row.name)
+            refusal = to === "project" ? qsTr("This project already has “%1”. Rename one of them, then move it.").arg(row.name)
+                                       : qsTr("Yours already has “%1”. Rename one of them, then move it.").arg(row.name)
     }
     onCurrentChanged: {
         renaming = false
@@ -211,14 +211,24 @@ DialogWindow {
             }
         }
     }
-    Label {
-        objectName: "nodeLibraryProblem"
-        text: dialog.problem
-        visible: text.length > 0
-        color: Theme.danger
-        wrapMode: Text.WordWrap
+    RowLayout {
+        visible: dialog.problem.length > 0
         Layout.maximumWidth: 360
-        Accessible.role: Accessible.AlertMessage
+        spacing: 8
+        Label {
+            objectName: "nodeLibraryProblem"
+            text: dialog.problem
+            color: Theme.danger
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            Accessible.role: Accessible.AlertMessage
+        }
+        Button {
+            objectName: "nodeLibraryRefusalRename"
+            visible: dialog.refusal.length > 0 && !dialog.renaming
+            text: qsTr("Rename")
+            onClicked: dialog.startRename()
+        }
     }
     buttons: [
         PrimaryButton {

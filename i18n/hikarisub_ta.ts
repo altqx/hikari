@@ -13728,8 +13728,8 @@ Failed to copy %2 fonts.</source>
         <translation>%1 › %2 இலிருந்து இணைக்கப்பட்டது</translation>
     </message>
     <message>
-        <source>Inserted between %1 › %2 and %3 › %4</source>
-        <translation>%1 › %2 க்கும் %3 › %4 க்கும் இடையே செருகப்பட்டது</translation>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>%1 › %2 க்கும் %3 › %4 க்கும் இடையே செருகும்</translation>
     </message>
     <message numerus="yes">
         <source>%n result(s) · Tab: next category</source>
@@ -14168,7 +14168,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>மறுபெயரிடு…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14248,7 +14248,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">மறுபெயரிடு</translation>
+        <translation>மறுபெயரிடு</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -14543,12 +14543,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>இதைப் பயன்படுத்தும் கோப்புகள் தங்கள் சொந்த நகலை வைத்திருக்கும்.</translation>
     </message>
     <message>
-        <source>This project’s library already has “%1”.</source>
-        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் “%1” ஏற்கெனவே உள்ளது.</translation>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>இந்தத் திட்டப்பணியில் “%1” ஏற்கெனவே உள்ளது. அவற்றில் ஒன்றை மறுபெயரிட்டு, பிறகு நகர்த்தவும்.</translation>
     </message>
     <message>
-        <source>Your library already has “%1”.</source>
-        <translation>உங்கள் நூலகத்தில் “%1” ஏற்கெனவே உள்ளது.</translation>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>உங்களுடையவற்றில் “%1” ஏற்கெனவே உள்ளது. அவற்றில் ஒன்றை மறுபெயரிட்டு, பிறகு நகர்த்தவும்.</translation>
     </message>
     <message>
         <source>Saved graphs</source>
@@ -14567,11 +14567,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>மூடு</translation>
     </message>
     <message>
-        <source>A graph from %1. Its nodes go in as one group.</source>
-        <extracomment>The Add popup&apos;s preview of a snippet: &quot;A graph from Yours. Its nodes go in as one group.&quot;</extracomment>
-        <translation>%1 இலிருந்து ஒரு கிராஃப். அதன் கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</translation>
-    </message>
-    <message>
         <source>Saved to this project’s library</source>
         <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது</translation>
     </message>
@@ -14582,6 +14577,28 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Another graph in this library has that name.</source>
         <translation>இந்த நூலகத்தில் அந்தப் பெயரில் வேறொரு கிராஃப் ஏற்கெனவே உள்ளது.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
     </message>
 </context>
 <context>

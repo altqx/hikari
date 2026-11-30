@@ -267,7 +267,7 @@ Popup {
                     color: Theme.muted
                     textFormat: Text.PlainText
                     text: popup.from ? qsTr("Wired from %1 › %2").arg(popup.from.fromNode, popup.from.fromPort)
-                        : popup.into ? qsTr("Inserted between %1 › %2 and %3 › %4").arg(popup.into.fromNode, popup.into.fromPort,
+                        : popup.into ? qsTr("Inserts between %1 › %2 and %3 › %4").arg(popup.into.fromNode, popup.into.fromPort,
                                                                                          popup.into.toNode, popup.into.toPort)
                         : popup.query !== "" ? qsTr("%n result(s) · Tab: next category", "", popup.resultCount)
                         : popup.at ? qsTr("Adds at the pointer") : qsTr("Adds at the centre")
@@ -372,7 +372,7 @@ Popup {
                 Layout.preferredWidth: 240
                 Layout.fillHeight: true
                 row: popup.current
-                tierTitle: popup.current?.kind === "snippet" ? popup.tierTitle(popup.current) : ""
+                snippetNodes: popup.current?.kind === "snippet" ? popup.controller.snippetNodeCount(popup.current.tier, popup.current.name) : 0
             }
         }
         Label {

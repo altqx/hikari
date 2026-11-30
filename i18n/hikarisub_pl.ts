@@ -13848,8 +13848,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Połączony z %1 › %2</translation>
     </message>
     <message>
-        <source>Inserted between %1 › %2 and %3 › %4</source>
-        <translation>Wstawiony między %1 › %2 a %3 › %4</translation>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>Wstawia między %1 › %2 a %3 › %4</translation>
     </message>
     <message numerus="yes">
         <source>%n result(s) · Tab: next category</source>
@@ -14296,7 +14296,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>Zmień nazwę…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14376,7 +14376,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">Zmień nazwę</translation>
+        <translation>Zmień nazwę</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -14673,12 +14673,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Pliki, które go używają, zachowają własną kopię.</translation>
     </message>
     <message>
-        <source>This project’s library already has “%1”.</source>
-        <translation>Biblioteka tego projektu ma już “%1”.</translation>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>W tym projekcie jest już “%1”. Zmień nazwę jednego z nich, a potem go przenieś.</translation>
     </message>
     <message>
-        <source>Your library already has “%1”.</source>
-        <translation>Twoja biblioteka ma już “%1”.</translation>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>W Twoich jest już “%1”. Zmień nazwę jednego z nich, a potem go przenieś.</translation>
     </message>
     <message>
         <source>Saved graphs</source>
@@ -14697,11 +14697,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Zamknij</translation>
     </message>
     <message>
-        <source>A graph from %1. Its nodes go in as one group.</source>
-        <extracomment>The Add popup&apos;s preview of a snippet: &quot;A graph from Yours. Its nodes go in as one group.&quot;</extracomment>
-        <translation>Źródło grafu: %1. Jego węzły są wstawiane jako jedna grupa.</translation>
-    </message>
-    <message>
         <source>Saved to this project’s library</source>
         <translation>Zapisano w bibliotece tego projektu</translation>
     </message>
@@ -14712,6 +14707,31 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Another graph in this library has that name.</source>
         <translation>Inny graf w tej bibliotece ma już tę nazwę.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w bibliotece tego projektu. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Zapisany w Twojej bibliotece. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzeł jest wstawiany jako jedna grupa.</numerusform>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
+            <numerusform>Źródło grafu: wtyczka %1. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
+        </translation>
     </message>
 </context>
 <context>

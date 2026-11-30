@@ -13608,7 +13608,7 @@ Failed to copy %2 fonts.</source>
         <translation>เชื่อมต่อจาก %1 › %2</translation>
     </message>
     <message>
-        <source>Inserted between %1 › %2 and %3 › %4</source>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
         <translation>แทรกระหว่าง %1 › %2 และ %3 › %4</translation>
     </message>
     <message numerus="yes">
@@ -14036,7 +14036,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>เปลี่ยนชื่อ…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14116,7 +14116,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">เปลี่ยนชื่อ</translation>
+        <translation>เปลี่ยนชื่อ</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -14409,12 +14409,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>ไฟล์ที่ใช้กราฟนี้จะเก็บสำเนาของตัวเองไว้</translation>
     </message>
     <message>
-        <source>This project’s library already has “%1”.</source>
-        <translation>ไลบรารีของโปรเจกต์นี้มี “%1” อยู่แล้ว</translation>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>โปรเจกต์นี้มี “%1” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อน แล้วจึงย้าย</translation>
     </message>
     <message>
-        <source>Your library already has “%1”.</source>
-        <translation>ไลบรารีของคุณมี “%1” อยู่แล้ว</translation>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>ของคุณมี “%1” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อน แล้วจึงย้าย</translation>
     </message>
     <message>
         <source>Saved graphs</source>
@@ -14433,11 +14433,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>ปิด</translation>
     </message>
     <message>
-        <source>A graph from %1. Its nodes go in as one group.</source>
-        <extracomment>The Add popup&apos;s preview of a snippet: &quot;A graph from Yours. Its nodes go in as one group.&quot;</extracomment>
-        <translation>กราฟจาก %1 โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</translation>
-    </message>
-    <message>
         <source>Saved to this project’s library</source>
         <translation>บันทึกลงในไลบรารีของโปรเจกต์นี้แล้ว</translation>
     </message>
@@ -14448,6 +14443,25 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Another graph in this library has that name.</source>
         <translation>มีกราฟอื่นในไลบรารีนี้ใช้ชื่อนี้แล้ว</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>บันทึกไว้ในไลบรารีของโปรเจกต์นี้ โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>บันทึกไว้ในไลบรารีของคุณ โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>กราฟจากปลั๊กอิน %1 โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
+        </translation>
     </message>
 </context>
 <context>

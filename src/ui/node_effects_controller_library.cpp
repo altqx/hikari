@@ -182,6 +182,12 @@ std::expected<NodeGraph, application::GraphProblem> NodeEffectsController::snipp
     return application::parseGraph(text.str());
 }
 
+int NodeEffectsController::snippetNodeCount(const QString &tier, const QString &name) const
+{
+    const auto snippet = snippetGraph(tier, name);
+    return snippet ? int(snippet->nodes.size()) : 0;
+}
+
 QString NodeEffectsController::addSnippet(const QString &tier, const QString &name, double x, double y)
 {
     std::optional<NodeGraph> v = view();

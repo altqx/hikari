@@ -13608,8 +13608,8 @@ Failed to copy %2 fonts.</source>
         <translation>%1 › %2에서 연결됨</translation>
     </message>
     <message>
-        <source>Inserted between %1 › %2 and %3 › %4</source>
-        <translation>%1 › %2에서 %3 › %4 사이에 삽입됨</translation>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>%1 › %2에서 %3 › %4 사이에 삽입</translation>
     </message>
     <message numerus="yes">
         <source>%n result(s) · Tab: next category</source>
@@ -14040,7 +14040,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>이름 바꾸기…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14120,7 +14120,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">이름 바꾸기</translation>
+        <translation>이름 바꾸기</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
@@ -14413,12 +14413,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>이 그래프를 사용하는 파일은 자체 사본을 유지합니다.</translation>
     </message>
     <message>
-        <source>This project’s library already has “%1”.</source>
-        <translation>이 프로젝트의 라이브러리에 “%1” 그래프가 이미 있습니다.</translation>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>이 프로젝트에 “%1” 그래프가 이미 있습니다. 둘 중 하나의 이름을 바꾼 다음 이동하십시오.</translation>
     </message>
     <message>
-        <source>Your library already has “%1”.</source>
-        <translation>내 라이브러리에 “%1” 그래프가 이미 있습니다.</translation>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>내 항목에 “%1” 그래프가 이미 있습니다. 둘 중 하나의 이름을 바꾼 다음 이동하십시오.</translation>
     </message>
     <message>
         <source>Saved graphs</source>
@@ -14437,11 +14437,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>닫기</translation>
     </message>
     <message>
-        <source>A graph from %1. Its nodes go in as one group.</source>
-        <extracomment>The Add popup&apos;s preview of a snippet: &quot;A graph from Yours. Its nodes go in as one group.&quot;</extracomment>
-        <translation>%1의 그래프입니다. 노드가 하나의 그룹으로 추가됩니다.</translation>
-    </message>
-    <message>
         <source>Saved to this project’s library</source>
         <translation>이 프로젝트의 라이브러리에 저장됨</translation>
     </message>
@@ -14452,6 +14447,25 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Another graph in this library has that name.</source>
         <translation>이 라이브러리에 이름이 같은 그래프가 이미 있습니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>이 프로젝트의 라이브러리에 저장되어 있습니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>내 라이브러리에 저장되어 있습니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>플러그인 %1의 그래프입니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
+        </translation>
     </message>
 </context>
 <context>

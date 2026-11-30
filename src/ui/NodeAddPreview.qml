@@ -9,8 +9,18 @@ Item {
     id: preview
     // A row of the Add popup: {kind: "node", entry} or {kind: "snippet", title}; null shows nothing.
     property var row: null
-    property string tierTitle: ""
+    property int snippetNodes: 0
     readonly property var entry: row?.kind === "node" ? row.entry : null
+    readonly property string snippetText: {
+        if (row?.kind !== "snippet")
+            return ""
+        if (row.tier === "project")
+            return qsTr("Saved in this project’s library. Its %n node(s) go in as one group.", "", snippetNodes)
+        if (row.tier === "user")
+            return qsTr("Saved in your library. Its %n node(s) go in as one group.", "", snippetNodes)
+        //: %1 is the plugin's name
+        return qsTr("From the plugin %1. Its %n node(s) go in as one group.", "", snippetNodes).arg(row.plugin)
+    }
 
     ColumnLayout {
         visible: preview.row !== null
@@ -28,9 +38,7 @@ Item {
         Label {
             objectName: "nodeAddPreviewSummary"
             Layout.fillWidth: true
-            text: preview.entry ? preview.entry.summary
-                                //: The Add popup's preview of a snippet: "A graph from Yours. Its nodes go in as one group."
-                                : preview.row ? qsTr("A graph from %1. Its nodes go in as one group.").arg(preview.tierTitle) : ""
+            text: preview.entry ? preview.entry.summary : preview.snippetText
             color: Theme.muted
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
@@ -83,7 +91,7 @@ Item {
         Layout.fillWidth: true
         Layout.leftMargin: 8
         Layout.rightMargin: 8
-        implicitHeight: 22
+        Layout.preferredHeight: 24
         spacing: 6
         layoutDirection: output ? Qt.RightToLeft : Qt.LeftToRight
         Rectangle {

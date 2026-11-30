@@ -3,7 +3,10 @@
 #include "hikari/application/edit_session.h"
 #include "hikari/core/ass_load.h"
 
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQuickWindow>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTemporaryDir>
@@ -241,6 +244,81 @@ private slots:
         QTRY_VERIFY(!popup()->property("visible").toBool());
         QCOMPARE(controller().selection(), QStringList{QStringLiteral("Sparkle")});
         QCOMPARE(controller().nodes().size(), before + 1);
+    }
+
+    void manageLibraryShowsBothTiersAndAMoveClashOffersRename()
+    {
+        controller().setProjectFolder(std::filesystem::path(m_library.filePath(QStringLiteral("project")).toStdU16String()));
+        controller().addNode(QStringLiteral("math.random"), 0, 0);
+        controller().commit();
+        QVERIFY(controller().renameGraph(QStringLiteral("Sparkle")));
+        QVERIFY(controller().saveToLibrary(QStringLiteral("user")));
+        QVERIFY(controller().saveToLibrary(QStringLiteral("project")));
+        QVERIFY(controller().renameGraph(QStringLiteral("Rain")));
+        QVERIFY(controller().saveToLibrary(QStringLiteral("user")));
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.loadFromModule("Hikari.Ui", "NodeLibraryDialog");
+        std::unique_ptr<QObject> created(component.createWithInitialProperties(
+            {{QStringLiteral("controller"), QVariant::fromValue(m_controller.get())}}));
+        auto *dialog = qobject_cast<QQuickWindow *>(created.get());
+        QVERIFY2(dialog, qPrintable(component.errorString()));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "show"));
+        QVERIFY(QTest::qWaitForWindowExposed(dialog));
+        dialog->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(dialog));
+        const auto inDialog = [&](const QString &name) { return named(dialog->contentItem(), name); };
+        QCOMPARE(dialog->property("rows").toList().size(), 3);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "select", Q_ARG(QVariant, QStringLiteral("user")),
+                                          Q_ARG(QVariant, QStringLiteral("Sparkle"))));
+        QTRY_VERIFY(inDialog(QStringLiteral("nodeLibraryMove")));
+        QCOMPARE(inDialog(QStringLiteral("nodeLibraryMove"))->property("text").toString(), QStringLiteral("Move to project"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "move"));
+        QCOMPARE(inDialog(QStringLiteral("nodeLibraryProblem"))->property("text").toString(),
+                 QStringLiteral("This project already has “Sparkle”. Rename one of them, then move it."));
+        QQuickItem *rename = inDialog(QStringLiteral("nodeLibraryRefusalRename"));
+        QVERIFY(rename && rename->isVisible());
+        QTest::mouseClick(dialog, Qt::LeftButton, {}, rename->mapToScene(QPointF(rename->width() / 2, rename->height() / 2)).toPoint());
+        QTRY_VERIFY(dialog->property("renaming").toBool());
+        QTRY_VERIFY(inDialog(QStringLiteral("nodeLibraryName")) && inDialog(QStringLiteral("nodeLibraryName"))->hasActiveFocus());
+        QVERIFY(controller().libraryHolds(QStringLiteral("user"), QStringLiteral("Sparkle")));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "select", Q_ARG(QVariant, QStringLiteral("user")),
+                                          Q_ARG(QVariant, QStringLiteral("Rain"))));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "move"));
+        QVERIFY(controller().libraryHolds(QStringLiteral("project"), QStringLiteral("Rain")));
+        QVERIFY(!controller().libraryHolds(QStringLiteral("user"), QStringLiteral("Rain")));
+    }
+
+    void aSnippetsPreviewSaysWhereItIsAndHowManyNodes()
+    {
+        controller().addNode(QStringLiteral("math.random"), 0, 0);
+        controller().commit();
+        QVERIFY(controller().renameGraph(QStringLiteral("Sparkle")));
+        QVERIFY(controller().saveToLibrary(QStringLiteral("user")));
+        const int nodes = controller().snippetNodeCount(QStringLiteral("user"), QStringLiteral("Sparkle"));
+        QVERIFY(nodes > 1);
+        showCanvas();
+        openAt({}, {}, {});
+        type(QStringLiteral("sparkle"));
+        QCOMPARE(item(QStringLiteral("nodeAddPreviewSummary"))->property("text").toString(),
+                 QStringLiteral("Saved in your library. Its %1 node(s) go in as one group.").arg(nodes));
+    }
+
+    void insertingSaysWhereTheNodeGoes()
+    {
+        const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);
+        const QString transform = controller().addNode(QStringLiteral("tags.transform"), 300, 0);
+        QVERIFY(controller().connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
+        showCanvas();
+        QVariant wire;
+        for (const QVariant &w : controller().wires())
+            if (w.toMap().value(QStringLiteral("fromNode")) == random)
+                wire = w;
+        QVERIFY(QMetaObject::invokeMethod(popup(), "openForInsert", Q_ARG(QVariant, QVariant::fromValue(QPointF(200, 100))),
+                                          Q_ARG(QVariant, wire)));
+        QTRY_VERIFY(popup()->property("opened").toBool());
+        QCOMPARE(item(QStringLiteral("nodeAddLead"))->property("text").toString(),
+                 QStringLiteral("Inserts between random › value and transform › accel"));
     }
 };
 

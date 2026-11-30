@@ -31573,14 +31573,22 @@ private slots:
         const QString transform = effects.addNode(QStringLiteral("tags.transform"), 260, 320);
         QVERIFY(effects.connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
         effects.commit();
-        QVERIFY(effects.renameGraph(QStringLiteral("Sparkle")));
-        effects.saveToLibrary(QStringLiteral("user"));
+        effects.setProjectFolder(std::filesystem::path(dir.filePath(QStringLiteral("nodeproject")).toStdU16String()));
+        for (const auto &[name, tiers] : {std::pair{QStringLiteral("Sparkle"), QStringList{QStringLiteral("user"), QStringLiteral("project")}},
+                                          std::pair{QStringLiteral("Rain"), QStringList{QStringLiteral("user")}},
+                                          std::pair{QStringLiteral("Glow"), QStringList{QStringLiteral("project")}}}) {
+            QVERIFY(effects.renameGraph(name));
+            for (const QString &tier : tiers)
+                QVERIFY(effects.saveToLibrary(tier));
+        }
 
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
         auto *root = engine->rootObjects().first();
         auto *popup = root->findChild<QObject *>(QStringLiteral("nodeAddPopup"));
         QVERIFY(popup);
+        auto *toasts = root->findChild<QObject *>(QStringLiteral("toastStack"));
+        QVERIFY(QMetaObject::invokeMethod(toasts, "clear"));
         const auto themed = [&](const std::function<void(const QString &)> &each) {
             for (const auto code : ui::theme::kCodes) {
                 settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
@@ -31608,6 +31616,7 @@ private slots:
         };
         shootPopup(QStringLiteral("empty"), openAt({}, {}));
         shootPopup(QStringLiteral("search"), openAt({}, QStringLiteral("fade")));
+        shootPopup(QStringLiteral("partial"), openAt({}, QStringLiteral("ran")));
         const QVariantMap dropped{{QStringLiteral("fromNode"), random}, {QStringLiteral("fromPort"), QStringLiteral("value")},
                                   {QStringLiteral("type"), QStringLiteral("Number")}};
         shootPopup(QStringLiteral("wire"), openAt(dropped, {}));
@@ -31631,10 +31640,22 @@ private slots:
         auto *dialog = qobject_cast<QQuickWindow *>(loader->property("item").value<QObject *>());
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "select", Q_ARG(QVariant, QStringLiteral("user")), Q_ARG(QVariant, QStringLiteral("Sparkle"))));
         themed([&](const QString &suffix) { grab(dialog, QStringLiteral("library-%1").arg(suffix)); });
+        QVERIFY(QMetaObject::invokeMethod(dialog, "move"));
+        themed([&](const QString &suffix) { grab(dialog, QStringLiteral("library-clash-%1").arg(suffix)); });
+        QVERIFY(QMetaObject::invokeMethod(dialog, "askDelete"));
+        auto *messages = dialog->findChild<QObject *>(QStringLiteral("nodeLibraryMessages"));
+        QTRY_VERIFY(messages->property("box").value<QQuickWindow *>() && messages->property("box").value<QQuickWindow *>()->isVisible());
+        auto *box = messages->property("box").value<QQuickWindow *>();
+        themed([&](const QString &suffix) { grab(box, QStringLiteral("library-delete-%1").arg(suffix)); });
+        QVariant reject;
+        QVERIFY(QMetaObject::invokeMethod(box, "rejectId", Q_RETURN_ARG(QVariant, reject)));
+        QVERIFY(QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, reject)));
+        QTRY_VERIFY(!box->isVisible());
         dialog->close();
 
-        auto *toasts = root->findChild<QObject *>(QStringLiteral("toastStack"));
+        QVERIFY(QMetaObject::invokeMethod(toasts, "clear"));
         toasts->setProperty("fadeAfter", 600000);
         effects.setSelection({transform});
         effects.removeSelected();
