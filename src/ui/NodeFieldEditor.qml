@@ -314,9 +314,6 @@ ColumnLayout {
         id: boolEditor
         CheckBox {
             objectName: "nodeFieldBool_" + editor.name
-            implicitHeight: Theme.controlHeight
-            topPadding: 0
-            bottomPadding: 0
             font: editor.labelFont
             checkState: editor.mixed ? Qt.PartiallyChecked : editor.field.value === true ? Qt.Checked : Qt.Unchecked
             enabled: editor.editable

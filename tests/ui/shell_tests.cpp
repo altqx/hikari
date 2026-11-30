@@ -8677,6 +8677,103 @@ private slots:
         QCOMPARE(sorted, want);
     }
 
+    void checkedMenuRowsShowTheCheckBoxLook()
+    {
+        QQmlComponent component(engine);
+        component.setData(R"(
+import QtQuick
+import Hikari.Ui
+Item {
+    property color accent: Theme.accent
+    property color field: Theme.field
+    property color boundary: Theme.control
+    property color tickColour: Theme.onAccent
+    property var on: checked.indicator
+    property var off: unchecked.indicator
+    property var plain: action.indicator
+    ShellMenu {
+        ShellMenuItem { id: checked; iconRole: "save"; text: "On"; checkable: true; checked: true; highlighted: true }
+        ShellMenuItem { id: unchecked; iconRole: "save"; text: "Off"; checkable: true }
+        ShellMenuItem { id: action; iconRole: "save"; text: "Act" }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/menu-checks.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *on = root->property("on").value<QQuickItem *>();
+        auto *off = root->property("off").value<QQuickItem *>();
+        auto *plain = root->property("plain").value<QQuickItem *>();
+        QVERIFY(on && off && plain);
+        const auto colour = [](QQuickItem *box, const char *name) { return box->property(name).value<QColor>(); };
+        QCOMPARE(colour(on, "color"), root->property("accent").value<QColor>());
+        QCOMPARE(on->property("border").value<QObject *>()->property("color").value<QColor>(),
+                 root->property("tickColour").value<QColor>());
+        QCOMPARE(findItem(on, QStringLiteral("menuCheckMark"))->childItems().front()->property("color").value<QColor>(),
+                 root->property("tickColour").value<QColor>());
+        QCOMPARE(colour(off, "color"), root->property("field").value<QColor>());
+        QCOMPARE(off->property("border").value<QObject *>()->property("color").value<QColor>(),
+                 root->property("boundary").value<QColor>());
+        QVERIFY(!plain->isVisible());
+    }
+
+    void checkRowsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QQmlComponent component(engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Hikari.Ui
+ApplicationWindow {
+    width: 520; height: 300
+    visible: true
+    color: Theme.panel
+    property alias menu: rowMenu
+    ColumnLayout {
+        x: 16; y: 16
+        spacing: 0
+        CheckBox { text: "Show the line as it was"; checked: true }
+        CheckBox { text: "Take the fonts from the loaded MKV file" }
+        CheckBox { text: "Write beside the subtitles"; enabled: false }
+        RadioButton { text: "Resample"; checked: true }
+        RadioButton { text: "Keep as is" }
+        ComboBox { model: ["Default"] }
+    }
+    ShellMenu {
+        id: rowMenu
+        x: 290; y: 16
+        ShellMenuItem { iconRole: "save"; text: "Minimap"; checkable: true; checked: true }
+        ShellMenuItem { iconRole: "save"; text: "Lock layout"; checkable: true }
+        ShellMenuItem { iconRole: "save"; text: "Snap to frames"; checkable: true; checked: true; enabled: false }
+        ShellMenuItem { iconRole: "save"; text: "Close" }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/check-rows-shots.qml")));
+        std::unique_ptr<QQuickWindow> shown(qobject_cast<QQuickWindow *>(component.create()));
+        QVERIFY2(shown, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(shown.get()));
+        auto &settings = *application->settingsStore();
+        const QVariant before = settings.value(QStringLiteral("appearance.theme"));
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), before); });
+        auto *menu = shown->property("menu").value<QObject *>();
+        for (const auto code : ui::theme::kCodes) {
+            const QString theme = ui::theme::codeName(code);
+            settings.setValue(QStringLiteral("appearance.theme"), theme);
+            QTRY_COMPARE(shown->color(), ui::theme::current().roles.panel);
+            QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            menu->setProperty("currentIndex", 0);
+            QTest::qWait(50);
+            QVERIFY(shown->grabWindow().save(out + QStringLiteral("/check-rows-") + theme + QStringLiteral(".png")));
+            QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+        }
+    }
+
     void placementWindowMovesTabsAndResizes()
     {
         QVERIFY(application->openFile(episode));

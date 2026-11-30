@@ -3,6 +3,9 @@ import QtQuick.Controls.Fusion as F
 
 F.RadioButton {
     id: control
+    topPadding: 0
+    bottomPadding: 0
+    implicitHeight: Math.max(24, implicitContentHeight, implicitIndicatorHeight)
     indicator: Rectangle {
         x: control.text ? (control.mirrored ? control.width - width - control.rightPadding : control.leftPadding) : control.leftPadding + (control.availableWidth - width) / 2
         y: control.topPadding + (control.availableHeight - height) / 2
