@@ -310,6 +310,64 @@ private slots:
         QCOMPARE(m_marketplace->categories(), QStringList{QStringLiteral("Timing")});
     }
 
+    void publishTexts(int serial, const QByteArray &korean)
+    {
+        const QByteArray texts = "{\"format\": 1, \"serial\": " + QByteArray::number(serial) +
+                                 ", \"generated\": \"2026-11-02T10:00:00Z\", \"plugins\": {\"com.example.hello\": {\"1.1.0\": {\"ko\": " +
+                                 korean + "}}}}";
+        const std::string comment = "file:index-i18n.json serial:" + std::to_string(serial) + " generated:2026-11-02T10:00:00Z";
+        const auto *data = reinterpret_cast<const std::byte *>(texts.constData());
+        m_network->files.insert(kBase + QStringLiteral("index-i18n.json"), texts);
+        m_network->files.insert(kBase + QStringLiteral("index-i18n.json.minisig"),
+                                QByteArray::fromStdString(test::sign(m_market, {data, std::size_t(texts.size())}, comment)));
+    }
+
+    QString listedName() const { return listing().value(QStringLiteral("name")).toString(); }
+
+    void listingsTakeTheMarketplacesTextsInTheLanguage()
+    {
+        publish(3, {hello("1.1.0", "hello-1.1.0.hikariplugin")});
+        publishTexts(3, "{\"/name\": \"안녕\", \"/screenshots/0/caption\": \"기본\", \"/url\": \"https:\/\/evil.test/p.hikariplugin\"}");
+        QVERIFY(refreshed());
+        QCOMPARE(m_network->requests.size(), 2);
+        QCOMPARE(listedName(), QStringLiteral("Hello"));
+
+        m_manager->setLanguage(QStringLiteral("ko_KR"));
+        QTRY_COMPARE(listedName(), QStringLiteral("안녕"));
+        QCOMPARE(listing().value(QStringLiteral("screenshots")).toList().value(0).toMap().value(QStringLiteral("caption")).toString(),
+                 QStringLiteral("기본"));
+        QCOMPARE(m_network->requests.at(2).url(), QUrl(kBase + QStringLiteral("index-i18n.json")));
+        QCOMPARE(m_network->requests.at(3).url(), QUrl(kBase + QStringLiteral("index-i18n.json.minisig")));
+        QVERIFY(reviewOf([&] { m_marketplace->download(QStringLiteral("com.example.hello")); }).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(m_network->requests.last().url(), QUrl(kBase + QStringLiteral("p/com.example.hello/1.1.0.hikariplugin")));
+
+        m_manager->setLanguage(QString());
+        QCOMPARE(listedName(), QStringLiteral("Hello"));
+    }
+
+    void textsForAnotherSerialOrNoneLeaveEnglishAndAreAskedForOnce()
+    {
+        m_manager->setLanguage(QStringLiteral("ko"));
+        publish(4, {hello("1.1.0", "hello-1.1.0.hikariplugin")});
+        publishTexts(3, "{\"/name\": \"안녕\"}");
+        QVERIFY(refreshed());
+        QTRY_COMPARE(m_network->requests.size(), 4);
+        QTest::qWait(50);
+        QCOMPARE(listedName(), QStringLiteral("Hello"));
+        m_manager->setLanguage(QStringLiteral("ko_KR"));
+        QTest::qWait(50);
+        QCOMPARE(m_network->requests.size(), 4);
+        QCOMPARE(listedName(), QStringLiteral("Hello"));
+
+        m_network->files.remove(kBase + QStringLiteral("index-i18n.json"));
+        publish(5, {hello("1.1.0", "hello-1.1.0.hikariplugin")});
+        QVERIFY(refreshed());
+        QTRY_COMPARE(m_network->requests.size(), 8);
+        QTest::qWait(50);
+        QCOMPARE(m_marketplace->status(), QStringLiteral("ready"));
+        QCOMPARE(listedName(), QStringLiteral("Hello"));
+    }
+
     void sameOriginMediaShowsThroughTheMarketplaceOnly()
     {
         m_network->files.insert(kBase + QStringLiteral("m/icon.png"), encoded({256, 256}, "png"));

@@ -910,7 +910,9 @@ private slots:
                                   "karaokePresets": [{"id": "glow", "path": "presets/glow.ass"}],
                                   "dictionaries": [{"language": "pl", "title": "Polski", "aff": "dict/pl.aff", "dic": "dict/pl.dic"}],
                                   "graphs": [{"id": "sparkle", "title": "Sparkle", "path": "graphs/sparkle.json"}],
-                                  "layouts": [{"id": "quiet", "title": "Quiet", "path": "layouts/quiet.json"}]}})");
+                                  "layouts": [{"id": "quiet", "title": "Quiet", "path": "layouts/quiet.json"}],
+                                  "snippets": [{"id": "fade", "title": "Fade", "prefix": "\\fad", "insert": "\\fad(${1:200},${2:200})$0",
+                                                "description": "In, then out"}]}})");
         write(folder + QStringLiteral("/main.lua"), "");
         const auto turn = [&](bool on) {
             m_registry[QStringLiteral("com.example.kit")] =
@@ -947,6 +949,9 @@ private slots:
         QVERIFY(content.layouts[0].title == u8"Quiet");
         QCOMPARE(QString::fromStdU16String(content.layouts[0].file.u16string()),
                  QDir::toNativeSeparators(QDir::cleanPath(folder + QStringLiteral("/layouts/quiet.json"))));
+        QCOMPARE(content.snippets.size(), 1u);
+        QVERIFY((content.snippets[0] == application::PluginSnippet{"com.example.kit", u8"Kit", u8"Fade", u8"\\fad",
+                                                                    u8"\\fad(${1:200},${2:200})$0", u8"In, then out"}));
 
         turn(false);
         runtime.sync();
@@ -955,6 +960,7 @@ private slots:
         QVERIFY(application::pluginContent().graphs.empty());
         QVERIFY(application::pluginContent().dictionaries.empty());
         QVERIFY(application::pluginContent().layouts.empty());
+        QVERIFY(application::pluginContent().snippets.empty());
     }
 
     void aPluginsDictionaryIsASpellingLanguageFromTheStart()

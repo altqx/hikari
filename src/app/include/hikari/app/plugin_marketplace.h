@@ -30,7 +30,8 @@ class SettingsStore;
 namespace hikari::app {
 
 struct MarketplaceFeed {
-    // Holds index.json and index.json.minisig; packages, icons and screenshots must share its origin.
+    // Holds index.json and index.json.minisig, and index-i18n.json with its .minisig when there are translations;
+    // packages, icons and screenshots must share its origin.
     // Empty: no marketplace.
     QUrl base;
     std::vector<minisign::PublicKey> keys;
@@ -111,6 +112,8 @@ signals:
 private:
     QNetworkReply *get(const QUrl &url, qint64 limit);
     void indexFinished();
+    void fetchTexts();
+    void textsFinished();
     void fail(const QString &problem);
     void followLink();
     void rebuild();
@@ -134,6 +137,8 @@ private:
     QTimer m_timer;
     QPointer<QNetworkReply> m_indexReply;
     QPointer<QNetworkReply> m_signatureReply;
+    QPointer<QNetworkReply> m_textsReply;
+    QPointer<QNetworkReply> m_textsSignatureReply;
     QPointer<QNetworkReply> m_packageReply;
     QPointer<QNetworkReply> m_updateReply;
     QString m_updating;
@@ -143,6 +148,8 @@ private:
     QSet<QString> m_triedThisIndex;
     std::map<QString, plugins::InstallReview> m_waiting;
     std::optional<plugins::MarketIndex> m_index;
+    plugins::MarketTexts m_texts;
+    std::int64_t m_textsSerialTried = 0;
     QString m_status;
     QString m_problem;
     QVariantList m_listings;

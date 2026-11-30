@@ -50,6 +50,7 @@ public:
     const plugins::OfficialAuthor &officialAuthor() const { return m_official; }
     // HikariSub's language ("" for English), for the plugins' %key% texts.
     void setLanguage(const QString &language);
+    std::string language() const { return m_installer ? m_installer->locale() : std::string(); }
     void setOfficialAuthor(plugins::OfficialAuthor official);
     void setSecrets(PluginSecrets *secrets);
     std::optional<plugins::Manifest> manifest(const std::string &id) const;

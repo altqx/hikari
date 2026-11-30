@@ -994,7 +994,7 @@ private slots:
         QCOMPARE(application->filterLegacyAutosaves(files, QStringLiteral("epi zzz"), true).size(), 0);
         QCOMPARE(application->filterLegacyAutosaves(files, QStringLiteral("epi zzz"), false).size(), 1);
         QCOMPARE(application->filterLegacyAutosaves(files, QString(), true).size(), 2);
-        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show", Q_ARG(QVariant, false)));
+        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show"));
         QTRY_VERIFY(named("autosavesWindow"));
         QObject *recovery = named("autosavesWindow");
         QTRY_VERIFY(recovery->property("visible").toBool());
@@ -1118,7 +1118,7 @@ private slots:
         QVERIFY(!QFileInfo::exists(subs));
         const QString before = application->log().history();
         QVERIFY(application->legacyAutosaves().isEmpty());
-        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show", Q_ARG(QVariant, false)));
+        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show"));
         QTRY_VERIFY(named("autosavesWindow"));
         QObject *recovery = named("autosavesWindow");
         QTRY_VERIFY(recovery->property("visible").toBool());

@@ -348,7 +348,7 @@ private slots:
                  QStringLiteral("HikariSub did not close properly. Unsaved work in 1 document was autosaved."));
         QVERIFY(!named("startupRestore")->property("visible").toBool());
         QVERIFY(named("startupAutosaves")->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show", Q_ARG(QVariant, true)));
+        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "showDeleting"));
         QTRY_VERIFY(named("autosavesWindow"));
         auto *autosaves = qobject_cast<QQuickWindow *>(named("autosavesWindow"));
         QTRY_VERIFY(autosaves->isVisible());
@@ -434,7 +434,7 @@ private slots:
         QQuickWindow *window = load(a, engine);
         QVERIFY(window);
         const auto named = [window](const char *name) { return find(window, name); };
-        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show", Q_ARG(QVariant, false)));
+        QVERIFY(QMetaObject::invokeMethod(named("autosaves"), "show"));
         QTRY_VERIFY(named("autosavesWindow"));
         auto *autosaves = qobject_cast<QQuickWindow *>(named("autosavesWindow"));
         QTRY_VERIFY(autosaves->isVisible());
