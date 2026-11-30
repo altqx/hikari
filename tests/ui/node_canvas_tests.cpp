@@ -381,7 +381,15 @@ private slots:
         });
         QString from, to;
         wireTwoNodes(from, to);
+        controller().setSelection({});
+        QVERIFY(!claims(Qt::Key_F1, Qt::NoModifier));
+        QVERIFY(!claims(Qt::Key_F2, Qt::NoModifier));
+        controller().setSelection({from, to});
+        QVERIFY(!claims(Qt::Key_F1, Qt::NoModifier));
+        QVERIFY(!claims(Qt::Key_F2, Qt::NoModifier));
         controller().setSelection({to});
+        QVERIFY(claims(Qt::Key_F1, Qt::NoModifier));
+        QVERIFY(claims(Qt::Key_F2, Qt::NoModifier));
         press(Qt::Key_F1);
         QCOMPARE(opened, QStringLiteral("node-math-calculate"));
     }

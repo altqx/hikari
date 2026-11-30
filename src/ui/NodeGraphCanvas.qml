@@ -309,6 +309,18 @@ Pane {
     function action(event) {
         return hotkeys ? hotkeys.actionFor(5, event.key, event.modifiers) : ""
     }
+    function describedNode() {
+        const n = controller.selection.length === 1 ? nodeById(controller.selected) : null
+        return n && n.known && !n.type.startsWith("plugin:") ? n : null
+    }
+    function claims(symbol) {
+        switch (symbol) {
+        case "": return false
+        case "NODE_GRAPH_ABOUT": return describedNode() !== null
+        case "NODE_GRAPH_RENAME": return editable && controller.selection.length === 1
+        default: return true
+        }
+    }
     function runHotkey(symbol) {
         if (!controller.hasGraph)
             return false
@@ -331,8 +343,8 @@ Pane {
             startRename(controller.selection[0])
             break
         case "NODE_GRAPH_ABOUT": {
-            const n = nodeById(controller.selected)
-            if (!n || !n.known || n.type.startsWith("plugin:"))
+            const n = describedNode()
+            if (!n)
                 return false
             controller.openNodeGuide(n.type)
             break
@@ -1058,7 +1070,7 @@ Pane {
         }
 
         Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && (root.pending !== null || root.selectedWire !== null))
-                                                          || root.action(event) !== ""
+                                                          || root.claims(root.action(event))
         Keys.onPressed: event => {
             const symbol = root.action(event)
             if (symbol !== "") {

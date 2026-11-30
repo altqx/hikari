@@ -52,6 +52,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodeMenuRename"
+            iconRole: "edit"
             visible: menus.single !== null
             height: visible ? implicitHeight : 0
             text: qsTr("Rename…")
@@ -62,6 +63,7 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuDisconnect"
+            iconRole: "unload"
             text: qsTr("Disconnect all")
             enabled: menus.editable
             onTriggered: {
@@ -72,6 +74,7 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuGroup"
+            iconRole: "layers"
             text: qsTr("Group")
             command: "NODE_GRAPH_GROUP"
             enabled: menus.editable
@@ -80,6 +83,7 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuAbout"
+            iconRole: "help"
             visible: menus.single !== null && menus.single.known && !menus.single.type.startsWith("plugin:")
             height: visible ? implicitHeight : 0
             //: Opens the user guide at the node's page: About “Transform”
@@ -89,6 +93,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodeMenuDelete"
+            iconRole: "delete"
             text: qsTr("Delete")
             command: "NODE_GRAPH_DELETE"
             danger: true
@@ -102,6 +107,7 @@ Item {
         objectName: "nodeCanvasMenu"
         ShellMenuItem {
             objectName: "nodeCanvasMenuAdd"
+            iconRole: "add"
             text: qsTr("Add node…")
             command: "NODE_GRAPH_ADD_NODE"
             enabled: menus.editable
@@ -110,18 +116,21 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeCanvasMenuSelectAll"
+            iconRole: "select-all"
             text: qsTr("Select all")
             command: "NODE_GRAPH_SELECT_ALL"
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_SELECT_ALL")
         }
         ShellMenuItem {
             objectName: "nodeCanvasMenuFit"
+            iconRole: "zoom-reset"
             text: qsTr("Fit the graph")
             command: "NODE_GRAPH_FIT"
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_FIT")
         }
         ShellMenuItem {
             objectName: "nodeCanvasMenuZoom"
+            iconRole: "zoom"
             text: qsTr("Zoom to 100 %")
             command: "NODE_GRAPH_ZOOM_100"
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_ZOOM_100")
@@ -139,6 +148,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodeWireMenuInsert"
+            iconRole: "add"
             text: qsTr("Insert a node here…")
             enabled: menus.editable
             onTriggered: menus.canvas.openInsert(menus.wire, menus.at)
@@ -146,17 +156,20 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeWireMenuGoFrom"
+            iconRole: "go-to-selection"
             text: menus.wire ? qsTr("Go to “%1”").arg(menus.wire.fromNode) : ""
             onTriggered: menus.canvas.goTo(menus.wire.fromNode)
         }
         ShellMenuItem {
             objectName: "nodeWireMenuGoTo"
+            iconRole: "go-to-selection"
             text: menus.wire ? qsTr("Go to “%1”").arg(menus.wire.toNode) : ""
             onTriggered: menus.canvas.goTo(menus.wire.toNode)
         }
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeWireMenuDisconnect"
+            iconRole: "unload"
             text: qsTr("Disconnect")
             command: "NODE_GRAPH_DELETE"
             enabled: menus.editable
@@ -174,12 +187,14 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodePortMenuConnect"
+            iconRole: "link"
             text: menus.port && !menus.port.input ? qsTr("Connect to…") : qsTr("Connect from…")
             enabled: menus.editable
             onTriggered: connectPopup.openFor(menus.port, menus.at)
         }
         ShellMenuItem {
             objectName: "nodePortMenuDisconnect"
+            iconRole: "unload"
             visible: menus.port !== null && menus.port.wired
             height: visible ? implicitHeight : 0
             text: qsTr("Disconnect")
@@ -189,6 +204,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodePortMenuReset"
+            iconRole: "restore-default"
             visible: menus.port !== null && menus.port.changed
             height: visible ? implicitHeight : 0
             //: Sets an input's field back to its default: "Reset to 100"
