@@ -287,8 +287,8 @@ void FontCollectorController::chooseRow(int index)
     if (index < 0 || index >= int(m_faces.size()) || !m_hooks.goToLine)
         return;
     const auto [tab, line] = m_faces[std::size_t(index)].firstUse;
-    if (tab >= 0 && line >= 0)
-        m_hooks.goToLine(tab, line);
+    if (const auto id = runTab(tab); id && line >= 0)
+        m_hooks.goToLine(*id, line);
 }
 
 void FontCollectorController::setStage(Stage stage)
@@ -361,9 +361,10 @@ QString FontCollectorController::subtitlesName() const
 
 QString FontCollectorController::currentVideo() const
 {
+    const auto current = m_hooks.currentTab ? m_hooks.currentTab() : std::nullopt;
     const auto tabs = m_hooks.tabs ? m_hooks.tabs() : std::vector<Tab>{};
-    const int current = m_hooks.currentTab ? m_hooks.currentTab() : -1;
-    return current >= 0 && current < int(tabs.size()) ? tabs[std::size_t(current)].video : QString();
+    const auto tab = std::ranges::find(tabs, current, [](const Tab &t) { return std::optional(t.id); });
+    return tab == tabs.end() ? QString() : tab->video;
 }
 
 QVariantMap FontCollectorController::chooserStart(const QString &path) const
@@ -393,12 +394,17 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
     clearRows();
     m_review.reset();
     const auto tabs = m_hooks.tabs ? m_hooks.tabs() : std::vector<Tab>{};
-    const int current = m_hooks.currentTab ? m_hooks.currentTab() : -1;
+    const auto current = m_hooks.currentTab ? m_hooks.currentTab() : std::nullopt;
+    const auto currentTab = std::ranges::find(tabs, current, [](const Tab &t) { return std::optional(t.id); });
+    const QString currentPath = currentTab == tabs.end() ? QString() : currentTab->path;
     if (m_action == int(CollectorAction::Attach))
         allTabs = false;
     m_documents.clear();
+    m_runTabs.clear();
+    for (const auto &tab : tabs)
+        m_runTabs.push_back(tab.id);
     for (int i = 0; i < int(tabs.size()); ++i) {
-        if (!allTabs && i != current)
+        if (!allTabs && tabs[std::size_t(i)].id != current)
             continue;
         application::CollectorDocument d;
         d.tab = i;
@@ -415,9 +421,9 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
     m_runAllTabs = allTabs;
     m_runZip = false;
     m_mkvVideos.clear();
-    for (int i = 0; i < int(tabs.size()); ++i)
-        if (allTabs || i == current)
-            m_mkvVideos.push_back(tabs[std::size_t(i)].video);
+    for (const auto &tab : tabs)
+        if (allTabs || tab.id == current)
+            m_mkvVideos.push_back(tab.video);
     if (m_action == 0) {
         if (m_runMkv)
             runMkvPrepare();
@@ -430,7 +436,7 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
             return {{QStringLiteral("message"), QCoreApplication::translate("HikariSub.Fonts", "Attachments need ASS subtitles.")},
                     {QStringLiteral("missingPath"), false}};
         m_canSaveFolder = false;
-        m_copyPath = tabs[std::size_t(current)].path;
+        m_copyPath = currentPath;
         emit stageChanged();
         runPrepare();
         return {};
@@ -445,13 +451,12 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
     m_directory = path;
     m_settings.set("fontCollector.directory", path);
     emit settingsChanged();
-    const QString subsPath = current >= 0 && current < int(tabs.size()) ? tabs[std::size_t(current)].path : QString();
     if (path.isEmpty() && !m_useSubsDirectory)
         return refuse(m_action == int(CollectorAction::LinkToFolder)
                           ? QCoreApplication::translate("HikariSub.Fonts", "Select the folder where you want to link fonts")
                           : QCoreApplication::translate("HikariSub.Fonts", "Select the folder where you want to copy fonts"),
                       true);
-    if (!m_runMkv && m_useSubsDirectory && subsPath.isEmpty())
+    if (!m_runMkv && m_useSubsDirectory && currentPath.isEmpty())
         return refuse(QCoreApplication::translate("HikariSub.Fonts", "No subtitles loaded. Load subtitles or deselect this option."));
     const QString pathValue = normalizePath(path);
     const bool zip = m_action == int(CollectorAction::Zip);
@@ -459,7 +464,7 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
         return refuse(QCoreApplication::translate("HikariSub.Fonts", "Choose a name for the archive"), true);
     QString copypath;
     if (m_useSubsDirectory) {
-        const QString sourcePath = m_runMkv ? currentVideo() : subsPath;
+        const QString sourcePath = m_runMkv ? currentVideo() : currentPath;
         const QString rest = pathName(sourcePath);
         const QString fontDir =
             pathJoin(pathDir(sourcePath), QCoreApplication::translate("HikariSub.Fonts",
@@ -658,7 +663,7 @@ void FontCollectorController::logRenderer(const CollectorReview &review)
              kWarning);
     send(problems, kWarning);
     if (reproduced)
-        send(QCoreApplication::translate("HikariSub.Fonts", "The collected fonts alone reproduce every frame.") + u'\n', kNormal);
+        send(QCoreApplication::translate("HikariSub.Fonts", "With the collected fonts alone, every frame looks as it does on this computer.") + u'\n', kNormal);
 }
 
 void FontCollectorController::logSummary(const CollectorReview &review, const CollectorResult &result)
@@ -717,7 +722,7 @@ void FontCollectorController::logSummary(const CollectorReview &review, const Co
 
 void FontCollectorController::logFinished()
 {
-    send(QStringLiteral("\n") + QCoreApplication::translate("HikariSub.Fonts", "Finished in %1ms").arg(srtTime(m_elapsed)), kNormal);
+    send(QStringLiteral("\n") + QCoreApplication::translate("HikariSub.Fonts", "Finished in %1").arg(srtTime(m_elapsed)), kNormal);
 }
 
 void FontCollectorController::prepared(std::expected<CollectorReview, application::FontError> review)
@@ -835,14 +840,22 @@ QStringList FontCollectorController::existingFiles() const
     return existing;
 }
 
+std::optional<application::DocumentId> FontCollectorController::runTab(int tab) const
+{
+    if (tab < 0 || tab >= int(m_runTabs.size()))
+        return std::nullopt;
+    return m_runTabs[std::size_t(tab)];
+}
+
 QStringList FontCollectorController::attachedFiles() const
 {
+    const auto id = runTab(m_documents.empty() ? -1 : m_documents.front().tab);
     const auto tabs = m_hooks.tabs ? m_hooks.tabs() : std::vector<Tab>{};
-    const int tab = m_documents.empty() ? -1 : m_documents.front().tab;
-    if (tab < 0 || tab >= int(tabs.size()) || !tabs[std::size_t(tab)].document)
+    const auto tab = std::ranges::find(tabs, id, [](const Tab &t) { return std::optional(t.id); });
+    if (tab == tabs.end() || !tab->document)
         return {};
     std::set<std::string> attached;
-    for (const auto &attachment : core::attachments(*tabs[std::size_t(tab)].document))
+    for (const auto &attachment : core::attachments(*tab->document))
         if (attachment.kind == core::AttachmentKind::Font)
             attached.insert(attachment.name);
     QStringList names;
@@ -915,9 +928,9 @@ void FontCollectorController::apply(bool acknowledged, bool keepExisting)
     m_cancel = false;
     m_clock.start();
     if (m_review->action == CollectorAction::Attach) {
-        AttachCollectorOutput output([this, tab = m_documents.empty() ? -1 : m_documents.front().tab](
+        AttachCollectorOutput output([this, tab = runTab(m_documents.empty() ? -1 : m_documents.front().tab)](
                                          const std::vector<AttachmentFile> &files) {
-            return m_hooks.attach && m_hooks.attach(tab, files);
+            return tab && m_hooks.attach && m_hooks.attach(*tab, files);
         });
         applied(m_collector->apply(*m_review, output, acknowledged));
         return;
@@ -1278,22 +1291,25 @@ void FontCollectorController::logDoubleClicked(int position)
                 return;
             const QString style = line.mid(3).left(line.mid(3).indexOf(tabs));
             const auto it = block.styles.find(style.toStdU16String());
-            if (it != block.styles.end() && !it->second.empty() && m_hooks.goToStyle) {
-                m_hooks.goToStyle(word.toInt() - 1, style);
+            const auto tab = runTab(word.toInt() - 1);
+            if (it != block.styles.end() && !it->second.empty() && tab && m_hooks.goToStyle) {
+                m_hooks.goToStyle(*tab, style);
                 emit styleRequested(style);
             }
         } else {
             const int line = word.toInt() - 1;
             const auto it = block.lines.find(line);
-            if (it != block.lines.end() && !it->second.empty() && m_hooks.goToLine)
-                m_hooks.goToLine(it->second[0], line);
+            const auto tab = it == block.lines.end() || it->second.empty() ? std::nullopt : runTab(it->second[0]);
+            if (tab && m_hooks.goToLine)
+                m_hooks.goToLine(*tab, line);
         }
     } else if (!word.isEmpty()) {
         const QString line = text.left(end).section(QLatin1Char('\n'), -1) + text.mid(end).section(QLatin1Char('\n'), 0, 0);
         if (const auto style = styleOf(line)) {
             const auto it = block.styles.find(style->toStdU16String());
-            if (it != block.styles.end() && !it->second.empty() && m_hooks.goToStyle) {
-                m_hooks.goToStyle(it->second[0], *style);
+            const auto tab = it == block.styles.end() || it->second.empty() ? std::nullopt : runTab(it->second[0]);
+            if (tab && m_hooks.goToStyle) {
+                m_hooks.goToStyle(*tab, *style);
                 emit styleRequested(*style);
             }
         }

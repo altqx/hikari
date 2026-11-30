@@ -918,6 +918,36 @@ Window {
         QCOMPARE(window->property("chipOn").value<QColor>(), window->property("accent").value<QColor>());
     }
 
+    void checksAndRadiosTakeTheControlHeight()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import Hikari.Ui
+Window {
+    width: 400; height: 400
+    property var heights: [check.height, bare.height, radio.height, field.height]
+    property int controlHeight: Theme.controlHeight
+    property real markOffset: check.indicator.y + check.indicator.height / 2 - check.height / 2
+    property real labelOffset: check.contentItem.y + check.contentItem.height / 2 - check.height / 2
+    Column {
+        CheckBox { id: check; text: "Show this again" }
+        CheckBox { id: bare }
+        RadioButton { id: radio; text: "Yours" }
+        ComboBox { id: field; model: ["One"] }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/check-heights.qml")));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        for (const QVariant &height : window->property("heights").toList())
+            QCOMPARE(height.toInt(), window->property("controlHeight").toInt());
+        QCOMPARE(window->property("markOffset").toReal(), 0.0);
+        QCOMPARE(window->property("labelOffset").toReal(), 0.0);
+    }
+
     void aJoinedPrimaryButtonPairHasNoNotchAtTheSeam()
     {
         QQmlEngine engine;
