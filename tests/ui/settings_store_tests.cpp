@@ -10,6 +10,7 @@
 #include "toml_file.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -983,6 +984,52 @@ private slots:
         QVERIFY(!QFileInfo::exists(file + QStringLiteral(".writing")));
 #else
         QSKIP("only Windows keeps a file that is open without delete sharing from being replaced");
+#endif
+    }
+
+    void aSaveTriesAgainAfterALongerHold()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        store.sync();
+        HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(file.utf16()), GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        std::thread release([held] {
+            Sleep(2000);
+            CloseHandle(held);
+        });
+        store.set("audio.volume", 40);
+        store.sync();
+        QVERIFY(readAll(file).contains("volume = 70"));
+        QTRY_VERIFY_WITH_TIMEOUT(readAll(file).contains("volume = 40"), 10000);
+        release.join();
+#else
+        QSKIP("only Windows keeps a file that is open without delete sharing from being replaced");
+#endif
+    }
+
+    void aReadOnlyFileFailsWithoutWaiting()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        store.sync();
+        QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+        store.set("audio.volume", 40);
+        QElapsedTimer took;
+        took.start();
+        store.sync();
+        QVERIFY2(took.elapsed() < 500, qPrintable(QStringLiteral("%1 ms").arg(took.elapsed())));
+        QVERIFY(readAll(file).contains("volume = 70"));
+        QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+#else
+        QSKIP("only Windows refuses to replace a read-only file");
 #endif
     }
 

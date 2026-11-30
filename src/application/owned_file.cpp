@@ -40,6 +40,12 @@ std::optional<std::string> readBytes(const fs::path &path)
     return bytes;
 }
 
+bool readOnly(const fs::path &path)
+{
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY);
+}
+
 // Defender and the search indexer briefly open a new file without FILE_SHARE_DELETE, which fails a rename over it.
 void replaceWith(const fs::path &temporary, const fs::path &path, std::error_code &ec)
 {
@@ -48,7 +54,7 @@ void replaceWith(const fs::path &temporary, const fs::path &path, std::error_cod
         fs::rename(temporary, path, ec);
         const bool held = ec == std::errc::permission_denied ||
                           (ec.category() == std::system_category() && ec.value() == ERROR_SHARING_VIOLATION);
-        if (!held || tries == 10)
+        if (!held || tries == 10 || readOnly(path))
             return;
         Sleep(100);
     }

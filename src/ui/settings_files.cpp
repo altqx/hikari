@@ -1132,8 +1132,12 @@ bool SettingsFiles::writeFile(File file)
         text = jsonDocumentText(m_state);
         break;
     }
-    if (!application::writeFileAtomically(pathOf(path(file)), text, m_converting ? pathOf(legacyIni()) : fs::path()))
+    if (!application::writeFileAtomically(pathOf(path(file)), text, m_converting ? pathOf(legacyIni()) : fs::path())) {
+        if (++m_failedWrites <= kWriteRetries)
+            queueFlush(kWriteRetryDelayMs);
         return false;
+    }
+    m_failedWrites = 0;
     m_dirty[file] = false;
     m_changed[file].clear();
     return true;
