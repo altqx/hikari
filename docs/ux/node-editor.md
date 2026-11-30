@@ -154,6 +154,20 @@ A reroute point is a 6-unit dot on a wire that the wire bends through. Double-cl
 | A node has a problem | “Preview · line 46 · last run that worked”, as now; with no earlier run, “Preview · fix the problems to see it” |
 | Lua isn't trusted | “Preview off until you trust this file”, as now |
 
+## Compare with the source
+
+Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)). One key flips the video between the graph's output and the source Line as it was, without the graph's Lines. A short press (under 300 ms) toggles; holding shows the source until the key is let go.
+
+- **Key.** `\` by default, in the Node graph context and, while the mode is shown, the Video context, so it works with either focused. The preview badge's dot is also a button that does the same.
+- **The badge** reads “Source · line 46” with its dot in `muted` while the source shows.
+- **Scrubbing.** While the preview is on, dragging the seek bar or stepping frames shows the preview for the frame the video stops on: a newer frame replaces a run still in progress, so the video never waits on an old frame.
+
+## The Node panel for part 6
+
+- **Math.** `calculate` shows only the inputs its operation uses, with their names from [the math set](../node-effects.md#the-math-set), and one `muted` line under the operation on what it does.
+- **Tags.** `tag` shows one editor for the chosen tag, by its kind. `tags` (several tags) is a list of rows: the tag combo, its editor, a Show as input check and a remove button; + Add a tag under the list.
+- **Peaks, Array, Move, Random, Particles, For each.** Their new fields use the part 2 controls: `smoothing` a scrub field in ms, `anchor` and `scope` segmented, `relative` and `keep_tags` checks, `rotation` and `scale` scrub fields that show only with `relative`, Move's `path` a text field that takes `x1, y1, x2, y2…` and its expression a monospace field.
+
 ## Feedback
 
 ne-12. A toast, with Undo where it can be undone as a plugin update's has ([plugins.md](../plugins.md)), confirms three things:
@@ -213,7 +227,7 @@ ne-10. A new hotkey context, **Node graph**, holds the canvas's keys. Settings �
 
 Escape (cancel a drag or close a popup), Space (pan with a drag), and the Add popup's and Source lines' list keys stay fixed. Typing a letter without Ctrl or Alt still opens Add node with that letter; Shift+A opens it empty.
 
-The new context is `NodeGraphHotkey` after `AudioHotkey` in `HotkeyWindow`, with the 6xxx id range; the next free id is 6029. The implementing PR checks that Ctrl+Shift+E and Ctrl+Shift+G are still free at its main merge, and recounts the rows `hotkeys_tests` and `settings_import` expect.
+The new context is `NodeGraphHotkey` after `AudioHotkey` in `HotkeyWindow`, with the 6xxx id range; the next free id is 6029. Part 6 adds **6029 Compare with the source** (Node graph, `\`) and the same command in the Video context, `\` by default, enabled only while the mode is shown; its Video id is the coordinator's to assign. The implementing PR checks that Ctrl+Shift+E and Ctrl+Shift+G are still free at its main merge, and recounts the rows `hotkeys_tests` and `settings_import` expect.
 
 ## The graph format
 
@@ -241,7 +255,7 @@ node-effects.md gets these rows when the code lands.
 
 ## Implementing
 
-Five PR-sized parts for two packs. Pack 1 builds parts 1 then 5; pack 2 builds parts 2, 3 then 4. Each pack puts its new `NodeEffectsController` methods in its own source file, so the only file both packs change is `node_effects_controller.h`, with add-only rows. New strings follow [the translations rule](../localisation.md), and RF reviews each part against the gate board.
+Six PR-sized parts for two packs. Pack 1 builds parts 1, 5 then 6a; pack 2 builds parts 2, 3, 4 then 6b. Each pack puts its new `NodeEffectsController` methods in its own source file, so the only file both packs change is `node_effects_controller.h`, with add-only rows. New strings follow [the translations rule](../localisation.md), and RF reviews each part against the gate board.
 
 | Part | Pack | What | Files |
 | --- | --- | --- | --- |
@@ -250,8 +264,11 @@ Five PR-sized parts for two packs. Pack 1 builds parts 1 then 5; pack 2 builds p
 | 3. Adding and the library | 2 | The one Add popup, chips, preview, Shift+Enter, snippets, library tiers, Manage library…, the save confirmations and toasts | `NodeAddPopup.qml`, `NodeLibraryMenu.qml`, new `NodeLibraryDialog.qml`, `node_graph_library.cpp/.h` (rename, tiers), new `node_effects_controller_library.cpp`, `node_graph_library` tests |
 | 4. Source lines | 2 | The picker, filters and keys, Use the Grid's selection, Sources on the mode bar, Apply on the ticked Lines, `sources` and `skip` in the format, the window arrangement, the mode bar, the problems pill and the preview badge | `NodeSourceLines.qml`, `NodeModeBar.qml`, `Main.qml` (`nodeEffectsLayout` and Typesetting graph…), `node_graph.cpp/.h` (the two keys), `node_effects.cpp` (runs on the choice), new `node_effects_controller_sources.cpp`, `node_effects_tests.cpp` |
 | 5. Bypass, collapse, frames and reroutes | 1 | The four features, their menu rows and keys from part 1, `bypass`, `collapsed`, `shown`, `via` and `frames` in the format, the bypass problem, Values on the node | `NodeGraphCanvas.qml`, `NodeCanvasMenus.qml`, `node_graph.cpp/.h` (five keys), `node_effects.cpp` and `node_validation.cpp` (bypass), new `src/app/effects_problems.cpp/.h` (the `effects` problems source), `node_graph_editing.cpp/.h`, `node_effects_controller_canvas.cpp`, `node-effects.md` (the format rows), `node_effects_tests.cpp` |
+| 6. More for the graph | 1, then 2 | 6a (pack 1, after part 5): the math set, peaks controls, relative placement, every tag and Several tags, keep tags and Source tags, rectangle clips and time rounding, scoped randomness, and their template forms. 6b (pack 2, after part 4): Build and Move in `pieces` mode, Compare with the source and its keys, the Node panel for part 6 | 6a: `node_catalogue.cpp`, `node_effects.cpp` (engine and export), `node_validation.cpp`, `src/ui/node_catalogue_text.cpp`, `node_effects_tests.cpp` (with `NodeEffects.PiecesOfOneUnitShareTheirFrames`), the KaraokePresets export tests. 6b: `node_catalogue.cpp` and `node_effects.cpp` (Build, pieces), `typesetting_line.cpp` (piece layout), `NodeFieldEditor.qml` and `NodeInspector.qml`, `NodeModeBar.qml` or the preview badge, `node_effects_controller.cpp/.h` (compare, scrub), `hotkeys.h/.cpp`, `command_names.cpp`, new `tests/ui/node_compare_tests.cpp` |
 
 Two files are shared. `node_effects_controller.h` takes add-only rows from both packs. `node_graph.cpp`'s reader and writer get part 5's keys first (pack 1), and part 4 (pack 2) merges them before adding `sources` and `skip`.
+
+Part 6 waits on parts 4 and 5. 6a starts once part 5 is on main, since both change the engine in `node_effects.cpp` (a bypassed Build passes its units through, as [Bypass](#bypass) says). 6b starts once part 4 is on main: Compare uses part 4's preview badge, and the pieces' preview runs on part 4's chosen Lines. 6b merges 6a first, as both add to the catalogue. Neither adds a format key.
 
 ## Decisions
 
@@ -263,3 +280,5 @@ The owner picked from the node editor gate board on 2026-11-24 ([#1436](https://
 | Q815 | ne-7 A | One Add popup for every way in, at the pointer, with categories open, chips, Snippets, a preview and Shift+Enter |
 | Q816 | ne-9 | Left-drag on empty canvas draws a selection box; middle-drag or Space+drag pans |
 | Q817 | ne-1–6, ne-10–14 | Every other recommendation: node and canvas menus (ne-1, ne-2 A), wires and ports as objects (ne-3), the form Node panel (ne-4 A), values on the node by choice (ne-5), editing several nodes (ne-6), the Node graph keys (ne-10), bypass, collapse, frames and reroutes in format 1 (ne-11), toasts with Undo (ne-12), library tiers and Manage library (ne-13), zoom controls and an optional minimap (ne-14) |
+
+Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)) has five questions with the owner; the spec follows the recommended answers until they are decided.
