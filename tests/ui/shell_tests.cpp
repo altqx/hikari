@@ -12666,7 +12666,6 @@ private slots:
         fonts->faces = {{"Arial", 400, false, "/fonts/arial.ttf"}, {"Times", 400, false, "/fonts/times.ttf"}};
         application->fontCollector().setFontService(std::move(fonts));
         auto *root = engine->rootObjects().first();
-        std::optional<qreal> formTop;
         const auto grab = [&](QObject *dialog, const QString &name) {
             auto *w = qobject_cast<QQuickWindow *>(dialog);
             QVERIFY(w);
@@ -12674,28 +12673,42 @@ private slots:
             QTest::qWait(300);
             QVERIFY(w->grabWindow().save(out + u'/' + name + u'-' + ui::theme::current().id + u'-' + size + QStringLiteral(".png")));
         };
-        for (const auto code : ui::theme::kCodes) {
+        const auto useTheme = [&](ui::theme::Code code) {
             settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
             auto *controls = root->property("palette").value<QObject *>();
             QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
-
+        };
+        QObject *exportDialog = nullptr;
+        const auto openExport = [&] {
             QVERIFY(QMetaObject::invokeMethod(root, "openExportDialog"));
-            QObject *exportDialog = nullptr;
             QTRY_VERIFY((exportDialog = root->findChild<QObject *>(QStringLiteral("exportDialog"))) &&
                         exportDialog->property("visible").toBool());
             dialogItem("exportDialog", "exportFormat")->setProperty("currentIndex", 0);
             dialogItem("exportDialog", "exportDestination")->setProperty("text", dir.filePath(QStringLiteral("shots.srt")));
             QFile::remove(dir.filePath(QStringLiteral("shots.srt")));
-            const auto top = [&] { return dialogItem("exportDialog", "exportFormat")->mapToScene({0, 0}).y(); };
-            if (!formTop)
-                formTop = top();
-            QTRY_COMPARE(top(), *formTop);
+        };
+        const auto closeExport = [&] {
+            QVERIFY(QMetaObject::invokeMethod(exportDialog, "close"));
+            QTRY_VERIFY(!exportDialog->property("visible").toBool());
+        };
+        // The offscreen platform keeps a hidden window's old content size, so every form is shot before a report grows it.
+        std::optional<qreal> formTop;
+        for (const auto code : ui::theme::kCodes) {
+            useTheme(code);
+            openExport();
+            const qreal top = dialogItem("exportDialog", "exportFormat")->mapToScene({0, 0}).y();
+            QCOMPARE(top, formTop.value_or(top));
+            formTop = top;
             grab(exportDialog, QStringLiteral("export-form"));
+            closeExport();
+        }
+        for (const auto code : ui::theme::kCodes) {
+            useTheme(code);
+            openExport();
             QVERIFY(QMetaObject::invokeMethod(dialogItem("exportDialog", "exportRun"), "click"));
             QTRY_VERIFY(exportDialog->property("reported").toBool());
             grab(exportDialog, QStringLiteral("export-report"));
-            QVERIFY(QMetaObject::invokeMethod(exportDialog, "close"));
-            QTRY_VERIFY(!exportDialog->property("visible").toBool());
+            closeExport();
 
             QVERIFY(QMetaObject::invokeMethod(root, "openFontCollector"));
             QObject *fontsDialog = nullptr;
