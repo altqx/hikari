@@ -19,7 +19,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -99,7 +100,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
                 {
@@ -209,7 +211,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -291,7 +294,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -363,7 +367,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -433,7 +438,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -502,7 +508,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -584,7 +591,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
                 {
@@ -694,7 +702,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -765,7 +774,8 @@
             "NodeGraph",
             "NodeInspector",
             "NodeSources",
-            "Explorer"
+            "Explorer",
+            "History"
         ],
         "floatingWindows": [
             {
@@ -845,7 +855,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
             ],
@@ -912,7 +923,8 @@
                 "NodeGraph",
                 "NodeInspector",
                 "NodeSources",
-                "Explorer"
+                "Explorer",
+                "History"
             ],
             "floatingWindows": [
                 {

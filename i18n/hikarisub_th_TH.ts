@@ -11376,7 +11376,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Current</source>
-        <translation>ปัจจุบัน</translation>
+        <translation type="vanished">ปัจจุบัน</translation>
     </message>
     <message>
         <source>Go to step</source>

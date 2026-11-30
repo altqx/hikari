@@ -35,7 +35,7 @@ Show changes opens the full list in the panel. It replaces today's Preview / Ass
 
 ### History
 
-Each step is a 26-unit row: its glyph, its name, and what it touched in `muted` at the trailing end ("line 46", "6 lines"). The current step has the `select` fill. A click goes back to that step; Undo and Redo walk the same list. Under it: "Click a step to go back to it. Undo and Redo walk the same list."
+Each step is a 26-unit row: its glyph, its name, and what it touched in `muted` at the trailing end ("line 46", "6 lines"). The current step has the `select` fill. A click goes back to that step; Undo and Redo walk the same list. Under it: "Click a step to go back to it. Undo and Redo walk the same list." What each step touched is not shown yet ([#1490](https://github.com/altqx/hikari/issues/1490)); the row has the step's name and active line, and **Go to step** or a double-click goes back to it (RF, area 5b).
 
 ## States
 

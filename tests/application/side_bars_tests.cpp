@@ -10,14 +10,14 @@ namespace {
 
 using Panels = std::vector<std::string>;
 
-const Panels kEverything{"Agent", "Review", "Explorer", "Search", "Timing", "Postprocessor", "Styles", "QcNotes"};
+const Panels kEverything{"Agent", "Review", "Explorer", "Search", "Timing", "Postprocessor", "History", "Styles", "QcNotes"};
 
 TEST(SideBars, DefaultsPutTheAiFirstAndTheToolsSecond)
 {
     const SideBars bars = defaultSideBars({.project = true});
     EXPECT_EQ(bars.first.panels, (Panels{"Agent", "Review"}));
     EXPECT_EQ(bars.first.shown, "Agent");
-    EXPECT_EQ(bars.second.panels, (Panels{"Explorer", "Search", "Timing", "Postprocessor", "Styles", "QcNotes"}));
+    EXPECT_EQ(bars.second.panels, (Panels{"Explorer", "Search", "Timing", "Postprocessor", "History", "Styles", "QcNotes"}));
     EXPECT_EQ(bars.second.shown, "Explorer");
     EXPECT_EQ(bars.first.width, kSideBarStartWidth);
     EXPECT_FALSE(bars.first.hidden);
@@ -34,7 +34,7 @@ TEST(SideBars, AnyPanelGoesInEitherSideBar)
     SideBars bars = defaultSideBars({.project = true});
     bars = moved(bars, "Agent", SideBarId::Second, 1);
     EXPECT_EQ(bars.first.panels, (Panels{"Review"}));
-    EXPECT_EQ(bars.second.panels, (Panels{"Explorer", "Agent", "Search", "Timing", "Postprocessor", "Styles", "QcNotes"}));
+    EXPECT_EQ(bars.second.panels, (Panels{"Explorer", "Agent", "Search", "Timing", "Postprocessor", "History", "Styles", "QcNotes"}));
     EXPECT_EQ(bars.second.shown, "Agent");
     EXPECT_EQ(bars.first.shown, "Review");
     EXPECT_EQ(sideOf(bars, "Agent"), SideBarId::Second);
@@ -45,7 +45,7 @@ TEST(SideBars, MovingWithinASideBarReorders)
     SideBars bars = defaultSideBars({.project = true});
     bars = moved(bars, "Styles", SideBarId::Second, 0);
     EXPECT_EQ(bars.second.panels.front(), "Styles");
-    EXPECT_EQ(bars.second.panels.size(), 6u);
+    EXPECT_EQ(bars.second.panels.size(), 7u);
 }
 
 TEST(SideBars, AnIndexPastTheEndAppends)
@@ -228,7 +228,7 @@ TEST(SideBars, MigrationMovesTheRightOfGridColumnInOnce)
 {
     const SideBars bars = migratedSideBars({.project = false}, kBothSideBarsWindowWidth, {"Search", "Agent", "Automation", "Timing"});
     EXPECT_EQ(bars.first.panels, (Panels{"Agent", "Review"}));
-    EXPECT_EQ(bars.second.panels, (Panels{"Explorer", "Search", "Timing", "Postprocessor", "Styles", "QcNotes", "Automation"}));
+    EXPECT_EQ(bars.second.panels, (Panels{"Explorer", "Search", "Timing", "Postprocessor", "History", "Styles", "QcNotes", "Automation"}));
     EXPECT_EQ(bars.second.shown, "Search");
 }
 

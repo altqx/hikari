@@ -11600,7 +11600,7 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Current</source>
-        <translation>Bieżący</translation>
+        <translation type="vanished">Bieżący</translation>
     </message>
     <message>
         <source>Go to step</source>

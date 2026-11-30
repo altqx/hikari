@@ -11488,7 +11488,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Current</source>
-        <translation>தற்போதையது</translation>
+        <translation type="vanished">தற்போதையது</translation>
     </message>
     <message>
         <source>Go to step</source>

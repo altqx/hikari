@@ -476,9 +476,9 @@ private slots:
         for (const char *dock : {"videoDock", "audioDock", "editorDock", "gridDock", "referenceDock", "timingDock",
                                  "searchDock", "automationDock", "originalDock", "logDock", "spellDock", "stylesDock",
                                  "templateDock", "postprocessorDock", "qcNotesDock", "reviewDock", "agentDock",
-                                 "nodeGraphDock", "nodeInspectorDock", "nodeSourcesDock", "explorerDock"})
+                                 "nodeGraphDock", "nodeInspectorDock", "nodeSourcesDock", "explorerDock", "historyDock"})
             closedShown += isOpen(dock) ? 0 : 1;
-        QVERIFY(closedShown < 18);
+        QVERIFY(closedShown < 19);
         window()->close();
         QTRY_VERIFY(!window()->isVisible());
         const auto session = readSession(application->lastSessionPath());
