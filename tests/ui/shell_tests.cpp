@@ -14211,6 +14211,12 @@ private slots:
         auto *hint = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"));
         QVERIFY(hint);
         QVERIFY(!hint->isVisible() || hintFits());
+        const auto tipOf = [&](const char *name) {
+            auto *button = editor->findChild<QQuickItem *>(QLatin1String(name));
+            return QQmlProperty::read(button, QStringLiteral("ToolTip.text"), qmlContext(button)).toString();
+        };
+        QCOMPARE(tipOf("qcNoteCancel"), QStringLiteral("Cancel (Esc)"));
+        QCOMPARE(tipOf("qcNoteSave"), QStringLiteral("Add note (Ctrl+Enter)"));
         auto *text = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"));
         QTRY_VERIFY(text->hasActiveFocus());
         QCOMPARE(item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteTime"))->property("text").toString(),
@@ -14826,6 +14832,7 @@ private slots:
                 editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"))->setProperty("text", QStringLiteral("Fix the typo"));
                 auto *save = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteSave"));
                 QTRY_VERIFY(save->isEnabled());
+                save->setProperty("hoverEnabled", true);
                 QTest::mouseMove(window, save->mapToScene(QPointF(save->width() / 2, save->height() / 2)).toPoint());
                 QTRY_VERIFY(save->property("hovered").toBool());
                 QTest::qWait(1200);
