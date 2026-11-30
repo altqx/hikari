@@ -864,7 +864,7 @@ class ShellTest : public QObject {
         };
         return walk(window->contentItem());
     }
-    bool headerAndMenuButtonInside(QObject *dock, const QRectF &view)
+    bool headerAndMenuButtonInside(QObject *dock, const QRectF &view, QDeadlineTimer deadline)
     {
         const QString panel = dock->property("uniqueName").toString();
         const auto inView = [&](QQuickItem *it) {
@@ -878,7 +878,7 @@ class ShellTest : public QObject {
             if (!inView(tab))
                 return false;
             QTest::mouseClick(window, Qt::LeftButton, {}, tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
-            if (!QTest::qWaitFor([&] { return dockHeader(panel) != nullptr; }))
+            if (!QTest::qWaitFor([&] { return dockHeader(panel) != nullptr; }, deadline))
                 return false;
         }
         QQuickItem *header = dockHeader(panel);
@@ -9570,28 +9570,39 @@ ApplicationWindow {
         }
         QTRY_COMPARE(window->size(), size);
         QQuickItem *area = item("dockingArea");
+        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
+        QList<QObject *> docks;
         QStringList docked;
         QStringList unreachable;
-        const auto reach = [&] {
+        const auto findDocked = [&] {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            docks.clear();
             docked.clear();
-            unreachable.clear();
-            const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
             for (const QVariant &value : root->property("dockList").value<QJSValue>().toVariant().toList()) {
                 auto *dock = value.value<QObject *>();
                 QVariant inSideBar;
                 QMetaObject::invokeMethod(root, "inSideBar", Q_RETURN_ARG(QVariant, inSideBar), Q_ARG(QVariant, QVariant::fromValue(dock)));
                 if (!dock->property("isOpen").toBool() || dock->property("isFloating").toBool() || inSideBar.toBool())
                     continue;
-                const QString panel = dock->property("uniqueName").toString();
-                docked << panel;
-                if (!headerAndMenuButtonInside(dock, areaRect))
-                    unreachable << panel;
+                docks << dock;
+                docked << dock->property("uniqueName").toString();
             }
+        };
+        const auto fits = [&] {
+            findDocked();
+            const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
+            return least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height());
+        };
+        const auto reach = [&](QDeadlineTimer deadline) {
+            findDocked();
+            unreachable.clear();
+            const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
+            for (QObject *dock : std::as_const(docks))
+                if (!headerAndMenuButtonInside(dock, areaRect, deadline))
+                    unreachable << dock->property("uniqueName").toString();
             return unreachable.isEmpty();
         };
         const auto places = [&] {
-            auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
             const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
             QString out = QStringLiteral("area %1x%2 layout minimum %3x%4;").arg(area->width()).arg(area->height())
                               .arg(least.width()).arg(least.height());
@@ -9603,11 +9614,12 @@ ApplicationWindow {
             }
             return out;
         };
-        QTRY_VERIFY2(reach(), qPrintable(unreachable.join(u", ") + QLatin1Char('\n') + places()));
+        QTRY_VERIFY2(fits(), qPrintable(places()));
+        const QDeadlineTimer deadline(std::chrono::seconds(10));
+        while (!reach(deadline) && !deadline.hasExpired())
+            QTest::qWait(50);
+        QVERIFY2(unreachable.isEmpty(), qPrintable(unreachable.join(u", ") + QLatin1Char('\n') + places()));
         QVERIFY2(docked.contains(QStringLiteral("Spellchecker")) && docked.size() >= 4, qPrintable(docked.join(u", ")));
-        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
-        const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
-        QVERIFY2(least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height()), qPrintable(places()));
     }
 
     void panelMenusReadInTheOrderTheyShow()
