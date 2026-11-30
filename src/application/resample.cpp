@@ -3,6 +3,8 @@
 #include "hikari/application/grid_split.h"
 #include "hikari/application/matrix_conversion.h"
 #include "hikari/application/script_resolution.h"
+#include "hikari/core/ass_load.h"
+#include "hikari/core/ass_save.h"
 #include "hikari/core/style.h"
 #include "hikari/core/text_projection.h"
 
@@ -181,6 +183,14 @@ u16 trimmed(u16v s)
 Resolution scriptResolution(const core::Document &document)
 {
     return playersScriptResolution(writtenScriptResolution(document));
+}
+
+bool sameShape(Resolution subs, Resolution video)
+{
+    if (subs.width < 1 || subs.height < 1 || video.width < 1 || video.height < 1)
+        return true;
+    const double x = double(video.width) / subs.width, y = double(video.height) / subs.height;
+    return std::abs(x / y - 1) < .01;
 }
 
 Edges fittingEdges(Resolution from, Resolution to, bool crop)
@@ -505,10 +515,17 @@ std::expected<void, CommandRefusal> changeResolution(EditSession &session, Resol
         const auto turned =
             resample && options.adjustRotations ? turnedLines(d, from, rotation, options) : std::vector<Turned>{};
 
+        const auto setLayout = [&] {
+            if (options.layout) {
+                d.setScriptInfo(u8"LayoutResX", number(options.layout->width));
+                d.setScriptInfo(u8"LayoutResY", number(options.layout->height));
+            }
+            return true;
+        };
         d.setScriptInfo(u8"PlayResX", number(to.width));
         d.setScriptInfo(u8"PlayResY", number(to.height));
         if (!resample)
-            return true;
+            return setLayout();
         if (layout) {
             const double aspectChange = (to.width / static_cast<double>(to.height)) /
                                         (from.width / static_cast<double>(from.height));
@@ -522,8 +539,88 @@ std::expected<void, CommandRefusal> changeResolution(EditSession &session, Resol
             convertColours(d, *conversion);
             d.setScriptInfo(u8"YCbCr Matrix", u8(options.matrix.begin(), options.matrix.end()));
         }
-        return true;
+        return setLayout();
     }});
+}
+
+
+namespace {
+
+u8 plainText(std::u8string_view text)
+{
+    u8 out;
+    for (const char8_t c : text)
+        if (c != u8'{' && c != u8'}' && c != u8'\n' && c != u8'\r' && c != u8'\\')
+            out += c;
+    return out;
+}
+
+u8 rectangle(long long x0, long long y0, long long x1, long long y1)
+{
+    return u8"m " + number(x0) + u8" " + number(y0) + u8" l " + number(x1) + u8" " + number(y0) + u8" " + number(x1) +
+           u8" " + number(y1) + u8" " + number(x0) + u8" " + number(y1) + u8" ";
+}
+
+u8 dashedBox(double left, double top, double right, double bottom, Resolution canvas)
+{
+    const long long dash = std::max(4LL, std::llround(canvas.width * .012)),
+                    thick = std::max(2LL, std::llround(canvas.height / 360.0));
+    const long long l = std::llround(left), t = std::llround(top), r = std::llround(right), b = std::llround(bottom);
+    u8 shape;
+    for (long long x = l; x < r; x += 2 * dash) {
+        const long long end = std::min(x + dash, r);
+        shape += rectangle(x, t, end, t + thick) + rectangle(x, b - thick, end, b);
+    }
+    for (long long y = t; y < b; y += 2 * dash) {
+        const long long end = std::min(y + dash, b);
+        shape += rectangle(l, y, l + thick, end) + rectangle(r - thick, y, r, end);
+    }
+    return u8"Dialogue: 2,0:00:00.00,0:00:10.00,Sign,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HFFFFFF&\\p1}" + shape +
+           u8"\r\n";
+}
+
+}
+
+std::vector<std::byte> resolutionPreviewScript(Resolution subs, Resolution video, ResolutionChoice choice,
+                                               std::u8string_view line, std::u8string_view sign)
+{
+    if (subs.width < 1 || subs.height < 1 || video.width < 1 || video.height < 1)
+        return {};
+    const long long w = subs.width, h = subs.height;
+    const long long boxLeft = std::llround(w * .6), boxTop = std::llround(h * .14), boxWidth = std::llround(w * .28),
+                    boxHeight = std::llround(h * .12);
+    const u8 style = u8",Arial,";
+    const u8 script =
+        u8"[Script Info]\r\nScriptType: v4.00+\r\nWrapStyle: 2\r\nScaledBorderAndShadow: Yes\r\nPlayResX: " + number(w) +
+        u8"\r\nPlayResY: " + number(h) +
+        u8"\r\n\r\n[V4+ Styles]\r\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        u8"BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        u8"Alignment, MarginL, MarginR, MarginV, Encoding\r\nStyle: Default" + style + number(std::llround(h * .065)) +
+        u8",&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1," + number(std::max(1LL, std::llround(h / 360.0))) +
+        u8",0,2,10,10," + number(std::llround(h * .05)) + u8",1\r\nStyle: Sign" + style + number(std::llround(h * .05)) +
+        u8",&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\r\n\r\n[Events]\r\n"
+        u8"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n"
+        u8"Dialogue: 0,0:00:00.00,0:00:10.00,Sign,,0,0,0,,{\\an7\\pos(" + number(boxLeft) + u8"," + number(boxTop) +
+        u8")\\1c&H327D2E&\\p1}" + rectangle(0, 0, boxWidth, boxHeight) +
+        u8"\r\nDialogue: 1,0:00:00.00,0:00:10.00,Sign,,0,0,0,,{\\an5\\pos(" + number(boxLeft + boxWidth / 2) + u8"," +
+        number(boxTop + boxHeight / 2) + u8")}" + plainText(sign) +
+        u8"\r\nDialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,," + plainText(line) + u8"\r\n";
+    const bool resample = choice == ResolutionChoice::Resample || choice == ResolutionChoice::Stretch;
+    const bool sizeOnly = choice == ResolutionChoice::SizeOnly;
+    if (!resample && !sizeOnly)
+        return {reinterpret_cast<const std::byte *>(script.data()), reinterpret_cast<const std::byte *>(script.data()) + script.size()};
+    const u8 full = sizeOnly ? script + dashedBox(double(boxLeft) * video.width / w, double(boxTop) * video.height / h,
+                                                  double(boxLeft + boxWidth) * video.width / w,
+                                                  double(boxTop + boxHeight) * video.height / h, video)
+                             : script;
+    auto loaded = core::loadAss({reinterpret_cast<const std::byte *>(full.data()), full.size()});
+    auto &document = loaded.document;
+    if (resample)
+        resizeSubtitles(document, video.width / static_cast<float>(w), video.height / static_cast<float>(h),
+                        choice == ResolutionChoice::Stretch);
+    document.setScriptInfo(u8"PlayResX", number(video.width));
+    document.setScriptInfo(u8"PlayResY", number(video.height));
+    return core::encodeAss(document);
 }
 
 }
