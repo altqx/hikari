@@ -78,6 +78,9 @@ std::optional<NodeGraph> groupedNodes(const NodeGraph &graph, std::span<const st
 // Whether the canvas hides the node's unwired outputs until asked.
 bool foldsUnwiredOutputs(const GraphNode &node);
 
+// The fields the node's card shows as rows of their own, in catalogue order.
+std::vector<const FieldSpec *> cardFields(const GraphNode &node);
+
 // Places every node without a canvas position: in columns by how far it is from the graph's
 // inputs, top to bottom in graph order. Nodes with a position keep it.
 NodeGraph laidOutGraph(NodeGraph graph);

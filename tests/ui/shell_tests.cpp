@@ -19025,6 +19025,90 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphQuietCardsAndTrustScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_QUIET_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_QUIET_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] {
+            settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+            window->resize(1400, 820);
+        });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1d-") + name + QStringLiteral(".png")));
+        };
+        const auto setTheme = [&](const QString &code) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        };
+        window->resize(1366, 768);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1d.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        QVariantMap at;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("palette"))
+                at = n.toMap();
+        const QString lua = effects.addNode(QStringLiteral("lua.code"), at.value(QStringLiteral("x")).toDouble(),
+                                            at.value(QStringLiteral("y")).toDouble() + 200);
+        effects.commit();
+        QVERIFY(!lua.isEmpty());
+        auto *bar = item("nodeTrustBar");
+        QTRY_VERIFY(bar->isVisible());
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        const QStringList themes{QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastBlack")};
+
+        for (const QString &code : themes) {
+            setTheme(code);
+            effects.setSelection({QStringLiteral("palette")});
+            save(QStringLiteral("trust-") + code);
+        }
+        setTheme(QStringLiteral("light"));
+        QVERIFY(QMetaObject::invokeMethod(item<QObject>("luaTrustDetails"), "clicked"));
+        auto *details = item<QObject>("luaTrustDetailsPopover");
+        QTRY_VERIFY(details->property("visible").toBool());
+        save(QStringLiteral("trust-details-light"));
+        QVERIFY(QMetaObject::invokeMethod(details, "close"));
+        QTRY_VERIFY(!details->property("visible").toBool());
+        window->resize(1024, 640);
+        save(QStringLiteral("trust-narrow-light"));
+        window->resize(1366, 768);
+
+        effects.trustDocument();
+        QTRY_VERIFY(!bar->isVisible());
+        QTRY_VERIFY(!effects.problems().isEmpty());
+        for (const QString &code : themes) {
+            setTheme(code);
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+            save(QStringLiteral("cards-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();

@@ -3185,7 +3185,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>해상도 값만 변경</translation>
+        <translation type="vanished">해상도 값만 변경</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3301,11 +3301,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
+        <translation type="vanished">영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
+        <translation type="vanished">자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -11713,6 +11713,33 @@ Failed to copy %2 fonts.</source>
     </message>
 </context>
 <context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>이 파일은 사용자 권한으로 Lua 코드를 실행합니다.</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>미리 보기</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>Lua 신뢰</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>파일을 신뢰하면 미리 보기와 적용 시 파일의 Lua 코드가 실행됩니다. 코드는 사용자 권한으로 실행되므로 파일을 읽고, 바꾸고, 삭제할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>가이드의 Lua 신뢰</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.MainWindow</name>
     <message>
         <source>%1 - HikariSub</source>
@@ -14073,6 +14100,16 @@ Failed to copy %2 fonts.</source>
         <translation>확대</translation>
     </message>
     <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>이 그래프에서는 노드 “%1”에서 Lua 코드가 실행됩니다.</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>이 그래프에서는 노드 “%1”에서 Lua 코드가 실행됩니다.</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14652,10 +14689,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

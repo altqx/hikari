@@ -3233,7 +3233,7 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>Zmień tylko rozdzielczość</translation>
+        <translation type="vanished">Zmień tylko rozdzielczość</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3349,11 +3349,11 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
+        <translation type="vanished">Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
+        <translation type="vanished">Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -11965,6 +11965,33 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
 </context>
 <context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>Ten plik uruchamia kod Lua z Twoimi uprawnieniami.</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Podgląd</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Szczegóły</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>Zaufanie do Lua</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>Zaufanie do pliku pozwala uruchamiać jego kod Lua podczas podglądu i stosowania. Kod działa z Twoimi uprawnieniami, więc może czytać, zmieniać i usuwać Twoje pliki.</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>Zaufanie do Lua w przewodniku</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.MainWindow</name>
     <message>
         <source>%1 - HikariSub</source>
@@ -14341,6 +14368,16 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Powiększ</translation>
     </message>
     <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>W tym grafie kod Lua działa w węźle „%1”.</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>W tym grafie kod Lua działa w węzłach „%1”.</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14936,10 +14973,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

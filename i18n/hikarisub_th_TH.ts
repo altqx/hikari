@@ -3185,7 +3185,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>เปลี่ยนความละเอียดเท่านั้น</translation>
+        <translation type="vanished">เปลี่ยนความละเอียดเท่านั้น</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3301,11 +3301,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
+        <translation type="vanished">วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>เปลี่ยนความละเอียดของคำบรรยายให้ตรงกับวิดีโอหรือไม่? ทำภายหลังได้ด้วยคำบรรยาย › เปลี่ยนความละเอียดของคำบรรยาย</translation>
+        <translation type="vanished">เปลี่ยนความละเอียดของคำบรรยายให้ตรงกับวิดีโอหรือไม่? ทำภายหลังได้ด้วยคำบรรยาย › เปลี่ยนความละเอียดของคำบรรยาย</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -11713,6 +11713,33 @@ Failed to copy %2 fonts.</source>
     </message>
 </context>
 <context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>ไฟล์นี้เรียกใช้โค้ด Lua ด้วยสิทธิ์ของคุณ</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>ตัวอย่าง</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>รายละเอียด</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>ความเชื่อถือ Lua</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>การเชื่อถือไฟล์จะทำให้โค้ด Lua ของไฟล์ทำงานเมื่อคุณดูตัวอย่างและนำไปใช้ โค้ดทำงานด้วยสิทธิ์ของคุณ จึงอ่าน เปลี่ยน และลบไฟล์ของคุณได้</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>ความเชื่อถือ Lua ในคู่มือ</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.MainWindow</name>
     <message>
         <source>%1 - HikariSub</source>
@@ -14073,6 +14100,16 @@ Failed to copy %2 fonts.</source>
         <translation>ซูมเข้า</translation>
     </message>
     <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>ในกราฟนี้ โค้ด Lua ทำงานในโหนด “%1”</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>ในกราฟนี้ โค้ด Lua ทำงานในโหนด “%1”</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14648,10 +14685,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

@@ -231,30 +231,6 @@ Rectangle {
         }
 
         RowLayout {
-            objectName: "nodeTrustNotice"
-            visible: root.controller.hasGraph && root.controller.hasLua && !root.controller.trusted
-            Layout.fillWidth: true
-            Layout.margins: 8
-            spacing: 8
-            Icon {
-                iconRole: "notice-warning"
-                color: Theme.warning
-                accentColor: Theme.warning
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: qsTr("This file’s node effects run Lua code with your rights. Preview them if you trust the file.")
-            }
-            Button {
-                objectName: "nodeTrustButton"
-                text: qsTr("Preview")
-                icon.source: IconTheme.image("play-line", IconTheme.normal, IconTheme.accent, false)
-                icon.color: "transparent"
-                onClicked: root.controller.trustDocument()
-            }
-        }
-        RowLayout {
             objectName: "nodeNewerNotice"
             visible: root.controller.newerFormat
             Layout.fillWidth: true

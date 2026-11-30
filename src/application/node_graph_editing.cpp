@@ -66,7 +66,7 @@ std::expected<void, CommandRefusal> runOnGraphLine(EditSession &session, core::L
     return session.run(command);
 }
 
-constexpr double kColumn = 240, kGap = 28, kMargin = 40, kHeader = 46, kPortRow = 22;
+constexpr double kColumn = 300, kGap = 28, kMargin = 40, kHeader = 32, kRow = 22;
 
 std::size_t shownOutputs(const NodeGraph &graph, const GraphNode &node, const NodePorts &ports)
 {
@@ -75,14 +75,18 @@ std::size_t shownOutputs(const NodeGraph &graph, const GraphNode &node, const No
     const auto wired = std::ranges::count_if(ports.outputs, [&](const PortSpec &p) {
         return std::ranges::any_of(graph.wires, [&](const GraphWire &w) { return w.from.node == node.id && w.from.port == p.name; });
     });
-    return static_cast<std::size_t>(wired) + 1;
+    return static_cast<std::size_t>(wired);
 }
 
 double heightOf(const NodeGraph &graph, const GraphNode &node)
 {
     const auto ports = nodePorts(node);
-    const std::size_t rows = ports ? std::max(ports->inputs.size(), shownOutputs(graph, node, *ports)) : 1;
-    return kHeader + kPortRow * static_cast<double>(std::max<std::size_t>(rows, 1));
+    std::size_t rows = cardFields(node).size() + (node.type == "lua.code" ? 1 : 0);
+    if (ports) {
+        const std::size_t outputs = shownOutputs(graph, node, *ports);
+        rows += ports->inputs.size() + outputs + (outputs < ports->outputs.size() ? 1 : 0);
+    }
+    return kHeader + kRow * static_cast<double>(std::max<std::size_t>(rows, 1));
 }
 
 }
@@ -434,6 +438,22 @@ std::optional<NodeGraph> groupedNodes(const NodeGraph &graph, std::span<const st
 bool foldsUnwiredOutputs(const GraphNode &node)
 {
     return node.type == "units.info";
+}
+
+std::vector<const FieldSpec *> cardFields(const GraphNode &node)
+{
+    std::vector<const FieldSpec *> shown;
+    const NodeSpec *spec = nodeSpec(node.type);
+    if (!spec)
+        return shown;
+    const auto ports = nodePorts(node);
+    for (const FieldSpec &f : spec->fields) {
+        const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const PortSpec &p) { return p.name == f.name; });
+        const bool inTitle = (node.type == "lua.code" && f.name == "code") || (node.type == "tags.tag" && f.name == "tag");
+        if (!isPort && !inTitle && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports)
+            shown.push_back(&f);
+    }
+    return shown;
 }
 
 NodeGraph laidOutGraph(NodeGraph graph)
