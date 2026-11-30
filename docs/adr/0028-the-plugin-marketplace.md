@@ -41,6 +41,7 @@ Amended by [ADR 0034](0034-plugins-grow-into-an-extension-system.md) on 2026-11-
   - Nothing is downloaded from an author's own host.
   - Versions are never deleted, only revoked.
 - **The marketplace key:** GitHub Actions in hikari-plugins signs `index.json` with it, and it is kept there as a repository secret.
+- **Translated listings** ([#1239](https://github.com/altqx/hikari/issues/1239)): `index.json` holds English. The other languages are in `index-i18n.json`, signed with the same key and serial. A translation can change only listing text, never an id, version, hash, URL or permission.
   - The owner creates the key offline and hands it over through `request_secret`.
   - It is separate from MS1's update key ([MS1 #656](https://github.com/altqx/hikari/issues/656)).
   - No signing key is ever kept in a Worker.

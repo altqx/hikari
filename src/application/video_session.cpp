@@ -87,7 +87,8 @@ void VideoSession::open(const std::string &path, IndexRequest index)
         if (m_progress && progressPermille(m_progress->first, m_progress->second) == progressPermille(done, total))
             return;
         m_progress = std::pair(done, total);
-        notify();
+        if (m_progressObserver)
+            m_progressObserver();
     };
     m_source.openIndexed(path, index, progress, [this, alive, chosen](std::expected<SourceTimeline, SourceError> opened) {
         if (alive.expired() || m_state != State::Opening)

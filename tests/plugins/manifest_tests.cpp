@@ -427,6 +427,65 @@ TEST(PluginManifest, LayoutsRead)
     EXPECT_EQ(problem(json).kind, Kind::Schema);
 }
 
+TEST(PluginManifest, SnippetsRead)
+{
+    Json json = minimal();
+    json["contributes"] = *Json::parse(R"j({"snippets": [
+        {"id": "fade", "title": "Fade in and out", "prefix": "\\fad", "insert": "\\fad(${1:200},${2:200})$0",
+         "description": "Milliseconds in, then out"},
+        {"id": "move", "title": "Move", "prefix": "\\move", "insert": "\\move($1,$2,$3,$4)"}]})j");
+    const auto m = parse(json);
+    ASSERT_TRUE(m) << m.error().at << ": " << m.error().detail;
+    ASSERT_EQ(m->snippets.size(), 2u);
+    EXPECT_EQ(m->snippets[0].id, "fade");
+    EXPECT_EQ(m->snippets[0].title, "Fade in and out");
+    EXPECT_EQ(m->snippets[0].prefix, "\\fad");
+    EXPECT_EQ(m->snippets[0].insert, "\\fad(${1:200},${2:200})$0");
+    EXPECT_EQ(m->snippets[0].description, "Milliseconds in, then out");
+    EXPECT_EQ(m->snippets[1].description, "");
+
+    json["contributes"] = *Json::parse(R"j({"snippets": [{"id": "a", "title": "A", "prefix": "\\a", "insert": "x"},
+                                                        {"id": "a", "title": "B", "prefix": "\\b", "insert": "y"}]})j");
+    const ManifestProblem repeated = problem(json);
+    EXPECT_EQ(repeated.kind, Kind::DuplicateId);
+    EXPECT_EQ(repeated.at, "/contributes/snippets/1/id");
+}
+
+TEST(PluginManifest, SnippetsWithBadPrefixesOrStopsAreRefused)
+{
+    const auto refused = [](std::string_view snippet) {
+        Json json = minimal();
+        json["contributes"] = *Json::parse("{\"snippets\": [" + std::string(snippet) + "]}");
+        return problem(json);
+    };
+    for (const char *snippet : {R"j({"id": "a", "title": "A", "prefix": "fad", "insert": "x"})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\f ad", "insert": "x"})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\", "insert": "x"})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\fad", "insert": ""})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\fad", "insert": "a\nb"})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\fad", "insert": "x", "description": ""})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\fad", "insert": "x", "trigger": "("})j",
+                                R"j({"id": "a", "title": "A", "prefix": "\\fad"})j"}) {
+        const ManifestProblem p = refused(snippet);
+        EXPECT_EQ(p.kind, Kind::Schema) << snippet;
+    }
+    for (const auto &[insert, detail] : std::initializer_list<std::pair<const char *, const char *>>{
+             {R"j(\\fad(${1:200)j", "\"${\" has no closing \"}\""},
+             {R"j(\\pos(${x}))j", "\"${\" needs a stop number from 0 to 9"},
+             {R"j(\\pos($10))j", "stops run from $0 to $9"},
+             {R"j(\\pos(${12:3}))j", "stops run from $0 to $9"}}) {
+        const ManifestProblem p =
+            refused(std::string(R"j({"id": "a", "title": "A", "prefix": "\\fad", "insert": ")j") + insert + "\"}");
+        EXPECT_EQ(p.kind, Kind::Schema) << insert;
+        EXPECT_EQ(p.at, "/contributes/snippets/0/insert") << insert;
+        EXPECT_EQ(p.detail, detail) << insert;
+    }
+    Json json = minimal();
+    json["contributes"] = *Json::parse(R"j({"snippets": [{"id": "a", "title": "A", "prefix": "\\fad",
+                                                         "insert": "$5 off \\$1 \\} $1$2 ${3} {\\i1}$0"}]})j");
+    EXPECT_TRUE(parse(json));
+}
+
 Json dataOnly(std::string_view contributes)
 {
     Json json = minimal();
