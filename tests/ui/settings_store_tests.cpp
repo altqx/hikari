@@ -24,6 +24,16 @@
 #include <atomic>
 #include <thread>
 
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using namespace hikari;
 using hikari::ui::SettingsFiles;
 using hikari::ui::SettingsStore;
@@ -948,6 +958,32 @@ private slots:
         }
         QTRY_COMPARE(store.integer("audio.volume"), 20);
         QVERIFY(store.fileProblem().isEmpty());
+    }
+
+    void aSaveWaitsOutAShortHoldOnTheFile()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        store.sync();
+        QVERIFY(readAll(file).contains("volume = 70"));
+        HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(file.utf16()), GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        std::thread release([held] {
+            Sleep(300);
+            CloseHandle(held);
+        });
+        store.set("audio.volume", 40);
+        store.sync();
+        release.join();
+        QVERIFY(readAll(file).contains("volume = 40"));
+        QVERIFY(!QFileInfo::exists(file + QStringLiteral(".writing")));
+#else
+        QSKIP("only Windows keeps a file that is open without delete sharing from being replaced");
+#endif
     }
 
     void aHikariIniThatCannotBeReadIsNotConverted()

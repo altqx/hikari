@@ -39,7 +39,26 @@ std::optional<std::string> readBytes(const fs::path &path)
         return std::nullopt;
     return bytes;
 }
+
+// Defender and the search indexer briefly open a new file without FILE_SHARE_DELETE, which fails a rename over it.
+void replaceWith(const fs::path &temporary, const fs::path &path, std::error_code &ec)
+{
+    for (int tries = 0;; ++tries) {
+        ec.clear();
+        fs::rename(temporary, path, ec);
+        const bool held = ec == std::errc::permission_denied ||
+                          (ec.category() == std::system_category() && ec.value() == ERROR_SHARING_VIOLATION);
+        if (!held || tries == 10)
+            return;
+        Sleep(100);
+    }
+}
 #else
+void replaceWith(const fs::path &temporary, const fs::path &path, std::error_code &ec)
+{
+    fs::rename(temporary, path, ec);
+}
+
 std::optional<std::string> readBytes(const fs::path &path)
 {
     try {
@@ -136,7 +155,7 @@ bool writeFileAtomically(const fs::path &path, std::string_view bytes, const fs:
             return false;
         }
     }
-    fs::rename(temporary, path, ec);
+    replaceWith(temporary, path, ec);
     if (ec) {
         fs::remove(temporary, ec);
         return false;
