@@ -20816,8 +20816,20 @@ Linijki [Sekcja] je grupują.</translation>
         <translation>Ctrl+Enter zapisuje · Esc anuluje</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>Anuluj (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>Zapisz</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>Dodaj notatkę (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>Zapisz (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>

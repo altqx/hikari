@@ -14356,6 +14356,21 @@ private slots:
             }
         };
         fitsTheEditor(editor);
+        const auto hintFits = [&] {
+            auto *hint = item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"));
+            auto *cancel = item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteCancel"));
+            return hint && cancel && !hint->property("truncated").toBool()
+                   && hint->mapToItem(cancel, QPointF(hint->width(), 0)).x() <= 0.5;
+        };
+        auto *hint = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"));
+        QVERIFY(hint);
+        QVERIFY(!hint->isVisible() || hintFits());
+        const auto tipOf = [&](const char *name) {
+            auto *button = editor->findChild<QQuickItem *>(QLatin1String(name));
+            return QQmlProperty::read(button, QStringLiteral("ToolTip.text"), qmlContext(button)).toString();
+        };
+        QCOMPARE(tipOf("qcNoteCancel"), QStringLiteral("Cancel (Esc)"));
+        QCOMPARE(tipOf("qcNoteSave"), QStringLiteral("Add note (Ctrl+Enter)"));
         auto *text = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"));
         QTRY_VERIFY(text->hasActiveFocus());
         QCOMPARE(item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteTime"))->property("text").toString(),
@@ -14400,6 +14415,18 @@ private slots:
         QTRY_COMPARE(qc.total(), 2);
         QTRY_COMPARE(item("qcNotesMessage")->property("text").toString(), QStringLiteral("Imported 2 note(s)."));
         QTRY_VERIFY(item("qcNotesList")->isVisible());
+
+        auto *qcDock = item<QObject>("qcNotesDock");
+        qcDock->setProperty("isFloating", true);
+        QTRY_VERIFY(item("qcNotesTool")->window() != window);
+        item("qcNotesTool")->window()->resize(640, 560);
+        QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "startAdding", Q_ARG(QVariant, 2000)));
+        QTRY_VERIFY(item("qcNotesAddEditor")->isVisible());
+        QTRY_VERIFY(item("qcNotesAddEditor")->findChild<QQuickItem *>(QStringLiteral("qcNoteHint"))->isVisible());
+        QVERIFY(hintFits());
+        QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "stopEditing"));
+        qcDock->setProperty("isFloating", false);
+        QTRY_VERIFY(item("qcNotesTool")->window() == window);
     }
 
     void kanjiTimerSuggestsAndWritesFurigana()
@@ -14951,6 +14978,20 @@ private slots:
                 QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "startAdding", Q_ARG(QVariant, 2000)));
                 QTRY_VERIFY(item("qcNotesAddEditor")->isVisible());
                 grab(QStringLiteral("/area11-qc-editor") + suffix);
+                auto *editor = item("qcNotesAddEditor");
+                const QRect crop = editor->mapRectToScene(QRectF(0, 0, editor->width(), editor->height()))
+                                       .adjusted(-8, -8, 8, 8)
+                                       .toAlignedRect();
+                QVERIFY(window->grabWindow().copy(crop).save(out + QStringLiteral("/area11-qc-editor-crop") + suffix));
+                editor->findChild<QQuickItem *>(QStringLiteral("qcNoteText"))->setProperty("text", QStringLiteral("Fix the typo"));
+                auto *save = editor->findChild<QQuickItem *>(QStringLiteral("qcNoteSave"));
+                QTRY_VERIFY(save->isEnabled());
+                save->setProperty("hoverEnabled", true);
+                QTest::mouseMove(window, save->mapToScene(QPointF(save->width() / 2, save->height() / 2)).toPoint());
+                QTRY_VERIFY(save->property("hovered").toBool());
+                QTest::qWait(1200);
+                QVERIFY(window->grabWindow().copy(crop.adjusted(0, -40, 0, 40)).save(out + QStringLiteral("/area11-qc-editor-tip") + suffix));
+                QTest::mouseMove(window, QPoint(1, 1));
                 QVERIFY(QMetaObject::invokeMethod(item("qcNotesTool"), "stopEditing"));
                 close("qcNotesDock");
             }
