@@ -3185,7 +3185,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>해상도 값만 변경</translation>
+        <translation type="vanished">해상도 값만 변경</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3301,11 +3301,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
+        <translation type="vanished">영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
+        <translation type="vanished">자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>

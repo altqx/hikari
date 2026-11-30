@@ -3233,7 +3233,7 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>Zmień tylko rozdzielczość</translation>
+        <translation type="vanished">Zmień tylko rozdzielczość</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3349,11 +3349,11 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
+        <translation type="vanished">Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
+        <translation type="vanished">Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>

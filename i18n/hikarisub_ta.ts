@@ -3209,7 +3209,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>தெளிவுத்திறனை மட்டும் மாற்று</translation>
+        <translation type="vanished">தெளிவுத்திறனை மட்டும் மாற்று</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3325,11 +3325,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
+        <translation type="vanished">வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>வசன வரிகளை வீடியோவுக்கு ஏற்ப மறுமாதிரியாக்கவா? வசன வரிகள் › வசன வரிகளை மறுமாதிரியாக்கு மூலம் பின்னரும் இதைச் செய்யலாம்.</translation>
+        <translation type="vanished">வசன வரிகளை வீடியோவுக்கு ஏற்ப மறுமாதிரியாக்கவா? வசன வரிகள் › வசன வரிகளை மறுமாதிரியாக்கு மூலம் பின்னரும் இதைச் செய்யலாம்.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
