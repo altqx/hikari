@@ -6,6 +6,7 @@
 #include "tag_buttons_controller.h"
 
 #include "hikari/application/hotkeys.h"
+#include "hikari/application/owned_file.h"
 #include "toml_file.h"
 
 #include <QDir>
@@ -19,6 +20,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <atomic>
+#include <thread>
 
 using namespace hikari;
 using hikari::ui::SettingsFiles;
@@ -883,7 +887,7 @@ private slots:
         QSaveFile replaced(file);
         QVERIFY(replaced.open(QIODevice::WriteOnly));
         replaced.write("version = 1\n\n[audio]\nvolume = 30\n");
-        QVERIFY(replaced.commit());
+        QVERIFY2(replaced.commit(), qPrintable(replaced.errorString()));
         QTRY_VERIFY(store.fileProblem().isEmpty());
         QCOMPARE(store.integer("audio.volume"), 30);
         QCOMPARE(store.integer("audio.delay"), 5);
@@ -892,6 +896,58 @@ private slots:
 
         writeAll(file, "version = 1\n\n[audio]\nvolume = 20\n");
         QTRY_COMPARE(store.integer("audio.volume"), 20);
+    }
+
+    void anotherProgramReplacesTheFileWhileItIsRead()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        const auto version = [](int n) { return QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8(); };
+        writeAll(file, version(0) + QByteArray(64 * 1024, '#'));
+        std::atomic<bool> stop = false;
+        std::atomic<int> reads = 0;
+        std::atomic<int> torn = 0;
+        std::thread reader([&] {
+            const auto path = std::filesystem::path(file.toStdU16String());
+            while (!stop) {
+                if (const auto bytes = application::readOwnedFile(path)) {
+                    ++reads;
+                    if (!QByteArray::fromStdString(*bytes).startsWith("version = 1\n"))
+                        ++torn;
+                }
+            }
+        });
+        int failed = 0;
+        for (int n = 1; n <= 200; ++n) {
+            QSaveFile replaced(file);
+            if (!replaced.open(QIODevice::WriteOnly) || replaced.write(version(n) + QByteArray(64 * 1024, '#')) < 0 ||
+                !replaced.commit())
+                ++failed;
+        }
+        stop = true;
+        reader.join();
+        QCOMPARE(failed, 0);
+        QCOMPARE(torn.load(), 0);
+        QVERIFY(reads > 0);
+        QVERIFY(readAll(file).startsWith(version(200)));
+    }
+
+    void aReplacedFileReloadsAfterEachSave()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        store.sync();
+        for (int n = 1; n <= 20; ++n) {
+            QSaveFile replaced(file);
+            QVERIFY(replaced.open(QIODevice::WriteOnly));
+            replaced.write(QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8());
+            QVERIFY2(replaced.commit(), qPrintable(QStringLiteral("save %1: %2").arg(n).arg(replaced.errorString())));
+            QTest::qWait(n % 3 == 0 ? 160 : 20);
+        }
+        QTRY_COMPARE(store.integer("audio.volume"), 20);
+        QVERIFY(store.fileProblem().isEmpty());
     }
 
     void aHikariIniThatCannotBeReadIsNotConverted()

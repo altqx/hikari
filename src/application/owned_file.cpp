@@ -4,11 +4,57 @@
 #include <fstream>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace hikari::application {
 
 namespace fs = std::filesystem;
 
 namespace {
+
+#ifdef _WIN32
+// std::ifstream opens without FILE_SHARE_DELETE, so another program's atomic save could not replace the file mid-read.
+std::optional<std::string> readBytes(const fs::path &path)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return std::nullopt;
+    std::string bytes;
+    char buffer[64 * 1024];
+    DWORD got = 0;
+    BOOL ok = TRUE;
+    while ((ok = ReadFile(file, buffer, sizeof buffer, &got, nullptr)) && got > 0)
+        bytes.append(buffer, got);
+    CloseHandle(file);
+    if (!ok)
+        return std::nullopt;
+    return bytes;
+}
+#else
+std::optional<std::string> readBytes(const fs::path &path)
+{
+    try {
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return std::nullopt;
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (in.bad())
+            return std::nullopt;
+        return bytes;
+    } catch (const std::ios_base::failure &) {
+        return std::nullopt;
+    }
+}
+#endif
 
 fs::path withSuffix(const fs::path &path, std::string_view suffix)
 {
@@ -64,17 +110,7 @@ std::optional<std::string> readOwnedFile(const fs::path &path)
     std::error_code ec;
     if (!fs::is_regular_file(path, ec))
         return std::nullopt;
-    try {
-        std::ifstream in(path, std::ios::binary);
-        if (!in)
-            return std::nullopt;
-        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (in.bad())
-            return std::nullopt;
-        return bytes;
-    } catch (const std::ios_base::failure &) {
-        return std::nullopt;
-    }
+    return readBytes(path);
 }
 
 bool writeFileAtomically(const fs::path &path, std::string_view bytes, const fs::path &permissionsOf)
