@@ -26599,9 +26599,9 @@ private slots:
         auto *stop = visualItem("stopVideo");
         QVERIFY(stop);
         QCOMPARE(stop->property("tip").toString(), QStringLiteral("Stop\nShift+click to set a shortcut"));
-        QTRY_VERIFY_WITH_TIMEOUT(messageBox("messages") && messageBox("messages")->isVisible(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(resolutionQuestion() && resolutionQuestion()->isVisible(), 20000);
         closeMismatchQuestion();
-        QVERIFY(!messageBox("messages")->isVisible());
+        QVERIFY(!resolutionQuestion()->isVisible());
         clickWith(stop, Qt::ShiftModifier | Qt::ControlModifier);
         QTRY_VERIFY(mapping->isVisible());
         QCOMPARE(mapping->title(), QStringLiteral("Keys for “Stop”"));
