@@ -871,6 +871,7 @@
     <name>HikariSub.NodeEffects</name>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation>
             <numerusform>%n node</numerusform>
             <numerusform>%n nodes</numerusform>

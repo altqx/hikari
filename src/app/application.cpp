@@ -2369,6 +2369,7 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
     v.editor->addBeforeHistoryMove([effects] { effects->commit(); });
     effects->setLuaNodes([this] { return &luaNodes(); });
     effects->setGlyphs([this] { return &glyphOutlines(); });
+    effects->setUrlOpener([](const QUrl &url) { return backends::desktop::openUrl(url); });
     effects->setAudio([this]() -> std::optional<const application::DisplayAudio *> {
         ui::AudioController *audio = activeMedia().audio.get();
         if (!audio || !audio->box().isOpen())
