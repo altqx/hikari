@@ -23,13 +23,15 @@ struct PluginTheme {
     themes::Type type = themes::Type::Dark;
     std::filesystem::path file;
     bool shown = false;
+    api::Json texts = api::Json::object(); // the plugin's i18n/ catalog, for %key% accent titles
 };
 
 QString pluginThemeId(const std::string &plugin, const std::string &theme);
 
 // The manifest's colour themes, under the package at `root`.
 std::vector<PluginTheme> pluginThemesOf(const std::string &id, const plugins::Manifest &manifest,
-                                        const std::filesystem::path &root, bool shown);
+                                        const std::filesystem::path &root, bool shown,
+                                        const api::Json &texts = api::Json::object());
 
 // Makes the shown themes choosable and every other plugin theme go (docs/plugins.md, Themes and icons).
 // Returns why a shown theme couldn't be loaded, one line each.

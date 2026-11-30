@@ -5,16 +5,16 @@
 #   cmake -DDOWNLOADS=<dir> [-DPLATFORM=<platform>] -P cmake/HikariBun.cmake
 include_guard(GLOBAL)
 
-set(HIKARI_BUN_VERSION "1.4.4")
+set(HIKARI_BUN_VERSION "1.4.5")
 set(HIKARI_BUN_RELEASE_URL "https://github.com/oven-sh/bun/releases/download/bun-v${HIKARI_BUN_VERSION}")
 set(HIKARI_BUN_linux-x64_ARCHIVE "bun-linux-x64-baseline.zip")
-set(HIKARI_BUN_linux-x64_ARCHIVE_SHA256 "e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76")
+set(HIKARI_BUN_linux-x64_ARCHIVE_SHA256 "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463")
 set(HIKARI_BUN_linux-x64_MEMBER "bun-linux-x64-baseline/bun")
-set(HIKARI_BUN_linux-x64_SHA256 "10702245766b225e70bbf6235fd6b47214fd94b4760d00ffaed8ab0df57ac235")
+set(HIKARI_BUN_linux-x64_SHA256 "f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083")
 set(HIKARI_BUN_windows-x64_ARCHIVE "bun-windows-x64-baseline.zip")
-set(HIKARI_BUN_windows-x64_ARCHIVE_SHA256 "0f20ce6674d4f2dbcc8c5d59fdf99f7ba45f8c3b367e0f5781cbfa30a1c78d99")
+set(HIKARI_BUN_windows-x64_ARCHIVE_SHA256 "3c081c73865e7a3453a9d514cc2ba3d699880621bcf67bb17241ff5194cb1d4b")
 set(HIKARI_BUN_windows-x64_MEMBER "bun-windows-x64-baseline/bun.exe")
-set(HIKARI_BUN_windows-x64_SHA256 "cb1d8e6564e655e49d30cead359750a1cbbd12f42651caa4b62244d7bd93c244")
+set(HIKARI_BUN_windows-x64_SHA256 "e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1")
 
 if(CMAKE_HOST_WIN32)
     set(HIKARI_BUN_HOST_PLATFORM "windows-x64")
