@@ -88,6 +88,8 @@ class AttachmentsTests : public QObject {
         auto fonts = std::make_unique<hikari::testing::FakeFonts>();
         fonts->faces = {{"Arial", 400, false, QDir::fromNativeSeparators(arial).toStdString()},
                         {"Locked", 400, false, QDir::fromNativeSeparators(locked).toStdString()}};
+        for (auto &face : fonts->faces)
+            face.readsFile = true;
         auto &collector = a.fontCollector();
         collector.setFontService(std::move(fonts));
         collector.open();

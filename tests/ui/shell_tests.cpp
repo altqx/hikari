@@ -13132,6 +13132,8 @@ private slots:
         const std::string times = write(QStringLiteral("times.ttf"), hikari::testing::restrictedFont());
         attachFonts->faces = {{"Arial", 400, false, write(QStringLiteral("arial.ttf"), "arial bytes")},
                               {"Times", 400, false, times}};
+        for (auto &face : attachFonts->faces)
+            face.readsFile = true;
         application->fontCollector().setFontService(std::move(attachFonts));
         auto resetAction = qScopeGuard([&] { settings.setValue(QStringLiteral("fontCollector.action"), 0); });
         for (const auto code : ui::theme::kCodes) {
