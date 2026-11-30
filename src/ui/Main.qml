@@ -12010,17 +12010,22 @@ ApplicationWindow {
         GLOBAL_KANJI_TIMER: kanjiTimerAction
     }
     }
-    function buildMenus() {
+    function buildAppMenus() {
         let built = false
         for (let i = 0; i < appMenus.count; ++i) {
             const menu = appMenus.menuAt(i)
             built = built || !menu.lazyItems
             menu.build()
         }
+        return built
+    }
+    function buildMenus() {
+        const built = root.buildAppMenus()
         return ShellMenus.buildAll(root) || built
     }
     function commandMenus() {
-        root.buildMenus()
+        root.buildAppMenus()
+        gridMenu.build()
         const symbolOf = new Map()
         const actions = root.globalActions()
         for (const s in actions)
