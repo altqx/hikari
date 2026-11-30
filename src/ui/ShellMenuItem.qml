@@ -81,7 +81,7 @@ MenuItem {
         visible: control.checkable
         readonly property bool on: control.checked && control.enabled
         color: on ? Theme.accent : Theme.field
-        border.color: !control.enabled ? Theme.disabled : on ? Theme.accent : Theme.control
+        border.color: !control.enabled ? Theme.disabled : on && control.highlighted ? Theme.onAccent : on ? Theme.accent : Theme.control
         Item {
             objectName: "menuCheckMark"
             anchors.fill: parent

@@ -8467,7 +8467,7 @@ Item {
     property color accent: Theme.accent
     property color field: Theme.field
     property color boundary: Theme.control
-    property color onAccent: Theme.onAccent
+    property color tickColour: Theme.onAccent
     property var on: checked.indicator
     property var off: unchecked.indicator
     property var plain: action.indicator
@@ -8486,8 +8486,10 @@ Item {
         QVERIFY(on && off && plain);
         const auto colour = [](QQuickItem *box, const char *name) { return box->property(name).value<QColor>(); };
         QCOMPARE(colour(on, "color"), root->property("accent").value<QColor>());
+        QCOMPARE(on->property("border").value<QObject *>()->property("color").value<QColor>(),
+                 root->property("tickColour").value<QColor>());
         QCOMPARE(findItem(on, QStringLiteral("menuCheckMark"))->childItems().front()->property("color").value<QColor>(),
-                 root->property("onAccent").value<QColor>());
+                 root->property("tickColour").value<QColor>());
         QCOMPARE(colour(off, "color"), root->property("field").value<QColor>());
         QCOMPARE(off->property("border").value<QObject *>()->property("color").value<QColor>(),
                  root->property("boundary").value<QColor>());
