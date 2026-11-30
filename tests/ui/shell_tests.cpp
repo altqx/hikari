@@ -1693,8 +1693,8 @@ private slots:
         QVERIFY(folded > 0 && folded < count);
         QTRY_VERIFY(rect(more).right() < rect(switcher).left());
         QTRY_VERIFY(rect(switcher).right() + 8 <= rect(tabs).left());
-        QVERIFY(rect(tabs).width() >= tabBar->property("minimumWidth").toReal());
-        QVERIFY(rect(tabs).right() <= rect(minimize).left());
+        QTRY_VERIFY(rect(tabs).width() >= tabBar->property("minimumWidth").toReal());
+        QTRY_VERIFY(rect(tabs).right() <= rect(minimize).left());
         QCOMPARE(name(more), QStringLiteral("More menus"));
         QVERIFY(QMetaObject::invokeMethod(more, "click"));
         auto *moreMenu = named("titleBarMoreMenu");
