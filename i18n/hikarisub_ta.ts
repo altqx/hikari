@@ -14348,6 +14348,11 @@ Failed to copy %2 fonts.</source>
         <translation>%1 › %2 → %3 › %4 க்குப் பொருந்தும் கணுக்கள்</translation>
     </message>
     <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>துணுக்கு</translation>
+    </message>
+    <message>
         <source>%1 · snippet</source>
         <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
         <translation>%1 · துணுக்கு</translation>
@@ -14356,6 +14361,11 @@ Failed to copy %2 fonts.</source>
         <source>%1 · plugin %2</source>
         <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
         <translation>%1 · %2 செருகுநிரல்</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · அதன் விளக்கத்தில்</translation>
     </message>
     <message>
         <source>Search nodes that fit</source>

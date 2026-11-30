@@ -14483,6 +14483,11 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Węzły pasujące do %1 › %2 → %3 › %4</translation>
     </message>
     <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>snippet</translation>
+    </message>
+    <message>
         <source>%1 · snippet</source>
         <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
         <translation>%1 · snippet</translation>
@@ -14491,6 +14496,11 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>%1 · plugin %2</source>
         <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
         <translation>%1 · wtyczka %2</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · w opisie</translation>
     </message>
     <message>
         <source>Search nodes that fit</source>

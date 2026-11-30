@@ -108,15 +108,21 @@ Popup {
         const wantNodes = chip !== "snippets"
         const wantSnippets = chip === "all" || chip === "snippets"
         if (query !== "") {
+            const byDescription = []
             if (wantNodes)
-                for (const e of nodes)
-                    if (inChip(e) && (matches(e.title) || matches(e.summary)))
+                for (const e of nodes) {
+                    if (!inChip(e))
+                        continue
+                    if (matches(e.title))
                         out.push(nodeRow(e))
+                    else if (matches(e.summary))
+                        byDescription.push(Object.assign(nodeRow(e), { byDescription: true }))
+                }
             if (wantSnippets)
                 for (const s of snippets)
                     if (matches(s.title))
                         out.push(s)
-            return out
+            return out.concat(byDescription)
         }
         if (fitting) {
             out.push({ kind: "heading", title: fitHeading() })
@@ -169,15 +175,19 @@ Popup {
     }
     function trailing(row) {
         if (row.kind === "snippet")
-            //: After a snippet's name in the Add node list: "Yours · snippet"
-            return qsTr("%1 · snippet").arg(tierTitle(row))
+            //: After a snippet's name in the Add node list, under a heading that already names its library
+            return query === "" ? qsTr("snippet")
+                                //: After a snippet's name in the Add node list: "Yours · snippet"
+                                : qsTr("%1 · snippet").arg(tierTitle(row))
         if (fits)
             return "→ " + (fits[row.entry.type] ?? "")
         if (query === "")
             return ""
         //: After a plugin node's name in the Add node list: "Tags · plugin Sparkle"
-        return row.entry.plugin !== "" ? qsTr("%1 · plugin %2").arg(row.entry.categoryTitle, row.entry.plugin)
-                                       : row.entry.categoryTitle
+        const where = row.entry.plugin !== "" ? qsTr("%1 · plugin %2").arg(row.entry.categoryTitle, row.entry.plugin)
+                                              : row.entry.categoryTitle
+        //: After a node found only by its description in the Add node list: "Units · in its description"
+        return row.byDescription ? qsTr("%1 · in its description").arg(where) : where
     }
     function marked(text) {
         const i = query === "" ? -1 : text.toLowerCase().indexOf(query)

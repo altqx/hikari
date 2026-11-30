@@ -165,6 +165,29 @@ private slots:
         QVERIFY(item(QStringLiteral("nodeAddLead"))->property("text").toString().startsWith(QString::number(count)));
     }
 
+    void aNameMatchRanksAboveADescriptionOnlyMatch()
+    {
+        showCanvas();
+        openAt({}, {}, {});
+        type(QStringLiteral("ran"));
+        const QVariantList all = rows();
+        const auto named = [](const QVariant &r) {
+            return r.toMap().value(QStringLiteral("title")).toString().contains(QStringLiteral("ran"), Qt::CaseInsensitive);
+        };
+        const auto firstUnnamed = std::find_if_not(all.begin(), all.end(), named);
+        QVERIFY(firstUnnamed != all.begin());
+        QVERIFY(firstUnnamed != all.end());
+        QVERIFY(std::none_of(firstUnnamed, all.end(), named));
+        QVERIFY(named(QVariant(current())));
+        const auto particles = std::find_if(all.begin(), all.end(), [](const QVariant &r) {
+            return r.toMap().value(QStringLiteral("title")) == QStringLiteral("Particles");
+        });
+        QVERIFY(particles != all.end());
+        QVariant hint;
+        QVERIFY(QMetaObject::invokeMethod(popup(), "trailing", Q_RETURN_ARG(QVariant, hint), Q_ARG(QVariant, *particles)));
+        QVERIFY2(hint.toString().endsWith(QStringLiteral("in its description")), qPrintable(hint.toString()));
+    }
+
     void aDroppedWireKeepsTheNodesThatTakeIt()
     {
         const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);
