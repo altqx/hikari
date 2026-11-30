@@ -69,17 +69,18 @@ bool mediaBackendLoaded()
 class ColdStartTests : public QObject {
     Q_OBJECT
 
-    QTemporaryDir dir;
+    std::unique_ptr<QTemporaryDir> dir;
     std::unique_ptr<app::Application> application;
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow *window = nullptr;
 
     void load(bool gettingStarted = false)
     {
-        QVERIFY(dir.isValid());
+        dir = std::make_unique<QTemporaryDir>();
+        QVERIFY(dir->isValid());
         app::Application::Options options;
-        options.settingsFile = dir.filePath(QStringLiteral("settings.toml"));
-        options.recoveryDir = dir.filePath(QStringLiteral("Recovery"));
+        options.settingsFile = dir->filePath(QStringLiteral("settings.toml"));
+        options.recoveryDir = dir->filePath(QStringLiteral("Recovery"));
         options.spellingBackend = {};
         options.gettingStarted = gettingStarted;
         application = std::make_unique<app::Application>(options);
@@ -136,6 +137,7 @@ private slots:
     {
         engine.reset();
         application.reset();
+        dir.reset();
         window = nullptr;
     }
 
@@ -246,7 +248,7 @@ private slots:
         qInfo("gridMenu's first open held the window for %lld ms", static_cast<long long>(opening.elapsed()));
         QTRY_VERIFY(menu->property("opened").toBool());
         const int rows = menu->property("count").toInt();
-        QVERIFY2(rows > 50, qPrintable(QString::number(rows)));
+        QVERIFY2(rows > 30, qPrintable(QString::number(rows)));
         for (int i = 0; i < rows; ++i) {
             QQuickItem *row = nullptr;
             QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));

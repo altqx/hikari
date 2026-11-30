@@ -11409,8 +11409,8 @@ private slots:
             const auto &t = session->document().lines()[row]->text;
             return QString::fromUtf8(reinterpret_cast<const char *>(t.data()), qsizetype(t.size()));
         };
-        auto *gridItem = root->findChild<QObject *>(QStringLiteral("gridRemoveTags"));
-        auto *editorItem = root->findChild<QObject *>(QStringLiteral("translationTextRemoveTags"));
+        auto *gridItem = named("gridRemoveTags");
+        auto *editorItem = named("translationTextRemoveTags");
         QVERIFY(gridItem && editorItem);
         QObject *removeTags = gridItem->property("action").value<QObject *>();
         QCOMPARE(editorItem->property("action").value<QObject *>(), removeTags);
@@ -11476,8 +11476,8 @@ private slots:
             const auto id = session->document().lines()[row]->id;
             session->setSelection(application::Selection{id, {id}, id, {}});
         };
-        auto *tagBlocks = root->findChild<QObject *>(QStringLiteral("splitAtTagBlocks"));
-        auto *everyN = root->findChild<QObject *>(QStringLiteral("splitEveryN"));
+        auto *tagBlocks = named("splitAtTagBlocks");
+        auto *everyN = named("splitEveryN");
         QVERIFY(tagBlocks && everyN);
         QCOMPARE(tagBlocks->property("iconRole").toString(), QStringLiteral("split-tag-blocks"));
         QCOMPARE(everyN->property("iconRole").toString(), QStringLiteral("split-every-n"));
