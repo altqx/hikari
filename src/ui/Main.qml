@@ -423,7 +423,7 @@ ApplicationWindow {
 
     function nodeEffectsLayout() {
         for (const dock of [gridDock, editorDock, audioDock, originalDock, referenceDock, postprocessorDock, stylesDock,
-                            templateDock, timingDock, searchDock, automationDock, spellDock, logDock, explorerDock])
+                            templateDock, timingDock, searchDock, automationDock, spellDock, logDock, explorerDock, historyDock])
             if (dock.isOpen)
                 dock.close()
         const width = dockingArea.width
@@ -492,6 +492,31 @@ ApplicationWindow {
             root.showInSideBar(postprocessorDock, false)
         else
             postprocessorDock.open()
+        root.addHistory(false)
+    }
+    function addHistory(shown) {
+        if (root.inSideBar(historyDock) || Docking.hasPlace(historyDock.uniqueName) || root.layoutLocked)
+            return
+        const postprocessor = root.panelName(postprocessorDock)
+        const side = root.sideBarOf(postprocessorDock)
+        if (side === "") {
+            if (postprocessorDock.isOpen) {
+                postprocessorDock.addDockWidgetAsTab(historyDock)
+                if (!shown)
+                    postprocessorDock.setAsCurrentTab()
+            }
+            return
+        }
+        const panels = root.sideBarsState[side].panels
+        const json = SideBarModel.moved(root.sideBarsJson, root.panelName(historyDock), side === "second",
+                                        panels.indexOf(postprocessor) + 1)
+        root.setSideBars(shown ? json : SideBarModel.shown(json, postprocessor))
+        root.placeSideBarPanels()
+    }
+    function showHistory() {
+        root.addHistory(true)
+        root.showPanel(historyDock)
+        historyTool.focusCurrentStep()
     }
     function karaokeLayout() {
         dockingArea.addDockWidget(audioDock, KDDW.KDDockWidgets.Location_OnTop, gridDock,
@@ -718,7 +743,7 @@ ApplicationWindow {
     }
     function panelIcon(dock) {
         const icons = { Agent: "ai-assistant", Review: "review-panel", Search: "search", Timing: "timing-assistant",
-                        Postprocessor: "timing-postprocessor", Styles: "styles", QcNotes: "qc-notes", Explorer: "explorer",
+                        Postprocessor: "timing-postprocessor", History: "history", Styles: "styles", QcNotes: "qc-notes", Explorer: "explorer",
                         Spellchecker: "spellchecker", Log: "log", Template: "template-editor", Automation: "automation-manager",
                         NodeGraph: "node-editor", NodeInspector: "node-editor", NodeSources: "node-library",
                         Reference: "reference", Original: "comment-original" }
@@ -977,7 +1002,7 @@ ApplicationWindow {
     readonly property var builtIns: [
         [videoDock, videoPanel], [audioDock, audioPanel], [originalDock, originalPanel], [editorDock, editorPanel],
         [gridDock, gridPanel], [referenceDock, referencePanel], [timingDock, timingPanel],
-        [postprocessorDock, postprocessorPanel], [searchDock, searchPanel], [automationDock, automationPanel],
+        [postprocessorDock, postprocessorPanel], [historyDock, historyPanel], [searchDock, searchPanel], [automationDock, automationPanel],
         [spellDock, spellPanel], [logDock, logPanel], [stylesDock, stylesPanel], [templateDock, templatePanel],
         [qcNotesDock, qcNotesPanel], [reviewDock, reviewPanel], [agentDock, agentPanel], [nodeGraphDock, nodeGraphPanel],
         [nodeInspectorDock, nodeInspectorPanel], [nodeSourcesDock, nodeSourcesPanel], [explorerDock, explorerPanel]
@@ -985,7 +1010,7 @@ ApplicationWindow {
     readonly property var builtInDocks: builtIns.map(([dock]) => dock)
     readonly property var panelMenuGroups: [
         [videoDock, audioDock, gridDock, editorDock, originalDock, referenceDock],
-        [timingDock, postprocessorDock, searchDock, spellDock, stylesDock, qcNotesDock, templateDock, automationDock, explorerDock, logDock],
+        [timingDock, postprocessorDock, historyDock, searchDock, spellDock, stylesDock, qcNotesDock, templateDock, automationDock, explorerDock, logDock],
         [reviewDock, agentDock],
         [nodeGraphDock, nodeInspectorDock, nodeSourcesDock]
     ].map(group => group.filter(dock => root.builtInDocks.includes(dock)))
@@ -1232,6 +1257,8 @@ ApplicationWindow {
             Qt.callLater(root.placeOriginal)
         }
         function onPresetApplied(name) {
+            if (name === "Timing")
+                root.addHistory(false)
             if (name === "Timing" && root.shiftTimes.timingPreset !== "")
                 root.shiftTimes.applyPreset("postprocessor", root.shiftTimes.timingPreset)
         }
@@ -1586,6 +1613,10 @@ ApplicationWindow {
                     { name: "explorerAllFiles", text: qsTranslate("HikariSub.Explorer", "Show all files"), checkable: true,
                       enabled: () => explorerTool.hasProject, checked: () => explorerModel.allFiles,
                       run: () => explorerModel.allFiles = !explorerModel.allFiles }]
+        if (dock === nodeGraphDock)
+            return [{ name: "nodeGraphMinimap", text: qsTranslate("HikariSub.NodeEffects", "Minimap"), checkable: true,
+                      enabled: () => root.nodeEffects.hasGraph, checked: () => nodeGraphTool.minimapShown,
+                      run: () => nodeGraphTool.minimapShown = !nodeGraphTool.minimapShown }]
         if (root.isPluginDock(dock))
             return root.pluginPanelItems(dock)
         return []
@@ -2340,6 +2371,17 @@ ApplicationWindow {
         id: titleBar
         frame: windowFrame
         menus: appMenus
+        tabs: DocumentTabBar {
+            id: documentTabBar
+            app: root.app
+            review: root.review
+            shellWindow: root.shellWindow
+            onCloseRequested: index => root.closeTab(index)
+            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
+            onSaveRequested: id => root.saveSubtitles(id)
+            onSaveAllRequested: root.saveAllTabs()
+            onCloseAllRequested: tabCommands.confirmCloseAll()
+        }
         switcher: LayoutSwitcher {
             id: layoutSwitcher
             layouts: root.workspaceLayout
@@ -2492,7 +2534,7 @@ ApplicationWindow {
         Action {
             id: removeTemporaryAction
             text: qsTr("Delete old autosaves…")
-            onTriggered: if (!root.hotkeyGesture("GLOBAL_DELETE_TEMPORARY_FILES")) autosaves.show(true)
+            onTriggered: if (!root.hotkeyGesture("GLOBAL_DELETE_TEMPORARY_FILES")) autosaves.showDeleting()
         }
         Action {
             id: loadLastSessionAction
@@ -2536,7 +2578,7 @@ ApplicationWindow {
             id: historyAction
             text: qsTr("&History")
             enabled: root.editor.hasLine
-            onTriggered: if (!root.hotkeyGesture("GLOBAL_HISTORY")) root.lazy(historyWindowLoader).open()
+            onTriggered: if (!root.hotkeyGesture("GLOBAL_HISTORY")) root.showHistory()
         }
         Action {
             id: selectLinesAction
@@ -2735,7 +2777,7 @@ ApplicationWindow {
         }
         Action {
             id: fontCollectorAction
-            text: qsTr("&Font collector")
+            text: qsTr("Collect &fonts…")
             enabled: root.shell.hasEditingTarget && root.shell.assColumns
             onTriggered: if (!root.hotkeyGesture("GLOBAL_OPEN_FONT_COLLECTOR")) root.openFontCollector()
         }
@@ -5084,6 +5126,17 @@ ApplicationWindow {
             color: palette.base
         }
     }
+    component AsItWasText: Label {
+        required property int role
+        Layout.fillWidth: true
+        leftPadding: 6
+        rightPadding: 6
+        wrapMode: Text.Wrap
+        textFormat: Text.RichText
+        color: Theme.muted
+        text: visible ? (root.editor.asItWasDiffs[role] ?? "") : ""
+        Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
+    }
     component RoleField: TextArea {
         id: field
         // MUST KILL: role is a magic int (0 Original, 1 Translated)
@@ -5740,6 +5793,73 @@ ApplicationWindow {
                     prefix: field.objectName
                     enabled: !field.readOnly && root.editor.hasLine
                 }
+                ShellMenu {
+                    id: splitHereMenu
+                    property bool canSplit: false
+                    objectName: field.objectName + "SplitHereMenu"
+                    iconRole: "split-lines"
+                    title: qsTranslate("HikariSub.Editor", "Split here")
+                    shown: field.role === 0
+                    enabled: !field.readOnly && root.editor.hasLine
+                    onAboutToShow: canSplit = root.app.canSplitAtCursor(field.role, field.selectionStart)
+                    function run(symbol, times) {
+                        if (!root.hotkeyGesture(symbol))
+                            root.app.splitAtCursor(times, field.role, field.selectionStart)
+                    }
+                    ShellMenuItem {
+                        command: "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE"
+                        iconRole: "split-characters"
+                        objectName: field.objectName + "SplitEstimate"
+                        text: qsTranslate("HikariSub.Editor", "Estimate times")
+                        enabled: splitHereMenu.canSplit
+                        onTriggered: splitHereMenu.run(command, "estimate")
+                    }
+                    ShellMenuItem {
+                        command: "EDITBOX_SPLIT_AT_CURSOR_KEEP"
+                        iconRole: "split-lines"
+                        objectName: field.objectName + "SplitKeep"
+                        text: qsTranslate("HikariSub.Editor", "Keep times")
+                        enabled: splitHereMenu.canSplit
+                        onTriggered: splitHereMenu.run(command, "keep")
+                    }
+                    ShellMenuItem {
+                        command: "EDITBOX_SPLIT_AT_CURSOR_VIDEO"
+                        iconRole: "split-at-video"
+                        objectName: field.objectName + "SplitVideo"
+                        text: qsTranslate("HikariSub.Editor", "At the video frame")
+                        enabled: splitHereMenu.canSplit && root.video.hasVideo
+                        onTriggered: splitHereMenu.run(command, "video")
+                    }
+                }
+                ShellMenuItem {
+                    command: "EDITBOX_REVERT_LINE"
+                    iconRole: "undo"
+                    objectName: field.objectName + "RevertLine"
+                    text: qsTranslate("HikariSub.Editor", "Revert the line")
+                    enabled: !field.readOnly && root.editor.changedSinceActive
+                    onTriggered: if (!root.hotkeyGesture(command)) root.editor.revertLine()
+                }
+                ShellMenuItem {
+                    command: "EDITBOX_INSERT_AS_IT_WAS"
+                    iconRole: "edit-paste"
+                    objectName: field.objectName + "InsertAsItWas"
+                    text: qsTranslate("HikariSub.Editor", "Insert the line as it was")
+                    enabled: !field.readOnly && root.editor.hasLine
+                    onTriggered: if (!root.hotkeyGesture(command)) root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd)
+                }
+                ShellMenuItem {
+                    id: showAsItWasItem
+                    command: "EDITBOX_SHOW_AS_IT_WAS"
+                    objectName: field.objectName + "ShowAsItWas"
+                    text: qsTranslate("HikariSub.Editor", "Show the line as it was")
+                    checkable: true
+                    onTriggered: if (!root.hotkeyGesture(command)) root.editor.showAsItWas = checked
+                    Component.onCompleted: checked = root.editor.showAsItWas
+                    Connections {
+                        target: editMenu
+                        function onAboutToShow() { showAsItWasItem.checked = root.editor.showAsItWas }
+                    }
+                }
                 ChangeCaseMenu {
                     shellRoot: root
                     prefix: field.objectName
@@ -6049,7 +6169,7 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
-        spaceAbove: documentTabBar.height
+        version: root.updates.version
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -6058,17 +6178,23 @@ ApplicationWindow {
         onRestoreRequested: sessionWindows.load()
         offer: sessionWindows.offer
         onAutosavesRequested: autosaves.show()
-        whatsNew: root.whatsNew.releases.length > 0 ? whatsNewCard : null
         onRecentChosen: path => { if (!root.app.revealRecent(path)) root.openSubtitles(path) }
+        onQuickOpenRequested: typed => quickOpen.open(typed)
+        onCommandRequested: command => root.globalHotkey(command)
+        onSettingRequested: setting => root.openSettingLink(setting, false)
+        onPluginsRequested: (view, plugin) => {
+            if (view === "market") {
+                pluginManagerDialog.show()
+                pluginManagerDialog.showView("market")
+            } else {
+                pluginManagerDialog.showPlugin(plugin)
+            }
+        }
+        onAllNewsRequested: root.whatsNew.releases.length > 0 ? root.lazy(whatsNewDialogLoader).open()
+                                                               : root.whatsNew.openAllReleaseNotes()
+        onAiTurnOnRequested: root.app.settings.setValue("ai.off", false)
         onVisibleChanged: visible ? Qt.callLater(takeFocus) : Qt.callLater(root.focusAfterHome)
         Component.onCompleted: if (visible) Qt.callLater(takeFocus)
-    }
-    Component {
-        id: whatsNewCard
-        WhatsNewCard {
-            whatsNew: root.whatsNew
-            smallFont: homePage.smallFont
-        }
     }
     function focusAfterHome() {
         if (homePage.visible || (root.activeFocusItem && root.activeFocusItem !== root.contentItem))
@@ -8138,6 +8264,11 @@ ApplicationWindow {
                         onKeepRequested: root.review.keepLine()
                     }
 
+                    AsItWasText {
+                        objectName: "lineTextAsItWas"
+                        role: 0
+                        visible: root.editor.showAsItWas && root.editor.hasLine && lineTextSlot.visible
+                    }
                     Item {
                         id: lineTextSlot
                         objectName: "lineTextSlot"
@@ -8169,6 +8300,11 @@ ApplicationWindow {
                             visible: root.editor.translationMode
                             text: qsTranslate("HikariSub.Editor", "Original text")
                         }
+                    }
+                    AsItWasText {
+                        objectName: "translationTextAsItWas"
+                        role: 1
+                        visible: root.editor.showAsItWas && root.editor.hasLine && translationTextSlot.visible
                     }
                     Item {
                         id: translationTextSlot
@@ -8539,12 +8675,16 @@ ApplicationWindow {
                                 ShellMenuItem { command: "GRID_JOIN_LINES"; iconRole: "join-lines"; objectName: "joinLines"; text: qsTranslate("HikariSub.Grid", "Join"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_LINES")) root.app.joinLines("join") }
                                 ShellMenuItem { command: "GRID_JOIN_TO_FIRST_LINE"; iconRole: "join-keep-first"; objectName: "joinFirst"; text: qsTranslate("HikariSub.Grid", "Keep first"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_FIRST_LINE")) root.app.joinLines("first") }
                                 ShellMenuItem { command: "GRID_JOIN_TO_LAST_LINE"; iconRole: "join-keep-last"; objectName: "joinLast"; text: qsTranslate("HikariSub.Grid", "Keep last"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_LAST_LINE")) root.app.joinLines("last") }
+                                ShellMenuItem { command: "GLOBAL_JOIN_AS_KARAOKE"; iconRole: "karaoke"; objectName: "joinAsKaraoke"; text: qsTranslate("HikariSub.Grid", "As karaoke"); onTriggered: if (!root.gridGesture(this, "GLOBAL_JOIN_AS_KARAOKE")) root.app.joinLines("karaoke") }
                             }
                             ShellMenu {
                                 objectName: "gridSplitMenu"
                                 iconRole: "split-lines"
                                 title: qsTranslate("HikariSub.Grid", "Split")
-                                onAboutToShow: bakeAnimationsItem.checked = root.app.settings.value("grid.splitFramesBakeAnimations")
+                                onAboutToShow: {
+                                    bakeAnimationsItem.checked = root.app.settings.value("grid.splitFramesBakeAnimations")
+                                    karaokeKeepLayoutItem.checked = root.app.settings.value("grid.splitKaraokeKeepLayout")
+                                }
                                 ShellMenuItem {
                                     command: "GRID_SPLIT_BY_VIDEO_TIME"
                                     iconRole: "split-at-video"
@@ -8596,6 +8736,20 @@ ApplicationWindow {
                                     objectName: "splitAtTagBlocks"
                                     text: qsTranslate("HikariSub.Grid", "At tag blocks")
                                     onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_AT_TAG_BLOCKS")) root.app.splitLines("tagBlocks")
+                                }
+                                ShellMenuItem {
+                                    command: "GLOBAL_SPLIT_BY_KARAOKE"
+                                    iconRole: "karaoke-split"
+                                    objectName: "splitByKaraoke"
+                                    text: qsTranslate("HikariSub.Grid", "By karaoke syllables")
+                                    onTriggered: if (!root.gridGesture(this, "GLOBAL_SPLIT_BY_KARAOKE")) root.app.splitLines("karaoke")
+                                }
+                                ShellMenuItem {
+                                    id: karaokeKeepLayoutItem
+                                    objectName: "splitKaraokeKeepLayout"
+                                    text: qsTranslate("HikariSub.Grid", "Keep layout")
+                                    checkable: true
+                                    onTriggered: root.app.settings.setValue("grid.splitKaraokeKeepLayout", checked)
                                 }
                                 MenuSeparator {}
                                 ShellMenuItem {
@@ -8935,6 +9089,36 @@ ApplicationWindow {
             }
         }
 
+
+        PanelDock {
+            id: historyDock
+            objectName: "historyDock"
+            uniqueName: root.engineName("History")
+            affinities: root.dockAffinities
+            title: qsTr("History")
+            Panel {
+                id: historyPanel
+                objectName: "historyPanel"
+                dockName: root.engineName("History")
+                minimumBodySize: historyTool.minimumBodySize
+                anchors.fill: parent
+                title: qsTr("History")
+                HistoryPanel {
+                    id: historyTool
+                    objectName: "historyTool"
+                    anchors.fill: parent
+                    focus: true
+                    editor: root.editor
+                    review: root.review
+                    documentName: root.shell.editingTitle
+                    target: {
+                        const tab = root.app.tabs[root.app.currentTab]
+                        return tab ? tab.id : null
+                    }
+                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                }
+            }
+        }
         PanelDock {
             id: qcNotesDock
             objectName: "qcNotesDock"
@@ -9220,10 +9404,12 @@ ApplicationWindow {
                 title: root.nodeEffects.hasGraph ? qsTranslate("HikariSub.NodeEffects", "Graph: %1").arg(root.nodeEffects.name)
                                                  : qsTranslate("HikariSub.NodeEffects", "Graph")
                 accessibleName: qsTranslate("HikariSub.NodeEffects", "Graph")
+                keyTarget: nodeGraphTool.keyTarget
                 NodeGraphCanvas {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
+                    hotkeys: root.hotkeys
                 }
             }
         }
@@ -9380,18 +9566,6 @@ ApplicationWindow {
     header: ColumnLayout {
         objectName: "windowTop"
         spacing: 0
-        DocumentTabBar {
-            id: documentTabBar
-            app: root.app
-            review: root.review
-            shellWindow: root.shellWindow
-            Layout.fillWidth: true
-            onCloseRequested: index => root.closeTab(index)
-            onCloseTabsRequested: (index, toTheRight) => root.closeTabs(index, toTheRight)
-            onSaveRequested: id => root.saveSubtitles(id)
-            onSaveAllRequested: root.saveAllTabs()
-            onCloseAllRequested: tabCommands.confirmCloseAll()
-        }
         Pane {
             id: layoutNotice
             objectName: "layoutNotice"
@@ -9770,9 +9944,40 @@ ApplicationWindow {
             }
         }
         PluginJobCards {
+            id: pluginJobCards
             width: parent ? parent.width : implicitWidth
             y: automationProgress.shown ? automationProgress.implicitHeight + 8 : 0
             runtime: root.app.pluginRuntime
+        }
+        RunCard {
+            id: exportRunCard
+            objectName: "exportRunCard"
+            readonly property var window: exportLoader.item
+            x: parent ? parent.width - width : 0
+            y: pluginJobCards.y + (pluginJobCards.shown ? pluginJobCards.implicitHeight + 8 : 0)
+            width: implicitWidth
+            iconRole: "export"
+            title: window ? window.runTitle : ""
+            doing: window ? window.doingText : ""
+            progress: window ? window.runProgress : -1
+            canStop: window !== null && window.canStop
+            running: window !== null && window.exporting && !window.visible
+            onStopRequested: root.app.stopExport()
+            onOpenRequested: root.openExportDialog()
+        }
+        RunCard {
+            objectName: "fontsRunCard"
+            readonly property var window: fontCollectorLoader.item
+            x: parent ? parent.width - width : 0
+            y: exportRunCard.y + (exportRunCard.shown ? exportRunCard.implicitHeight + 8 : 0)
+            width: implicitWidth
+            iconRole: "font-collector"
+            title: window ? window.runTitle : ""
+            doing: window ? window.doingText : ""
+            progress: window ? window.runProgress : -1
+            running: window !== null && window.working && !window.visible
+            onStopRequested: root.fontCollector.cancel()
+            onOpenRequested: root.openFontCollector()
         }
     }
     readonly property alias notices: notices
@@ -9868,22 +10073,6 @@ ApplicationWindow {
         }
     }
 
-    Loader {
-        id: historyWindowLoader
-        objectName: "historyWindowLoader"
-        active: false
-        sourceComponent: HistoryWindow {
-            id: historyWindow
-            editor: root.editor
-            review: root.review
-            documentName: root.shell.editingTitle
-            target: {
-                const tab = root.app.tabs[root.app.currentTab]
-                return tab ? tab.id : null
-            }
-            settings: root.app.settings
-        }
-    }
 
     function saveSubtitles(id, overDisk) {
         const document = id ?? 0
@@ -11079,33 +11268,31 @@ ApplicationWindow {
         }
     }
     function askResolutionMismatch(sizes) {
-        const choices = [{ id: "keep", text: qsTranslate("HikariSub.Conversion", "Keep as is"), role: "reject" },
-                         { id: "only", text: qsTranslate("HikariSub.Conversion", "Change resolution only"), role: "action" }]
-        if (sizes.videoWidth / sizes.subsWidth !== sizes.videoHeight / sizes.subsHeight)
-            choices.push({ id: "stretch", text: qsTranslate("HikariSub.Conversion", "Resample and stretch"), role: "action" })
-        choices.push({ id: "resample", text: qsTranslate("HikariSub.Conversion", "Resample"), role: "accept", isDefault: true })
-        const document = root.app.editingDocument()
-        const shown = () => {
-            const now = root.app.resampleValues()
-            return root.app.editingDocument() === document && now.hasVideo === true
-                && now.videoWidth === sizes.videoWidth && now.videoHeight === sizes.videoHeight
-                && now.subsWidth === sizes.subsWidth && now.subsHeight === sizes.subsHeight
+        resolutionQuestionLoader.active = true
+        resolutionQuestionLoader.askedDocument = root.app.editingDocument()
+        resolutionQuestionLoader.item.ask(sizes)
+    }
+    Loader {
+        id: resolutionQuestionLoader
+        property var askedDocument: null
+        active: false
+        sourceComponent: ResolutionQuestion {
+            id: resolutionQuestion
+            settings: root.app.settings
+            onAnswered: (choice, setLayout, dontAsk) => {
+                if (dontAsk)
+                    root.app.askForBadResolution = false
+                const now = root.app.resampleValues()
+                const asked = resolutionQuestion.sizes
+                if (root.app.editingDocument() !== resolutionQuestionLoader.askedDocument || now.hasVideo !== true
+                    || now.videoWidth !== asked.videoWidth || now.videoHeight !== asked.videoHeight
+                    || now.subsWidth !== asked.subsWidth || now.subsHeight !== asked.subsHeight)
+                    return
+                const option = ({ sizeOnly: 0, resample: 1, stretch: 2, keep: 3 })[choice]
+                if (option !== undefined)
+                    root.app.matchVideoResolution(option, setLayout)
+            }
         }
-        root.messages.ask({
-            title: qsTranslate("HikariSub.Conversion", "Open video"),
-            text: qsTranslate("HikariSub.Conversion", "The video is %1 × %2 and the subtitles are %3 × %4.")
-                      .arg(sizes.videoWidth, sizes.videoHeight, sizes.subsWidth, sizes.subsHeight),
-            detail: qsTranslate("HikariSub.Conversion", "Resample the subtitles to the video? Subtitles › Resample subtitles does it later too."),
-            severity: "info",
-            choices: choices,
-            dontAsk: true
-        }, (id, dontAskAgain) => {
-            if (dontAskAgain)
-                root.app.askForBadResolution = false
-            const option = ({ only: 0, resample: 1, stretch: 2 })[id]
-            if (option !== undefined && shown())
-                root.app.matchVideoResolution(option)
-        })
     }
     function askVideoProperty(question) {
         const size = s => s.width + " × " + s.height
@@ -12161,6 +12348,8 @@ ApplicationWindow {
             return root.runEditorHotkey(symbol, field)
         if (symbol.startsWith("GRID_"))
             return root.runGridHotkey(symbol)
+        if (symbol.startsWith("NODE_GRAPH_"))
+            return nodeGraphTool.runHotkey(symbol)
         const menuSelected1 = ["GLOBAL_OPEN_SUBS", "GLOBAL_OPEN_VIDEO", "GLOBAL_OPEN_KEYFRAMES", "GLOBAL_OPEN_DUMMY_VIDEO",
                                "GLOBAL_OPEN_TIMECODES", "GLOBAL_SAVE_TIMECODES", "GLOBAL_SAVE_KEYFRAMES",
                                "GLOBAL_OPEN_AUTO_SAVE", "GLOBAL_DELETE_TEMPORARY_FILES",
@@ -12256,6 +12445,8 @@ ApplicationWindow {
         case "GLOBAL_NEXT_LINE": if (editing) root.editor.nextLine(1); return true
         case "GLOBAL_REMOVE_TEXT": if (editing) root.app.deleteText(); return true
         case "GLOBAL_REMOVE_TEXT_KEEP_TAGS": if (editing) root.app.deleteTextKeepTags(); return true
+        case "GLOBAL_SPLIT_BY_KARAOKE": if (editing) root.app.splitLines("karaoke"); return true
+        case "GLOBAL_JOIN_AS_KARAOKE": if (editing) root.app.joinLines("karaoke"); return true
         case "GLOBAL_TEXT_INSERT_BALANCED_BREAK": if (editing) root.app.textCommand("balancedBreak"); return true
         case "GLOBAL_TEXT_MOVE_BREAK_LEFT": if (editing) root.app.textCommand("breakLeft"); return true
         case "GLOBAL_TEXT_MOVE_BREAK_RIGHT": if (editing) root.app.textCommand("breakRight"); return true
@@ -12307,6 +12498,12 @@ ApplicationWindow {
         case "EDITBOX_COMMIT_GO_NEXT_LINE": root.app.commitAndAdvance(); return true
         case "EDITBOX_COMMIT": root.editor.applyChanges(); return true
         case "EDITBOX_SPLIT_LINE": root.editor.splitLine(field.role, field.selectionStart, field.selectionEnd); return true
+        case "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE": root.app.splitAtCursor("estimate", field.role, field.selectionStart); return true
+        case "EDITBOX_SPLIT_AT_CURSOR_KEEP": root.app.splitAtCursor("keep", field.role, field.selectionStart); return true
+        case "EDITBOX_SPLIT_AT_CURSOR_VIDEO": if (root.video.hasVideo) root.app.splitAtCursor("video", field.role, field.selectionStart); return true
+        case "EDITBOX_SHOW_AS_IT_WAS": root.editor.showAsItWas = !root.editor.showAsItWas; return true
+        case "EDITBOX_REVERT_LINE": root.editor.revertLine(); return true
+        case "EDITBOX_INSERT_AS_IT_WAS": root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd); return true
         case "EDITBOX_SET_DOUBTFUL": root.editor.toggleUnconfirmedAndAdvance(); return true
         case "EDITBOX_TRIGGER_COMPLETION":
             root.editor.tagList.trigger(field.text, field.cursorPosition, field.role)

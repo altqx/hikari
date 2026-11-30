@@ -745,6 +745,10 @@ icon("frame-snapshot", "Save frame as PNG", [], [VIDEOMENU],
      + accent(circle(8, 8.5, 2.5)))
 icon("zoom-reset", "Reset zoom and pan", [], [VIDEO],
      magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M5 5l3 3M8 5L5 8")))
+icon("zoom-in", "Zoom in", [], ["node-editor"],
+     magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M6.5 4.5v4M4.5 6.5h4")))
+icon("zoom-out", "Zoom out", [], ["node-editor"],
+     magnifier(6.5, 6.5, 4.5, 4) + accent(stroke("M4.5 6.5h4")))
 icon("volume", "Volume", [], [TRANSPORT, FULLSCREEN, AUDIOBOX],
      stroke("M1.5 6h2.5l3.5-3v10L4 10H1.5z") + accent(stroke("M10 5.5a3.5 3.5 0 0 1 0 5M12 3.5a6.25 6.25 0 0 1 0 9")))
 icon("volume-muted", "Unmute", [], [FULLSCREEN, TRANSPORT],
@@ -1120,7 +1124,6 @@ icon("plugin-turn-on", "Turn on", [], ["plugin-panel"], PUZZLE_CUT + accent(soli
 icon("test-connection", "Test connection", [], ["settings-dialog"], stroke("M1.5 8.5h3l1.5-4 3 7 1.5-3h4"))
 
 icon("open-project", "Open folder", [], [FILE, "home"], FOLDER_CUT + plus_badge())
-icon("recent-projects", "Recent projects", [], [FILE, "home"], FOLDER_CUT + clock_badge())
 icon("close-project", "Close project", [], [FILE], FOLDER_CUT + cross_badge())
 icon("project", "Project", [], ["title-bar", "home", "tier-chips"], FOLDER + accent(stroke("M4 8.5h8M4 10.5h5")))
 icon("mine", "Mine", [], ["tier-chips"], circle(8, 5, 3) + stroke("M2.5 14.5a5.5 5.5 0 0 1 11 0"))

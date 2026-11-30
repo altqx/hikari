@@ -11,11 +11,14 @@
 #include "hikari/application/typesetting_graphs.h"
 #include "hikari/core/ass_load.h"
 
+#include <QClipboard>
 #include <QFile>
+#include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 
@@ -68,6 +71,24 @@ QVariantMap nodeNamed(const NodeEffectsController &c, const QString &id)
     for (const QVariant &n : c.nodes())
         if (n.toMap().value(QStringLiteral("id")).toString() == id)
             return n.toMap();
+    return {};
+}
+
+bool hasWire(const NodeEffectsController &c, const QString &from, const QString &fromPort, const QString &to,
+             const QString &toPort)
+{
+    return std::ranges::any_of(c.wires(), [&](const QVariant &w) {
+        const auto m = w.toMap();
+        return m.value(QStringLiteral("fromNode")).toString() == from && m.value(QStringLiteral("fromPort")).toString() == fromPort
+               && m.value(QStringLiteral("toNode")).toString() == to && m.value(QStringLiteral("toPort")).toString() == toPort;
+    });
+}
+
+QVariantMap inputNamed(const QVariantMap &node, const QString &name)
+{
+    for (const QVariant &p : node.value(QStringLiteral("inputs")).toList())
+        if (p.toMap().value(QStringLiteral("name")).toString() == name)
+            return p.toMap();
     return {};
 }
 
@@ -203,6 +224,106 @@ private slots:
         }));
         QCOMPARE(controller().selection(), QStringList{info});
         QCOMPARE(controller().recent().front().toMap().value(QStringLiteral("type")).toString(), QStringLiteral("text.join"));
+    }
+
+    void aNodeInsertedIntoAWireTakesItsPlace()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        const QString calc = controller().insertNodeOnWire(QStringLiteral("math.calculate"), 100, 100, QStringLiteral("place"),
+                                                           QStringLiteral("result"), QStringLiteral("palette"), QStringLiteral("index"));
+        QVERIFY(!calc.isEmpty());
+        QVERIFY(hasWire(controller(), QStringLiteral("place"), QStringLiteral("result"), calc, QStringLiteral("a")));
+        QVERIFY(hasWire(controller(), calc, QStringLiteral("result"), QStringLiteral("palette"), QStringLiteral("index")));
+        QVERIFY(!hasWire(controller(), QStringLiteral("place"), QStringLiteral("result"), QStringLiteral("palette"), QStringLiteral("index")));
+        QCOMPARE(controller().selection(), QStringList{calc});
+        QVERIFY(controller().insertNodeOnWire(QStringLiteral("text.join"), 0, 0, calc, QStringLiteral("result"),
+                                              QStringLiteral("palette"), QStringLiteral("index")).isEmpty());
+    }
+
+    void connectChoicesAreThePortsThatFit()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        const QVariantList feeding = controller().connectChoices(QStringLiteral("palette"), QStringLiteral("index"), true);
+        QVERIFY(std::ranges::any_of(feeding, [](const QVariant &c) {
+            return c.toMap().value(QStringLiteral("node")).toString() == "place" && c.toMap().value(QStringLiteral("port")).toString() == "result";
+        }));
+        QVERIFY(std::ranges::none_of(feeding, [](const QVariant &c) {
+            return c.toMap().value(QStringLiteral("node")).toString() == "palette"
+                   || c.toMap().value(QStringLiteral("type")).toString() == "Colour";
+        }));
+        const QVariantList taking = controller().connectChoices(QStringLiteral("fill"), QStringLiteral("tags"), false);
+        QVERIFY(std::ranges::none_of(taking, [](const QVariant &c) { return c.toMap().value(QStringLiteral("node")).toString() == "fade"; }));
+    }
+
+    void disconnectAllAndResetLeaveTheNode()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        controller().disconnectAll(QStringLiteral("fill"));
+        QVERIFY(std::ranges::none_of(controller().wires(), [](const QVariant &w) {
+            return w.toMap().value(QStringLiteral("fromNode")).toString() == "fill" || w.toMap().value(QStringLiteral("toNode")).toString() == "fill";
+        }));
+        QVERIFY(!nodeNamed(controller(), QStringLiteral("fill")).isEmpty());
+
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        controller().setField(calc, QStringLiteral("b"), 3);
+        QVERIFY(inputNamed(nodeNamed(controller(), calc), QStringLiteral("b")).value(QStringLiteral("changed")).toBool());
+        QCOMPARE(inputNamed(nodeNamed(controller(), calc), QStringLiteral("b")).value(QStringLiteral("fallback")).toString(), QStringLiteral("0"));
+        controller().resetField(calc, QStringLiteral("b"));
+        QVERIFY(!inputNamed(nodeNamed(controller(), calc), QStringLiteral("b")).value(QStringLiteral("changed")).toBool());
+    }
+
+    void copyCutPasteAndDuplicateGoThroughTheClipboard()
+    {
+        QVERIFY(controller().newGraph());
+        QGuiApplication::clipboard()->setText(QStringLiteral("not a graph"));
+        QVERIFY(!controller().canPaste());
+        QVERIFY(controller().paste(0, 0).isEmpty());
+
+        const QString number = controller().addNode(QStringLiteral("values.number"), 100, 200);
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 400, 200);
+        QCOMPARE(controller().connectPorts(number, QStringLiteral("value"), calc, QStringLiteral("a")), QString());
+        const QString lone = controller().addNode(QStringLiteral("math.random"), 400, 500);
+        controller().setSelection({number, calc});
+        QSignalSpy clipboardChanged(&controller(), &NodeEffectsController::clipboardChanged);
+        QVERIFY(controller().copySelection());
+        QVERIFY(!clipboardChanged.isEmpty());
+        QVERIFY(controller().canPaste());
+
+        const QStringList pasted = controller().paste(1000, 2000);
+        QCOMPARE(pasted, (QStringList{number + "_2", calc + "_2"}));
+        QCOMPARE(controller().selection(), pasted);
+        QCOMPARE(nodeNamed(controller(), pasted[0]).value(QStringLiteral("x")).toDouble(), 1000.0);
+        QCOMPARE(nodeNamed(controller(), pasted[0]).value(QStringLiteral("y")).toDouble(), 2000.0);
+        QCOMPARE(nodeNamed(controller(), pasted[1]).value(QStringLiteral("x")).toDouble(), 1300.0);
+        QVERIFY(hasWire(controller(), pasted[0], QStringLiteral("value"), pasted[1], QStringLiteral("a")));
+
+        const QStringList copies = controller().duplicateSelection();
+        QCOMPARE(copies, (QStringList{number + "_3", calc + "_3"}));
+        QCOMPARE(nodeNamed(controller(), copies[0]).value(QStringLiteral("x")).toDouble(), 1020.0);
+        QCOMPARE(nodeNamed(controller(), copies[0]).value(QStringLiteral("y")).toDouble(), 2020.0);
+        QVERIFY(hasWire(controller(), copies[0], QStringLiteral("value"), copies[1], QStringLiteral("a")));
+
+        controller().setSelection({lone});
+        QVERIFY(controller().cutSelection());
+        QVERIFY(nodeNamed(controller(), lone).isEmpty());
+        QCOMPARE(controller().paste(0, 0), QStringList{lone});
+
+        controller().moveNodes({number, calc}, 20, -40);
+        QCOMPARE(nodeNamed(controller(), number).value(QStringLiteral("x")).toDouble(), 120.0);
+        QCOMPARE(nodeNamed(controller(), calc).value(QStringLiteral("y")).toDouble(), 160.0);
+        QCOMPARE(nodeNamed(controller(), lone).value(QStringLiteral("x")).toDouble(), 0.0);
+    }
+
+    void aboutOpensTheNodesGuideSection()
+    {
+        QUrl opened;
+        controller().setUrlOpener([&](const QUrl &url) {
+            opened = url;
+            return true;
+        });
+        QVERIFY(controller().openNodeGuide(QStringLiteral("math.calculate")));
+        QCOMPARE(opened.fragment(), QStringLiteral("node-math-calculate"));
+        QVERIFY(opened.path().endsWith(QStringLiteral("/docs/karaoke/node-effects")));
     }
 
     void theInspectorShowsTheLastRunsValues()

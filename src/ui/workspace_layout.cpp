@@ -144,7 +144,7 @@ const QStringList &WorkspaceLayoutController::panelIds()
                                  QStringLiteral("Spellchecker"),
                                  QStringLiteral("Postprocessor"), QStringLiteral("QcNotes"), QStringLiteral("Review"),
                                  QStringLiteral("Agent"), QStringLiteral("NodeGraph"), QStringLiteral("NodeInspector"),
-                                 QStringLiteral("NodeSources"), QStringLiteral("Explorer")};
+                                 QStringLiteral("NodeSources"), QStringLiteral("Explorer"), QStringLiteral("History")};
     return ids;
 }
 

@@ -3200,6 +3200,106 @@ Output device: %2</source>
         <translation>영상 열기</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>권장</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>크기만 변경</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>동영상은 자막과 모양이 같고 %1% 더 큽니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>동영상은 자막과 모양이 같고 크기는 두 배입니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>동영상은 자막과 모양이 같고 크기는 %1배입니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>동영상은 자막과 모양이 같고 %1% 더 작습니다.</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>동영상이 자막을 만든 화면보다 가로로 더 넓습니다.</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>동영상이 자막을 만든 화면보다 세로로 더 깁니다.</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>동영상 %1 × %2. 자막은 %3 × %4에 맞춰 배치되었습니다.</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>자막을 동영상에 어떻게 맞출지 고르세요.</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>원래 모습, %1 × %2 동영상</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>자막을 동영상에 맞춥니다. 모든 것이 화면에서 크기와 위치를 유지하고, 새 위치는 동영상의 픽셀을 씁니다.</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>자막을 동영상에 맞춥니다. 사인은 가리키는 대상 위에 그대로 있고, 글자는 비율을 유지합니다.</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>아무것도 바꾸지 않습니다. 재생할 때는 이 동영상에 그대로 맞지만, 새로 넣는 위치는 이전 크기 기준입니다.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>아무것도 바꾸지 않습니다. 화면이 가로로 더 넓어서 플레이어가 자막을 옆으로 늘립니다.</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>아무것도 바꾸지 않습니다. 화면이 세로로 더 길어서 플레이어가 자막을 위아래로 늘립니다.</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>자막을 맞추고 글자도 화면에 맞춰 늘립니다. 같은 화면을 늘린 동영상일 때 씁니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 작아지고 사인은 왼쪽 위로 밀려 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 커지고 사인은 오른쪽 아래로 밀려 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 작아지고 사인은 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>파일의 크기만 바뀝니다. 글자는 커지고 사인은 가리키는 대상에서 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>대사 한 줄</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>사인</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>레이아웃 해상도도 동영상의 해상도(%1 × %2)로 설정</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>다시 묻지 않음</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
     </message>
@@ -4363,12 +4463,28 @@ Output device: %2</source>
         <translation>줄에 들어가는 효과. 노래방 또는 VSFilter 효과를 적용할 줄을 표시하는 데 사용됩니다</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>편집 전 줄</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>사전에 단어 추가</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>“%1” 단어를 사전에 추가하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>줄 되돌리기</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>편집 전 줄 삽입</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4636,6 +4752,10 @@ Output device: %2</source>
         <translation>지금은 문서를 저장할 수 없습니다.</translation>
     </message>
     <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>되돌릴 내용이 없습니다: 줄이 편집 전 그대로입니다.</translation>
+    </message>
+    <message>
         <source>This search applies in translation mode only.</source>
         <translation>이 검색은 번역 모드에서만 적용됩니다.</translation>
     </message>
@@ -4676,6 +4796,26 @@ Output device: %2</source>
     <message>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>초당 문자 수입니다. %1 이하로 유지해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Split here</source>
+        <translation>여기서 분할</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>시간 추정</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>시간 유지</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>영상 프레임에서</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>분할할 수 없습니다: 두 부분 모두 글자가 있어야 합니다.</translation>
     </message>
 </context>
 <context>
@@ -4892,6 +5032,58 @@ Output device: %2</source>
         <translation>겹치는 줄과 병합됨</translation>
     </message>
     <message>
+        <source>Drawing</source>
+        <translation>도형</translation>
+    </message>
+    <message>
+        <source>Clip</source>
+        <translation>클립</translation>
+    </message>
+    <message>
+        <source>Transform</source>
+        <translation>변환</translation>
+    </message>
+    <message>
+        <source>Movement</source>
+        <translation>이동</translation>
+    </message>
+    <message>
+        <source>Fade</source>
+        <translation>페이드</translation>
+    </message>
+    <message>
+        <source>Rotation</source>
+        <translation>회전</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>글꼴</translation>
+    </message>
+    <message>
+        <source>Outline</source>
+        <translation>외곽선</translation>
+    </message>
+    <message>
+        <source>Colour</source>
+        <translation>색상</translation>
+    </message>
+    <message>
+        <source>Formatting</source>
+        <translation>서식</translation>
+    </message>
+    <message>
+        <source>Position</source>
+        <translation>위치</translation>
+    </message>
+    <message>
+        <source>Effect</source>
+        <translation>효과</translation>
+    </message>
+    <message>
+        <source>Merged</source>
+        <translation>병합됨</translation>
+    </message>
+    <message>
         <source>There is nothing to export.</source>
         <translation>내보낼 내용이 없습니다.</translation>
     </message>
@@ -5000,6 +5192,10 @@ Output device: %2</source>
         <translation>%1의 현재 단어 그림자 색</translation>
     </message>
     <message>
+        <source>Exporting</source>
+        <translation>내보내는 중</translation>
+    </message>
+    <message>
         <source>Untitled</source>
         <translation>새 자막</translation>
     </message>
@@ -5092,6 +5288,10 @@ Output device: %2</source>
     <message>
         <source>Didn’t run</source>
         <translation>실행 안 됨</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>중지됨</translation>
     </message>
     <message>
         <source>Variable needs a video or timecodes file</source>
@@ -5346,6 +5546,10 @@ Output device: %2</source>
         <translation>%1 파일 (*.%2)</translation>
     </message>
     <message>
+        <source>plain text</source>
+        <translation>일반 텍스트</translation>
+    </message>
+    <message>
         <source>All files (*)</source>
         <translation>모든 파일 (*)</translation>
     </message>
@@ -5473,10 +5677,50 @@ Output device: %2</source>
         <source>Before export</source>
         <translation>내보내기 전</translation>
     </message>
+    <message>
+        <source>Closing the window keeps it going.</source>
+        <translation>창을 닫아도 계속 진행됩니다.</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>중지</translation>
+    </message>
+    <message>
+        <source>Stopped. Nothing was written.</source>
+        <translation>중지했습니다. 아무것도 쓰지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Choose another folder…</source>
+        <translation>다른 폴더 선택…</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>확인</translation>
+    </message>
+    <message>
+        <source>Choose a line to select it in the Grid.</source>
+        <translation>줄을 선택하면 자막 목록에서 선택됩니다.</translation>
+    </message>
     <message numerus="yes">
         <source>Exported %n line(s) to “%1”.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>“%1”에 %n줄을 내보냈습니다.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved. %n line(s) lost something %1 can’t carry.</source>
+        <translation>
+            <numerusform>저장했습니다. %n줄에서 %1 형식에 담을 수 없는 내용이 빠졌습니다.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Copy list</source>
+        <translation>목록 복사</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved %1 · %n line(s) · nothing lost</source>
+        <translation>
+            <numerusform>%1 저장됨 · %n줄 · 손실 없음</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -5499,11 +5743,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>What the format could not keep. Choose a line to show it.</source>
-        <translation>이 형식이 유지하지 못한 내용입니다. 줄을 고르면 해당 줄을 보여 줍니다.</translation>
+        <translation type="vanished">이 형식이 유지하지 못한 내용입니다. 줄을 고르면 해당 줄을 보여 줍니다.</translation>
     </message>
     <message>
         <source>Nothing was dropped or approximated</source>
-        <translation>빠지거나 근사된 내용이 없습니다</translation>
+        <translation type="vanished">빠지거나 근사된 내용이 없습니다</translation>
     </message>
     <message>
         <source>Export report</source>
@@ -5511,11 +5755,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>Line</source>
-        <translation>줄</translation>
+        <translation type="vanished">줄</translation>
     </message>
     <message>
         <source>Dropped or approximated</source>
-        <translation>빠지거나 근사됨</translation>
+        <translation type="vanished">빠지거나 근사됨</translation>
     </message>
     <message>
         <source>Line %1: %2</source>
@@ -5524,6 +5768,10 @@ Output device: %2</source>
     <message>
         <source>Export</source>
         <translation>내보내기</translation>
+    </message>
+    <message>
+        <source>Show the file</source>
+        <translation>파일 보기</translation>
     </message>
     <message>
         <source>Close</source>
@@ -5536,6 +5784,14 @@ Output device: %2</source>
     <message>
         <source>%1 isn’t running, so it can’t export.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>숨김</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>열기</translation>
     </message>
 </context>
 <context>
@@ -5870,7 +6126,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Font collector</source>
-        <translation>글꼴 수집기</translation>
+        <translation type="vanished">글꼴 수집기</translation>
     </message>
     <message>
         <source>Select the folder where you want to copy fonts</source>
@@ -5882,11 +6138,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>Select a folder</source>
-        <translation>폴더 선택</translation>
+        <translation type="vanished">폴더 선택</translation>
     </message>
     <message>
         <source>Font collector log</source>
-        <translation>글꼴 수집기 로그</translation>
+        <translation type="vanished">글꼴 수집기 로그</translation>
     </message>
     <message>
         <source>Lists the fonts the subtitles use and whether this computer has each one.</source>
@@ -5903,6 +6159,10 @@ Output device: %2</source>
     <message>
         <source>Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted.</source>
         <translation>자막에 사용된 각 글꼴 파일을 폴더에 링크합니다. 글꼴을 옮기거나 삭제하면 링크가 끊어집니다.</translation>
+    </message>
+    <message>
+        <source>Collect fonts</source>
+        <translation>글꼴 모으기</translation>
     </message>
     <message>
         <source>Writing the new archive replaces it.</source>
@@ -5923,6 +6183,108 @@ Output device: %2</source>
     <message>
         <source>Keep existing</source>
         <translation>기존 파일 유지</translation>
+    </message>
+    <message>
+        <source>Bold Italic</source>
+        <translation type="vanished">굵은 기울임</translation>
+    </message>
+    <message>
+        <source>Regular</source>
+        <translation>보통</translation>
+    </message>
+    <message>
+        <source>Weight %1</source>
+        <translation>두께 %1</translation>
+    </message>
+    <message>
+        <source>Not on this computer</source>
+        <translation>이 컴퓨터에 없음</translation>
+    </message>
+    <message>
+        <source>Couldn’t link: turn on Developer Mode, or use a folder on the font’s drive</source>
+        <translation>링크할 수 없음: 개발자 모드를 켜거나 글꼴이 있는 드라이브의 폴더를 사용하세요</translation>
+    </message>
+    <message>
+        <source>Couldn’t link</source>
+        <translation>링크할 수 없음</translation>
+    </message>
+    <message>
+        <source>simulated bold and italic</source>
+        <translation>가상 굵게·기울임</translation>
+    </message>
+    <message>
+        <source>simulated bold</source>
+        <translation>가상 굵게</translation>
+    </message>
+    <message>
+        <source>simulated italic</source>
+        <translation>가상 기울임</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s)</source>
+        <translation>
+            <numerusform>글꼴 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n missing</source>
+        <translation>
+            <numerusform>%n개 없음</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n made bold by the renderer</source>
+        <translation>
+            <numerusform>렌더러가 굵게 만든 글꼴 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n made italic by the renderer</source>
+        <translation>
+            <numerusform>렌더러가 기울인 글꼴 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Zip archive adds %n file(s).</source>
+        <translation>
+            <numerusform>Zip 압축 파일에 파일 %n개를 추가합니다.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Link to a folder links %1 and copies %2 that have no file to link to.</source>
+        <translation>폴더에 링크는 %1을(를) 링크하고, 링크할 파일이 없는 %2을(를) 복사합니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>파일 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Link to a folder links %n file(s).</source>
+        <translation>
+            <numerusform>폴더에 링크는 파일 %n개를 링크합니다.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Copy to a folder copies %n file(s).</source>
+        <translation>
+            <numerusform>폴더에 복사는 파일 %n개를 복사합니다.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Collecting fonts</source>
+        <translation>글꼴 모으는 중</translation>
+    </message>
+    <message numerus="yes">
+        <source>Checking · %1 of %n font(s)</source>
+        <translation>
+            <numerusform>확인 중 · 글꼴 %n개 중 %1번째</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Checking fonts</source>
+        <translation>글꼴 확인 중</translation>
     </message>
     <message>
         <source>Action</source>
@@ -5961,6 +6323,10 @@ Output device: %2</source>
         <translation>폴더 선택</translation>
     </message>
     <message>
+        <source>Browse…</source>
+        <translation>찾아보기…</translation>
+    </message>
+    <message>
         <source>Write beside the subtitles, in a “Fonts” folder</source>
         <translation>자막 옆 “Fonts” 폴더에 쓰기</translation>
     </message>
@@ -5974,7 +6340,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Start lists the fonts the subtitles use.</source>
-        <translation>시작하면 자막에 사용된 글꼴을 나열합니다.</translation>
+        <translation type="vanished">시작하면 자막에 사용된 글꼴을 나열합니다.</translation>
     </message>
     <message>
         <source>Some fonts were not found, so the collection is incomplete.</source>
@@ -6021,12 +6387,40 @@ Output device: %2</source>
         <translation>폴더 열기</translation>
     </message>
     <message>
+        <source>More ways to start</source>
+        <translation>다른 시작 방법</translation>
+    </message>
+    <message>
         <source>Start on all tabs</source>
         <translation>모든 탭에서 시작</translation>
     </message>
     <message>
         <source>Start</source>
         <translation>시작</translation>
+    </message>
+    <message>
+        <source>Bold italic</source>
+        <translation>굵은 기울임</translation>
+    </message>
+    <message>
+        <source>Font and style</source>
+        <translation>글꼴 및 스타일</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>파일</translation>
+    </message>
+    <message>
+        <source>Lines</source>
+        <translation>줄</translation>
+    </message>
+    <message>
+        <source>Start lists the fonts the subtitles use, and whether this computer has each one.</source>
+        <translation>시작하면 자막에 쓰인 글꼴과 각 글꼴이 이 컴퓨터에 있는지 보여 줍니다.</translation>
+    </message>
+    <message>
+        <source>Closing the window keeps it going.</source>
+        <translation>창을 닫아도 계속 진행됩니다.</translation>
     </message>
     <message>
         <source>Stop</source>
@@ -6315,6 +6709,10 @@ Output device: %2</source>
     <message>
         <source>Couldn’t link font “%1”.</source>
         <translation>“%1” 글꼴을 링크할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Styles: %1</source>
+        <translation>스타일: %1</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -7893,6 +8291,18 @@ Failed to copy %2 fonts.</source>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>자막 목록의 태그: 숨기기</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>노래방 줄로</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>노래방 음절 단위로</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>레이아웃 유지</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -7907,6 +8317,12 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Home</source>
         <translation>홈</translation>
+    </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>외 %n개</numerusform>
+        </translation>
     </message>
     <message>
         <source>New</source>
@@ -7929,6 +8345,22 @@ Failed to copy %2 fonts.</source>
         <translation>영상 열기…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>더 보기</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>새 파일에 사용: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>새 파일에 스타일 목록 사용 안 함…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>파일, 프로젝트, 명령 검색</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>마지막 작업</translation>
     </message>
@@ -7936,11 +8368,23 @@ Failed to copy %2 fonts.</source>
         <source>1 document</source>
         <translation>문서 1개</translation>
     </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>이어서 하기: %1</translation>
+    </message>
     <message numerus="yes">
         <source>%n documents</source>
         <translation>
             <numerusform>문서 %n개</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>하던 작업 이어서 하기</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>마지막 탭: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -7972,15 +8416,23 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>최근 프로젝트 없음</translation>
+        <translation type="vanished">최근 프로젝트 없음</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>일치하는 프로젝트 없음</translation>
+        <translation type="vanished">일치하는 프로젝트 없음</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>최근 프로젝트 필터</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>여는 파일과 프로젝트가 여기에 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>“%1”과(와) 일치하는 항목이 없습니다.</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -7989,6 +8441,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recent files</source>
         <translation>최근 파일</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>최근</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>파일</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>프로젝트</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -8000,19 +8464,19 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Name</source>
-        <translation>이름</translation>
+        <translation type="vanished">이름</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>마지막 열람</translation>
+        <translation type="vanished">마지막 열람</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>최근 파일 없음</translation>
+        <translation type="vanished">최근 파일 없음</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>일치하는 파일 없음</translation>
+        <translation type="vanished">일치하는 파일 없음</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -8052,7 +8516,77 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>%1부터</translation>
+        <translation type="vanished">%1부터</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>플러그인</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>업데이트 %n개</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>공식 플러그인은 형식, 프리셋, 테마를 추가합니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>%n개 켜짐</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>업데이트 %n개가 더 많은 권한을 요청합니다.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>업데이트 확인이 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>검토…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>모두 업데이트</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>관리</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>마켓플레이스</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI가 꺼져 있음</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>번역 도움, 검토, 에이전트 패널. AI를 켜기 전에는 아무것도 전송되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>켜기…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>%1의 새로운 기능</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>다음 버전까지 닫기</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>새로운 기능 모두 보기</translation>
     </message>
 </context>
 <context>
@@ -8080,6 +8614,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio shortcut</source>
         <translation>소리 단축키</translation>
+    </message>
+    <message>
+        <source>Node graph shortcut</source>
+        <translation>노드 그래프 단축키</translation>
     </message>
     <message>
         <source>Press the keys</source>
@@ -8663,7 +9201,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Font collector</source>
-        <translation>글꼴 수집기</translation>
+        <translation type="vanished">글꼴 수집기</translation>
     </message>
     <message>
         <source>User guide</source>
@@ -9258,6 +9796,10 @@ Failed to copy %2 fonts.</source>
         <translation>종료 후 0.5초 재생</translation>
     </message>
     <message>
+        <source>Collect fonts…</source>
+        <translation>글꼴 모으기…</translation>
+    </message>
+    <message>
         <source>Open subtitles…</source>
         <translation>자막 열기…</translation>
     </message>
@@ -9268,6 +9810,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>가로 세로 비율 변경…</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>줄 되돌리기</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>편집 전 줄 삽입</translation>
     </message>
     <message>
         <source>Vector clip: freehand</source>
@@ -9694,6 +10248,98 @@ Failed to copy %2 fonts.</source>
         <translation>첨부 파일…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>노드 추가…</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>잘라내기</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>붙여 넣기</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>복제</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>그룹으로 묶기</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>그룹 안으로 들어가기</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>그룹 밖으로 나가기</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>그래프 맞춤</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>선택 항목 맞춤</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>100%로 확대/축소</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>왼쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>오른쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>위쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>아래쪽의 가장 가까운 노드 선택</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>선택 항목을 왼쪽으로 이동</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>선택 항목을 오른쪽으로 이동</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>선택 항목을 위로 이동</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>선택 항목을 아래로 이동</translation>
+    </message>
+    <message>
+        <source>Rename…</source>
+        <translation>이름 바꾸기…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>이 노드 정보</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>전역</translation>
     </message>
@@ -9712,6 +10358,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>소리</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>노드 그래프</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -9948,6 +10598,26 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Move lines down</source>
         <translation>줄 아래로 이동</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>커서 위치에서 분할, 시간 추정</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>커서 위치에서 분할, 시간 유지</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>커서 위치에서 분할, 영상 프레임에서</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>노래방 음절 단위로 분할</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>노래방 줄로 병합</translation>
     </message>
 </context>
 <context>
@@ -10205,9 +10875,9 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>%1번 줄이 실패했습니다: %2.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -10607,6 +11277,10 @@ Failed to copy %2 fonts.</source>
         <translation>서로 다른 스타일 두 개를 선택하십시오.</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>로마자 줄과 한자 줄의 쌍이 여기에 표시됩니다.</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>“%1”에 노래방 줄 없음</translation>
     </message>
@@ -10641,6 +11315,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>그룹 %1/%2</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>쌍의 음절과 해당 한자가 여기에 표시됩니다.</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -11376,7 +12054,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Current</source>
-        <translation>현재</translation>
+        <translation type="vanished">현재</translation>
     </message>
     <message>
         <source>Go to step</source>
@@ -12666,7 +13344,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>&amp;Font collector</source>
-        <translation>글꼴 수집기[&amp;F]</translation>
+        <translation type="vanished">글꼴 수집기[&amp;F]</translation>
     </message>
     <message>
         <source>R&amp;esample subtitles…</source>
@@ -12775,6 +13453,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Opens a subtitle file</source>
         <translation>자막 파일을 엽니다</translation>
+    </message>
+    <message>
+        <source>Collect &amp;fonts…</source>
+        <translation>글꼴 모으기…[&amp;F]</translation>
     </message>
     <message>
         <source>Reopen with encoding…</source>
@@ -13311,6 +13993,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>미니맵</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13336,6 +14022,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>이 노드는 이 연결선에 맞지 않습니다.</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13346,6 +14036,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
@@ -13370,8 +14061,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Zoom out</source>
+        <translation>축소</translation>
+    </message>
+    <message>
+        <source>Reset to 100 %</source>
+        <translation>100%로 재설정</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>확대</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Node name</source>
+        <translation>노드 이름</translation>
     </message>
     <message>
         <source>Not trusted</source>
@@ -13390,6 +14097,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>여기에 노드 삽입</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13541,12 +14252,97 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>선택 항목</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>잘라내기</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>모든 연결 끊기</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>그룹으로 묶기</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>“%1” 정보</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>노드 추가…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>붙여 넣기</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>그래프 맞춤</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>100%로 확대/축소</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>여기에 노드 삽입…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>다음에 연결…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>다음에서 연결…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>%1(으)로 재설정</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>입력 검색</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>출력 검색</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>이 출력을 받을 수 있는 입력이 없습니다.</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>이 입력에 연결할 수 있는 출력이 없습니다.</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -15445,6 +16241,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Discord</translation>
     </message>
     <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>텍스트 위에 표시하며, 줄이 활성 줄이 된 뒤 변경한 부분을 함께 보여 줍니다.</translation>
+    </message>
+    <message>
         <source>Glossary</source>
         <translation>용어집</translation>
     </message>
@@ -16549,6 +17353,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Drawing smoothing</source>
         <translation>도형 매끄러움</translation>
+    </message>
+    <message>
+        <source>Node graph shortcuts</source>
+        <translation>노드 그래프 단축키</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>노드 그래프</translation>
     </message>
     <message>
         <source>No plugin has settings.</source>
@@ -18270,6 +19082,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>project.toml에 쓸 수 없습니다.</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>노래방 음절 단위로 분할할 때 레이아웃 유지</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18336,6 +19152,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1의 %3에 있는 텍스트 %2(이)가 i18n/en.json에 없습니다.</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -20260,8 +21080,20 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Ctrl+Enter 저장 · Esc 취소</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>취소 (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>저장</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>메모 추가 (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>저장 (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>
@@ -22046,6 +22878,10 @@ because it was edited.</source>
         <translation>자동 저장 파일</translation>
     </message>
     <message>
+        <source>Delete old autosaves</source>
+        <translation>오래된 자동 저장 파일 삭제</translation>
+    </message>
+    <message>
         <source>Search autosaves</source>
         <translation>자동 저장 파일 검색</translation>
     </message>
@@ -23294,7 +24130,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>영상 크기</translation>
+        <translation type="vanished">영상 크기</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23314,11 +24150,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>영상 해상도</translation>
+        <translation type="vanished">영상 해상도</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>영상 가로 세로 비율</translation>
+        <translation type="vanished">영상 가로 세로 비율</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23334,6 +24170,41 @@ because it was edited.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>확대 %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>영상 %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>영상 해상도, 가로 세로 비율 %1, %2% 크기로 표시</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>자막 %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>길이 %1</translation>
     </message>
     <message>
         <source>Plugins working</source>
@@ -24150,6 +25021,10 @@ Styles deleted:
 %1
 삭제된 스타일:
 %2</translation>
+    </message>
+    <message>
+        <source>Line %1 · %2</source>
+        <translation>%1번 줄 · %2</translation>
     </message>
     <message>
         <source>Styles</source>
@@ -29669,6 +30544,30 @@ or codecs or a splitter may be missing</source>
         <translation>자유 곡선: 누른 채로 그리십시오.</translation>
     </message>
     <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>끌어서 상자를 만들면 정렬에 맞춰 줄이 배치됩니다. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>줄이 따라갈 지점을 클릭하고 영상을 앞으로 넘긴 뒤 같은 지점을 다시 클릭하십시오. 어느 점이든 끌어서 조정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>텍스트가 맞춰질 상자를 끌어서 만들고, 오른쪽 끌기로 지금 텍스트를 둘러싼 상자를 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>텍스트가 맞춰질 상자를 끌어서 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>화면 속 가장자리를 따라 두 점을 클릭하면 텍스트가 그에 맞게 회전합니다. 어느 점이든 끌어서 조정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>끌어서 상자를 만들면 도형이 그려집니다. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.</translation>
+    </message>
+    <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
         <translation>화면을 가리키면 위치를 읽습니다. Ctrl+클릭하면 줄을 그곳에 놓습니다.</translation>
     </message>
@@ -30775,6 +31674,45 @@ do not work on comments</source>
     <message>
         <source>Delete segment</source>
         <translation>세그먼트 삭제</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>HikariSub의 새로운 모습</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>더 차분한 모습</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>더 차분한 색상, 제목 표시줄의 문서 탭, 작업을 먼저 보여 주는 홈 페이지.</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>식자에도 쓸 수 있는 전체 화면</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>간단 모드에서는 조작 막대를 아래에 두고 화면 전체를 보여 주며, 나가지 않고도 스타일을 편집하고 차례로 넘겨 볼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>하나의 창에 모은 설정</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>검색으로 어떤 설정이든 찾을 수 있으며 모든 변경이 바로 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>플러그인으로 더 많이</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>플러그인은 형식, 테마, 아이콘, 레이아웃, 스타일 목록, 사전을 추가할 수 있으며 어떤 프로그래밍 언어로든 작성할 수 있습니다.</translation>
     </message>
 </context>
 <context>

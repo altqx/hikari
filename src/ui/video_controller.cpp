@@ -51,6 +51,7 @@ VideoController::VideoController(application::IndexedSourcePort &source, applica
     : QObject(parent), m_session(source, renderer)
 {
     m_session.setObserver([this] { sessionChanged(); });
+    m_session.setProgressObserver([this] { emit indexingProgressChanged(); });
     m_textsTimer = new QTimer(this);
     m_textsTimer->setSingleShot(true);
     m_textsTimer->setInterval(100);
@@ -96,6 +97,7 @@ void VideoController::sessionChanged()
         }
     }
     emit changed();
+    emit indexingProgressChanged();
 }
 
 void VideoController::textsMayChange()

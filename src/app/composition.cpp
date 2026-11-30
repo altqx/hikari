@@ -14,6 +14,7 @@
 #include "hikari/app/forwarded_launches.h"
 #include "hikari/app/single_instance.h"
 #include "hikari/app/startup_look.h"
+#include "hikari/app/resolution_preview.h"
 #include "hikari/app/style_manager_controller.h"
 #include "hikari/app/update_apply.h"
 #include "hikari/app/user_folder.h"
@@ -356,6 +357,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     attachFontCatalogPreview(engine, application.fontCatalogs());
     attachAlignToVideoStill(engine, application.alignToVideo());
     attachVideoAnalysisStill(engine, application.videoAnalysis());
+    attachResolutionPreview(engine, [&application] { return application.shownFrame(); });
     attachMarketplaceImages(engine, *application.pluginMarketplace());
     engine.setInitialProperties(application.qmlProperties());
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,

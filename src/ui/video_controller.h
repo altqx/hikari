@@ -41,7 +41,7 @@ class VideoController : public QObject {
     Q_PROPERTY(QVariantMap lineDistance READ lineDistance NOTIFY textsChanged)
     Q_PROPERTY(bool keyframeShown READ keyframeShown NOTIFY textsChanged)
     Q_PROPERTY(bool indexing READ indexing NOTIFY changed)
-    Q_PROPERTY(double indexingProgress READ indexingProgress NOTIFY changed)
+    Q_PROPERTY(double indexingProgress READ indexingProgress NOTIFY indexingProgressChanged)
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
     Q_PROPERTY(bool dummy READ dummy NOTIFY changed)
     Q_PROPERTY(int streamCount READ streamCount NOTIFY changed)
@@ -139,6 +139,7 @@ public:
 
 signals:
     void changed();
+    void indexingProgressChanged();
     void unloaded();
     void textsChanged();
     // MUST KILL: answer is a magic int (0 load associated, 1 load from directory, 2 no)

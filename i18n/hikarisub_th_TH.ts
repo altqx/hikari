@@ -3200,6 +3200,106 @@ Output device: %2</source>
         <translation>เปิดวิดีโอ</translation>
     </message>
     <message>
+        <source>Recommended</source>
+        <translation>แนะนำ</translation>
+    </message>
+    <message>
+        <source>Change the size only</source>
+        <translation>เปลี่ยนเฉพาะขนาด</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % bigger.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่กว่า %1 %</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่เป็นสองเท่า</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่เป็น %1 เท่า</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 % smaller.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่เล็กกว่า %1 %</translation>
+    </message>
+    <message>
+        <source>The video is wider than the picture the subtitles were made for.</source>
+        <translation>วิดีโอกว้างกว่าภาพที่ใช้ทำคำบรรยาย</translation>
+    </message>
+    <message>
+        <source>The video is taller than the picture the subtitles were made for.</source>
+        <translation>วิดีโอสูงกว่าภาพที่ใช้ทำคำบรรยาย</translation>
+    </message>
+    <message>
+        <source>Video %1 × %2. The subtitles were laid out for %3 × %4.</source>
+        <translation>วิดีโอ %1 × %2 คำบรรยายจัดวางไว้สำหรับ %3 × %4</translation>
+    </message>
+    <message>
+        <source>Choose how the subtitles fit it.</source>
+        <translation>เลือกวิธีให้คำบรรยายพอดีกับวิดีโอ</translation>
+    </message>
+    <message>
+        <source>As made, on a %1 × %2 video</source>
+        <translation>ตามที่ทำไว้ บนวิดีโอ %1 × %2</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.</source>
+        <translation>ปรับคำบรรยายให้พอดีกับวิดีโอ ทุกอย่างคงขนาดและตำแหน่งบนภาพไว้ และตำแหน่งใหม่ใช้พิกเซลของวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.</source>
+        <translation>ปรับคำบรรยายให้พอดีกับวิดีโอ ป้ายยังอยู่บนสิ่งที่กำกับ ส่วนข้อความคงสัดส่วนไว้</translation>
+    </message>
+    <message>
+        <source>Change nothing. They still fit this video when it plays, but positions you add are in the old size.</source>
+        <translation>ไม่เปลี่ยนอะไร คำบรรยายยังพอดีกับวิดีโอนี้ตอนเล่น แต่ตำแหน่งที่คุณเพิ่มจะอยู่ในขนาดเดิม</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is wider, so the player stretches the subtitles sideways.</source>
+        <translation>ไม่เปลี่ยนอะไร ภาพกว้างกว่า โปรแกรมเล่นจึงยืดคำบรรยายออกด้านข้าง</translation>
+    </message>
+    <message>
+        <source>Change nothing. The picture is taller, so the player stretches the subtitles upwards.</source>
+        <translation>ไม่เปลี่ยนอะไร ภาพสูงกว่า โปรแกรมเล่นจึงยืดคำบรรยายขึ้นด้านบน</translation>
+    </message>
+    <message>
+        <source>Fit them and stretch the text with the picture. For a video that is the same picture, stretched.</source>
+        <translation>ปรับให้พอดีและยืดข้อความไปตามภาพ สำหรับวิดีโอที่เป็นภาพเดิมแต่ถูกยืด</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะเล็กลง และป้ายจะเลื่อนขึ้นไปทางซ้าย หลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะใหญ่ขึ้น และป้ายจะเลื่อนลงไปทางขวา หลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets smaller and signs slide off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะเล็กลง และป้ายจะหลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>Only the file’s size changes. Text gets bigger and signs slide off what they mark.</source>
+        <translation>เปลี่ยนเฉพาะขนาดของไฟล์ ข้อความจะใหญ่ขึ้น และป้ายจะหลุดจากสิ่งที่กำกับ</translation>
+    </message>
+    <message>
+        <source>A line of dialogue</source>
+        <translation>บทพูดหนึ่งบรรทัด</translation>
+    </message>
+    <message>
+        <source>Sign</source>
+        <translation>ป้าย</translation>
+    </message>
+    <message>
+        <source>Also set the layout resolution to the video’s (%1 × %2)</source>
+        <translation>ตั้งความละเอียดเค้าโครงเป็นของวิดีโอด้วย (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>ไม่ต้องถามอีก</translation>
+    </message>
+    <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
         <translation>วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
     </message>
@@ -4363,12 +4463,28 @@ Output device: %2</source>
         <translation>เอฟเฟกต์ของบรรทัด ใช้ระบุบรรทัดที่จะใช้เอฟเฟกต์คาราโอเกะหรือ VSFilter</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>บรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>เพิ่มคำไปยังพจนานุกรม</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>ไม่ได้เพิ่มคำว่า “%1” ลงในพจนานุกรม</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>ย้อนกลับบรรทัด</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>แทรกบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4636,6 +4752,10 @@ Output device: %2</source>
         <translation>ไม่สามารถบันทึกเอกสารได้ในขณะนี้</translation>
     </message>
     <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>ไม่มีอะไรต้องย้อนกลับ: บรรทัดยังเหมือนเดิม</translation>
+    </message>
+    <message>
         <source>This search applies in translation mode only.</source>
         <translation>การค้นหานี้ใช้ได้เฉพาะในโหมดการแปล</translation>
     </message>
@@ -4676,6 +4796,26 @@ Output device: %2</source>
     <message>
         <source>Characters per second. Keep it at %1 or under.</source>
         <translation>อักขระต่อวินาที ควรไม่เกิน %1</translation>
+    </message>
+    <message>
+        <source>Split here</source>
+        <translation>แบ่งตรงนี้</translation>
+    </message>
+    <message>
+        <source>Estimate times</source>
+        <translation>ประมาณเวลา</translation>
+    </message>
+    <message>
+        <source>Keep times</source>
+        <translation>คงเวลาเดิม</translation>
+    </message>
+    <message>
+        <source>At the video frame</source>
+        <translation>ที่เฟรมวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Nothing to split: both halves need text.</source>
+        <translation>ไม่มีอะไรต้องแบ่ง: ทั้งสองส่วนต้องมีข้อความ</translation>
     </message>
 </context>
 <context>
@@ -4892,6 +5032,58 @@ Output device: %2</source>
         <translation>รวมกับบรรทัดที่ซ้อนกันแล้ว</translation>
     </message>
     <message>
+        <source>Drawing</source>
+        <translation>ภาพวาด</translation>
+    </message>
+    <message>
+        <source>Clip</source>
+        <translation>คลิป</translation>
+    </message>
+    <message>
+        <source>Transform</source>
+        <translation>การแปลง</translation>
+    </message>
+    <message>
+        <source>Movement</source>
+        <translation>การเคลื่อนที่</translation>
+    </message>
+    <message>
+        <source>Fade</source>
+        <translation>เฟด</translation>
+    </message>
+    <message>
+        <source>Rotation</source>
+        <translation>การหมุน</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>แบบอักษร</translation>
+    </message>
+    <message>
+        <source>Outline</source>
+        <translation>เส้นขอบ</translation>
+    </message>
+    <message>
+        <source>Colour</source>
+        <translation>สี</translation>
+    </message>
+    <message>
+        <source>Formatting</source>
+        <translation>การจัดรูปแบบ</translation>
+    </message>
+    <message>
+        <source>Position</source>
+        <translation>ตำแหน่ง</translation>
+    </message>
+    <message>
+        <source>Effect</source>
+        <translation>เอฟเฟกต์</translation>
+    </message>
+    <message>
+        <source>Merged</source>
+        <translation>รวมแล้ว</translation>
+    </message>
+    <message>
         <source>There is nothing to export.</source>
         <translation>ไม่มีอะไรให้ส่งออก</translation>
     </message>
@@ -5000,6 +5192,10 @@ Output device: %2</source>
         <translation>สีเงาของคำปัจจุบันของ %1</translation>
     </message>
     <message>
+        <source>Exporting</source>
+        <translation>กำลังส่งออก</translation>
+    </message>
+    <message>
         <source>Untitled</source>
         <translation>ไม่มีชื่อ</translation>
     </message>
@@ -5092,6 +5288,10 @@ Output device: %2</source>
     <message>
         <source>Didn’t run</source>
         <translation>ไม่ได้ทำงาน</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>หยุดแล้ว</translation>
     </message>
     <message>
         <source>Variable needs a video or timecodes file</source>
@@ -5346,6 +5546,10 @@ Output device: %2</source>
         <translation>ไฟล์ %1 (*.%2)</translation>
     </message>
     <message>
+        <source>plain text</source>
+        <translation>ข้อความธรรมดา</translation>
+    </message>
+    <message>
         <source>All files (*)</source>
         <translation>ไฟล์ทั้งหมด (*)</translation>
     </message>
@@ -5473,10 +5677,50 @@ Output device: %2</source>
         <source>Before export</source>
         <translation>ก่อนส่งออก</translation>
     </message>
+    <message>
+        <source>Closing the window keeps it going.</source>
+        <translation>ปิดหน้าต่างได้ งานจะทำต่อไป</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>หยุด</translation>
+    </message>
+    <message>
+        <source>Stopped. Nothing was written.</source>
+        <translation>หยุดแล้ว ไม่ได้เขียนสิ่งใด</translation>
+    </message>
+    <message>
+        <source>Choose another folder…</source>
+        <translation>เลือกโฟลเดอร์อื่น…</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>ตกลง</translation>
+    </message>
+    <message>
+        <source>Choose a line to select it in the Grid.</source>
+        <translation>เลือกบรรทัดเพื่อเลือกบรรทัดนั้นในตาราง</translation>
+    </message>
     <message numerus="yes">
         <source>Exported %n line(s) to “%1”.</source>
-        <translation>
+        <translation type="vanished">
             <numerusform>ส่งออก %n บรรทัดไปยัง “%1” แล้ว</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved. %n line(s) lost something %1 can’t carry.</source>
+        <translation>
+            <numerusform>บันทึกแล้ว %n บรรทัดสูญเสียบางอย่างที่ %1 เก็บไว้ไม่ได้</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Copy list</source>
+        <translation>คัดลอกรายการ</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved %1 · %n line(s) · nothing lost</source>
+        <translation>
+            <numerusform>บันทึก %1 แล้ว · %n บรรทัด · ไม่มีสิ่งใดสูญหาย</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -5499,11 +5743,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>What the format could not keep. Choose a line to show it.</source>
-        <translation>สิ่งที่รูปแบบนี้เก็บไว้ไม่ได้ เลือกบรรทัดเพื่อแสดงบรรทัดนั้น</translation>
+        <translation type="vanished">สิ่งที่รูปแบบนี้เก็บไว้ไม่ได้ เลือกบรรทัดเพื่อแสดงบรรทัดนั้น</translation>
     </message>
     <message>
         <source>Nothing was dropped or approximated</source>
-        <translation>ไม่มีสิ่งใดถูกตัดทิ้งหรือประมาณค่า</translation>
+        <translation type="vanished">ไม่มีสิ่งใดถูกตัดทิ้งหรือประมาณค่า</translation>
     </message>
     <message>
         <source>Export report</source>
@@ -5511,11 +5755,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>Line</source>
-        <translation>บรรทัด</translation>
+        <translation type="vanished">บรรทัด</translation>
     </message>
     <message>
         <source>Dropped or approximated</source>
-        <translation>ตัดทิ้งหรือประมาณค่า</translation>
+        <translation type="vanished">ตัดทิ้งหรือประมาณค่า</translation>
     </message>
     <message>
         <source>Line %1: %2</source>
@@ -5524,6 +5768,10 @@ Output device: %2</source>
     <message>
         <source>Export</source>
         <translation>ส่งออก</translation>
+    </message>
+    <message>
+        <source>Show the file</source>
+        <translation>แสดงไฟล์</translation>
     </message>
     <message>
         <source>Close</source>
@@ -5536,6 +5784,14 @@ Output device: %2</source>
     <message>
         <source>%1 isn’t running, so it can’t export.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>ซ่อน</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>เปิด</translation>
     </message>
 </context>
 <context>
@@ -5870,7 +6126,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Font collector</source>
-        <translation>ตัวรวบรวมแบบอักษร</translation>
+        <translation type="vanished">ตัวรวบรวมแบบอักษร</translation>
     </message>
     <message>
         <source>Select the folder where you want to copy fonts</source>
@@ -5882,11 +6138,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>Select a folder</source>
-        <translation>เลือกโฟลเดอร์</translation>
+        <translation type="vanished">เลือกโฟลเดอร์</translation>
     </message>
     <message>
         <source>Font collector log</source>
-        <translation>ล็อกตัวรวบรวมแบบอักษร</translation>
+        <translation type="vanished">ล็อกตัวรวบรวมแบบอักษร</translation>
     </message>
     <message>
         <source>Lists the fonts the subtitles use and whether this computer has each one.</source>
@@ -5903,6 +6159,10 @@ Output device: %2</source>
     <message>
         <source>Links each font file the subtitles use into the folder. The links break if the fonts move or are deleted.</source>
         <translation>ลิงก์ไฟล์แบบอักษรทุกไฟล์ที่คำบรรยายใช้ไว้ในโฟลเดอร์ ลิงก์จะใช้ไม่ได้หากย้ายหรือลบแบบอักษร</translation>
+    </message>
+    <message>
+        <source>Collect fonts</source>
+        <translation>รวบรวมแบบอักษร</translation>
     </message>
     <message>
         <source>Writing the new archive replaces it.</source>
@@ -5923,6 +6183,108 @@ Output device: %2</source>
     <message>
         <source>Keep existing</source>
         <translation>เก็บไฟล์เดิมไว้</translation>
+    </message>
+    <message>
+        <source>Bold Italic</source>
+        <translation type="vanished">ตัวหนาเอียง</translation>
+    </message>
+    <message>
+        <source>Regular</source>
+        <translation>ปกติ</translation>
+    </message>
+    <message>
+        <source>Weight %1</source>
+        <translation>น้ำหนัก %1</translation>
+    </message>
+    <message>
+        <source>Not on this computer</source>
+        <translation>ไม่มีในคอมพิวเตอร์นี้</translation>
+    </message>
+    <message>
+        <source>Couldn’t link: turn on Developer Mode, or use a folder on the font’s drive</source>
+        <translation>ลิงก์ไม่ได้: เปิดโหมดนักพัฒนา หรือใช้โฟลเดอร์ในไดรฟ์เดียวกับแบบอักษร</translation>
+    </message>
+    <message>
+        <source>Couldn’t link</source>
+        <translation>ลิงก์ไม่ได้</translation>
+    </message>
+    <message>
+        <source>simulated bold and italic</source>
+        <translation>ตัวหนาและตัวเอียงจำลอง</translation>
+    </message>
+    <message>
+        <source>simulated bold</source>
+        <translation>ตัวหนาจำลอง</translation>
+    </message>
+    <message>
+        <source>simulated italic</source>
+        <translation>ตัวเอียงจำลอง</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s)</source>
+        <translation>
+            <numerusform>%n แบบอักษร</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n missing</source>
+        <translation>
+            <numerusform>ขาด %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n made bold by the renderer</source>
+        <translation>
+            <numerusform>ตัวแสดงผลทำเป็นตัวหนา %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n made italic by the renderer</source>
+        <translation>
+            <numerusform>ตัวแสดงผลทำเป็นตัวเอียง %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Zip archive adds %n file(s).</source>
+        <translation>
+            <numerusform>ไฟล์บีบอัดจะเพิ่ม %n ไฟล์</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Link to a folder links %1 and copies %2 that have no file to link to.</source>
+        <translation>ลิงก์ไปยังโฟลเดอร์จะลิงก์ %1 และคัดลอก %2 ที่ไม่มีไฟล์ให้ลิงก์</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>%n ไฟล์</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Link to a folder links %n file(s).</source>
+        <translation>
+            <numerusform>ลิงก์ไปยังโฟลเดอร์จะลิงก์ %n ไฟล์</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Copy to a folder copies %n file(s).</source>
+        <translation>
+            <numerusform>คัดลอกไปยังโฟลเดอร์จะคัดลอก %n ไฟล์</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Collecting fonts</source>
+        <translation>กำลังรวบรวมแบบอักษร</translation>
+    </message>
+    <message numerus="yes">
+        <source>Checking · %1 of %n font(s)</source>
+        <translation>
+            <numerusform>กำลังตรวจสอบ · %1 จาก %n แบบอักษร</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Checking fonts</source>
+        <translation>กำลังตรวจสอบแบบอักษร</translation>
     </message>
     <message>
         <source>Action</source>
@@ -5961,6 +6323,10 @@ Output device: %2</source>
         <translation>เลือกโฟลเดอร์</translation>
     </message>
     <message>
+        <source>Browse…</source>
+        <translation>เลือก…</translation>
+    </message>
+    <message>
         <source>Write beside the subtitles, in a “Fonts” folder</source>
         <translation>เขียนไว้ข้างคำบรรยาย ในโฟลเดอร์ “Fonts”</translation>
     </message>
@@ -5974,7 +6340,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Start lists the fonts the subtitles use.</source>
-        <translation>“เริ่มต้น” จะแสดงรายการแบบอักษรที่คำบรรยายใช้</translation>
+        <translation type="vanished">“เริ่มต้น” จะแสดงรายการแบบอักษรที่คำบรรยายใช้</translation>
     </message>
     <message>
         <source>Some fonts were not found, so the collection is incomplete.</source>
@@ -6021,12 +6387,40 @@ Output device: %2</source>
         <translation>แสดงโฟลเดอร์</translation>
     </message>
     <message>
+        <source>More ways to start</source>
+        <translation>วิธีเริ่มอื่นๆ</translation>
+    </message>
+    <message>
         <source>Start on all tabs</source>
         <translation>เริ่มต้นในแท็บทั้งหมด</translation>
     </message>
     <message>
         <source>Start</source>
         <translation>เริ่มต้น</translation>
+    </message>
+    <message>
+        <source>Bold italic</source>
+        <translation>ตัวหนาเอียง</translation>
+    </message>
+    <message>
+        <source>Font and style</source>
+        <translation>แบบอักษรและสไตล์</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>ไฟล์</translation>
+    </message>
+    <message>
+        <source>Lines</source>
+        <translation>บรรทัด</translation>
+    </message>
+    <message>
+        <source>Start lists the fonts the subtitles use, and whether this computer has each one.</source>
+        <translation>เริ่มจะแสดงรายการแบบอักษรที่คำบรรยายใช้ และบอกว่าคอมพิวเตอร์นี้มีแต่ละแบบหรือไม่</translation>
+    </message>
+    <message>
+        <source>Closing the window keeps it going.</source>
+        <translation>ปิดหน้าต่างได้ งานจะทำต่อไป</translation>
     </message>
     <message>
         <source>Stop</source>
@@ -6315,6 +6709,10 @@ Output device: %2</source>
     <message>
         <source>Couldn’t link font “%1”.</source>
         <translation>ลิงก์แบบอักษร “%1” ไม่ได้</translation>
+    </message>
+    <message>
+        <source>Styles: %1</source>
+        <translation>สไตล์: %1</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -7893,6 +8291,18 @@ Failed to copy %2 fonts.</source>
         <extracomment>Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid&apos;s row</extracomment>
         <translation>แท็กในตาราง: ซ่อน</translation>
     </message>
+    <message>
+        <source>As karaoke</source>
+        <translation>เป็นคาราโอเกะ</translation>
+    </message>
+    <message>
+        <source>By karaoke syllables</source>
+        <translation>ตามพยางค์คาราโอเกะ</translation>
+    </message>
+    <message>
+        <source>Keep layout</source>
+        <translation>คงเค้าโครง</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Home</name>
@@ -7907,6 +8317,12 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Home</source>
         <translation>หน้าแรก</translation>
+    </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>และอีก %n รายการ</numerusform>
+        </translation>
     </message>
     <message>
         <source>New</source>
@@ -7929,6 +8345,22 @@ Failed to copy %2 fonts.</source>
         <translation>เปิดวิดีโอ…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>เพิ่มเติม</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>ไฟล์ใหม่ใช้: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>ไฟล์ใหม่ไม่ใช้แคตตาล็อกสไตล์…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>ค้นหาไฟล์ โปรเจกต์ และคำสั่ง</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>เซสชันสุดท้าย</translation>
     </message>
@@ -7936,11 +8368,23 @@ Failed to copy %2 fonts.</source>
         <source>1 document</source>
         <translation>1 เอกสาร</translation>
     </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>ทำต่อ: %1</translation>
+    </message>
     <message numerus="yes">
         <source>%n documents</source>
         <translation>
             <numerusform>%n เอกสาร</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>ทำต่อจากที่ค้างไว้</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>แท็บล่าสุด: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -7972,15 +8416,23 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>ไม่มีโปรเจกต์ล่าสุด</translation>
+        <translation type="vanished">ไม่มีโปรเจกต์ล่าสุด</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>ไม่มีโปรเจกต์ที่ตรงกัน</translation>
+        <translation type="vanished">ไม่มีโปรเจกต์ที่ตรงกัน</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>กรองโปรเจกต์ล่าสุด</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>ไฟล์และโปรเจกต์ที่คุณเปิดจะแสดงที่นี่</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>ไม่มีรายการที่ตรงกับ “%1”</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -7989,6 +8441,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recent files</source>
         <translation>ไฟล์ล่าสุด</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>ล่าสุด</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>ไฟล์</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>โปรเจกต์</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -8000,19 +8464,19 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Name</source>
-        <translation>ชื่อ</translation>
+        <translation type="vanished">ชื่อ</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>เปิดล่าสุด</translation>
+        <translation type="vanished">เปิดล่าสุด</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>ไม่มีไฟล์ล่าสุด</translation>
+        <translation type="vanished">ไม่มีไฟล์ล่าสุด</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>ไม่มีไฟล์ที่ตรงกัน</translation>
+        <translation type="vanished">ไม่มีไฟล์ที่ตรงกัน</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -8052,7 +8516,77 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>ตั้งแต่ %1</translation>
+        <translation type="vanished">ตั้งแต่ %1</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>ปลั๊กอิน</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>อัปเดต %n รายการ</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>ปลั๊กอินทางการเพิ่มรูปแบบ พรีเซ็ต และธีม</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>เปิดอยู่ %n รายการ</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>อัปเดต %n รายการขอสิทธิ์เพิ่ม</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>การตรวจหาอัปเดตปิดอยู่</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>ตรวจทาน…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>อัปเดตทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>จัดการ</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>มาร์เก็ตเพลส</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI ปิดอยู่</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>ความช่วยเหลือด้านการแปล การตรวจทาน และแผงเอเจนต์ จะไม่มีการส่งข้อมูลใดจนกว่าคุณจะเปิด AI</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>เปิด…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>มีอะไรใหม่ใน %1</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>ปิดไว้จนถึงเวอร์ชันถัดไป</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>สิ่งใหม่ทั้งหมด</translation>
     </message>
 </context>
 <context>
@@ -8080,6 +8614,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio shortcut</source>
         <translation>ปุ่มลัดของเสียง</translation>
+    </message>
+    <message>
+        <source>Node graph shortcut</source>
+        <translation>ปุ่มลัดของกราฟโหนด</translation>
     </message>
     <message>
         <source>Press the keys</source>
@@ -8663,7 +9201,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Font collector</source>
-        <translation>ตัวรวบรวมแบบอักษร</translation>
+        <translation type="vanished">ตัวรวบรวมแบบอักษร</translation>
     </message>
     <message>
         <source>User guide</source>
@@ -9258,6 +9796,10 @@ Failed to copy %2 fonts.</source>
         <translation>เล่น 500 มิลลิวินาทีหลังจุดสิ้นสุด</translation>
     </message>
     <message>
+        <source>Collect fonts…</source>
+        <translation>รวบรวมแบบอักษร…</translation>
+    </message>
+    <message>
         <source>Open subtitles…</source>
         <translation>เปิดคำบรรยาย…</translation>
     </message>
@@ -9268,6 +9810,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Change aspect ratio…</source>
         <translation>เปลี่ยนอัตราส่วนภาพ…</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>ย้อนกลับบรรทัด</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>แทรกบรรทัดก่อนแก้ไข</translation>
     </message>
     <message>
         <source>Vector clip: freehand</source>
@@ -9694,6 +10248,98 @@ Failed to copy %2 fonts.</source>
         <translation>ไฟล์แนบ…</translation>
     </message>
     <message>
+        <source>Add node…</source>
+        <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>คัดลอก</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>ตัด</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>วาง</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>ทำสำเนา</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <translation>จัดกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Go into the group</source>
+        <translation>เข้าไปในกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Go out of the group</source>
+        <translation>ออกจากกลุ่ม</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>ซูมให้พอดีกับกราฟ</translation>
+    </message>
+    <message>
+        <source>Frame the selection</source>
+        <translation>ซูมให้พอดีกับส่วนที่เลือก</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>ซูม 100 %</translation>
+    </message>
+    <message>
+        <source>Select the nearest node left</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดทางซ้าย</translation>
+    </message>
+    <message>
+        <source>Select the nearest node right</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดทางขวา</translation>
+    </message>
+    <message>
+        <source>Select the nearest node up</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดด้านบน</translation>
+    </message>
+    <message>
+        <source>Select the nearest node down</source>
+        <translation>เลือกโหนดที่ใกล้ที่สุดด้านล่าง</translation>
+    </message>
+    <message>
+        <source>Move the selection left</source>
+        <translation>ย้ายส่วนที่เลือกไปทางซ้าย</translation>
+    </message>
+    <message>
+        <source>Move the selection right</source>
+        <translation>ย้ายส่วนที่เลือกไปทางขวา</translation>
+    </message>
+    <message>
+        <source>Move the selection up</source>
+        <translation>ย้ายส่วนที่เลือกขึ้น</translation>
+    </message>
+    <message>
+        <source>Move the selection down</source>
+        <translation>ย้ายส่วนที่เลือกลง</translation>
+    </message>
+    <message>
+        <source>Rename…</source>
+        <translation>เปลี่ยนชื่อ…</translation>
+    </message>
+    <message>
+        <source>About this node</source>
+        <translation>เกี่ยวกับโหนดนี้</translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>ส่วนกลาง</translation>
     </message>
@@ -9712,6 +10358,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Audio</source>
         <translation>เสียง</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>กราฟโหนด</translation>
     </message>
     <message>
         <source>Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).</source>
@@ -9948,6 +10598,26 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Move lines down</source>
         <translation>ย้ายบรรทัดลง</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, estimating times</source>
+        <translation>แบ่งที่เคอร์เซอร์ โดยประมาณเวลา</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, keeping times</source>
+        <translation>แบ่งที่เคอร์เซอร์ โดยคงเวลาเดิม</translation>
+    </message>
+    <message>
+        <source>Split at the cursor, at the video frame</source>
+        <translation>แบ่งที่เคอร์เซอร์ ที่เฟรมวิดีโอ</translation>
+    </message>
+    <message>
+        <source>Split by karaoke syllables</source>
+        <translation>แบ่งตามพยางค์คาราโอเกะ</translation>
+    </message>
+    <message>
+        <source>Join as karaoke</source>
+        <translation>ต่อเป็นคาราโอเกะ</translation>
     </message>
 </context>
 <context>
@@ -10205,9 +10875,9 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>Line %1 failed: %2</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <source>Line %1 failed: %2.</source>
+        <translation>
+            <numerusform>บรรทัด %1 ล้มเหลว: %2</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -10607,6 +11277,10 @@ Failed to copy %2 fonts.</source>
         <translation>เลือกสไตล์สองแบบที่ต่างกัน</translation>
     </message>
     <message>
+        <source>Pairs of romaji and kanji lines show here.</source>
+        <translation>คู่บรรทัดโรมาจิและคันจิจะแสดงที่นี่</translation>
+    </message>
+    <message>
         <source>No karaoke lines in “%1”</source>
         <translation>ไม่มีบรรทัดคาราโอเกะใน “%1”</translation>
     </message>
@@ -10641,6 +11315,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>%1 of %2 groups</source>
         <translation>%1 จาก %2 กลุ่ม</translation>
+    </message>
+    <message>
+        <source>A pair’s syllables and their kanji show here.</source>
+        <translation>พยางค์ของคู่และคันจิของพยางค์จะแสดงที่นี่</translation>
     </message>
     <message>
         <source>Choose the romaji and kanji styles</source>
@@ -11376,7 +12054,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Current</source>
-        <translation>ปัจจุบัน</translation>
+        <translation type="vanished">ปัจจุบัน</translation>
     </message>
     <message>
         <source>Go to step</source>
@@ -12666,7 +13344,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>&amp;Font collector</source>
-        <translation>ตัวรวบรวม&amp;แบบอักษร</translation>
+        <translation type="vanished">ตัวรวบรวม&amp;แบบอักษร</translation>
     </message>
     <message>
         <source>R&amp;esample subtitles…</source>
@@ -12775,6 +13453,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Opens a subtitle file</source>
         <translation>เปิดไฟล์คำบรรยาย</translation>
+    </message>
+    <message>
+        <source>Collect &amp;fonts…</source>
+        <translation>รวบรวม&amp;แบบอักษร…</translation>
     </message>
     <message>
         <source>Reopen with encoding…</source>
@@ -13311,6 +13993,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>แผนที่ย่อ</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13336,6 +14022,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>That node doesn’t fit into this wire.</source>
+        <translation>โหนดนั้นใส่ลงในเส้นเชื่อมนี้ไม่ได้</translation>
+    </message>
+    <message>
         <source>Add node</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13346,6 +14036,7 @@ Failed to copy %2 fonts.</source>
     </message>
     <message numerus="yes">
         <source>%n nodes</source>
+        <extracomment>The node menu&apos;s heading when it acts on several nodes: &quot;3 nodes&quot;</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
@@ -13370,8 +14061,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Zoom out</source>
+        <translation>ซูมออก</translation>
+    </message>
+    <message>
+        <source>Reset to 100 %</source>
+        <translation>รีเซ็ตเป็น 100 %</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>ซูมเข้า</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Node name</source>
+        <translation>ชื่อโหนด</translation>
     </message>
     <message>
         <source>Not trusted</source>
@@ -13390,6 +14097,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Fewer outputs</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a node here</source>
+        <translation>แทรกโหนดที่นี่</translation>
     </message>
     <message>
         <source>This file has no node effects yet</source>
@@ -13541,12 +14252,97 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>การเลือก</translation>
     </message>
     <message>
+        <source>%1 › %2</source>
+        <extracomment>A node&apos;s port in a heading: &quot;pop › scale&quot;</extracomment>
+        <translation>%1 › %2</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>คัดลอก</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>ตัด</translation>
+    </message>
+    <message>
+        <source>Disconnect all</source>
+        <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>จัดกลุ่ม</translation>
     </message>
     <message>
+        <source>About “%1”</source>
+        <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
+        <translation>เกี่ยวกับ “%1”</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Add node…</source>
+        <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>วาง</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Fit the graph</source>
+        <translation>ซูมให้พอดีกับกราฟ</translation>
+    </message>
+    <message>
+        <source>Zoom to 100 %</source>
+        <translation>ซูม 100 %</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <extracomment>A wire&apos;s menu heading: &quot;sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Insert a node here…</source>
+        <translation>แทรกโหนดที่นี่…</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <extracomment>A port&apos;s menu heading: &quot;pop › scale · Number&quot;</extracomment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Connect to…</source>
+        <translation>เชื่อมต่อไปยัง…</translation>
+    </message>
+    <message>
+        <source>Connect from…</source>
+        <translation>เชื่อมต่อจาก…</translation>
+    </message>
+    <message>
+        <source>Reset to %1</source>
+        <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
+        <translation>รีเซ็ตเป็น %1</translation>
+    </message>
+    <message>
+        <source>Search inputs</source>
+        <translation>ค้นหาอินพุต</translation>
+    </message>
+    <message>
+        <source>Search outputs</source>
+        <translation>ค้นหาเอาต์พุต</translation>
+    </message>
+    <message>
+        <source>No input can take this output.</source>
+        <translation>ไม่มีอินพุตใดรับเอาต์พุตนี้ได้</translation>
+    </message>
+    <message>
+        <source>No output can feed this input.</source>
+        <translation>ไม่มีเอาต์พุตใดป้อนให้อินพุตนี้ได้</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -15441,6 +16237,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Discord</translation>
     </message>
     <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>อยู่เหนือข้อความ พร้อมสิ่งที่คุณแก้ไขตั้งแต่บรรทัดนี้กลายเป็นบรรทัดปัจจุบัน</translation>
+    </message>
+    <message>
         <source>Glossary</source>
         <translation>อภิธานศัพท์</translation>
     </message>
@@ -16545,6 +17349,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Drawing smoothing</source>
         <translation>การปรับให้เรียบของภาพวาด</translation>
+    </message>
+    <message>
+        <source>Node graph shortcuts</source>
+        <translation>ปุ่มลัดกราฟโหนด</translation>
+    </message>
+    <message>
+        <source>Node graph</source>
+        <translation>กราฟโหนด</translation>
     </message>
     <message>
         <source>No plugin has settings.</source>
@@ -18266,6 +19078,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>project.toml can’t be written.</source>
         <translation>เขียน project.toml ไม่ได้</translation>
     </message>
+    <message>
+        <source>Keep the layout when splitting by karaoke syllables</source>
+        <translation>คงเค้าโครงเมื่อแบ่งตามพยางค์คาราโอเกะ</translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Plugins</name>
@@ -18332,6 +19148,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>The package’s content file %1 can’t be read: it %2.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 names the text %2 at %3, and i18n/en.json doesn’t hold it.</source>
+        <translation>%1 อ้างถึงข้อความ %2 ที่ %3 แต่ i18n/en.json ไม่มีข้อความนี้</translation>
     </message>
     <message>
         <source>The package has a signature, but its manifest names no publicKey to check it with.</source>
@@ -20256,8 +21076,20 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Ctrl+Enter บันทึก · Esc ยกเลิก</translation>
     </message>
     <message>
+        <source>Cancel (Esc)</source>
+        <translation>ยกเลิก (Esc)</translation>
+    </message>
+    <message>
         <source>Save</source>
         <translation>บันทึก</translation>
+    </message>
+    <message>
+        <source>Add note (Ctrl+Enter)</source>
+        <translation>เพิ่มโน้ต (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <source>Save (Ctrl+Enter)</source>
+        <translation>บันทึก (Ctrl+Enter)</translation>
     </message>
     <message>
         <source>Reads at %1 CPS; the limit is %2.</source>
@@ -22042,6 +22874,10 @@ because it was edited.</source>
         <translation>ไฟล์บันทึกอัตโนมัติ</translation>
     </message>
     <message>
+        <source>Delete old autosaves</source>
+        <translation>ลบไฟล์บันทึกอัตโนมัติเก่า</translation>
+    </message>
+    <message>
         <source>Search autosaves</source>
         <translation>ค้นหาไฟล์บันทึกอัตโนมัติ</translation>
     </message>
@@ -23290,7 +24126,7 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video scale</source>
-        <translation>ขนาดวิดีโอ</translation>
+        <translation type="vanished">ขนาดวิดีโอ</translation>
     </message>
     <message>
         <source>Video zoom</source>
@@ -23310,11 +24146,11 @@ because it was edited.</source>
     </message>
     <message>
         <source>Video resolution</source>
-        <translation>ความละเอียดวิดีโอ</translation>
+        <translation type="vanished">ความละเอียดวิดีโอ</translation>
     </message>
     <message>
         <source>Video aspect ratio</source>
-        <translation>อัตราส่วนภาพวิดีโอ</translation>
+        <translation type="vanished">อัตราส่วนภาพวิดีโอ</translation>
     </message>
     <message>
         <source>Subtitles resolution</source>
@@ -23330,6 +24166,41 @@ because it was edited.</source>
         <translation type="unfinished">
             <numerusform></numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Zoom %1</source>
+        <extracomment>The status bar&apos;s video zoom; %1 is the percentage</extracomment>
+        <translation>ซูม %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <extracomment>A percentage in the status bar; %1 is a number</extracomment>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Video %1</source>
+        <extracomment>The status bar&apos;s video size; %1 is the width × height</extracomment>
+        <translation>วิดีโอ %1</translation>
+    </message>
+    <message>
+        <source>Video resolution, aspect ratio %1, shown at %2 %</source>
+        <extracomment>The status bar&apos;s video size tooltip; %1 is the aspect ratio (4 : 3), %2 the shown size as a percentage</extracomment>
+        <translation>ความละเอียดวิดีโอ อัตราส่วนภาพ %1 แสดงที่ %2%</translation>
+    </message>
+    <message>
+        <source>Subtitles %1</source>
+        <extracomment>The status bar&apos;s subtitles size (PlayResX × PlayResY); %1 is the width × height</extracomment>
+        <translation>คำบรรยาย %1</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <extracomment>The status bar&apos;s frame rate; %1 is a number</extracomment>
+        <translation>%1 fps</translation>
+    </message>
+    <message>
+        <source>Length %1</source>
+        <extracomment>The status bar&apos;s video length; %1 is a time</extracomment>
+        <translation>ความยาว %1</translation>
     </message>
     <message>
         <source>Plugins working</source>
@@ -24146,6 +25017,10 @@ Styles deleted:
 %1
 สไตล์ที่ลบแล้ว:
 %2</translation>
+    </message>
+    <message>
+        <source>Line %1 · %2</source>
+        <translation>บรรทัด %1 · %2</translation>
     </message>
     <message>
         <source>Styles</source>
@@ -29665,6 +30540,30 @@ or codecs or a splitter may be missing</source>
         <translation>วาดมือเปล่า: กดค้างแล้ววาด</translation>
     </message>
     <message>
+        <source>Drag a box to place the line by its alignment. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวางบรรทัดตามการจัดแนว ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.</source>
+        <translation>คลิกจุดที่บรรทัดจะเคลื่อนตาม เลื่อนวิดีโอไปข้างหน้า แล้วคลิกจุดเดิมอีกครั้ง ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากด้วยปุ่มขวาเพื่อสร้างกรอบรอบข้อความตามที่เป็นอยู่ ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Drag a box the text should fit. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบที่ข้อความต้องพอดี ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
+        <source>Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.</source>
+        <translation>คลิกสองจุดตามแนวขอบในภาพ ข้อความจะหมุนให้ตรงกัน ลากจุดใดก็ได้เพื่อปรับ</translation>
+    </message>
+    <message>
+        <source>Drag a box to draw the shape. Drag its edges to resize, inside to move.</source>
+        <translation>ลากสร้างกรอบเพื่อวาดรูปทรง ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย</translation>
+    </message>
+    <message>
         <source>Point at the picture to read a position. Ctrl-click puts the line there.</source>
         <translation>ชี้ที่ภาพเพื่ออ่านตำแหน่ง Ctrl+คลิกเพื่อวางบรรทัดที่นั่น</translation>
     </message>
@@ -30771,6 +31670,45 @@ do not work on comments</source>
     <message>
         <source>Delete segment</source>
         <translation>ลบส่วนของเส้น</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>หน้าตาใหม่ของ HikariSub</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>หน้าตาที่สงบกว่าเดิม</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>สีที่สบายตากว่าเดิม แท็บเอกสารในแถบชื่อเรื่อง และหน้าแรกที่ให้งานของคุณมาก่อน</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>เต็มหน้าจอ ใช้ไทป์เซ็ตได้ด้วย</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>โหมดแบบง่ายแสดงภาพทั้งหมดโดยมีตัวควบคุมอยู่ด้านล่าง และคุณแก้ไขและไล่ดูสไตล์ได้โดยไม่ต้องออก</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>การตั้งค่าในหน้าต่างเดียว</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>การค้นหาพบการตั้งค่าใดก็ได้ และทุกการเปลี่ยนแปลงมีผลทันที</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>ปลั๊กอินทำได้มากขึ้น</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>ปลั๊กอินเพิ่มรูปแบบ ธีม ไอคอน เค้าโครง แคตตาล็อกสไตล์ และพจนานุกรมได้ และเขียนด้วยภาษาโปรแกรมใดก็ได้</translation>
     </message>
 </context>
 <context>

@@ -21,7 +21,7 @@ QString qs(const std::u8string &s)
 
 QString resolutionText(int width, int height)
 {
-    return QStringLiteral("%1 x %2").arg(width).arg(height);
+    return QStringLiteral("%1 \u00D7 %2").arg(width).arg(height);
 }
 
 }
@@ -33,13 +33,12 @@ StatusBarController::Fields StatusBarController::fieldsFor(const Inputs &in)
     if (in.video) {
         if (in.frameWidth > 0) {
             t[VideoScale] = QString::number(static_cast<int>((static_cast<float>(in.clientWidth) /
-                                                              static_cast<float>(in.frameWidth)) * 100)) +
-                            QLatin1Char('%');
-            t[VideoZoom] = QString::number(static_cast<int>(in.zoomPercent * 100)) + QLatin1Char('%');
+                                                              static_cast<float>(in.frameWidth)) * 100));
+            t[VideoZoom] = QString::number(static_cast<int>(in.zoomPercent * 100));
             t[VideoResolution] = resolutionText(in.frameWidth, in.frameHeight);
         }
         t[VideoDuration] = qs(core::legacy::srtTimeText(in.durationMs));
-        t[FramesPerSecond] = qs(application::legacy::floatText(in.fps)) + QStringLiteral(" FPS");
+        t[FramesPerSecond] = qs(application::legacy::floatText(in.fps));
         t[AspectRatio] = QStringLiteral("%1 : %2").arg(in.aspect.width).arg(in.aspect.height);
         t[VideoName] = QFileInfo(in.videoPath).fileName();
     }
@@ -128,18 +127,17 @@ void StatusBarController::setTimecodesFile(const QString &path)
 
 QStringList StatusBarController::tooltipsFor(const QString &timecodesFile)
 {
-    return {QString(),
-            QCoreApplication::translate("HikariSub.StatusBar", "Video scale"),
-            QCoreApplication::translate("HikariSub.StatusBar", "Video zoom"),
-            QCoreApplication::translate("HikariSub.StatusBar", "Video duration"),
-            timecodesFile.isEmpty()
-                ? QCoreApplication::translate("HikariSub.StatusBar", "Frames per second")
-                : QCoreApplication::translate("HikariSub.StatusBar", "Frames per second, average of the timecodes file %1")
-                      .arg(QFileInfo(timecodesFile).fileName()),
-            QCoreApplication::translate("HikariSub.StatusBar", "Video resolution"),
-            QCoreApplication::translate("HikariSub.StatusBar", "Video aspect ratio"),
-            QCoreApplication::translate("HikariSub.StatusBar", "Subtitles resolution"),
-            QCoreApplication::translate("HikariSub.StatusBar", "Video file name")};
+    QStringList tips(FieldCount);
+    tips[VideoZoom] = QCoreApplication::translate("HikariSub.StatusBar", "Video zoom");
+    tips[VideoDuration] = QCoreApplication::translate("HikariSub.StatusBar", "Video duration");
+    tips[FramesPerSecond] =
+        timecodesFile.isEmpty()
+            ? QCoreApplication::translate("HikariSub.StatusBar", "Frames per second")
+            : QCoreApplication::translate("HikariSub.StatusBar", "Frames per second, average of the timecodes file %1")
+                  .arg(QFileInfo(timecodesFile).fileName());
+    tips[SubtitlesResolution] = QCoreApplication::translate("HikariSub.StatusBar", "Subtitles resolution");
+    tips[VideoName] = QCoreApplication::translate("HikariSub.StatusBar", "Video file name");
+    return tips;
 }
 
 }

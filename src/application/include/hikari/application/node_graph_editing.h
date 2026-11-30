@@ -9,6 +9,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace hikari::application {
 
@@ -29,6 +31,14 @@ NodeGraph withWire(NodeGraph graph, const GraphWire &wire);
 // The graph without the node and every wire to or from it.
 NodeGraph withoutNode(NodeGraph graph, std::string_view node);
 
+// The graph with `node` put into `wire`, which it replaces: the wire's source feeds the node's
+// first unwired input that takes it, and the node's first output that fits feeds the wire's end.
+// Nothing when no input or output fits, the wire isn't in the graph, or `node` is one of its ends.
+std::optional<NodeGraph> withNodeOnWire(NodeGraph graph, std::string_view node, const GraphWire &wire);
+
+// The graph without any wire to or from the node.
+NodeGraph withNodeDisconnected(NodeGraph graph, std::string_view node);
+
 // The graph with node `from` renamed, its wires following; unchanged when `to` is taken or not an id.
 std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from, std::string_view to);
 
@@ -36,6 +46,21 @@ std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from,
 // default applies, when `value` is nothing.
 NodeGraph withFieldOnNodes(NodeGraph graph, std::span<const std::string> nodes, std::string_view field,
                            const std::optional<json::Json> &value);
+
+// The `nodes`, each with a canvas position, and the wires between them, as a graph of their own.
+NodeGraph copiedNodes(const NodeGraph &graph, std::span<const std::string> nodes);
+
+struct PastedNodes {
+    NodeGraph graph;
+    std::vector<std::string> ids; // the pasted nodes, in `clip`'s order
+};
+
+// `graph` with `clip`'s nodes and wires added, the top left of the nodes at `at`. A pasted id
+// that is taken becomes "fade_2", "fade_3", ... and its wires follow.
+PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double, double> at);
+
+// The graph with each of `nodes` moved by `dx` and `dy` on the canvas.
+NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy);
 
 // A node id not yet in the graph, from the type's last part: "random", "random2", ...
 std::string freeNodeId(const NodeGraph &graph, std::string_view type);

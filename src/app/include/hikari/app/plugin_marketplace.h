@@ -30,7 +30,8 @@ class SettingsStore;
 namespace hikari::app {
 
 struct MarketplaceFeed {
-    // Holds index.json and index.json.minisig; packages, icons and screenshots must share its origin.
+    // Holds index.json and index.json.minisig, and index-i18n.json with its .minisig when there are translations;
+    // packages, icons and screenshots must share its origin.
     // Empty: no marketplace.
     QUrl base;
     std::vector<minisign::PublicKey> keys;
@@ -79,6 +80,9 @@ public:
     void start();
     // Downloads the newest version `id` can run and reports the review through reviewed().
     Q_INVOKABLE void download(const QString &id);
+    // Installs every newer listed version signed with the installed key, whatever plugins.autoUpdate says;
+    // one that asks for more permissions is held for review instead, and a version already held is left to its Review….
+    Q_INVOKABLE void updateAll();
     // Drops the update that waits for consent; automatic updates pass over its version.
     Q_INVOKABLE void keepCurrent(const QString &id);
     // An install link: fetches the index again, then download()s unless the newest version this
@@ -108,6 +112,8 @@ signals:
 private:
     QNetworkReply *get(const QUrl &url, qint64 limit);
     void indexFinished();
+    void fetchTexts();
+    void textsFinished();
     void fail(const QString &problem);
     void followLink();
     void rebuild();
@@ -131,14 +137,19 @@ private:
     QTimer m_timer;
     QPointer<QNetworkReply> m_indexReply;
     QPointer<QNetworkReply> m_signatureReply;
+    QPointer<QNetworkReply> m_textsReply;
+    QPointer<QNetworkReply> m_textsSignatureReply;
     QPointer<QNetworkReply> m_packageReply;
     QPointer<QNetworkReply> m_updateReply;
+    QString m_updating;
     std::function<bool(const QString &)> m_busy;
     QStringList m_queue;
     QString m_link;
     QSet<QString> m_triedThisIndex;
     std::map<QString, plugins::InstallReview> m_waiting;
     std::optional<plugins::MarketIndex> m_index;
+    plugins::MarketTexts m_texts;
+    std::int64_t m_textsSerialTried = 0;
     QString m_status;
     QString m_problem;
     QVariantList m_listings;

@@ -1,6 +1,7 @@
 #include "hikari/app/plugin_themes.h"
 
 #include "hikari/api/json.h"
+#include "hikari/plugins/text.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -16,14 +17,14 @@ QString pluginThemeId(const std::string &plugin, const std::string &theme)
 }
 
 std::vector<PluginTheme> pluginThemesOf(const std::string &id, const plugins::Manifest &manifest,
-                                        const std::filesystem::path &root, bool shown)
+                                        const std::filesystem::path &root, bool shown, const api::Json &texts)
 {
     std::vector<PluginTheme> out;
     for (const plugins::ColourTheme &theme : manifest.themes)
         out.push_back({pluginThemeId(id, theme.id), QString::fromStdString(theme.title), QString::fromStdString(manifest.name),
                        themes::typeFromName(theme.type).value_or(themes::Type::Dark),
                        (root / std::filesystem::path(std::u8string(theme.path.begin(), theme.path.end()))).make_preferred(),
-                       shown});
+                       shown, texts});
     return out;
 }
 
@@ -84,12 +85,14 @@ QStringList syncPluginThemes(const std::vector<PluginTheme> &themes)
         }
         QFile file(QString::fromStdU16String(theme.file.u16string()));
         const QByteArray json = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-        const auto loaded = themes::load(std::string_view(json.constData(), std::size_t(json.size())));
+        auto loaded = themes::load(std::string_view(json.constData(), std::size_t(json.size())));
         if (!loaded) {
             problems << QStringLiteral("%1: %2 %3").arg(theme.title, QString::fromStdString(loaded.error().path),
                                                        QString::fromStdString(loaded.error().message));
             continue;
         }
+        for (themes::AccentChoice &accent : loaded->accents)
+            accent.title = plugins::localized(accent.title, theme.texts);
         shown.insert(theme.id);
         ui::theme::install({theme.id, theme.title, theme.plugin, *loaded});
     }

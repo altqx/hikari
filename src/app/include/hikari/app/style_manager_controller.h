@@ -1,10 +1,12 @@
 #pragma once
 
+#include "hikari/application/indexed_source.h"
 #include "hikari/application/style_manager.h"
 #include "hikari/application/write_coordinator.h"
 #include "hikari/backends/libass_renderer.h"
 
 #include <QImage>
+#include <QRectF>
 #include <QQmlEngine>
 #include <QObject>
 #include <QStringList>
@@ -34,7 +36,15 @@ class StyleManagerController : public QObject {
     // The device pixel ratio the preview was drawn at.
     Q_PROPERTY(qreal previewScale READ previewScale NOTIFY previewChanged)
     Q_PROPERTY(bool previewAtScreenSize READ previewAtScreenSize NOTIFY previewAtScreenSizeChanged)
+    // "Line 14 · 0:01:02.75" while the preview shows the video's frame, else empty.
+    Q_PROPERTY(QString previewChip READ previewChip NOTIFY previewChanged)
+    // Where the sample text lies in the preview over the video frame, in its units; empty otherwise.
+    Q_PROPERTY(QRectF previewText READ previewText NOTIFY previewChanged)
 public:
+    struct VideoStill {
+        std::shared_ptr<const application::IndexedFrame> frame; // BGRA
+        core::DocumentTime time;
+    };
     struct Hooks {
         std::function<application::EditSession *()> target;
         std::function<application::EditSession *(int)> windowTarget; // a shell window's current tab
@@ -49,6 +59,8 @@ public:
         std::function<void(const QString &)> catalogChosen;
         // The editing target's window's Project folder; empty without one.
         std::function<QString()> projectRoot;
+        // The editing target's shown video frame; none without a video.
+        std::function<std::optional<VideoStill>()> videoStill;
     };
     StyleManagerController(std::filesystem::path catalogDir, Hooks hooks, QObject *parent = nullptr);
 
@@ -66,6 +78,9 @@ public:
     int previewKey() const { return m_previewKey; }
     qreal previewScale() const { return m_preview.devicePixelRatio(); }
     QImage preview() const { return m_preview; }
+    QString previewChip() const { return m_previewChip; }
+    QRectF previewText() const { return m_previewText; }
+    void videoFrameShown() { emit videoFrameChanged(); }
     const application::StyleCatalogs &catalogStore() const { return m_catalogs; }
 
     Q_INVOKABLE void refreshLists();
@@ -156,6 +171,7 @@ signals:
     void changed();
     void previewChanged();
     void previewAtScreenSizeChanged();
+    void videoFrameChanged();
     void targetEdited(bool switched);
     // `retargeted` when the editing target is another Document than last time.
     void documentChanged(bool retargeted);
@@ -175,6 +191,8 @@ private:
     std::optional<QString> landed(const QString &name, const QString &tier, const QVariantList &choices, bool move);
     void pin(Edit edit);
     application::EditSession *editSession() const;
+    std::vector<std::pair<std::u8string, std::u8string>> videoScriptInfo() const;
+    QString previewChipText(core::DocumentTime time) const;
     bool applyDocument(application::EditSession &session, const application::StyleList &styles,
                        const std::vector<std::optional<std::size_t>> &origin,
                        std::optional<std::pair<std::u8string, std::u8string>> rename = std::nullopt,
@@ -186,6 +204,8 @@ private:
     std::optional<application::DocumentId> m_lastTarget;
     backends::LibassRenderer m_renderer;
     QImage m_preview;
+    QString m_previewChip;
+    QRectF m_previewText;
     bool m_atScreenSize = false;
     int m_previewKey = 0;
     bool m_available = false;
@@ -197,6 +217,15 @@ private:
 QImage renderStylePreview(backends::LibassRenderer &renderer, core::StyleValues style, int width, int height,
                           const QString &text, std::vector<application::FontLease> fonts = {}, qreal scale = 1,
                           bool wrap = true);
+
+// `style` drawing `text` over `frame` dimmed to 80 %, at the frame's own size with the
+// `scriptInfo` lines the open file has, then the width x height window (times `scale`)
+// centred on the text. `textBox`, when given, receives the text's place in that window, in its units.
+QImage renderStyleOnFrame(backends::LibassRenderer &renderer, const core::StyleValues &style,
+                          const application::IndexedFrame &frame,
+                          const std::vector<std::pair<std::u8string, std::u8string>> &scriptInfo, int width, int height,
+                          const QString &text, std::vector<application::FontLease> fonts = {}, qreal scale = 1,
+                          QRectF *textBox = nullptr);
 
 // "image://stylepreview/<key>": the controller's latest preview.
 void attachStylePreview(QQmlEngine &engine, StyleManagerController &controller);

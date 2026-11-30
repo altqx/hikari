@@ -134,6 +134,40 @@ NodeGraph withoutNode(NodeGraph graph, std::string_view node)
     return graph;
 }
 
+std::optional<NodeGraph> withNodeOnWire(NodeGraph graph, std::string_view node, const GraphWire &wire)
+{
+    const GraphNode *n = nodeOf(graph, node);
+    if (!n || n->id == wire.from.node || n->id == wire.to.node)
+        return std::nullopt;
+    const auto wired = std::ranges::find_if(graph.wires, [&](const GraphWire &w) {
+        return w.from.node == wire.from.node && w.from.port == wire.from.port && feeds(w, wire.to);
+    });
+    const auto ports = nodePorts(*n);
+    if (wired == graph.wires.end() || !ports)
+        return std::nullopt;
+    const std::string id = n->id;
+    graph.wires.erase(wired);
+    for (const PortSpec &in : ports->inputs) {
+        const GraphWire into{wire.from, {id, in.name}};
+        if (std::ranges::any_of(graph.wires, [&](const GraphWire &w) { return feeds(w, into.to); }) ||
+            wireRefusal(graph, into))
+            continue;
+        NodeGraph fed = withWire(graph, into);
+        for (const PortSpec &out : ports->outputs) {
+            const GraphWire onward{{id, out.name}, wire.to};
+            if (!wireRefusal(fed, onward))
+                return withWire(std::move(fed), onward);
+        }
+    }
+    return std::nullopt;
+}
+
+NodeGraph withNodeDisconnected(NodeGraph graph, std::string_view node)
+{
+    std::erase_if(graph.wires, [&](const GraphWire &w) { return w.from.node == node || w.to.node == node; });
+    return graph;
+}
+
 std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from, std::string_view to)
 {
     if (!isNodeId(to) || nodeOf(graph, to) || !nodeOf(graph, from))
@@ -161,6 +195,75 @@ NodeGraph withFieldOnNodes(NodeGraph graph, std::span<const std::string> nodes, 
         else if (n.fields.isObject())
             std::erase_if(n.fields.asObject(), [&](const json::Json::Member &m) { return m.key == field; });
     }
+    return graph;
+}
+
+NodeGraph copiedNodes(const NodeGraph &graph, std::span<const std::string> nodes)
+{
+    const auto chosen = [&](std::string_view id) { return std::ranges::find(nodes, id) != nodes.end(); };
+    NodeGraph clip = laidOutGraph(graph);
+    std::erase_if(clip.nodes, [&](const GraphNode &n) { return !chosen(n.id); });
+    std::erase_if(clip.wires, [&](const GraphWire &w) { return !chosen(w.from.node) || !chosen(w.to.node); });
+    return clip;
+}
+
+namespace {
+
+std::string pastedId(const NodeGraph &graph, const std::string &id)
+{
+    if (!nodeOf(graph, id))
+        return id;
+    std::string base = id;
+    if (const auto underscore = base.rfind('_'); underscore != std::string::npos && underscore + 1 < base.size()
+        && std::ranges::all_of(base.substr(underscore + 1), [](char c) { return c >= '0' && c <= '9'; }))
+        base.resize(underscore);
+    for (int n = 2;; ++n)
+        if (std::string next = base + "_" + std::to_string(n); !nodeOf(graph, next))
+            return next;
+}
+
+}
+
+PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double, double> at)
+{
+    double left = 0, top = 0;
+    bool placed = false;
+    for (const GraphNode &n : clip.nodes) {
+        if (!n.at)
+            continue;
+        left = placed ? std::min(left, n.at->first) : n.at->first;
+        top = placed ? std::min(top, n.at->second) : n.at->second;
+        placed = true;
+    }
+    PastedNodes out;
+    std::map<std::string, std::string, std::less<>> renamed;
+    for (GraphNode n : clip.nodes) {
+        const std::string id = pastedId(graph, n.id);
+        renamed[n.id] = id;
+        n.id = id;
+        const auto [x, y] = n.at.value_or(std::pair(left, top));
+        n.at = std::pair(at.first + x - left, at.second + y - top);
+        out.ids.push_back(id);
+        graph.nodes.push_back(std::move(n));
+    }
+    for (GraphWire w : clip.wires) {
+        const auto from = renamed.find(w.from.node), to = renamed.find(w.to.node);
+        if (from == renamed.end() || to == renamed.end())
+            continue;
+        w.from.node = from->second;
+        w.to.node = to->second;
+        graph.wires.push_back(std::move(w));
+    }
+    out.graph = std::move(graph);
+    return out;
+}
+
+NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy)
+{
+    graph = laidOutGraph(std::move(graph));
+    for (GraphNode &n : graph.nodes)
+        if (n.at && std::ranges::find(nodes, n.id) != nodes.end())
+            n.at = std::pair(n.at->first + dx, n.at->second + dy);
     return graph;
 }
 

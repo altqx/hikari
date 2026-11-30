@@ -1,5 +1,7 @@
 #include "tag_list_controller.h"
 
+#include "hikari/application/plugin_content.h"
+
 #include <QtTest>
 
 using hikari::ui::ProviderRow;
@@ -28,6 +30,13 @@ struct Fake {
     }
 };
 
+void giveSnippets(std::vector<hikari::application::PluginSnippet> snippets)
+{
+    hikari::application::PluginContent content;
+    content.snippets = std::move(snippets);
+    hikari::application::setPluginContent(std::move(content));
+}
+
 QStringList coreRows(const taglist::Completion &completion)
 {
     QStringList out;
@@ -43,6 +52,8 @@ class TagListControllerTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void cleanup() { giveSnippets({}); }
+
     void withoutAnswersTheTagListIsTheCoresOwn()
     {
         for (const bool wired : {false, true}) {
@@ -174,6 +185,84 @@ private slots:
         fake.asked[1].answer({{QStringLiteral("b"), QStringLiteral("plain"), {}, {}, 0, 1, true}});
         put = c.put(QStringLiteral("("), 1);
         QCOMPARE(put.value(QStringLiteral("caret")).toInt(), 5);
+    }
+
+    void pluginSnippetsFollowTheTagRowsAndComeBeforeProviderRows()
+    {
+        giveSnippets({{"com.example.kit", u8"Kit", u8"Fade in and out", u8"\\fad", u8"\\fad(${1:200},${2:200})", u8"In, then out"},
+                      {"com.example.kit", u8"Kit", u8"Move", u8"\\move", u8"\\move($1,$2,$3,$4)", {}}});
+        TagListController c;
+        Fake fake;
+        fake.triggers = {QStringLiteral("\\")};
+        fake.wire(c);
+        QVERIFY(c.typed(QStringLiteral("{\\"), 2, QStringLiteral("\\"), 1));
+        int tags = c.tagRows();
+        QVERIFY(tags > 0);
+        QCOMPARE(c.rows().mid(tags), (QStringList{QStringLiteral("Fade in and out"), QStringLiteral("Move")}));
+        QCOMPARE(c.providerDetails(), (QStringList{QStringLiteral("In, then out · Kit"), QStringLiteral("Kit")}));
+        fake.asked[0].answer({{QStringLiteral("\\fn"), {}, {}, QStringLiteral("Tags"), 1, 2, false}});
+        QCOMPARE(c.rows().mid(tags),
+                 (QStringList{QStringLiteral("Fade in and out"), QStringLiteral("Move"), QStringLiteral("\\fn")}));
+        QCOMPARE(c.selection(), 0);
+
+        QVERIFY(c.typed(QStringLiteral("{\\f"), 3, QStringLiteral("f"), 1));
+        tags = c.tagRows();
+        QVERIFY(tags > 0);
+        QCOMPARE(c.rows().mid(tags), (QStringList{QStringLiteral("Fade in and out"), QStringLiteral("\\fn")}));
+        QCOMPARE(c.selection(), 0);
+        QVERIFY(c.move(-1));
+        QVERIFY(c.move(-1));
+        QCOMPARE(c.selection(), tags);
+        QVERIFY(c.selectedAnnouncement().startsWith(QStringLiteral("Fade in and out, In, then out · Kit, ")));
+        const QVariantMap put = c.put(QStringLiteral("{\\f}"), 3);
+        QCOMPARE(put.value(QStringLiteral("text")).toString(), QStringLiteral("{\\fad(200,200)}"));
+        QCOMPARE(put.value(QStringLiteral("caret")).toInt(), 6);
+        QVERIFY(!c.open());
+    }
+
+    void aSnippetAloneKeepsThePopupOpenWhileItsPrefixStartsWithTheTypedTag()
+    {
+        giveSnippets({{"com.example.kit", u8"Kit", u8"Glow", u8"\\bglow", u8"\\blur${1:3}\\bord2", {}}});
+        TagListController c;
+        QVERIFY(c.typed(QStringLiteral("{\\"), 2, QStringLiteral("\\")));
+        QVERIFY(c.typed(QStringLiteral("{\\b"), 3, QStringLiteral("b")));
+        QVERIFY(c.tagRows() > 0);
+        QVERIFY(c.typed(QStringLiteral("{\\bg"), 4, QStringLiteral("g")));
+        QCOMPARE(c.tagRows(), 0);
+        QVERIFY(c.open());
+        QVERIFY(c.popupShown());
+        QCOMPARE(c.rows(), QStringList{QStringLiteral("Glow")});
+        QCOMPARE(c.selection(), 0);
+        const QVariantMap put = c.put(QStringLiteral("{\\bg}"), 4);
+        QCOMPARE(put.value(QStringLiteral("text")).toString(), QStringLiteral("{\\blur3\\bord2}"));
+        QCOMPARE(put.value(QStringLiteral("caret")).toInt(), 6);
+
+        c.typed(QStringLiteral("{\\"), 2, QStringLiteral("\\"));
+        c.typed(QStringLiteral("{\\b"), 3, QStringLiteral("b"));
+        c.typed(QStringLiteral("{\\bg"), 4, QStringLiteral("g"));
+        QVERIFY(c.typed(QStringLiteral("{\\bgL"), 5, QStringLiteral("L")));
+        QVERIFY(!c.open());
+        QVERIFY(c.rows().isEmpty());
+
+        for (const QString &text : {QStringLiteral("\\bg"), QStringLiteral("{}\\bg"), QStringLiteral("{\\b1 \\bg(")}) {
+            c.typed(text, int(text.size()), text.right(1));
+            QVERIFY2(!c.rows().contains(QStringLiteral("Glow")), qPrintable(text));
+            c.close();
+        }
+    }
+
+    void triggerShowsTheSnippetsOfTheTagWordAfterItsTags()
+    {
+        giveSnippets({{"com.example.kit", u8"Kit", u8"Move", u8"\\move", u8"\\move($1,$2,$3,$4)", {}},
+                      {"com.example.other", u8"Other", u8"Fade", u8"\\fad", u8"\\fad($1,$2)", {}}});
+        TagListController c;
+        QVERIFY(c.trigger(QStringLiteral("{\\fa"), 4, 1));
+        const int tags = c.tagRows();
+        QVERIFY(tags > 0);
+        QCOMPARE(c.rows().mid(tags), QStringList{QStringLiteral("Fade")});
+        c.close();
+        QVERIFY(!c.trigger(QStringLiteral("word"), 4));
+        QVERIFY(c.rows().isEmpty());
     }
 
     void aHoverAnswersTheLatestRequestAndClears()

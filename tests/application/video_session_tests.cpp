@@ -899,6 +899,24 @@ TEST_F(VideoTest, ALoopedLinePlaysAgainFromItsStart)
     EXPECT_FALSE(video.looping());
 }
 
+TEST_F(VideoTest, IndexingProgressWakesOnlyTheProgressObserver)
+{
+    int changed = 0, progressed = 0;
+    video.setObserver([&] { ++changed; });
+    video.setProgressObserver([&] { ++progressed; });
+    video.open("/m/ep1.mkv");
+    const int opening = changed;
+    ASSERT_TRUE(source.pendingProgress);
+    source.pendingProgress(25, 100);
+    source.pendingProgress(250, 1000);
+    source.pendingProgress(26, 100);
+    EXPECT_EQ(progressed, 2);
+    EXPECT_EQ(changed, opening);
+    source.finishOpen();
+    EXPECT_GT(changed, opening);
+    EXPECT_EQ(progressed, 2);
+}
+
 TEST_F(VideoTest, IndexingReportsProgressAndCanBeCancelled)
 {
     video.open("/m/ep1.mkv");

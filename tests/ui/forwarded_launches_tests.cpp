@@ -495,7 +495,7 @@ private slots:
             QVERIFY(before.openFile(writeAss(dir.filePath(QStringLiteral("s/last.ass")), "l")));
         }
         start(1);
-        QObject *offer = named("homeOffer");
+        QObject *offer = named("homeContinue");
         QVERIFY(offer);
         QTRY_VERIFY(offer->property("visible").toBool());
         take({writeAss(dir.filePath(QStringLiteral("s/g.ass")), "g")});

@@ -284,6 +284,44 @@ TEST(SettingsImport, AegisubContextsPickThePanel)
     EXPECT_EQ(rowOf(plan, "shortcut:AUDIO_NEXT:A").value, SettingValue(std::string("Num 2")));
 }
 
+TEST(SettingsImport, AegisubSplitAtCursorGoesToTheLineEditor)
+{
+    const Plan plan = buildPlan({aegisub(R"({
+        "Default": {"edit/line/split/estimate": ["Ctrl-F5"], "edit/line/split/video": ["Ctrl-F7"],
+                    "edit/line/split/after": ["Ctrl-Shift-D"]},
+        "Subtitle Edit Box": {"edit/line/split/preserve": ["Ctrl-F6"]}
+    })")},
+                                linuxHost());
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_SPLIT_AT_CURSOR_ESTIMATE:E").value, SettingValue(std::string("Ctrl-F5")));
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_SPLIT_AT_CURSOR_KEEP:E").value, SettingValue(std::string("Ctrl-F6")));
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_SPLIT_AT_CURSOR_VIDEO:E").value, SettingValue(std::string("Ctrl-F7")));
+    EXPECT_EQ(rowOf(plan, "aegisub:Default:edit/line/split/after:Ctrl-Shift-D").reason, "HikariSub has no such command");
+}
+
+TEST(SettingsImport, AegisubRevertAndInsertOriginalGoToTheLineAsItWas)
+{
+    const Plan plan = buildPlan({aegisub(R"({
+        "Subtitle Edit Box": {"edit/revert": ["Ctrl-F8"], "edit/insert_original": ["Ctrl-F9"],
+                              "tool/translation_assistant/insert_original": ["Ctrl-F10"]}
+    })")},
+                                linuxHost());
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_REVERT_LINE:E").value, SettingValue(std::string("Ctrl-F8")));
+    EXPECT_EQ(rowOf(plan, "shortcut:EDITBOX_INSERT_AS_IT_WAS:E").value, SettingValue(std::string("Ctrl-F9")));
+    EXPECT_EQ(rowOf(plan, "aegisub:Subtitle Edit Box:tool/translation_assistant/insert_original:Ctrl-F10").reason,
+              "HikariSub has no Translation Assistant");
+}
+
+TEST(SettingsImport, AegisubKaraokeSplitAndJoinGoToTheGrid)
+{
+    const Plan plan = buildPlan({aegisub(R"({
+        "Default": {"edit/line/split/by_karaoke": ["Ctrl-K"]},
+        "Subtitle Grid": {"edit/line/join/as_karaoke": ["Ctrl-Shift-K"]}
+    })")},
+                                linuxHost());
+    EXPECT_EQ(rowOf(plan, "shortcut:GLOBAL_SPLIT_BY_KARAOKE:G").value, SettingValue(std::string("Ctrl-K")));
+    EXPECT_EQ(rowOf(plan, "shortcut:GLOBAL_JOIN_AS_KARAOKE:S").value, SettingValue(std::string("Ctrl-Shift-K")));
+}
+
 TEST(SettingsImport, AegisubVideoControlsImportToTheirCommands)
 {
     const Plan plan = buildPlan({aegisub(R"({
@@ -534,7 +572,7 @@ TEST(SettingsImport, EveryWorksheetActionReachesADestinationOrADisposition)
     std::string mainBody, audioBody;
     for (const auto &a : hotkeyActions()) {
         const int type = hotkeyType(a.id);
-        std::string line = std::string(a.symbol) + " " + "GSEVA"[type] + "=Ctrl-Alt-Shift-F12\r\n";
+        std::string line = std::string(a.symbol) + " " + "GSEVAN"[type] + "=Ctrl-Alt-Shift-F12\r\n";
         (type == AudioHotkey ? audioBody : mainBody) += line;
     }
     const Plan plan = buildPlan({hotkeys(mainBody), audioHotkeys(audioBody)}, linuxHost(), readBy(ReadBy::Windows));
@@ -545,7 +583,7 @@ TEST(SettingsImport, EveryWorksheetActionReachesADestinationOrADisposition)
         const int id = std::stoi(csv.at(1));
         ASSERT_EQ(hotkeyIdOf(symbol), id) << symbol;
         const int type = hotkeyType(id);
-        const std::string rowId = "shortcut:" + symbol + ":" + std::string(1, "GSEVA"[type]);
+        const std::string rowId = "shortcut:" + symbol + ":" + std::string(1, "GSEVAN"[type]);
         const PlanRow &row = rowOf(plan, rowId);
         EXPECT_EQ(row.binding, (HotkeyId{id, type})) << symbol;
         EXPECT_EQ(row.destination, symbol + " (" + std::string(hotkeyWindowName(type)) + ")");
@@ -572,7 +610,7 @@ TEST(SettingsImport, EveryWorksheetActionReachesADestinationOrADisposition)
         ASSERT_NE(it, map.end()) << a.symbol;
         bound += it->second.accel == "Ctrl-Alt-Shift-F12";
     }
-    EXPECT_EQ(bound, 440);
+    EXPECT_EQ(bound, 473);
 }
 
 TEST(SettingsImport, ConfigRecordsAreReadAsSetRawOptionsReadsThem)

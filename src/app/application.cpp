@@ -37,6 +37,7 @@
 #include "hikari/application/spell_checker.h"
 #include "hikari/application/legacy_dir.h"
 #include "hikari/application/video_matrix.h"
+#include "hikari/application/ycbcr_frame.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/video_properties.h"
 #include "hikari/application/tiers.h"
@@ -1155,6 +1156,21 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         hooks.lastCatalog = [this] { return m_settings->text("styles.lastCatalog"); };
         hooks.catalogChosen = [this](const QString &name) { m_settings->set("styles.lastCatalog", name); };
         hooks.projectRoot = [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); };
+        hooks.videoStill = [this]() -> std::optional<StyleManagerController::VideoStill> {
+            if (videoState() == application::VideoState::None)
+                return std::nullopt;
+            const auto &video = activeMedia().video->session();
+            auto frame = video.state() == application::VideoSession::State::Ready ? video.lastFrame() : nullptr;
+            if (!frame)
+                return std::nullopt;
+            const auto time = video.frameStart(frame->index).value_or(core::DocumentTime(0));
+            if (frame->stride > 0)
+                return StyleManagerController::VideoStill{std::move(frame), time};
+            auto converted = std::make_shared<application::IndexedFrame>();
+            if (!application::ycbcrToBgra(*frame, *converted))
+                return std::nullopt;
+            return StyleManagerController::VideoStill{std::move(converted), time};
+        };
         m_styleManager = std::make_unique<StyleManagerController>(std::filesystem::path(catalogDir.toStdU16String()), std::move(hooks));
         m_files->setNewFileStyles([this]() -> std::optional<application::NewFileStyles> {
             const auto &window = views(m_workspace.activeWindow());
@@ -2092,6 +2108,8 @@ void Application::makeViews(WindowViews &v, int shellWindow)
                                    [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
     v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
                                  [this](bool show) { m_settings->set("editor.hideTags", !show); });
+    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
+                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
     v.editor->setMoveTags(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     v.shell->setRunMarks(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     connect(v.editor.get(), &ui::LineEditorController::frameDisplayChanged, this, [&v] {
@@ -2367,6 +2385,7 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
     v.editor->addBeforeHistoryMove([effects] { effects->commit(); });
     effects->setLuaNodes([this] { return &luaNodes(); });
     effects->setGlyphs([this] { return &glyphOutlines(); });
+    effects->setUrlOpener([](const QUrl &url) { return backends::desktop::openUrl(url); });
     effects->setAudio([this]() -> std::optional<const application::DisplayAudio *> {
         ui::AudioController *audio = activeMedia().audio.get();
         if (!audio || !audio->box().isOpen())
@@ -4815,6 +4834,12 @@ bool Application::splitLines(const QString &kind)
                                                                                        : application::FrameAnimations::Keep;
         return runFilter([&](application::EditSession &s) { return application::splitIntoFrames(s, timebase, animations, shown); });
     }
+    if (kind == QLatin1String("karaoke")) {
+        holdMeasuredFonts();
+        ui::QtTextMeasurePort measure;
+        auto *layout = m_settings->boolean("grid.splitKaraokeKeepLayout") ? &measure : nullptr;
+        return runFilter([&](application::EditSession &s) { return application::splitByKaraoke(s, layout, shown); });
+    }
     const auto text = kind == QLatin1String("chars")   ? application::SplitText::Characters
                       : kind == QLatin1String("words") ? application::SplitText::Words
                       : kind == QLatin1String("wraps") ? application::SplitText::Wraps
@@ -6516,21 +6541,51 @@ void Application::replaceFindResults(const QString &replacement)
 
 void Application::checkResolution()
 {
+    if (const auto question = resolutionQuestion())
+        emit resolutionMismatch(*question);
+}
+
+std::optional<QVariantMap> Application::resolutionQuestion() const
+{
     auto *session = targetSession();
     const auto &video = activeMedia().video->session();
     if (!askForBadResolution() || !session || targetUntitled() ||
         session->document().format() != core::SubtitleFormat::Ass ||
         video.state() != application::VideoSession::State::Ready || !video.lastFrame())
-        return;
+        return std::nullopt;
     const auto subs = application::scriptResolution(session->document());
     const auto geometry = video.sourceGeometry();
-    const int width = geometry.width, height = geometry.height;
-    if (subs.width == width && subs.height == height)
-        return;
-    emit resolutionMismatch({{QStringLiteral("subsWidth"), subs.width},
-                             {QStringLiteral("subsHeight"), subs.height},
-                             {QStringLiteral("videoWidth"), width},
-                             {QStringLiteral("videoHeight"), height}});
+    const application::Resolution size{geometry.width, geometry.height};
+    if (subs == size)
+        return std::nullopt;
+    const bool same = application::sameShape(subs, size);
+    const double grown = (double(size.width) / subs.width + double(size.height) / subs.height) / 2;
+    const QString shape = same ? (grown > 1 ? QStringLiteral("bigger") : QStringLiteral("smaller"))
+                          : double(size.width) / size.height > double(subs.width) / subs.height ? QStringLiteral("wider")
+                                                                                                : QStringLiteral("taller");
+    return QVariantMap{{QStringLiteral("subsWidth"), subs.width},
+                       {QStringLiteral("subsHeight"), subs.height},
+                       {QStringLiteral("videoWidth"), size.width},
+                       {QStringLiteral("videoHeight"), size.height},
+                       {QStringLiteral("sameShape"), same},
+                       {QStringLiteral("shape"), shape},
+                       {QStringLiteral("percent"), std::max(1, int(std::lround(std::abs(grown - 1) * 100)))},
+                       {QStringLiteral("missingLayout"), missingLayoutAsks()}};
+}
+
+bool Application::missingLayoutAsks() const
+{
+    auto *session = targetSession();
+    const auto &video = activeMedia().video->session();
+    if (!m_askVideoProperties || video.dummy() || !session || session->document().format() != core::SubtitleFormat::Ass ||
+        static_cast<application::VideoPropertyAction>(m_settings->integer("video.missingLayoutRes")) !=
+            application::VideoPropertyAction::Ask)
+        return false;
+    const auto geometry = video.sourceGeometry();
+    return application::checkLayoutResolution(
+               session->document(), {geometry.width, geometry.height},
+               static_cast<application::LayoutResMismatch>(m_settings->integer("video.layoutResMismatch")))
+               .question == application::LayoutQuestion::Missing;
 }
 
 QVariantMap Application::resampleValues() const
@@ -6581,18 +6636,40 @@ bool Application::resample(int subsWidth, int subsHeight, int width, int height,
                             {edge(0), edge(1), edge(2), edge(3)}, matrix.toStdString());
 }
 
-bool Application::matchVideoResolution(int option)
+QImage Application::shownFrame() const
+{
+    const auto frame = activeMedia().video->session().lastFrame();
+    if (!frame || frame->ycbcr || frame->width <= 0 || frame->height <= 0)
+        return {};
+    return QImage(reinterpret_cast<const uchar *>(frame->bgra.data()), frame->width, frame->height, frame->stride,
+                  QImage::Format_RGB32)
+        .copy();
+}
+
+bool Application::matchVideoResolution(int option, bool setLayout)
 {
     const auto values = resampleValues();
     if (values.isEmpty())
         return false;
+    const application::Resolution video{values.value(QStringLiteral("videoWidth")).toInt(),
+                                        values.value(QStringLiteral("videoHeight")).toInt()};
+    const auto layout = setLayout ? std::optional(video) : std::nullopt;
+    if (option == 3) {
+        if (!layout)
+            return true;
+        auto *session = targetSession();
+        const bool done = session && application::setLayoutResolution(*session, *layout).has_value();
+        if (done)
+            refreshViews();
+        return done;
+    }
     return changeResolution(values.value(QStringLiteral("subsWidth")).toInt(), values.value(QStringLiteral("subsHeight")).toInt(),
-                            values.value(QStringLiteral("videoWidth")).toInt(), values.value(QStringLiteral("videoHeight")).toInt(),
-                            option != 0, option == 2, true);
+                            video.width, video.height, option != 0, option == 2, true, {}, {}, layout);
 }
 
 bool Application::changeResolution(int fromWidth, int fromHeight, int width, int height, bool resample, bool stretch,
-                                   bool adjustRotations, application::Edges edges, const std::string &matrix)
+                                   bool adjustRotations, application::Edges edges, const std::string &matrix,
+                                   std::optional<application::Resolution> layout)
 {
     auto *session = targetSession();
     if (!session)
@@ -6603,6 +6680,7 @@ bool Application::changeResolution(int fromWidth, int fromHeight, int width, int
     options.edges = edges;
     options.matrix = matrix;
     options.adjustRotations = adjustRotations;
+    options.layout = layout;
     const auto &video = activeMedia().video->session();
     if (video.state() == application::VideoSession::State::Ready && video.lastFrame())
         options.frameHeight = video.lastFrame()->height;
@@ -6714,6 +6792,9 @@ void Application::checkLayoutResolution()
     if (check.question == application::LayoutQuestion::None)
         return;
     const bool missing = check.question == application::LayoutQuestion::Missing;
+    const auto action = static_cast<application::VideoPropertyAction>(m_settings->integer("video.missingLayoutRes"));
+    if (missing && action == application::VideoPropertyAction::Ask && resolutionQuestion())
+        return;
     const QVariantMap question{{QStringLiteral("kind"), missing ? QStringLiteral("missingLayoutRes") : QStringLiteral("layoutResMismatch")},
                                {QStringLiteral("video"), QString::fromStdString(video.path())},
                                {QStringLiteral("videoSize"), sizeOf(size)},
@@ -6724,7 +6805,7 @@ void Application::checkLayoutResolution()
         emit videoPropertyQuestion(question);
         return;
     }
-    switch (static_cast<application::VideoPropertyAction>(m_settings->integer("video.missingLayoutRes"))) {
+    switch (action) {
     case application::VideoPropertyAction::Ask: emit videoPropertyQuestion(question); break;
     case application::VideoPropertyAction::Set: answerVideoProperty(question, 1); break;
     case application::VideoPropertyAction::SetToPlayRes: answerVideoProperty(question, 2); break;
@@ -7237,6 +7318,73 @@ void Application::cycleGridTagsMode()
     });
 }
 
+std::optional<std::pair<core::LineRecord, std::size_t>> Application::lineAtCursor(int role, int position) const
+{
+    const auto *session = targetSession();
+    if (!session || role != 0 || position < 0 || !editor().editable() || !session->selection().active)
+        return std::nullopt;
+    const core::LineId active = *session->selection().active;
+    std::optional<core::LineRecord> line = session->draftLine() == active ? session->draftRecord() : std::nullopt;
+    if (!line)
+        for (const auto *l : session->document().lines())
+            if (l->id == active)
+                line = *l;
+    if (!line)
+        return std::nullopt;
+    const auto raw = core::toUtf16(line->text);
+    const auto shown = static_cast<std::size_t>(position);
+    const std::size_t cursor = editor().showTags() ? std::min(shown, raw.size()) : core::rawOffset(core::project(raw), shown, true);
+    return std::pair{std::move(*line), cursor};
+}
+
+bool Application::canSplitAtCursor(int role, int position) const
+{
+    const auto at = lineAtCursor(role, position);
+    return at && application::splitTextAt(core::toUtf16(at->first.text), at->second).has_value();
+}
+
+bool Application::splitAtCursor(const QString &times, int role, int position)
+{
+    const auto kind = times == QLatin1String("estimate") ? application::SplitTimes::Estimate
+                      : times == QLatin1String("keep")   ? application::SplitTimes::Keep
+                      : times == QLatin1String("video")  ? application::SplitTimes::Video
+                                                         : std::optional<application::SplitTimes>();
+    const auto at = lineAtCursor(role, position);
+    if (!kind || !at)
+        return false;
+    editor().commit();
+    const auto *session = targetSession();
+    const bool pending = session && session->draftLine() == at->first.id;
+    const auto &video = activeMedia().video->session();
+    const auto frame = video.reportedFrame();
+    const auto shownStart = frame ? video.frameStart(*frame) : std::nullopt;
+    if (*kind == application::SplitTimes::Video && !shownStart)
+        return false;
+    const std::int64_t videoMs = shownStart ? shownStart->microseconds() / 1000 : 0;
+    const auto timebase = video.legacyTimebase();
+    std::optional<application::CommandRefusal> refused;
+    const bool done = runFilter([&](application::EditSession &s) -> std::expected<void, application::CommandRefusal> {
+        if (pending)
+            return std::unexpected(*(refused = application::CommandRefusal::InvalidDraft));
+        auto ran = application::splitAtCursor(s, at->first.id, at->second, *kind, timebase, videoMs);
+        if (!ran)
+            refused = ran.error();
+        return ran;
+    });
+    if (refused) {
+        const QString shown = *refused == application::CommandRefusal::Invalid
+                                  //: Status bar when Split at the cursor would leave a half with no text
+                                  ? QCoreApplication::translate("HikariSub.Editor", "Nothing to split: both halves need text.")
+                                  : refusalText(*refused);
+        shell().setStatusText(shown);
+        QTimer::singleShot(5000, Qt::PreciseTimer, this, [this, shown] {
+            if (shell().statusText() == shown)
+                shell().setStatusText(QString());
+        });
+    }
+    return done;
+}
+
 bool Application::deleteText()
 {
     auto *session = targetSession();
@@ -7301,6 +7449,7 @@ bool Application::joinLines(const QString &kind)
                        : kind == QLatin1String("next")   ? JoinKind::WithNext
                        : kind == QLatin1String("first")  ? JoinKind::KeepFirst
                        : kind == QLatin1String("last")   ? JoinKind::KeepLast
+                       : kind == QLatin1String("karaoke") ? JoinKind::AsKaraoke
                                                          : JoinKind::Join;
     const bool done = application::joinLines(*session, k).has_value();
     editor().reloadFromSession();
@@ -7805,6 +7954,9 @@ void Application::settingChanged(const QString &id)
     else if (id == QLatin1String("editor.hideTags") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowTags(!m_settings->boolean("editor.hideTags"));
+    else if (id == QLatin1String("editor.showAsItWas") && !m_resettingSettings)
+        for (auto *views : allViews())
+            views->editor->setShowAsItWas(m_settings->boolean("editor.showAsItWas"));
     else if (id == QLatin1String("editor.timesToFramesSwitch") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowFrames(m_settings->boolean("editor.timesToFramesSwitch"));

@@ -137,14 +137,13 @@ class TabLayoutsTest : public QObject {
     }
     void dismissMismatch()
     {
-        auto *host = window()->findChild<QObject *>(QStringLiteral("messages"));
-        QQuickWindow *box = nullptr;
-        if (host && QTest::qWaitFor([&] {
-                box = qvariant_cast<QQuickWindow *>(host->property("box"));
-                return box && box->isVisible() && box->title() == QLatin1String("Open video");
+        QQuickWindow *question = nullptr;
+        if (QTest::qWaitFor([&] {
+                question = window()->findChild<QQuickWindow *>(QStringLiteral("resolutionQuestion"));
+                return question && question->isVisible();
             }, 3000)) {
-            QMetaObject::invokeMethod(box, "answer", Q_ARG(QVariant, QStringLiteral("keep")));
-            QTRY_VERIFY(!box->isVisible());
+            QMetaObject::invokeMethod(question, "reject");
+            QTRY_VERIFY(!question->isVisible());
         }
     }
     void loadSession(const QString &path)
@@ -476,9 +475,9 @@ private slots:
         for (const char *dock : {"videoDock", "audioDock", "editorDock", "gridDock", "referenceDock", "timingDock",
                                  "searchDock", "automationDock", "originalDock", "logDock", "spellDock", "stylesDock",
                                  "templateDock", "postprocessorDock", "qcNotesDock", "reviewDock", "agentDock",
-                                 "nodeGraphDock", "nodeInspectorDock", "nodeSourcesDock", "explorerDock"})
+                                 "nodeGraphDock", "nodeInspectorDock", "nodeSourcesDock", "explorerDock", "historyDock"})
             closedShown += isOpen(dock) ? 0 : 1;
-        QVERIFY(closedShown < 18);
+        QVERIFY(closedShown < 19);
         window()->close();
         QTRY_VERIFY(!window()->isVisible());
         const auto session = readSession(application->lastSessionPath());

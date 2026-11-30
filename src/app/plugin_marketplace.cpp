@@ -202,6 +202,7 @@ PluginMarketplace::PluginMarketplace(PluginManager &manager, ui::SettingsStore *
     m_timer.setInterval(kDayMs);
     connect(&m_timer, &QTimer::timeout, this, &PluginMarketplace::refresh);
     connect(&m_manager, &PluginManager::pluginsChanged, this, &PluginMarketplace::rebuild);
+    connect(&m_manager, &PluginManager::pluginsChanged, this, &PluginMarketplace::fetchTexts);
     connect(&m_manager, &PluginManager::pluginsChanged, this, &PluginMarketplace::queueUpdates, Qt::QueuedConnection);
     if (m_settings)
         connect(m_settings, &ui::SettingsStore::changed, this, [this](const QString &id) {
@@ -362,6 +363,8 @@ void PluginMarketplace::indexFinished()
     }
     if (read->serial > highest && !m_highestSerialFile.isEmpty())
         plugins::saveHighestSerial(m_highestSerialFile.toStdU16String(), read->serial);
+    if (!m_index || m_index->serial != read->serial)
+        m_texts = {};
     m_index = std::move(*read);
     m_status = QStringLiteral("ready");
     m_problem.clear();
@@ -370,6 +373,41 @@ void PluginMarketplace::indexFinished()
     rebuild();
     queueUpdates();
     followLink();
+    fetchTexts();
+}
+
+void PluginMarketplace::fetchTexts()
+{
+    if (!m_index || m_manager.language().empty() || m_textsSerialTried == m_index->serial || m_textsReply || m_textsSignatureReply)
+        return;
+    m_textsSerialTried = m_index->serial;
+    m_textsReply = get(m_feed.base.resolved(QUrl(QStringLiteral("index-i18n.json"))), qint64(plugins::kMaxIndexTextsBytes));
+    m_textsSignatureReply =
+        get(m_feed.base.resolved(QUrl(QStringLiteral("index-i18n.json.minisig"))), qint64(minisign::kMaxSignatureBytes));
+    connect(m_textsReply, &QNetworkReply::finished, this, &PluginMarketplace::textsFinished);
+    connect(m_textsSignatureReply, &QNetworkReply::finished, this, &PluginMarketplace::textsFinished);
+}
+
+void PluginMarketplace::textsFinished()
+{
+    if (!m_textsReply || !m_textsSignatureReply || !m_textsReply->isFinished() || !m_textsSignatureReply->isFinished())
+        return;
+    QNetworkReply *texts = m_textsReply;
+    QNetworkReply *signature = m_textsSignatureReply;
+    m_textsReply.clear();
+    m_textsSignatureReply.clear();
+    texts->deleteLater();
+    signature->deleteLater();
+    if (!m_index || !failure(texts).isEmpty() || !failure(signature).isEmpty())
+        return;
+    const QByteArray body = texts->readAll();
+    const QByteArray minisig = signature->readAll();
+    auto read = plugins::readIndexTexts(bytes(body), std::string_view(minisig.constData(), std::size_t(minisig.size())),
+                                        m_feed.keys, m_index->serial);
+    if (!read)
+        return;
+    m_texts = std::move(*read);
+    rebuild();
 }
 
 void PluginMarketplace::revoke()
@@ -414,11 +452,30 @@ void PluginMarketplace::queueUpdates()
     nextUpdate();
 }
 
+void PluginMarketplace::updateAll()
+{
+    if (!m_index)
+        return;
+    const plugins::Registry registry = installedPlugins(m_manager);
+    for (const auto &[id, entry] : registry) {
+        const plugins::Listing *listing = m_index->find(id);
+        const plugins::ListedVersion *runnable = listing ? listing->newest(api::kApiVersion) : nullptr;
+        if (!runnable || entry.source != plugins::Source::Marketplace || entry.revoked ||
+            entry.key != listing->publicKey || plugins::compareVersions(runnable->version, entry.version) <= 0 ||
+            runnable->version == entry.skip || runnable->version == entry.held || m_queue.contains(text(id)) || m_waiting.contains(text(id)) ||
+            (m_updateReply && m_updating == text(id)))
+            continue;
+        m_queue << text(id);
+    }
+    nextUpdate();
+}
+
 void PluginMarketplace::nextUpdate()
 {
     if (m_updateReply || m_queue.isEmpty())
         return;
     const QString id = m_queue.takeFirst();
+    m_updating = id;
     const plugins::Listing *listing = m_index ? m_index->find(id.toStdString()) : nullptr;
     const plugins::ListedVersion *listed = listing ? listing->newest(api::kApiVersion) : nullptr;
     const QUrl url = listed ? QUrl(text(listed->url)) : QUrl();
@@ -507,7 +564,8 @@ void PluginMarketplace::rebuild()
         const auto newest = std::ranges::find_if(listing.versions, [](const plugins::ListedVersion &v) { return !v.revoked; });
         if (newest == listing.versions.end())
             continue;
-        const plugins::ListedVersion &shown = runnable ? *runnable : *newest;
+        const plugins::ListedVersion shown =
+            plugins::inLanguage(runnable ? *runnable : *newest, listing.id, m_texts, m_manager.language());
         const auto installed = registry.find(listing.id);
         QString action = QStringLiteral("install");
         if (!runnable)

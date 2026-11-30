@@ -9,6 +9,8 @@ Pane {
     id: root
     objectName: "nodeGraphPanel"
     required property NodeEffectsController controller
+    property QtObject hotkeys: null
+    readonly property Item keyTarget: viewport
     padding: 0
     implicitWidth: 640
     implicitHeight: 480
@@ -28,6 +30,14 @@ Pane {
     property var target: null
     property string refusal: ""
     property real fittedFor: -1
+    property var hoveredWire: null
+    property var selectedWire: null
+    property var landingWire: null
+    property string renaming: ""
+    property var dragBy: null
+    property var box: null
+    property bool spaceHeld: false
+    property bool minimapShown: false
 
     readonly property bool editable: controller.editable && !controller.newerFormat
 
@@ -53,7 +63,42 @@ Pane {
         return headerHeight + rowCount(n) * rowHeight + 6
     }
     function position(n) {
-        return positions[n.id] ?? Qt.point(n.x, n.y)
+        const at = positions[n.id] ?? Qt.point(n.x, n.y)
+        return follows(n.id) ? Qt.point(at.x + dragBy.dx, at.y + dragBy.dy) : at
+    }
+    function follows(id) {
+        return !!dragBy && dragBy.lead !== id && controller.selection.indexOf(id) >= 0
+    }
+    function touched(a, b) {
+        const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x), top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y)
+        return controller.nodes.filter(n => {
+            const p = position(n)
+            return p.x <= right && p.x + nodeWidth >= left && p.y <= bottom && p.y + nodeHeight(n) >= top
+        }).map(n => n.id)
+    }
+    function selectBox(ids, modifiers) {
+        if (modifiers & Qt.ControlModifier) {
+            const chosen = controller.selection.slice()
+            for (const id of ids) {
+                const at = chosen.indexOf(id)
+                if (at >= 0)
+                    chosen.splice(at, 1)
+                else
+                    chosen.push(id)
+            }
+            controller.selection = chosen
+        } else if (modifiers & Qt.ShiftModifier) {
+            controller.selection = controller.selection.concat(ids.filter(id => controller.selection.indexOf(id) < 0))
+        } else {
+            controller.selection = ids
+        }
+    }
+    function pastePoint() {
+        return pointer.hovered ? pointer.point.position : Qt.point(viewport.width / 2, viewport.height / 2)
+    }
+    function pasteAt(point) {
+        const world = toWorld(point)
+        return controller.paste(Math.round(world.x), Math.round(world.y)).length > 0
     }
     function inputPoint(n, name) {
         const p = position(n)
@@ -80,6 +125,129 @@ Pane {
             return { node: n.id, port: row >= 0 && row < n.inputs.length ? n.inputs[row].name : "" }
         }
         return null
+    }
+    function sameWire(a, b) {
+        return !!a && !!b && a.toNode === b.toNode && a.toPort === b.toPort
+               && a.fromNode === b.fromNode && a.fromPort === b.fromPort
+    }
+    function wireEnds(w) {
+        const a = nodeById(w.fromNode), b = nodeById(w.toNode)
+        return a && b ? { a: outputPoint(a, w.fromPort), b: inputPoint(b, w.toPort) } : null
+    }
+    function wirePoint(ends, t) {
+        const dx = Math.max(30, Math.abs(ends.b.x - ends.a.x) / 2)
+        const u = 1 - t
+        const x = u * u * u * ends.a.x + 3 * u * u * t * (ends.a.x + dx) + 3 * u * t * t * (ends.b.x - dx) + t * t * t * ends.b.x
+        const y = u * u * u * ends.a.y + 3 * u * u * t * ends.a.y + 3 * u * t * t * ends.b.y + t * t * t * ends.b.y
+        return Qt.point(x, y)
+    }
+    function wireAt(world, except) {
+        const reach = 6 / zoom
+        let best = null, bestDistance = reach
+        for (const w of controller.wires) {
+            if (except && (w.fromNode === except || w.toNode === except))
+                continue
+            const ends = wireEnds(w)
+            if (!ends)
+                continue
+            let last = ends.a
+            for (let i = 1; i <= 32; ++i) {
+                const next = wirePoint(ends, i / 32)
+                const sx = next.x - last.x, sy = next.y - last.y
+                const length = sx * sx + sy * sy
+                const t = length > 0 ? Math.max(0, Math.min(1, ((world.x - last.x) * sx + (world.y - last.y) * sy) / length)) : 0
+                const d = Math.hypot(world.x - last.x - t * sx, world.y - last.y - t * sy)
+                if (d < bestDistance) {
+                    bestDistance = d
+                    best = w
+                }
+                last = next
+            }
+        }
+        return best
+    }
+    function wireLength(w) {
+        const ends = w ? wireEnds(w) : null
+        if (!ends)
+            return 0
+        let length = 0, last = ends.a
+        for (let i = 1; i <= 16; ++i) {
+            const next = wirePoint(ends, i / 16)
+            length += Math.hypot(next.x - last.x, next.y - last.y)
+            last = next
+        }
+        return length * zoom
+    }
+    function wireMiddle(w) {
+        const ends = w ? wireEnds(w) : null
+        if (!ends)
+            return null
+        const m = wirePoint(ends, 0.5)
+        return Qt.point(m.x * zoom + panX, m.y * zoom + panY)
+    }
+    function selectWire(w) {
+        selectedWire = w
+        if (w)
+            controller.selection = []
+        wires.requestPaint()
+    }
+    function removeWire(w) {
+        if (!w || !editable)
+            return
+        controller.disconnectInput(w.toNode, w.toPort)
+        if (sameWire(w, selectedWire))
+            selectedWire = null
+        if (sameWire(w, hoveredWire))
+            hoveredWire = null
+    }
+    function goTo(id) {
+        select(id, false)
+        centreOn(id)
+    }
+    function openAdd(point) {
+        addPopup.openAt(point, null, "")
+    }
+    function openInsert(w, point) {
+        addPopup.openForInsert(point ?? wireMiddle(w), w)
+    }
+    function startRename(id) {
+        if (editable && nodeById(id))
+            renaming = id
+    }
+    function finishRename(to) {
+        const from = renaming
+        if (from === "" || to === from || controller.nodeNameRefusal(from, to) !== "")
+            return false
+        renaming = ""
+        controller.renameNode(from, to)
+        select(to, false)
+        viewport.forceActiveFocus()
+        return true
+    }
+    function cancelRename() {
+        renaming = ""
+        viewport.forceActiveFocus()
+    }
+    function landing(card) {
+        const middle = Qt.point(card.x + nodeWidth / 2, card.y + headerHeight / 2)
+        const w = wireAt(middle, card.node.id)
+        return w && controller.fitsOnWire(card.node.id, w.fromNode, w.fromPort, w.toNode, w.toPort) ? w : null
+    }
+    function cardPoint(id) {
+        const n = nodeById(id)
+        if (!n)
+            return Qt.point(viewport.width / 2, viewport.height / 2)
+        const p = position(n)
+        return Qt.point(p.x * zoom + panX + 12, p.y * zoom + panY + headerHeight * zoom)
+    }
+    function openMenuFromKeys() {
+        if (selectedWire) {
+            menus.openWire(selectedWire, wireMiddle(selectedWire) ?? Qt.point(viewport.width / 2, viewport.height / 2))
+        } else if (controller.selection.length > 0) {
+            menus.openNode(controller.selection.slice(), cardPoint(controller.selection[0]))
+        } else {
+            menus.openCanvas(Qt.point(viewport.width / 2, viewport.height / 2))
+        }
     }
     function portColour(type) {
         return Theme.ports[type] ?? Theme.muted
@@ -153,11 +321,8 @@ Pane {
         }
     }
     function nudge(dx, dy) {
-        const n = nodeById(controller.selected)
-        if (!n || !editable)
-            return
-        const p = position(n)
-        controller.moveNode(n.id, p.x + dx * gridStep, p.y + dy * gridStep)
+        if (controller.selection.length > 0 && editable)
+            controller.moveNodes(controller.selection, dx * gridStep, dy * gridStep)
     }
     function zoomAt(point, to) {
         const z = Math.min(2, Math.max(0.25, to))
@@ -167,7 +332,99 @@ Pane {
         panY = point.y - world.y * z
     }
     function fit() {
-        const nodes = controller.nodes
+        fitNodes(controller.nodes)
+    }
+    function frameSelection() {
+        const chosen = controller.nodes.filter(n => controller.selection.indexOf(n.id) >= 0)
+        fitNodes(chosen.length > 0 ? chosen : controller.nodes)
+    }
+    function withKey(label, command) {
+        const key = MenuKeys.text(command, MenuKeys.windowOf(command)).replace(/(Ctrl|Shift|Alt|Meta|Win|Cmd)-/g, "$1+")
+        return key ? label + " (" + key + ")" : label
+    }
+    function zoomBy(factor) {
+        zoomAt(Qt.point(viewport.width / 2, viewport.height / 2), zoom * factor)
+    }
+    // MUST KILL: actionFor's first argument is a magic int hotkey window (5 Node graph)
+    function action(event) {
+        return hotkeys ? hotkeys.actionFor(5, event.key, event.modifiers) : ""
+    }
+    function describedNode() {
+        const n = controller.selection.length === 1 ? nodeById(controller.selected) : null
+        return n && n.known && !n.type.startsWith("plugin:") ? n : null
+    }
+    function claims(symbol) {
+        switch (symbol) {
+        case "": return false
+        case "NODE_GRAPH_ABOUT": return describedNode() !== null
+        case "NODE_GRAPH_RENAME": return editable && controller.selection.length === 1
+        case "NODE_GRAPH_COPY": return controller.selection.length > 0
+        case "NODE_GRAPH_CUT":
+        case "NODE_GRAPH_DUPLICATE": return editable && controller.selection.length > 0
+        case "NODE_GRAPH_PASTE": return editable && controller.canPaste
+        default: return true
+        }
+    }
+    function runHotkey(symbol) {
+        if (!controller.hasGraph)
+            return false
+        const edits = ["NODE_GRAPH_ADD_NODE", "NODE_GRAPH_DELETE", "NODE_GRAPH_GROUP", "NODE_GRAPH_RENAME", "NODE_GRAPH_CUT",
+                       "NODE_GRAPH_PASTE", "NODE_GRAPH_DUPLICATE", "NODE_GRAPH_MOVE_LEFT",
+                       "NODE_GRAPH_MOVE_RIGHT", "NODE_GRAPH_MOVE_UP", "NODE_GRAPH_MOVE_DOWN"]
+        if (edits.indexOf(symbol) >= 0 && !editable)
+            return false
+        switch (symbol) {
+        case "NODE_GRAPH_ADD_NODE": addPopup.openAt(null, null, ""); break
+        case "NODE_GRAPH_SELECT_ALL": controller.selection = controller.nodes.map(n => n.id); break
+        case "NODE_GRAPH_DELETE":
+            if (selectedWire)
+                removeWire(selectedWire)
+            else
+                controller.removeSelected()
+            break
+        case "NODE_GRAPH_RENAME":
+            if (controller.selection.length !== 1)
+                return false
+            startRename(controller.selection[0])
+            break
+        case "NODE_GRAPH_COPY": return controller.copySelection()
+        case "NODE_GRAPH_CUT": return controller.cutSelection()
+        case "NODE_GRAPH_PASTE": return pasteAt(pastePoint())
+        case "NODE_GRAPH_DUPLICATE": return controller.duplicateSelection().length > 0
+        case "NODE_GRAPH_ABOUT": {
+            const n = describedNode()
+            if (!n)
+                return false
+            controller.openNodeGuide(n.type)
+            break
+        }
+        case "NODE_GRAPH_GROUP": controller.groupSelection(); break
+        case "NODE_GRAPH_ENTER_GROUP": {
+            const n = nodeById(controller.selected)
+            if (!n || !n.group)
+                return false
+            controller.enterGroup(n.id)
+            break
+        }
+        case "NODE_GRAPH_LEAVE_GROUP": controller.leaveGroup(); break
+        case "NODE_GRAPH_FIT": fit(); break
+        case "NODE_GRAPH_FRAME_SELECTION": frameSelection(); break
+        case "NODE_GRAPH_ZOOM_100": zoomAt(Qt.point(viewport.width / 2, viewport.height / 2), 1); break
+        case "NODE_GRAPH_ZOOM_IN": zoomBy(1.25); break
+        case "NODE_GRAPH_ZOOM_OUT": zoomBy(1 / 1.25); break
+        case "NODE_GRAPH_SELECT_LEFT": step(-1, 0); break
+        case "NODE_GRAPH_SELECT_RIGHT": step(1, 0); break
+        case "NODE_GRAPH_SELECT_UP": step(0, -1); break
+        case "NODE_GRAPH_SELECT_DOWN": step(0, 1); break
+        case "NODE_GRAPH_MOVE_LEFT": nudge(-1, 0); break
+        case "NODE_GRAPH_MOVE_RIGHT": nudge(1, 0); break
+        case "NODE_GRAPH_MOVE_UP": nudge(0, -1); break
+        case "NODE_GRAPH_MOVE_DOWN": nudge(0, 1); break
+        default: return false
+        }
+        return true
+    }
+    function fitNodes(nodes) {
         if (nodes.length === 0 || viewport.width <= 0) {
             zoom = 1
             panX = 40
@@ -246,6 +503,16 @@ Pane {
     function addAt(type) {
         const at = addPopup.at ?? Qt.point(viewport.width / 2, viewport.height / 2)
         const world = toWorld(at)
+        const into = addPopup.into
+        if (into) {
+            const inserted = controller.insertNodeOnWire(type, Math.round(world.x - nodeWidth / 2), Math.round(world.y - headerHeight),
+                                                         into.fromNode, into.fromPort, into.toNode, into.toPort)
+            if (inserted === "")
+                showRefusal(qsTr("That node doesn’t fit into this wire."))
+            selectedWire = null
+            viewport.forceActiveFocus()
+            return inserted
+        }
         const from = addPopup.from
         const id = controller.addNode(type, Math.round(world.x), Math.round(world.y - (from ? headerHeight + rowHeight / 2 : 0)),
                                       from ? from.fromNode : "", from ? from.fromPort : "")
@@ -269,12 +536,20 @@ Pane {
                 Qt.callLater(root.fit)
             }
         }
-        function onSelectionChanged() { wires.requestPaint() }
+        function onSelectionChanged() {
+            if (root.controller.selection.length > 0)
+                root.selectedWire = null
+            wires.requestPaint()
+        }
     }
     onZoomChanged: { grid.requestPaint(); wires.requestPaint() }
     onPanXChanged: { grid.requestPaint(); wires.requestPaint() }
     onPanYChanged: { grid.requestPaint(); wires.requestPaint() }
     onPendingChanged: wires.requestPaint()
+    onHoveredWireChanged: wires.requestPaint()
+    onSelectedWireChanged: wires.requestPaint()
+    onLandingWireChanged: wires.requestPaint()
+    onDragByChanged: wires.requestPaint()
     Connections {
         target: Theme
         function onChanged() { grid.requestPaint(); wires.requestPaint() }
@@ -326,18 +601,44 @@ Pane {
                   + " · " + (root.controller.wires.length === 1 ? qsTr("1 wire") : qsTr("%n wires", "", root.controller.wires.length))
         }
         IconToolButton {
+            objectName: "nodeGraphZoomOut"
+            visible: root.controller.hasGraph
+            Layout.leftMargin: 6
+            iconRole: "zoom-out"
+            text: qsTr("Zoom out")
+            tip: root.withKey(text, "NODE_GRAPH_ZOOM_OUT")
+            enabled: root.zoom > 0.25
+            focusPolicy: Qt.NoFocus
+            onClicked: root.zoomBy(1 / 1.25)
+        }
+        ToolButton {
+            objectName: "nodeGraphZoom"
+            visible: root.controller.hasGraph
+            //: The canvas zoom: "100 %"
+            text: qsTr("%1 %").arg(Math.round(root.zoom * 100))
+            focusPolicy: Qt.NoFocus
+            Accessible.name: qsTr("Reset to 100 %")
+            ToolTip.visible: hovered
+            ToolTip.text: root.withKey(Accessible.name, "NODE_GRAPH_ZOOM_100")
+            onClicked: root.zoomAt(Qt.point(viewport.width / 2, viewport.height / 2), 1)
+        }
+        IconToolButton {
+            objectName: "nodeGraphZoomIn"
+            visible: root.controller.hasGraph
+            iconRole: "zoom-in"
+            text: qsTr("Zoom in")
+            tip: root.withKey(text, "NODE_GRAPH_ZOOM_IN")
+            enabled: root.zoom < 2
+            focusPolicy: Qt.NoFocus
+            onClicked: root.zoomBy(1.25)
+        }
+        IconToolButton {
             objectName: "nodeGraphFit"
             iconRole: "zoom-reset"
             text: qsTr("Fit the graph in view")
+            tip: root.withKey(text, "NODE_GRAPH_FIT")
             enabled: root.controller.hasGraph
             onClicked: root.fit()
-        }
-        Label {
-            objectName: "nodeGraphZoom"
-            visible: root.controller.hasGraph
-            color: Theme.muted
-            //: The canvas zoom: "100 %"
-            text: qsTr("%1 %").arg(Math.round(root.zoom * 100))
         }
     }
 
@@ -351,6 +652,7 @@ Pane {
         activeFocusOnTab: true
         Accessible.role: Accessible.Pane
         Accessible.name: qsTr("Graph")
+        MenuKey.onRequested: root.openMenuFromKeys()
         onWidthChanged: if (root.fittedFor >= 0 && width > 0 && root.zoom === 1 && root.panX === 40) root.fit()
 
         Rectangle {
@@ -373,32 +675,93 @@ Pane {
                         ctx.fillRect(Math.round(x), Math.round(y), size, size)
             }
         }
+        HoverHandler {
+            id: pointer
+        }
         MouseArea {
             id: background
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            hoverEnabled: true
+            cursorShape: panning ? Qt.ClosedHandCursor : root.spaceHeld ? Qt.OpenHandCursor : Qt.ArrowCursor
             property point last
-            property bool panned: false
+            property point start
+            property bool panning: false
+            property bool moved: false
             onPressed: mouse => {
                 viewport.forceActiveFocus()
                 last = Qt.point(mouse.x, mouse.y)
-                panned = false
+                start = last
+                moved = false
+                panning = mouse.button === Qt.MiddleButton || root.spaceHeld
             }
             onPositionChanged: mouse => {
-                root.panX += mouse.x - last.x
-                root.panY += mouse.y - last.y
-                panned = panned || Math.abs(mouse.x - last.x) + Math.abs(mouse.y - last.y) > 0
-                last = Qt.point(mouse.x, mouse.y)
+                if (!pressed) {
+                    root.hoveredWire = root.wireAt(root.toWorld(Qt.point(mouse.x, mouse.y)), "")
+                    return
+                }
+                const at = Qt.point(mouse.x, mouse.y)
+                moved = moved || Math.abs(at.x - start.x) + Math.abs(at.y - start.y) > 4
+                if (panning) {
+                    root.panX += at.x - last.x
+                    root.panY += at.y - last.y
+                } else if (moved) {
+                    root.box = { from: start, to: at }
+                }
+                last = at
+            }
+            onReleased: mouse => {
+                const b = root.box
+                root.box = null
+                panning = false
+                if (b)
+                    root.selectBox(root.touched(root.toWorld(b.from), root.toWorld(b.to)), mouse.modifiers)
+            }
+            onCanceled: {
+                root.box = null
+                panning = false
             }
             onClicked: mouse => {
-                if (!panned && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
+                if (moved || mouse.button !== Qt.LeftButton)
+                    return
+                const w = root.wireAt(root.toWorld(Qt.point(mouse.x, mouse.y)), "")
+                if (w) {
+                    root.selectWire(w)
+                } else if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                    root.selectWire(null)
                     root.select("", false)
+                }
+            }
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: point => {
+                    viewport.forceActiveFocus()
+                    const w = root.wireAt(root.toWorld(point.position), "")
+                    if (w) {
+                        root.selectWire(w)
+                        menus.openWire(w, point.position)
+                    } else {
+                        menus.openCanvas(point.position)
+                    }
+                }
             }
             onDoubleClicked: mouse => {
                 if (root.editable)
                     addPopup.openAt(Qt.point(mouse.x, mouse.y), null, "")
             }
             onWheel: wheel => root.zoomAt(Qt.point(wheel.x, wheel.y), root.zoom * Math.pow(1.0015, wheel.angleDelta.y))
+        }
+        Rectangle {
+            objectName: "nodeSelectionBox"
+            visible: !!root.box
+            x: root.box ? Math.min(root.box.from.x, root.box.to.x) : 0
+            y: root.box ? Math.min(root.box.from.y, root.box.to.y) : 0
+            width: root.box ? Math.abs(root.box.to.x - root.box.from.x) : 0
+            height: root.box ? Math.abs(root.box.to.y - root.box.from.y) : 0
+            z: 3
+            color: Qt.alpha(Theme.accent, 0.12)
+            border.width: 1
+            border.color: Theme.accent
         }
         Canvas {
             id: wires
@@ -426,7 +789,10 @@ Pane {
                     if (!a || !b || (p && p.detachNode === w.toNode && p.detachPort === w.toPort))
                         continue
                     const thick = chosen.indexOf(w.fromNode) >= 0 || chosen.indexOf(w.toNode) >= 0
-                    draw(ctx, root.outputPoint(a, w.fromPort), root.inputPoint(b, w.toPort), root.portColour(w.type), thick ? 3 : 1.5)
+                    const marked = root.sameWire(w, root.selectedWire) || root.sameWire(w, root.landingWire)
+                    const width = thick ? 3 : marked || root.sameWire(w, root.hoveredWire) ? 2.4 : 1.5
+                    draw(ctx, root.outputPoint(a, w.fromPort), root.inputPoint(b, w.toPort),
+                         marked ? Theme.accent : root.portColour(w.type), width)
                 }
                 if (p && nodes[p.fromNode]) {
                     const refused = root.target && root.target.problem !== ""
@@ -453,15 +819,23 @@ Pane {
                     objectName: "node_" + node.id
                     x: node.x
                     y: node.y
+                    transform: Translate {
+                        x: root.follows(card.node.id) ? root.dragBy.dx : 0
+                        y: root.follows(card.node.id) ? root.dragBy.dy : 0
+                    }
                     width: root.nodeWidth
                     height: root.nodeHeight(node)
                     onXChanged: moved()
                     onYChanged: moved()
                     function moved() {
-                        if (x === node.x && y === node.y)
+                        const back = x === node.x && y === node.y
+                        if (back && root.positions[node.id] === undefined)
                             return
                         const next = Object.assign({}, root.positions)
-                        next[node.id] = Qt.point(x, y)
+                        if (back)
+                            delete next[node.id]
+                        else
+                            next[node.id] = Qt.point(x, y)
                         root.positions = next
                         wires.requestPaint()
                     }
@@ -496,18 +870,46 @@ Pane {
                         drag.target: root.editable ? card : null
                         drag.threshold: 4
                         property bool dragged: false
+                        property bool narrow: false
                         onPressed: mouse => {
                             viewport.forceActiveFocus()
                             dragged = false
-                            if (!card.chosen || mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
-                                root.select(card.node.id, mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                            const adding = mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)
+                            narrow = card.chosen && !adding && root.controller.selection.length > 1
+                            if (!card.chosen || adding)
+                                root.select(card.node.id, adding)
                         }
-                        onPositionChanged: dragged = drag.active
+                        onPositionChanged: {
+                            dragged = drag.active
+                            const many = root.controller.selection.length > 1
+                            root.dragBy = dragged && card.chosen && many
+                                          ? { lead: card.node.id, dx: card.x - card.node.x, dy: card.y - card.node.y } : null
+                            root.landingWire = dragged && card.chosen && !many ? root.landing(card) : null
+                        }
                         onReleased: {
-                            if (dragged)
-                                root.controller.moveNode(card.node.id, Math.round(card.x), Math.round(card.y))
+                            const onto = root.landingWire
+                            root.landingWire = null
+                            root.dragBy = null
+                            if (!dragged) {
+                                if (narrow)
+                                    root.select(card.node.id, false)
+                                return
+                            }
+                            const moving = card.chosen ? root.controller.selection : [card.node.id]
+                            root.controller.moveNodes(moving, Math.round(card.x) - card.node.x, Math.round(card.y) - card.node.y)
+                            if (onto)
+                                root.controller.putNodeOnWire(card.node.id, onto.fromNode, onto.fromPort, onto.toNode, onto.toPort)
                         }
                         onDoubleClicked: if (card.node.group) root.controller.enterGroup(card.node.id)
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: point => {
+                                viewport.forceActiveFocus()
+                                if (!card.chosen)
+                                    root.select(card.node.id, false)
+                                menus.openNode(root.controller.selection.slice(), card.mapToItem(viewport, point.position))
+                            }
+                        }
                     }
                     Column {
                         x: 8
@@ -521,12 +923,77 @@ Pane {
                             textFormat: Text.PlainText
                         }
                         Label {
+                            visible: root.renaming !== card.node.id
                             width: parent.width
                             text: card.node.id
                             font.pixelSize: 11
                             color: Theme.muted
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
+                        }
+                    }
+                    Loader {
+                        active: root.renaming === card.node.id
+                        x: 4
+                        y: 16
+                        z: 2
+                        width: parent.width - 8
+                        sourceComponent: Column {
+                            TextField {
+                                id: renameField
+                                objectName: "nodeRenameField"
+                                width: parent.width
+                                font.pixelSize: 11
+                                text: card.node.id
+                                selectByMouse: true
+                                readonly property string problem: text === card.node.id ? "" : root.controller.nodeNameRefusal(card.node.id, text)
+                                Accessible.name: qsTr("Node name")
+                                Accessible.description: problem
+                                background: Rectangle {
+                                    color: Theme.field
+                                    radius: 2
+                                    border.width: renameField.problem !== "" || renameField.activeFocus ? 2 : 1
+                                    border.color: renameField.problem !== "" ? Theme.danger
+                                                : renameField.activeFocus ? Theme.focus : Theme.line
+                                }
+                                Component.onCompleted: {
+                                    forceActiveFocus()
+                                    selectAll()
+                                }
+                                onAccepted: root.finishRename(text)
+                                onActiveFocusChanged: if (!activeFocus && root.renaming === card.node.id) root.cancelRename()
+                                Keys.onEscapePressed: root.cancelRename()
+                                Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
+                            }
+                            Item {
+                                visible: renameField.problem !== ""
+                                width: parent.width
+                                height: visible ? Math.max(renameProblemIcon.height, renameProblem.implicitHeight) + 12 : 0
+                                PopoverBackground {
+                                    anchors.fill: parent
+                                }
+                                Icon {
+                                    id: renameProblemIcon
+                                    x: 6
+                                    y: 6
+                                    iconRole: "notice-warning"
+                                    size: 14
+                                    color: Theme.danger
+                                    accentColor: Theme.danger
+                                }
+                                Label {
+                                    id: renameProblem
+                                    objectName: "nodeRenameProblem"
+                                    x: renameProblemIcon.x + renameProblemIcon.width + 6
+                                    y: 6
+                                    width: parent.width - x - 6
+                                    wrapMode: Text.Wrap
+                                    font.pixelSize: 11
+                                    color: Theme.text
+                                    textFormat: Text.PlainText
+                                    text: renameField.problem
+                                }
+                            }
                         }
                     }
                     Icon {
@@ -595,6 +1062,10 @@ Pane {
                                           + (inputRow.modelData.constant !== ""
                                              ? " <font color=\"" + Theme.muted + "\">" + Qt.escapeHtml(inputRow.modelData.constant) + "</font>" : "")
                                 }
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: point => menus.openPort(card.node.id, inputRow.modelData, true, inputRow.mapToItem(viewport, point.position))
+                                }
                                 MouseArea {
                                     x: -8
                                     width: 18
@@ -632,6 +1103,10 @@ Pane {
                                     x: parent.width - width / 2
                                     anchors.verticalCenter: parent.verticalCenter
                                     type: outputRow.modelData.type
+                                }
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: point => menus.openPort(card.node.id, outputRow.modelData, false, outputRow.mapToItem(viewport, point.position))
                                 }
                                 MouseArea {
                                     x: parent.width - 10
@@ -703,35 +1178,76 @@ Pane {
             }
         }
 
+        RoundButton {
+            id: insertButton
+            objectName: "nodeWireInsert"
+            readonly property var wire: root.hoveredWire ?? root.selectedWire
+            readonly property point middle: wire ? root.wireMiddle(wire) ?? Qt.point(0, 0) : Qt.point(0, 0)
+            visible: wire !== null && root.editable && root.pending === null && root.landingWire === null
+                     && root.wireLength(wire) >= 64
+            x: middle.x - width / 2
+            y: middle.y - height / 2
+            width: 22
+            height: 22
+            padding: 3
+            focusPolicy: Qt.NoFocus
+            icon.source: IconTheme.image("add", IconTheme.normal, IconTheme.accent, false)
+            icon.color: "transparent"
+            Accessible.name: qsTr("Insert a node here")
+            ToolTip.visible: hovered
+            ToolTip.text: Accessible.name
+            onHoveredChanged: if (hovered) root.hoveredWire = wire
+            onClicked: root.openInsert(wire, Qt.point(middle.x, middle.y + height))
+        }
+
+        onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
+        Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && (root.pending !== null || root.selectedWire !== null))
+                                                          || (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier)
+                                                          || root.claims(root.action(event))
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
+                root.spaceHeld = false
+                event.accepted = true
+            }
+        }
         Keys.onPressed: event => {
-            const ctrl = event.modifiers & Qt.ControlModifier
-            const dirs = { [Qt.Key_Left]: [-1, 0], [Qt.Key_Right]: [1, 0], [Qt.Key_Up]: [0, -1], [Qt.Key_Down]: [0, 1] }
-            if (dirs[event.key] !== undefined) {
-                const d = dirs[event.key]
-                if (ctrl)
-                    root.nudge(d[0], d[1])
-                else
-                    root.step(d[0], d[1])
-            } else if (event.key === Qt.Key_Delete && root.editable) {
-                root.controller.removeSelected()
-            } else if (event.key === Qt.Key_G && ctrl && root.editable) {
-                root.controller.groupSelection()
-            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                const n = root.nodeById(root.controller.selected)
-                if (n && n.group)
-                    root.controller.enterGroup(n.id)
-            } else if (event.key === Qt.Key_Backspace) {
-                root.controller.leaveGroup()
+            const symbol = root.action(event)
+            if (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier) {
+                root.spaceHeld = true
+                event.accepted = true
+            } else if (symbol !== "") {
+                if (root.runHotkey(symbol))
+                    event.accepted = true
             } else if (event.key === Qt.Key_Escape && root.pending) {
                 root.pending = null
                 root.target = null
-            } else if (!ctrl && root.editable && event.text.length === 1 && /\S/.test(event.text)) {
+                event.accepted = true
+            } else if (event.key === Qt.Key_Escape && root.selectedWire) {
+                root.selectWire(null)
+                event.accepted = true
+            } else if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier)) && root.editable && event.text.length === 1
+                       && /\S/.test(event.text)) {
                 addPopup.openAt(null, null, event.text)
-            } else {
-                return
+                event.accepted = true
             }
-            event.accepted = true
         }
+    }
+
+    NodeMinimap {
+        objectName: "nodeMinimap"
+        canvas: root
+        parent: viewport
+        visible: root.minimapShown && root.controller.hasGraph
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 12
+        z: 4
+    }
+
+    NodeCanvasMenus {
+        id: menus
+        objectName: "nodeCanvasMenus"
+        canvas: root
     }
 
     NodeAddPopup {

@@ -21,6 +21,13 @@ Line editor text > Line breaks > Move break right [GLOBAL_TEXT_MOVE_BREAK_RIGHT]
 Line editor text > Line breaks > Remove breaks [GLOBAL_TEXT_REMOVE_BREAKS]
 Line editor text > Line breaks > -
 Line editor text > Line breaks > Wrap only at \N (\q2) [GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY]
+Line editor text > Split here >
+Line editor text > Split here > Estimate times [EDITBOX_SPLIT_AT_CURSOR_ESTIMATE]
+Line editor text > Split here > Keep times [EDITBOX_SPLIT_AT_CURSOR_KEEP]
+Line editor text > Split here > At the video frame [EDITBOX_SPLIT_AT_CURSOR_VIDEO]
+Line editor text > Revert the line [EDITBOX_REVERT_LINE]
+Line editor text > Insert the line as it was [EDITBOX_INSERT_AS_IT_WAS]
+Line editor text > Show the line as it was [EDITBOX_SHOW_AS_IT_WAS]
 Line editor text > Change case >
 Line editor text > Change case > lowercase [GLOBAL_TEXT_LOWERCASE]
 Line editor text > Change case > UPPERCASE [GLOBAL_TEXT_UPPERCASE]
@@ -88,6 +95,7 @@ Grid > Join >
 Grid > Join > Join [GRID_JOIN_LINES]
 Grid > Join > Keep first [GRID_JOIN_TO_FIRST_LINE]
 Grid > Join > Keep last [GRID_JOIN_TO_LAST_LINE]
+Grid > Join > As karaoke [GLOBAL_JOIN_AS_KARAOKE]
 Grid > Split >
 Grid > Split > At video time [GRID_SPLIT_BY_VIDEO_TIME]
 Grid > Split > Into frames [GRID_SPLIT_BY_FRAME]
@@ -97,6 +105,8 @@ Grid > Split > Into characters [GRID_SPLIT_BY_CHARS]
 Grid > Split > Into words [GRID_SPLIT_BY_WORDS]
 Grid > Split > By wraps [GRID_SPLIT_BY_WRAPS]
 Grid > Split > At tag blocks [GRID_SPLIT_AT_TAG_BLOCKS]
+Grid > Split > By karaoke syllables [GLOBAL_SPLIT_BY_KARAOKE]
+Grid > Split > Keep layout
 Grid > Split > -
 Grid > Split > Every N frames or seconds… [GRID_SPLIT_EVERY_N]
 Grid > Swap lines [GRID_SWAP_LINES]
@@ -409,13 +419,12 @@ Home row > Copy path
 Home row > -
 Home row > Remove from list
 Home row > Remove missing files
-Home project row
-Home project row > Open
-Home project row > Show in folder
-Home project row > Copy path
-Home project row > -
-Home project row > Remove from list
-Home project row > Remove missing folders
+Home More
+Home More > Import text… [GLOBAL_IMPORT_TEXT]
+Home More > Import settings… [GLOBAL_IMPORT_LEGACY_SETTINGS]
+Home More > Load session from file… [GLOBAL_LOAD_EXTERNAL_SESSION]
+Home More > -
+Home More > New files use no catalogue…
 Reference tray
 Reference tray > Copy
 Reference tray > -
