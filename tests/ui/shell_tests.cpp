@@ -13397,7 +13397,9 @@ private slots:
         QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorFromMkv")->property("enabled").toBool());
         QVERIFY(dialogItem("fontCollectorDialog", "fontCollectorFromMkvHint")->property("visible").toBool());
         QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorSaveFolder")->property("visible").toBool());
-        QVERIFY(!dialogItem("fontCollectorDialog", "fontCollectorStartOnTabs")->property("enabled").toBool());
+        auto *startOnTabs = dialog->findChild<QObject *>(QStringLiteral("fontCollectorStartOnTabs"));
+        QVERIFY(startOnTabs);
+        QVERIFY(!startOnTabs->property("enabled").toBool());
 
         QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
         QVERIFY(collector.waitIdle());
