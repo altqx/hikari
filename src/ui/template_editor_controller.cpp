@@ -23,6 +23,31 @@ namespace hikari::ui {
 
 namespace {
 
+// Lua's first line without its chunk name: `[string "…"]:3: attempt…` gives 3 and "attempt…", with no full stop.
+std::pair<int, QString> luaMessage(const QString &message)
+{
+    QString first = message.section(QLatin1Char('\n'), 0, 0).trimmed();
+    static const QRegularExpression chunk(QStringLiteral(R"(\[string ".*?"\]:(\d+): )"));
+    int line = 0;
+    for (auto m = chunk.match(first); m.hasMatch(); m = chunk.match(first)) {
+        line = m.captured(1).toInt();
+        first = first.mid(m.capturedEnd()).trimmed();
+    }
+    if (first.endsWith(QLatin1Char('.')) || first.endsWith(QChar(0x3002)))
+        first.chop(1);
+    return {line, first};
+}
+
+QVariantList charRange(const QString &text, int byteStart, int byteLength)
+{
+    const QByteArray bytes = text.toUtf8();
+    if (byteStart - 1 + byteLength > bytes.size())
+        return {};
+    const int start = static_cast<int>(QString::fromUtf8(bytes.left(byteStart - 1)).size());
+    const int length = static_cast<int>(QString::fromUtf8(bytes.mid(byteStart - 1, byteLength)).size());
+    return {start, start + length};
+}
+
 QString qs(const std::u8string &s)
 {
     return QString::fromUtf8(reinterpret_cast<const char *>(s.data()), static_cast<qsizetype>(s.size()));
@@ -634,6 +659,7 @@ void TemplateEditorController::refresh()
         m_ownersRevision.reset();
         m_values.clear();
         m_lastApply.clear();
+        m_outcome.reset();
         m_previewSnapshotKey.clear();
         stopRuns();
     }
@@ -687,8 +713,10 @@ void TemplateEditorController::refresh()
     if (s->revision() != m_seenRevision || becameReady || drafted != m_seenDraft) {
         m_seenDraft = drafted;
         m_seenRevision = s->revision();
-        if (s->revision() != m_applyRevision)
+        if (s->revision() != m_applyRevision) {
             m_lastApply.clear();
+            m_outcome.reset();
+        }
         schedulePreview();
     }
     hostChanged();
@@ -872,7 +900,8 @@ QVariantList TemplateEditorController::templates() const
         const auto ours = m_baselines.find(documentKey());
         const auto &baseline = ours == m_baselines.end() ? none : ours->second;
         const auto base = baseline.find(l->id);
-        const bool problem = std::ranges::any_of(m_issues, [&](const Issue &i) { return i.line == l->id; });
+        const bool problem = std::ranges::any_of(m_issues, [&](const Issue &i) { return i.line == l->id; })
+                             || (m_outcome && m_outcome->issue && m_outcome->issue->line == l->id);
         out.append(QVariantMap{
             {QStringLiteral("id"), QVariant::fromValue<qulonglong>(l->id.value)},
             {QStringLiteral("number"), number},
@@ -880,6 +909,7 @@ QVariantList TemplateEditorController::templates() const
                                                                                : QStringLiteral("template")},
             {QStringLiteral("effect"), qs(r.effect)},
             {QStringLiteral("style"), qs(r.style)},
+            {QStringLiteral("actor"), qs(r.actor)},
             {QStringLiteral("text"), qs(r.translation.empty() ? r.text : r.translation)},
             {QStringLiteral("generated"), stats == m_stats.end() ? -1 : stats->second.generated},
             {QStringLiteral("seconds"), stats == m_stats.end() ? -1.0 : stats->second.seconds},
@@ -971,12 +1001,7 @@ QVariantList TemplateEditorController::problemRange() const
     for (const auto &i : m_issues) {
         if (!m_current || i.line != *m_current || i.start < 1)
             continue;
-        const QByteArray bytes = text().toUtf8();
-        if (i.start - 1 + i.length > bytes.size())
-            return {};
-        const int start = static_cast<int>(QString::fromUtf8(bytes.left(i.start - 1)).size());
-        const int length = static_cast<int>(QString::fromUtf8(bytes.mid(i.start - 1, i.length)).size());
-        return {start, start + length};
+        return charRange(text(), i.start, i.length);
     }
     return {};
 }
@@ -1320,6 +1345,7 @@ void TemplateEditorController::edit(const Pending &change)
     if (change.layer)
         m_pending->layer = change.layer;
     m_lastApply.clear();
+    m_outcome.reset();
     m_commitTimer.start();
     if (change.effect)
         updateSource();
@@ -1462,6 +1488,33 @@ void TemplateEditorController::applied(const std::string &report, std::optional<
                    {QStringLiteral("karaokeLines"), o.value(QLatin1String("karaoke_lines")).toInt()},
                    {QStringLiteral("seconds"), o.value(QLatin1String("seconds")).toDouble()},
                    {QStringLiteral("problems"), o.value(QLatin1String("problems")).toInt()}};
+    m_outcome.reset();
+    const QJsonArray issues = o.value(QLatin1String("issues")).toArray();
+    const int number = issues.isEmpty() ? 0 : issues.first().toObject().value(QLatin1String("line")).toInt();
+    if (number >= 1 && static_cast<std::size_t>(number) <= lines.size()) {
+        const QJsonObject first = issues.first().toObject();
+        const auto *l = lines[static_cast<std::size_t>(number) - 1];
+        const auto [codeLine, said] = luaMessage(first.value(QLatin1String("message")).toString());
+        const bool code = application::templateKindOf(*l) == application::TemplateKind::Code;
+        const QString where = code && codeLine > 0
+                                  //: Where a template stopped: %1 the template's Effect, %2 the line of its code, %3 Lua's message
+                                  ? QCoreApplication::translate("HikariSub.TemplateEditor", "%1, line %2: %3")
+                                        .arg(qs(l->effect)).arg(codeLine).arg(said)
+                                  //: Where a template stopped: %1 the template's Effect, %2 Lua's message
+                                  : QCoreApplication::translate("HikariSub.TemplateEditor", "%1: %2").arg(qs(l->effect), said);
+        const auto more = static_cast<int>(issues.size()) - 1;
+        m_outcome = Outcome{
+            QStringLiteral("problems"),
+            more > 0 ? QCoreApplication::translate("HikariSub.TemplateEditor",
+                                                   "Templates applied with problems: %1 (and %n more).", nullptr, more)
+                           .arg(where)
+                     : QCoreApplication::translate("HikariSub.TemplateEditor", "Templates applied with problems: %1.")
+                           .arg(where),
+            Issue{l->id, said, first.value(QLatin1String("start")).toInt(), first.value(QLatin1String("length")).toInt()},
+            code ? codeLine : 0, 0};
+        if (application::templateKindOf(*l))
+            setCurrent(l->id.value);
+    }
     if (o.value(QLatin1String("mode")).toString() != QLatin1String("selected"))
         takeBaseline();
     trust();
@@ -1478,6 +1531,77 @@ std::u8string u8(std::string_view s)
 {
     return {s.begin(), s.end()};
 }
+}
+
+void TemplateEditorController::runStarted(DocumentKey ranOn)
+{
+    m_applyingOn = ranOn;
+    if (ranOn == documentKey())
+        m_outcome.reset();
+    emit changed();
+}
+
+void TemplateEditorController::runEnded(const QString &ended, const QString &text, int runId, DocumentKey ranOn)
+{
+    m_applyingOn.reset();
+    if (ranOn != documentKey()) {
+        emit changed();
+        return;
+    }
+    static const QStringList stopped{QStringLiteral("refused"), QStringLiteral("failed"), QStringLiteral("lost"),
+                                     QStringLiteral("stopped")};
+    if (stopped.contains(ended)) {
+        const QString said = luaMessage(text).second;
+        m_outcome = Outcome{QStringLiteral("stopped"),
+                            QCoreApplication::translate("HikariSub.TemplateEditor", "Templates not applied: %1.")
+                                .arg(said.isEmpty() ? QCoreApplication::translate("HikariSub.TemplateEditor",
+                                                                                  "the templater stopped before it finished")
+                                                    : said),
+                            std::nullopt, 0, runId};
+        if (const auto *ss = session())
+            m_applyRevision = ss->revision();
+    } else if (m_outcome) {
+        m_outcome->runId = runId;
+    }
+    emit changed();
+}
+
+bool TemplateEditorController::applying() const
+{
+    return m_applyingOn && *m_applyingOn == documentKey();
+}
+
+QVariantMap TemplateEditorController::outcome() const
+{
+    if (!m_outcome)
+        return {};
+    QVariantMap out{{QStringLiteral("kind"), m_outcome->kind},
+                    {QStringLiteral("text"), m_outcome->text},
+                    {QStringLiteral("runId"), m_outcome->runId}};
+    if (m_outcome->issue)
+        out.insert(QStringLiteral("line"), QVariant::fromValue<qulonglong>(m_outcome->issue->line.value));
+    return out;
+}
+
+QVariantList TemplateEditorController::outcomeRange() const
+{
+    if (!m_outcome || !m_outcome->issue || !m_current || m_outcome->issue->line != *m_current)
+        return {};
+    const QString t = text();
+    const Issue &issue = *m_outcome->issue;
+    if (issue.start >= 1)
+        return charRange(t, issue.start, issue.length);
+    if (m_outcome->codeLine < 1)
+        return {};
+    qsizetype from = 0;
+    for (int k = 1; k < m_outcome->codeLine; ++k) {
+        from = t.indexOf(QLatin1Char('\n'), from);
+        if (from < 0)
+            return {};
+        ++from;
+    }
+    const qsizetype to = t.indexOf(QLatin1Char('\n'), from);
+    return {static_cast<int>(from), static_cast<int>(to < 0 ? t.size() : to)};
 }
 
 std::optional<application::karaoke_templates::Mode> TemplateEditorController::decidedMode() const

@@ -3233,7 +3233,7 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>Zmień tylko rozdzielczość</translation>
+        <translation type="vanished">Zmień tylko rozdzielczość</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3349,11 +3349,11 @@ Urządzenie wyjściowe: %2</translation>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
+        <translation type="vanished">Wideo ma rozdzielczość %1 × %2, a napisy %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
+        <translation type="vanished">Przeskalować napisy do wideo? Można to zrobić także później: Napisy › Zmień rozdzielczość napisów.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -4543,12 +4543,28 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Efekt linijki. Służy do oznaczania linijek, na których zastosowane ma być karaoke bądź efekty VSFilter</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>Linijka sprzed zmian</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>Dodaj słowo do słownika</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>Słowo “%1” nie zostało dodane do słownika.</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>Cofnij zmiany linijki</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>Wstaw linijkę sprzed zmian</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>Pokaż linijkę sprzed zmian</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4814,6 +4830,10 @@ Urządzenie wyjściowe: %2</translation>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>Nie można teraz zapisać dokumentu.</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>Nie ma nic do cofnięcia: linijka jest bez zmian.</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -8556,6 +8576,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>Home</source>
         <translation>Strona główna</translation>
     </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>i jeszcze %n</numerusform>
+            <numerusform>i jeszcze %n</numerusform>
+            <numerusform>i jeszcze %n</numerusform>
+        </translation>
+    </message>
     <message>
         <source>New</source>
         <translation>Nowy</translation>
@@ -8577,12 +8605,32 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Otwórz wideo…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>Więcej</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>Nowe pliki używają: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>Nowe pliki nie używają katalogu stylów…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>Szukaj plików, projektów i poleceń</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>Ostatnia sesja</translation>
     </message>
     <message>
         <source>1 document</source>
         <translation>1 dokument</translation>
+    </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>Kontynuuj: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n documents</source>
@@ -8591,6 +8639,14 @@ Nie udało się skopiować czcionek: %2.</translation>
             <numerusform>%n dokumenty</numerusform>
             <numerusform>%n dokumentów</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>Kontynuuj tam, gdzie skończono</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>Ostatnie zakładki: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -8622,15 +8678,23 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>Brak ostatnich projektów</translation>
+        <translation type="vanished">Brak ostatnich projektów</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>Brak pasujących projektów</translation>
+        <translation type="vanished">Brak pasujących projektów</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>Filtruj ostatnie projekty</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>Tutaj pojawią się otwierane pliki i projekty.</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>Nic nie pasuje do “%1”.</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -8639,6 +8703,18 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Recent files</source>
         <translation>Ostatnie pliki</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>Ostatnie</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Pliki</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>Projekty</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -8650,19 +8726,19 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Name</source>
-        <translation>Nazwa</translation>
+        <translation type="vanished">Nazwa</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>Ostatnio otwarty</translation>
+        <translation type="vanished">Ostatnio otwarty</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>Brak ostatnich plików</translation>
+        <translation type="vanished">Brak ostatnich plików</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>Brak pasujących plików</translation>
+        <translation type="vanished">Brak pasujących plików</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -8702,7 +8778,83 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>Od %1</translation>
+        <translation type="vanished">Od %1</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Wtyczki</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>%n aktualizacja</numerusform>
+            <numerusform>%n aktualizacje</numerusform>
+            <numerusform>%n aktualizacji</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>Oficjalne wtyczki dodają formaty, presety i motywy.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>%n włączona</numerusform>
+            <numerusform>%n włączone</numerusform>
+            <numerusform>%n włączonych</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>%n aktualizacja prosi o więcej uprawnień.</numerusform>
+            <numerusform>%n aktualizacje proszą o więcej uprawnień.</numerusform>
+            <numerusform>%n aktualizacji prosi o więcej uprawnień.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>Sprawdzanie aktualizacji jest wyłączone.</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>Przejrzyj…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>Zaktualizuj wszystkie</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>Zarządzaj</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>Katalog wtyczek</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI jest wyłączone</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>Pomoc w tłumaczeniu, przegląd i panel agenta. Nic nie zostanie wysłane, dopóki nie włączysz AI.</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>Włącz…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>Nowości w %1</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>Zamknij do następnej wersji</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>Wszystkie nowości</translation>
     </message>
 </context>
 <context>
@@ -9928,6 +10080,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Zmień proporcje obrazu…</translation>
     </message>
     <message>
+        <source>Show the line as it was</source>
+        <translation>Pokaż linijkę sprzed zmian</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>Cofnij zmiany linijki</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>Wstaw linijkę sprzed zmian</translation>
+    </message>
+    <message>
         <source>Vector clip: freehand</source>
         <translation>Wycinek wektorowy: rysuj odręcznie</translation>
     </message>
@@ -10354,6 +10518,22 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Add node…</source>
         <translation>Dodaj węzeł…</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Kopiuj</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>Wytnij</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>Wklej</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>Duplikuj</translation>
     </message>
     <message>
         <source>Select all</source>
@@ -14157,6 +14337,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>Minimapa</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14223,6 +14407,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>%1 %</source>
         <extracomment>The canvas zoom: &quot;100 %&quot;</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>Pomniejsz</translation>
+    </message>
+    <message>
+        <source>Reset to 100 %</source>
+        <translation>Przywróć 100 %</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>Powiększ</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14413,6 +14609,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 › %2</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>Kopiuj</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>Wytnij</translation>
+    </message>
+    <message>
         <source>Disconnect all</source>
         <translation>Rozłącz wszystko</translation>
     </message>
@@ -14432,6 +14636,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Add node…</source>
         <translation>Dodaj węzeł…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>Wklej</translation>
     </message>
     <message>
         <source>Select all</source>
@@ -16397,6 +16605,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>Pokazuj linijkę sprzed zmian</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>Nad tekstem, ze zmianami wprowadzonymi od chwili, gdy linijka stała się aktywna.</translation>
     </message>
     <message>
         <source>Glossary</source>
@@ -26204,7 +26420,7 @@ Usunięte style:
     </message>
     <message>
         <source>Templates</source>
-        <translation>Szablony</translation>
+        <translation type="vanished">Szablony</translation>
     </message>
     <message>
         <source>New</source>
@@ -26213,6 +26429,47 @@ Usunięte style:
     <message>
         <source>Line %1, %2</source>
         <translation>Linijka %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>Zastosuj szablony</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>Stosowanie szablonów · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>Stosowanie szablonów…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>Pokaż linijkę</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Szczegóły</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>Ten plik nie ma szablonów</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>Nowy szablon</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>Z presetu…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>Po zastosowaniu szablony zamieniają linijki karaoke na linijki efektów.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26319,11 +26576,11 @@ Usunięte style:
     </message>
     <message>
         <source>Apply</source>
-        <translation>Zastosuj</translation>
+        <translation type="vanished">Zastosuj</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>Inne sposoby zastosowania</translation>
+        <translation type="vanished">Inne sposoby zastosowania</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26371,7 +26628,7 @@ Usunięte style:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>1 linijka szablonu</translation>
     </message>
     <message numerus="yes">
@@ -26408,11 +26665,11 @@ Usunięte style:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>Ten dokument nie ma jeszcze linijek szablonu.</translation>
+        <translation type="vanished">Ten dokument nie ma jeszcze linijek szablonu.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>Linijka szablonu to komentarz, którego efekt zaczyna się od “template”: Zastosuj zamienia każdą linijkę karaoke w jej stylu na nowe linijki.</translation>
+        <translation type="vanished">Linijka szablonu to komentarz, którego efekt zaczyna się od “template”: Zastosuj zamienia każdą linijkę karaoke w jej stylu na nowe linijki.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26460,11 +26717,11 @@ Usunięte style:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>Ponownie generowane są tylko zaznaczone linijki; wynik pozostałych linijek zostaje bez zmian.</translation>
+        <translation type="vanished">Ponownie generowane są tylko zaznaczone linijki; wynik pozostałych linijek zostaje bez zmian.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>Zaznacz linijkę karaoke albo linijkę wygenerowaną z niej od otwarcia pliku.</translation>
+        <translation type="vanished">Zaznacz linijkę karaoke albo linijkę wygenerowaną z niej od otwarcia pliku.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -27042,6 +27299,35 @@ Usunięte style:
         <translation>wszystkie zmienne globalne, w tym te z karaskel</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, wiersz %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problem).</numerusform>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problemy).</numerusform>
+            <numerusform>Zastosowano szablony z problemami: %1 (i jeszcze %n problemów).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>Zastosowano szablony z problemami: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>Nie zastosowano szablonów: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>templater zatrzymał się przed zakończeniem</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -27049,14 +27335,6 @@ Usunięte style:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>Templater zatrzymał się przed zakończeniem.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>
@@ -32094,6 +32372,45 @@ nie działają na komentarzach</translation>
     <message>
         <source>Delete segment</source>
         <translation>Usuń segment</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>Nowy wygląd HikariSub</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>Spokojniejszy wygląd</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>Spokojniejsze kolory, zakładki dokumentów na pasku tytułu i strona główna, na której najważniejsza jest Twoja praca.</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>Pełny ekran, także do typesettingu</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>Tryb Prosty pokazuje cały obraz z elementami sterującymi pod spodem, a style można edytować i przeglądać bez wychodzenia.</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>Ustawienia w jednym oknie</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>Wyszukiwanie znajduje każde ustawienie, a każda zmiana działa od razu.</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>Więcej z wtyczek</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>Wtyczki mogą dodawać formaty, motywy, ikony, układy, katalogi stylów i słowniki, a można je pisać w dowolnym języku programowania.</translation>
     </message>
 </context>
 <context>

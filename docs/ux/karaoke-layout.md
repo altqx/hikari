@@ -15,10 +15,10 @@ The owner chose this design from the mode gate board on 2026-11-17 ("Lgtm", Q725
 
 ## The Template editor
 
-- **List and editor** (Q725). At the left, 220 wide, a list of the file's template and code Lines in Grid order: the Effect in semibold ("template syl", "code once"), under it the Style and the Line's own note in `muted` monospace. The chosen one has the `select` fill. At the right, its Effect and Style choices, Comment, and the text in a monospace field with tags in `accent` and comments in `muted`.
-- **Apply templates** (Q726) is the primary button in the panel's header, before the ⋯ menu. It replaces the Apply at the bottom.
+- **List and editor** (Q725). At the left, 220 wide, a list of the file's template and code Lines in Grid order: the Effect in semibold ("template syl", "code once"), under it in `muted` monospace the Style, then " · " and the Line's Actor when it has one ("Default · fade in"); a `code once` Line, which runs whatever the Style, shows its Actor alone, or nothing. The chosen one has the `select` fill. The file's counts and **New** sit under the list. At the right, its Effect, Style and Layer, the text in a monospace field with tags in `accent` and comments in `muted`, and the preview under them. There is no Comment box: every template and code Line is a Comment, as the templater skips Dialogue Lines.
+- **Apply templates** (Q726) is the primary button in the panel's header, before the ⋯ menu. It replaces the Apply at the bottom. The ⋯ menu holds Apply to the selected lines and Template language. While a template has a problem the button is off, and its tooltip says why. The footer's other lines (what the last Apply wrote, a template changed since) move to a `muted` row under the header.
 - **No templates.** The empty state: "No templates in this file", **New template** and **From a preset…** (quiet), and in `muted` "Templates turn karaoke lines into effect lines when you apply them."
-- **Applying.** A 2-unit progress line under the header and "Applying templates · 1,204 lines so far" with **Stop** (quiet).
+- **Applying.** "Applying templates · 38 %" with **Stop** (quiet) under the header, and a 2-unit `accent` progress line under it. The percentage is the run's own progress; the templater doesn't count the Lines it has written so far. The Automation card shows the run as before.
 
 ## The syllable bar
 
@@ -30,13 +30,13 @@ Q728. A folded run reads "▸ 52 generated lines" in semibold in the Text column
 
 ## Template errors
 
-Q729. When applying stops on an error:
+Q729. When applying ends with problems or stops:
 
-- a row under the Template editor's header: the `notice-warning` glyph in `danger` and "Templates not applied: code once, line 3: attempt to call a nil value (global 'colr').", then **Show the line** and **Details** (the Log entry), both quiet;
+- a row under the Template editor's header: the `notice-warning` glyph in `danger` and the first problem, "Templates applied with problems: code once, line 3: attempt to call a nil value (global 'colr')." ("(and 2 more)" when there are others), then **Show the line** and **Details** (the Log entry), both quiet;
 - the failing template or code Line is chosen in the list, its Effect in `danger`;
-- the failing line of its code is tinted `danger` at 18 %.
+- the failing line of its code, or the failing expression's place in a template, is tinted `danger` at 18 %.
 
-Nothing is generated from a run that failed.
+As in 2.1.7 (KE1), a problem doesn't stop the run: the other Lines are written, and Undo removes them in one step. A run that stops (the helper fails, or the result is refused) says "Templates not applied: …" with **Details**, and nothing is generated from it. A preview's problem stays under the text, as before.
 
 ## Discord
 

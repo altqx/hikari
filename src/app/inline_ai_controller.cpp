@@ -4,6 +4,7 @@
 #include "hikari/app/agent_controller.h"
 #include "hikari/app/ai_features.h"
 #include "hikari/app/review_controller.h"
+#include "diff_html.h"
 #include "hikari/application/ai_review.h"
 #include "hikari/application/document_files.h"
 #include "hikari/application/edit_session.h"
@@ -895,7 +896,7 @@ QVariantList InlineAiController::results() const
         QVariantMap r;
         r[QStringLiteral("key")] = QVariant::fromValue<qulonglong>(line.key);
         r[QStringLiteral("row")] = doc ? static_cast<int>(rowOf(*doc, line.id)) + 1 : 0;
-        r[QStringLiteral("diff")] = diffHtml(qs(in::stripped(line.previous)), qs(in::stripped(line.after)));
+        r[QStringLiteral("diff")] = ui::diffHtml(qs(in::stripped(line.previous)), qs(in::stripped(line.after)));
         r[QStringLiteral("needsReview")] = line.needsReview;
         r[QStringLiteral("issues")] = line.issues;
         r[QStringLiteral("stale")] = line.state == LineState::Edited || !now || now->text != line.before;

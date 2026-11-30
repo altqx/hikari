@@ -3185,7 +3185,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>해상도 값만 변경</translation>
+        <translation type="vanished">해상도 값만 변경</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3301,11 +3301,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
+        <translation type="vanished">영상은 %1 × %2이고 자막은 %3 × %4입니다.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
+        <translation type="vanished">자막을 영상 해상도에 맞게 변경하시겠습니까? 나중에 자막 › 자막 해상도 변경에서도 할 수 있습니다.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -4463,12 +4463,28 @@ Output device: %2</source>
         <translation>줄에 들어가는 효과. 노래방 또는 VSFilter 효과를 적용할 줄을 표시하는 데 사용됩니다</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>편집 전 줄</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>사전에 단어 추가</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>“%1” 단어를 사전에 추가하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>줄 되돌리기</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>편집 전 줄 삽입</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4734,6 +4750,10 @@ Output device: %2</source>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>지금은 문서를 저장할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>되돌릴 내용이 없습니다: 줄이 편집 전 그대로입니다.</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -8374,6 +8394,12 @@ Failed to copy %2 fonts.</source>
         <source>Home</source>
         <translation>홈</translation>
     </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>외 %n개</numerusform>
+        </translation>
+    </message>
     <message>
         <source>New</source>
         <translation>새로 만들기</translation>
@@ -8395,6 +8421,22 @@ Failed to copy %2 fonts.</source>
         <translation>영상 열기…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>더 보기</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>새 파일에 사용: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>새 파일에 스타일 목록 사용 안 함…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>파일, 프로젝트, 명령 검색</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>마지막 작업</translation>
     </message>
@@ -8402,11 +8444,23 @@ Failed to copy %2 fonts.</source>
         <source>1 document</source>
         <translation>문서 1개</translation>
     </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>이어서 하기: %1</translation>
+    </message>
     <message numerus="yes">
         <source>%n documents</source>
         <translation>
             <numerusform>문서 %n개</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>하던 작업 이어서 하기</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>마지막 탭: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -8438,15 +8492,23 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>최근 프로젝트 없음</translation>
+        <translation type="vanished">최근 프로젝트 없음</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>일치하는 프로젝트 없음</translation>
+        <translation type="vanished">일치하는 프로젝트 없음</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>최근 프로젝트 필터</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>여는 파일과 프로젝트가 여기에 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>“%1”과(와) 일치하는 항목이 없습니다.</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -8455,6 +8517,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recent files</source>
         <translation>최근 파일</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>최근</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>파일</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>프로젝트</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -8466,19 +8540,19 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Name</source>
-        <translation>이름</translation>
+        <translation type="vanished">이름</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>마지막 열람</translation>
+        <translation type="vanished">마지막 열람</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>최근 파일 없음</translation>
+        <translation type="vanished">최근 파일 없음</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>일치하는 파일 없음</translation>
+        <translation type="vanished">일치하는 파일 없음</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -8518,7 +8592,77 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>%1부터</translation>
+        <translation type="vanished">%1부터</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>플러그인</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>업데이트 %n개</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>공식 플러그인은 형식, 프리셋, 테마를 추가합니다.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>%n개 켜짐</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>업데이트 %n개가 더 많은 권한을 요청합니다.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>업데이트 확인이 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>검토…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>모두 업데이트</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>관리</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>마켓플레이스</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI가 꺼져 있음</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>번역 도움, 검토, 에이전트 패널. AI를 켜기 전에는 아무것도 전송되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>켜기…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>%1의 새로운 기능</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>다음 버전까지 닫기</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>새로운 기능 모두 보기</translation>
     </message>
 </context>
 <context>
@@ -9744,6 +9888,18 @@ Failed to copy %2 fonts.</source>
         <translation>가로 세로 비율 변경…</translation>
     </message>
     <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>줄 되돌리기</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>편집 전 줄 삽입</translation>
+    </message>
+    <message>
         <source>Vector clip: freehand</source>
         <translation>벡터 클립: 자유 곡선</translation>
     </message>
@@ -10170,6 +10326,22 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Add node…</source>
         <translation>노드 추가…</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>잘라내기</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>붙여 넣기</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>복제</translation>
     </message>
     <message>
         <source>Select all</source>
@@ -13897,6 +14069,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>미니맵</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13959,6 +14135,18 @@ Failed to copy %2 fonts.</source>
         <source>%1 %</source>
         <extracomment>The canvas zoom: &quot;100 %&quot;</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>축소</translation>
+    </message>
+    <message>
+        <source>Reset to 100 %</source>
+        <translation>100%로 재설정</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>확대</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14145,6 +14333,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 › %2</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>잘라내기</translation>
+    </message>
+    <message>
         <source>Disconnect all</source>
         <translation>모든 연결 끊기</translation>
     </message>
@@ -14164,6 +14360,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Add node…</source>
         <translation>노드 추가…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>붙여 넣기</translation>
     </message>
     <message>
         <source>Select all</source>
@@ -16115,6 +16315,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>편집 전 줄 표시</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>텍스트 위에 표시하며, 줄이 활성 줄이 된 뒤 변경한 부분을 함께 보여 줍니다.</translation>
     </message>
     <message>
         <source>Glossary</source>
@@ -25744,7 +25952,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>템플릿</translation>
+        <translation type="vanished">템플릿</translation>
     </message>
     <message>
         <source>New</source>
@@ -25753,6 +25961,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>%1번 줄, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>템플릿 적용</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>템플릿을 적용하는 중 · %1%</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>템플릿을 적용하는 중…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>중지</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>줄 보기</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>이 파일에는 템플릿이 없습니다</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>새 템플릿</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>프리셋에서…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>템플릿을 적용하면 노래방 줄이 효과 줄로 바뀝니다.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -25855,11 +26104,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>적용</translation>
+        <translation type="vanished">적용</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>다른 적용 방법</translation>
+        <translation type="vanished">다른 적용 방법</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -25905,7 +26154,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>템플릿 줄 1개</translation>
     </message>
     <message numerus="yes">
@@ -25936,11 +26185,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>이 문서에는 아직 템플릿 줄이 없습니다.</translation>
+        <translation type="vanished">이 문서에는 아직 템플릿 줄이 없습니다.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>템플릿 줄은 효과가 “template”으로 시작하는 주석 줄입니다. 적용하면 같은 스타일의 노래방 줄마다 새 줄이 만들어집니다.</translation>
+        <translation type="vanished">템플릿 줄은 효과가 “template”으로 시작하는 주석 줄입니다. 적용하면 같은 스타일의 노래방 줄마다 새 줄이 만들어집니다.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -25986,11 +26235,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>선택한 줄만 다시 생성하며, 다른 줄의 결과는 그대로 유지됩니다.</translation>
+        <translation type="vanished">선택한 줄만 다시 생성하며, 다른 줄의 결과는 그대로 유지됩니다.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>노래방 줄이나, 파일을 연 뒤 노래방 줄에서 생성된 줄을 선택하십시오.</translation>
+        <translation type="vanished">노래방 줄이나, 파일을 연 뒤 노래방 줄에서 생성된 줄을 선택하십시오.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26568,6 +26817,33 @@ Styles deleted:
         <translation>karaskel의 것을 포함한 모든 전역 변수</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, %2번 줄: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>문제가 있는 채로 템플릿을 적용했습니다: %1 (외 %n개).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>문제가 있는 채로 템플릿을 적용했습니다: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>템플릿이 적용되지 않았습니다: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>템플릿 실행기가 완료되기 전에 중단되었습니다</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26575,14 +26851,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>템플릿 실행기가 완료되기 전에 중단되었습니다.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>
@@ -31542,6 +31810,45 @@ do not work on comments</source>
     <message>
         <source>Delete segment</source>
         <translation>세그먼트 삭제</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>HikariSub의 새로운 모습</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>더 차분한 모습</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>더 차분한 색상, 제목 표시줄의 문서 탭, 작업을 먼저 보여 주는 홈 페이지.</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>식자에도 쓸 수 있는 전체 화면</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>간단 모드에서는 조작 막대를 아래에 두고 화면 전체를 보여 주며, 나가지 않고도 스타일을 편집하고 차례로 넘겨 볼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>하나의 창에 모은 설정</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>검색으로 어떤 설정이든 찾을 수 있으며 모든 변경이 바로 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>플러그인으로 더 많이</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>플러그인은 형식, 테마, 아이콘, 레이아웃, 스타일 목록, 사전을 추가할 수 있으며 어떤 프로그래밍 언어로든 작성할 수 있습니다.</translation>
     </message>
 </context>
 <context>

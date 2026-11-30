@@ -158,10 +158,10 @@ They are read: `session.restore`, `recent.*`, `ai.off`, `plugins.checkUpdates`, 
 
 ## What's New content
 
-- **Where.** `src/ui/whats-new/<version>.toml`, with its picture next to it (`<version>.webp`, 600 × 216, at most 150 KB). Both are compiled into the app as resources. The file has `caption`, `picture`, `credit`, and up to four `[[item]]`s, each with `icon` (an icon role), `name` and `text`.
+- **Where.** `src/ui/whats-new/<version>.toml`, with its picture next to it (`<version>.jpg`, 600 × 216, at most 150 KB; the app ships Qt's JPEG image plugin but not WebP). Both are compiled into the app as resources. The file has `caption`, `picture`, `credit`, and up to four `[[item]]`s, each with `icon` (an icon role), `name` and `text`.
 - **Which file.** A version uses its own file, or the newest older one when it has none, so a bugfix release can ship without a new file.
 - **Who writes it.** The release thread drafts the file with the release notes: the intro's new features become the items, in the same words, one sentence each. DS checks the wording and the icon roles. It lands in the release's last feature PR or a small PR before the tag.
-- **The picture.** A screenshot of the first item, taken under vx11 from the app with test fixtures or Sprite Fright (CC BY 4.0). With Sprite Fright, `credit` reads "Sprite Fright © Blender Foundation, CC BY 4.0". The credit is the picture's tooltip and accessible description, and it is also listed in About › Credits.
+- **The picture.** A screenshot of the first item, taken under vx11 from the app with test fixtures or Sprite Fright (CC BY 4.0). With Sprite Fright, `credit` reads "Sprite Fright © Blender Foundation | studio.blender.org, CC BY 4.0". The credit is the picture's tooltip and accessible description, and it is also listed in About › Credits.
 - **Translations.** `name`, `text` and `caption` are extracted for lupdate in the `HikariSub.WhatsNew` context, so they follow [the translations rule](../localisation.md).
 
 ## Implementing

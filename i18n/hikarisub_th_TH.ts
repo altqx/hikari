@@ -3185,7 +3185,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>เปลี่ยนความละเอียดเท่านั้น</translation>
+        <translation type="vanished">เปลี่ยนความละเอียดเท่านั้น</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3301,11 +3301,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
+        <translation type="vanished">วิดีโอมีขนาด %1 × %2 และคำบรรยายมีขนาด %3 × %4</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>เปลี่ยนความละเอียดของคำบรรยายให้ตรงกับวิดีโอหรือไม่? ทำภายหลังได้ด้วยคำบรรยาย › เปลี่ยนความละเอียดของคำบรรยาย</translation>
+        <translation type="vanished">เปลี่ยนความละเอียดของคำบรรยายให้ตรงกับวิดีโอหรือไม่? ทำภายหลังได้ด้วยคำบรรยาย › เปลี่ยนความละเอียดของคำบรรยาย</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -4463,12 +4463,28 @@ Output device: %2</source>
         <translation>เอฟเฟกต์ของบรรทัด ใช้ระบุบรรทัดที่จะใช้เอฟเฟกต์คาราโอเกะหรือ VSFilter</translation>
     </message>
     <message>
+        <source>Line as it was</source>
+        <translation>บรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
         <source>Add word to dictionary</source>
         <translation>เพิ่มคำไปยังพจนานุกรม</translation>
     </message>
     <message>
         <source>“%1” was not added to the dictionary.</source>
         <translation>ไม่ได้เพิ่มคำว่า “%1” ลงในพจนานุกรม</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>ย้อนกลับบรรทัด</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>แทรกบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
     </message>
     <message>
         <source>Check spelling as you type</source>
@@ -4734,6 +4750,10 @@ Output device: %2</source>
     <message>
         <source>The document can’t be saved right now.</source>
         <translation>ไม่สามารถบันทึกเอกสารได้ในขณะนี้</translation>
+    </message>
+    <message>
+        <source>Nothing to revert: the line is as it was.</source>
+        <translation>ไม่มีอะไรต้องย้อนกลับ: บรรทัดยังเหมือนเดิม</translation>
     </message>
     <message>
         <source>This search applies in translation mode only.</source>
@@ -8374,6 +8394,12 @@ Failed to copy %2 fonts.</source>
         <source>Home</source>
         <translation>หน้าแรก</translation>
     </message>
+    <message numerus="yes">
+        <source>and %n more</source>
+        <translation>
+            <numerusform>และอีก %n รายการ</numerusform>
+        </translation>
+    </message>
     <message>
         <source>New</source>
         <translation>ใหม่</translation>
@@ -8395,6 +8421,22 @@ Failed to copy %2 fonts.</source>
         <translation>เปิดวิดีโอ…</translation>
     </message>
     <message>
+        <source>More</source>
+        <translation>เพิ่มเติม</translation>
+    </message>
+    <message>
+        <source>New files use: %1…</source>
+        <translation>ไฟล์ใหม่ใช้: %1…</translation>
+    </message>
+    <message>
+        <source>New files use no catalogue…</source>
+        <translation>ไฟล์ใหม่ไม่ใช้แคตตาล็อกสไตล์…</translation>
+    </message>
+    <message>
+        <source>Search files, projects and commands</source>
+        <translation>ค้นหาไฟล์ โปรเจกต์ และคำสั่ง</translation>
+    </message>
+    <message>
         <source>Last session</source>
         <translation>เซสชันสุดท้าย</translation>
     </message>
@@ -8402,11 +8444,23 @@ Failed to copy %2 fonts.</source>
         <source>1 document</source>
         <translation>1 เอกสาร</translation>
     </message>
+    <message>
+        <source>Continue: %1</source>
+        <translation>ทำต่อ: %1</translation>
+    </message>
     <message numerus="yes">
         <source>%n documents</source>
         <translation>
             <numerusform>%n เอกสาร</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Continue where you left off</source>
+        <translation>ทำต่อจากที่ค้างไว้</translation>
+    </message>
+    <message>
+        <source>Last tabs: %1</source>
+        <translation>แท็บล่าสุด: %1</translation>
     </message>
     <message>
         <source>Restore</source>
@@ -8438,15 +8492,23 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>No recent projects</source>
-        <translation>ไม่มีโปรเจกต์ล่าสุด</translation>
+        <translation type="vanished">ไม่มีโปรเจกต์ล่าสุด</translation>
     </message>
     <message>
         <source>No matching projects</source>
-        <translation>ไม่มีโปรเจกต์ที่ตรงกัน</translation>
+        <translation type="vanished">ไม่มีโปรเจกต์ที่ตรงกัน</translation>
     </message>
     <message>
         <source>Filter recent projects</source>
         <translation>กรองโปรเจกต์ล่าสุด</translation>
+    </message>
+    <message>
+        <source>Files and projects you open show here.</source>
+        <translation>ไฟล์และโปรเจกต์ที่คุณเปิดจะแสดงที่นี่</translation>
+    </message>
+    <message>
+        <source>Nothing matches “%1”.</source>
+        <translation>ไม่มีรายการที่ตรงกับ “%1”</translation>
     </message>
     <message>
         <source>Remove missing folders</source>
@@ -8455,6 +8517,18 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recent files</source>
         <translation>ไฟล์ล่าสุด</translation>
+    </message>
+    <message>
+        <source>Recent</source>
+        <translation>ล่าสุด</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>ไฟล์</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>โปรเจกต์</translation>
     </message>
     <message>
         <source>Filter</source>
@@ -8466,19 +8540,19 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Name</source>
-        <translation>ชื่อ</translation>
+        <translation type="vanished">ชื่อ</translation>
     </message>
     <message>
         <source>Last opened</source>
-        <translation>เปิดล่าสุด</translation>
+        <translation type="vanished">เปิดล่าสุด</translation>
     </message>
     <message>
         <source>No recent files</source>
-        <translation>ไม่มีไฟล์ล่าสุด</translation>
+        <translation type="vanished">ไม่มีไฟล์ล่าสุด</translation>
     </message>
     <message>
         <source>No matching files</source>
-        <translation>ไม่มีไฟล์ที่ตรงกัน</translation>
+        <translation type="vanished">ไม่มีไฟล์ที่ตรงกัน</translation>
     </message>
     <message>
         <source>last opened %1</source>
@@ -8518,7 +8592,77 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>Since %1</source>
-        <translation>ตั้งแต่ %1</translation>
+        <translation type="vanished">ตั้งแต่ %1</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>ปลั๊กอิน</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n updates</source>
+        <translation>
+            <numerusform>อัปเดต %n รายการ</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Official plugins add formats, presets and themes.</source>
+        <translation>ปลั๊กอินทางการเพิ่มรูปแบบ พรีเซ็ต และธีม</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n on</source>
+        <translation>
+            <numerusform>เปิดอยู่ %n รายการ</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n update(s) ask(s) for more permissions.</source>
+        <translation>
+            <numerusform>อัปเดต %n รายการขอสิทธิ์เพิ่ม</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Update checks are off.</source>
+        <translation>การตรวจหาอัปเดตปิดอยู่</translation>
+    </message>
+    <message>
+        <source>Review…</source>
+        <translation>ตรวจทาน…</translation>
+    </message>
+    <message>
+        <source>Update all</source>
+        <translation>อัปเดตทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Manage</source>
+        <translation>จัดการ</translation>
+    </message>
+    <message>
+        <source>Marketplace</source>
+        <translation>มาร์เก็ตเพลส</translation>
+    </message>
+    <message>
+        <source>AI is off</source>
+        <translation>AI ปิดอยู่</translation>
+    </message>
+    <message>
+        <source>Translation help, review and the Agent panel. Nothing is sent until you turn it on.</source>
+        <translation>ความช่วยเหลือด้านการแปล การตรวจทาน และแผงเอเจนต์ จะไม่มีการส่งข้อมูลใดจนกว่าคุณจะเปิด AI</translation>
+    </message>
+    <message>
+        <source>Turn on…</source>
+        <translation>เปิด…</translation>
+    </message>
+    <message>
+        <source>New in %1</source>
+        <translation>มีอะไรใหม่ใน %1</translation>
+    </message>
+    <message>
+        <source>Close until the next version</source>
+        <translation>ปิดไว้จนถึงเวอร์ชันถัดไป</translation>
+    </message>
+    <message>
+        <source>All that’s new</source>
+        <translation>สิ่งใหม่ทั้งหมด</translation>
     </message>
 </context>
 <context>
@@ -9744,6 +9888,18 @@ Failed to copy %2 fonts.</source>
         <translation>เปลี่ยนอัตราส่วนภาพ…</translation>
     </message>
     <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Revert the line</source>
+        <translation>ย้อนกลับบรรทัด</translation>
+    </message>
+    <message>
+        <source>Insert the line as it was</source>
+        <translation>แทรกบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
         <source>Vector clip: freehand</source>
         <translation>คลิปเวกเตอร์: วาดมือเปล่า</translation>
     </message>
@@ -10170,6 +10326,22 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Add node…</source>
         <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>คัดลอก</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>ตัด</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>วาง</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>ทำสำเนา</translation>
     </message>
     <message>
         <source>Select all</source>
@@ -13897,6 +14069,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Minimap</source>
+        <translation>แผนที่ย่อ</translation>
+    </message>
+    <message>
         <source>Graph</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13959,6 +14135,18 @@ Failed to copy %2 fonts.</source>
         <source>%1 %</source>
         <extracomment>The canvas zoom: &quot;100 %&quot;</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>ซูมออก</translation>
+    </message>
+    <message>
+        <source>Reset to 100 %</source>
+        <translation>รีเซ็ตเป็น 100 %</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>ซูมเข้า</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14145,6 +14333,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 › %2</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>คัดลอก</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>ตัด</translation>
+    </message>
+    <message>
         <source>Disconnect all</source>
         <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
     </message>
@@ -14164,6 +14360,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Add node…</source>
         <translation>เพิ่มโหนด…</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation>วาง</translation>
     </message>
     <message>
         <source>Select all</source>
@@ -16111,6 +16311,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Discord</source>
         <translation>Discord</translation>
+    </message>
+    <message>
+        <source>Show the line as it was</source>
+        <translation>แสดงบรรทัดก่อนแก้ไข</translation>
+    </message>
+    <message>
+        <source>Above the text, with what you changed since the line became active.</source>
+        <translation>อยู่เหนือข้อความ พร้อมสิ่งที่คุณแก้ไขตั้งแต่บรรทัดนี้กลายเป็นบรรทัดปัจจุบัน</translation>
     </message>
     <message>
         <source>Glossary</source>
@@ -25740,7 +25948,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>เทมเพลต</translation>
+        <translation type="vanished">เทมเพลต</translation>
     </message>
     <message>
         <source>New</source>
@@ -25749,6 +25957,47 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>บรรทัด %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>นำเทมเพลตไปใช้</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>กำลังนำเทมเพลตไปใช้ · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>กำลังนำเทมเพลตไปใช้…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>หยุด</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>แสดงบรรทัด</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>รายละเอียด</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>ไม่มีเทมเพลตในไฟล์นี้</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>เทมเพลตใหม่</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>จากพรีเซ็ต…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>เทมเพลตจะเปลี่ยนบรรทัดคาราโอเกะเป็นบรรทัดเอฟเฟกต์เมื่อคุณนำไปใช้</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -25851,11 +26100,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>นำไปใช้</translation>
+        <translation type="vanished">นำไปใช้</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>วิธีนำไปใช้เพิ่มเติม</translation>
+        <translation type="vanished">วิธีนำไปใช้เพิ่มเติม</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -25901,7 +26150,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>บรรทัดเทมเพลต 1 บรรทัด</translation>
     </message>
     <message numerus="yes">
@@ -25932,11 +26181,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>เอกสารนี้ยังไม่มีบรรทัดเทมเพลต</translation>
+        <translation type="vanished">เอกสารนี้ยังไม่มีบรรทัดเทมเพลต</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>บรรทัดเทมเพลตคือความคิดเห็นที่มีเอฟเฟกต์ขึ้นต้นด้วย “template”: การนำไปใช้จะเปลี่ยนบรรทัดคาราโอเกะแต่ละบรรทัดในสไตล์ของมันเป็นบรรทัดใหม่</translation>
+        <translation type="vanished">บรรทัดเทมเพลตคือความคิดเห็นที่มีเอฟเฟกต์ขึ้นต้นด้วย “template”: การนำไปใช้จะเปลี่ยนบรรทัดคาราโอเกะแต่ละบรรทัดในสไตล์ของมันเป็นบรรทัดใหม่</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -25982,11 +26231,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>สร้างใหม่เฉพาะบรรทัดที่เลือก ผลลัพธ์ของบรรทัดอื่นยังคงเดิม</translation>
+        <translation type="vanished">สร้างใหม่เฉพาะบรรทัดที่เลือก ผลลัพธ์ของบรรทัดอื่นยังคงเดิม</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>เลือกบรรทัดคาราโอเกะ หรือบรรทัดที่สร้างจากบรรทัดคาราโอเกะตั้งแต่เปิดไฟล์</translation>
+        <translation type="vanished">เลือกบรรทัดคาราโอเกะ หรือบรรทัดที่สร้างจากบรรทัดคาราโอเกะตั้งแต่เปิดไฟล์</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26564,6 +26813,33 @@ Styles deleted:
         <translation>ตัวแปรส่วนกลางทั้งหมด รวมถึงของ karaskel</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1 บรรทัด %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>นำเทมเพลตไปใช้แล้วแต่มีปัญหา: %1 (และอีก %n รายการ)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>นำเทมเพลตไปใช้แล้วแต่มีปัญหา: %1</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>ไม่ได้นำเทมเพลตไปใช้: %1</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>ตัวประมวลผลเทมเพลตหยุดก่อนทำงานเสร็จ</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26571,14 +26847,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>ตัวประมวลผลเทมเพลตหยุดก่อนทำงานเสร็จ</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>
@@ -31538,6 +31806,45 @@ do not work on comments</source>
     <message>
         <source>Delete segment</source>
         <translation>ลบส่วนของเส้น</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.WhatsNew</name>
+    <message>
+        <source>HikariSub’s new look</source>
+        <translation>หน้าตาใหม่ของ HikariSub</translation>
+    </message>
+    <message>
+        <source>A quieter look</source>
+        <translation>หน้าตาที่สงบกว่าเดิม</translation>
+    </message>
+    <message>
+        <source>Calmer colours, document tabs in the title bar, and a Home page that puts your work first.</source>
+        <translation>สีที่สบายตากว่าเดิม แท็บเอกสารในแถบชื่อเรื่อง และหน้าแรกที่ให้งานของคุณมาก่อน</translation>
+    </message>
+    <message>
+        <source>Full screen, for typesetting too</source>
+        <translation>เต็มหน้าจอ ใช้ไทป์เซ็ตได้ด้วย</translation>
+    </message>
+    <message>
+        <source>A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving.</source>
+        <translation>โหมดแบบง่ายแสดงภาพทั้งหมดโดยมีตัวควบคุมอยู่ด้านล่าง และคุณแก้ไขและไล่ดูสไตล์ได้โดยไม่ต้องออก</translation>
+    </message>
+    <message>
+        <source>Settings in one window</source>
+        <translation>การตั้งค่าในหน้าต่างเดียว</translation>
+    </message>
+    <message>
+        <source>Search finds any setting, and every change applies at once.</source>
+        <translation>การค้นหาพบการตั้งค่าใดก็ได้ และทุกการเปลี่ยนแปลงมีผลทันที</translation>
+    </message>
+    <message>
+        <source>More from plugins</source>
+        <translation>ปลั๊กอินทำได้มากขึ้น</translation>
+    </message>
+    <message>
+        <source>Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.</source>
+        <translation>ปลั๊กอินเพิ่มรูปแบบ ธีม ไอคอน เค้าโครง แคตตาล็อกสไตล์ และพจนานุกรมได้ และเขียนด้วยภาษาโปรแกรมใดก็ได้</translation>
     </message>
 </context>
 <context>

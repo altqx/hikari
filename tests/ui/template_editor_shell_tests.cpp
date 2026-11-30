@@ -131,6 +131,31 @@ class TemplateEditorShellTests : public QObject {
         return false;
     }
 
+    QString writeSong(const QString &name, const QString &events)
+    {
+        const QString path = dir.filePath(name);
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return {};
+        f.write(QStringLiteral(
+                    "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+                    "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+                    "MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,8,20,20,20,1"
+                    "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+                    .toUtf8()
+                + events.toUtf8());
+        return path;
+    }
+    void openPanelMenu()
+    {
+        QObject *menu = object(QStringLiteral("panelOptionsMenu"));
+        QVERIFY(QMetaObject::invokeMethod(menu, "openFor", Q_ARG(QVariant, QVariant::fromValue(object(QStringLiteral("templateDock")))),
+                                          Q_ARG(QVariant, QVariant::fromValue<QObject *>(item(QStringLiteral("templatePanel"))))));
+        QTRY_VERIFY(menu->property("opened").toBool());
+    }
+
     bool writes(const std::function<bool()> &save)
     {
         QSignalSpy written(application, &app::Application::documentWritten);
@@ -507,6 +532,120 @@ private slots:
         QVERIFY(editor().trusted());
     }
 
+    void anApplyWithAProblemNamesItAndShowsTheLine()
+    {
+        const QString path = writeSong(
+            QStringLiteral("colr.ass"),
+            QStringLiteral("Comment: 0,0:00:00.00,0:00:00.00,Default,helpers,0,0,0,code line,"
+                           "if line.text_stripped == \"hika\" then colr(1) end\n"
+                           "Comment: 0,0:00:00.00,0:00:00.00,Default,fade in,0,0,0,template syl,{\\fad(150,0)}\n"
+                           "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}ki{\\k50}ra\n"
+                           "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,karaoke,{\\k50}hi{\\k50}ka\n"));
+        QVERIFY(openPath(path, false));
+        showPanel("templateDock");
+        QTRY_COMPARE(textOf(QStringLiteral("templateRowNote_0")), QStringLiteral("Default · helpers"));
+        QCOMPARE(textOf(QStringLiteral("templateRowNote_1")), QStringLiteral("Default · fade in"));
+        auto *apply = item(QStringLiteral("templateApply"));
+        QTRY_VERIFY_WITH_TIMEOUT(apply->isEnabled(), 20'000);
+        const std::uint64_t code = session()->document().lines().front()->id.value;
+        QSignalSpy done(&application->automation(), &app::AutomationShell::runCompleted);
+        click(apply);
+        QVERIFY(done.wait(30'000));
+        QTRY_VERIFY(item(QStringLiteral("templateOutcome"))->isVisible());
+        const QString said = textOf(QStringLiteral("templateOutcomeText"));
+        QVERIFY2(said.startsWith(QStringLiteral("Templates applied with problems: code line, line 1: ")), qPrintable(said));
+        QVERIFY2(said.contains(QStringLiteral("colr")) && said.endsWith(QLatin1Char('.')) && !said.endsWith(QStringLiteral("..")),
+                 qPrintable(said));
+        QVERIFY(!item(QStringLiteral("templateStatus"))->isVisible());
+        QCOMPARE(editor().current(), code);
+        QTRY_VERIFY(item(QStringLiteral("templateFailingLine"))->isVisible());
+        QVERIFY(item(QStringLiteral("templateFailingLine"))->height() > 0);
+        click(item(QStringLiteral("templateShowLine")));
+        QTRY_COMPARE(application->shell().activeLineNumber(), 1);
+        click(item(QStringLiteral("templateDetails")));
+        QTRY_VERIFY(object(QStringLiteral("automationDock"))->property("isOpen").toBool());
+        QVERIFY(application->editor().undo());
+        QTRY_VERIFY(!item(QStringLiteral("templateOutcome"))->isVisible());
+        QVERIFY(!item(QStringLiteral("templateFailingLine"))->isVisible());
+    }
+
+    void applyingSaysHowFarItIsAndStops()
+    {
+        QString events = QStringLiteral("Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code line,"
+                                        "local s = 0 for i = 1, 4e6 do s = s + math.sin(i) end\n"
+                                        "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\fad(150,0)}\n");
+        for (int i = 0; i < 40; ++i)
+            events += QStringLiteral("Dialogue: 0,0:00:%1.00,0:00:%1.50,Default,,0,0,0,karaoke,{\\k25}ki{\\k25}ra\n")
+                          .arg(i + 10);
+        QVERIFY(openPath(writeSong(QStringLiteral("slow.ass"), events), false));
+        showPanel("templateDock");
+        auto *apply = item(QStringLiteral("templateApply"));
+        QTRY_VERIFY_WITH_TIMEOUT(apply->isEnabled(), 20'000);
+        const std::size_t lines = session()->document().lines().size();
+        QSignalSpy done(&application->automation(), &app::AutomationShell::runCompleted);
+        click(apply);
+        QTRY_VERIFY(item(QStringLiteral("templateApplying"))->isVisible());
+        QVERIFY(editor().applying());
+        QTRY_VERIFY(textOf(QStringLiteral("templateApplyingText")).startsWith(QStringLiteral("Applying templates")));
+        QVERIFY(item(QStringLiteral("templateApplyingTrack"))->isVisible());
+        QVERIFY(!item(QStringLiteral("templateStatus"))->isVisible());
+        click(item(QStringLiteral("templateApplyingStop")));
+        QVERIFY(done.wait(30'000));
+        QTRY_VERIFY(!item(QStringLiteral("templateApplying"))->isVisible());
+        QVERIFY(!editor().applying());
+        QCOMPARE(application->automation().lastOutcome(), QStringLiteral("cancelled"));
+        QCOMPARE(session()->document().lines().size(), lines);
+        QVERIFY(!item(QStringLiteral("templateOutcome"))->isVisible());
+    }
+
+    void aFileWithoutTemplatesOffersANewOneAndThePresets()
+    {
+        QVERIFY(openPath(writeSong(QStringLiteral("plain.ass"),
+                                   QStringLiteral("Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n")),
+                         false));
+        showPanel("templateDock");
+        QTRY_VERIFY(item(QStringLiteral("templateEmpty"))->isVisible());
+        QVERIFY(!item(QStringLiteral("templateBody"))->isVisible());
+        QCOMPARE(textOf(QStringLiteral("templateEmptyTitle")), QStringLiteral("No templates in this file"));
+        click(item(QStringLiteral("templateFromPreset")));
+        QObject *picker = object(QStringLiteral("templatePresetPicker"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(object(QStringLiteral("templatePresetPick_0")));
+        QVERIFY(QMetaObject::invokeMethod(picker, "close"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        click(item(QStringLiteral("templateNewTemplate")));
+        QTRY_VERIFY(object(QStringLiteral("templateNewMenu"))->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(object(QStringLiteral("templateNew_0")), "triggered"));
+        QTRY_COMPARE(editor().templateCount(), 1);
+        QTRY_VERIFY(item(QStringLiteral("templateBody"))->isVisible());
+        QVERIFY(!item(QStringLiteral("templateEmpty"))->isVisible());
+    }
+
+    void thePanelMenuAppliesToTheSelectedLinesAndSetsTheLanguage()
+    {
+        QVERIFY(openSong("stock-tutorials.ass", false));
+        showPanel("templateDock");
+        QTRY_VERIFY_WITH_TIMEOUT(editor().canApplySelected(), 20'000);
+        openPanelMenu();
+        QObject *selected = nullptr;
+        QTRY_VERIFY((selected = object(QStringLiteral("panelOptions_templateApplySelected"))));
+        QCOMPARE(selected->property("text").toString(), QStringLiteral("Apply to the selected lines"));
+        QVERIFY(selected->property("enabled").toBool());
+        QSignalSpy done(&application->automation(), &app::AutomationShell::runCompleted);
+        QVERIFY(QMetaObject::invokeMethod(selected, "triggered"));
+        QVERIFY(done.wait(30'000));
+        QVERIFY(done.first().at(0).toBool());
+        QVERIFY(!editor().karaOKMode());
+        openPanelMenu();
+        QObject *language = nullptr;
+        QTRY_VERIFY((language = object(QStringLiteral("panelOptions_templateMode"))));
+        QCOMPARE(language->property("title").toString(), QStringLiteral("Template language"));
+        QTRY_VERIFY(object(QStringLiteral("panelOptions_templateMode_1")));
+        QVERIFY(object(QStringLiteral("panelOptions_templateMode_1"))->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(object(QStringLiteral("panelOptions_templateMode_0")), "triggered"));
+        QTRY_VERIFY(editor().karaOKMode());
+    }
+
     void screenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_TEMPLATE_SHOT_DIR");
@@ -604,6 +743,114 @@ private slots:
         dock->setProperty("isFloating", false);
     }
 
+    QString applyBlocker()
+    {
+        QStringList rows;
+        for (const QVariant &v : editor().templates())
+            if (v.toMap().value(QStringLiteral("problem")).toBool()) {
+                editor().setCurrent(v.toMap().value(QStringLiteral("id")).toULongLong());
+                rows << v.toMap().value(QStringLiteral("effect")).toString() + QStringLiteral(" = ") + editor().problem();
+            }
+        return QStringLiteral("problem: %1; pending: %2; rows with a problem: %3")
+            .arg(editor().problem())
+            .arg(editor().previewPending())
+            .arg(rows.join(QStringLiteral(", ")));
+    }
+
+    void karaokeLayoutScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QString events = QStringLiteral(
+            "Comment: 0,0:00:00.00,0:00:00.00,Default,helpers,0,0,0,code once,function shade(i) return i * 12 end\n"
+            "Comment: 0,0:00:00.00,0:00:00.00,Default,fade in,0,0,0,template syl,"
+            "{\\fad(150,0)\\t($start,$mid,\\fscx115)}\n"
+            "Comment: 0,0:00:00.00,0:00:00.00,Default,glow,0,0,0,template syl noblank,{\\blur3\\3c&HFFFFFF&}\n"
+            "Comment: 0,0:00:00.00,0:00:00.00,Default,top,0,0,0,template line,{\\an8\\fad(200,200)}\n");
+        const auto at = [](int seconds) {
+            return QStringLiteral("0:%1:%2.00").arg(seconds / 60, 2, 10, QLatin1Char('0')).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+        };
+        for (int i = 0; i < 24; ++i)
+            events += QStringLiteral("Dialogue: 0,%1,%2,Default,,0,0,0,karaoke,"
+                                     "{\\k30}We {\\k25}take {\\k30}care {\\k20}of {\\k35}the {\\k40}an{\\k30}i{\\k50}mals\n")
+                          .arg(at(10 + i * 4), at(13 + i * 4));
+        QVERIFY(openPath(writeSong(QStringLiteral("sprite.ass"), events), true));
+        QVERIFY(QMetaObject::invokeMethod(root(), "applyPreset", Q_ARG(QVariant, QStringLiteral("Karaoke"))));
+        showPanel("templateDock");
+        QTRY_VERIFY2_WITH_TIMEOUT(editor().canApply(), qPrintable(applyBlocker()), 20'000);
+        for (const QVariant &v : editor().templates())
+            if (v.toMap().value(QStringLiteral("effect")).toString() == QStringLiteral("template syl"))
+                editor().setCurrent(v.toMap().value(QStringLiteral("id")).toULongLong());
+        const QList<QSize> sizes{{1366, 768}, {1280, 800}};
+        const auto shoot = [&](const QString &name) {
+            for (const QSize size : sizes) {
+                window->resize(size);
+                for (const char *code : {"light", "dark", "highContrastWhite", "highContrastBlack"}) {
+                    settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
+                    QTest::qWait(400);
+                    QImage shot;
+                    QTRY_VERIFY((shot = window->grabWindow(), !shot.isNull() && shot.width() == size.width()));
+                    QVERIFY(shot.save(QStringLiteral("%1/karaoke-%2-%3x%4-%5.png")
+                                          .arg(out, name)
+                                          .arg(size.width())
+                                          .arg(size.height())
+                                          .arg(QLatin1String(code))));
+                }
+            }
+        };
+        QTest::mouseMove(window, QPoint(1, 1));
+        QTest::qWait(800);
+        shoot(QStringLiteral("editor"));
+        const QString text = editor().text();
+        editor().setText(QStringLiteral("{\\fscx!colr(1)!}") + text);
+        QTRY_VERIFY_WITH_TIMEOUT(editor().hasProblems(), 20'000);
+        shoot(QStringLiteral("preview-problem"));
+        editor().setText(text);
+        editor().commit();
+        QTRY_VERIFY_WITH_TIMEOUT(!editor().hasProblems(), 20'000);
+        if (object(QStringLiteral("templateOutcome"))) {
+            const auto withCode = [&](const QString &code) {
+                for (const QVariant &v : editor().templates())
+                    if (v.toMap().value(QStringLiteral("kind")).toString() == QLatin1String("code"))
+                        editor().setCurrent(v.toMap().value(QStringLiteral("id")).toULongLong());
+                editor().setEffect(QStringLiteral("code line"));
+                editor().setText(code);
+                editor().commit();
+                QTRY_VERIFY2_WITH_TIMEOUT(editor().canApply(), qPrintable(applyBlocker()), 20'000);
+            };
+            withCode(QStringLiteral("function shade(i) return colr(i * 12) end if line.start_time >= 90000 then shade(1) end"));
+            QSignalSpy done(&application->automation(), &app::AutomationShell::runCompleted);
+            QVERIFY(editor().apply(false));
+            QVERIFY(done.wait(60'000));
+            QTRY_VERIFY2(item(QStringLiteral("templateOutcome"))->isVisible(),
+                         qPrintable(QStringLiteral("run %1; problems %2")
+                                        .arg(application->automation().lastOutcome())
+                                        .arg(editor().lastApply().value(QStringLiteral("problems")).toInt())));
+            QTest::qWait(800);
+            shoot(QStringLiteral("error"));
+            withCode(QStringLiteral("local s = 0 for i = 1, 6e7 do s = s + math.sin(i) end"));
+            done.clear();
+            QVERIFY(editor().apply(false));
+            QTRY_VERIFY(item(QStringLiteral("templateApplying"))->isVisible());
+            QTRY_VERIFY(application->automation().progressKnown());
+            shoot(QStringLiteral("applying"));
+            application->automation().cancelRun();
+            QVERIFY(!done.isEmpty() || done.wait(60'000));
+        }
+        QVERIFY(openPath(writeSong(QStringLiteral("plain.ass"),
+                                   QStringLiteral("Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n")),
+                         true));
+        application->selectTab(1);
+        application->automation().dismissCard();
+        QTRY_VERIFY(item(QStringLiteral("templateEmpty"))->isVisible());
+        QTest::qWait(800);
+        shoot(QStringLiteral("empty"));
+    }
+
     void aPresetsLinesFoldInTheKaraokeGrid()
     {
         const QString path = dir.filePath(QStringLiteral("fold.ass"));
@@ -625,7 +872,7 @@ private slots:
         QVERIFY(shell.foldGenerated());
         QVERIFY(editor().insertPreset(0));
         QSignalSpy done(&application->automation(), &app::AutomationShell::runCompleted);
-        QTRY_VERIFY_WITH_TIMEOUT(editor().canApply(), 20'000);
+        QTRY_VERIFY2_WITH_TIMEOUT(editor().canApply(), qPrintable(applyBlocker()), 20'000);
         QVERIFY(editor().apply(false));
         QVERIFY(done.wait(30'000));
         QVERIFY(done.first().at(0).toBool());
