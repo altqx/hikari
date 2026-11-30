@@ -39079,8 +39079,20 @@ private slots:
         QCOMPARE(sizes.value(QStringLiteral("shape")).toString(), QStringLiteral("bigger"));
         QCOMPARE(sizes.value(QStringLiteral("percent")).toInt(), 100);
         QVERIFY(sizes.value(QStringLiteral("missingLayout")).toBool());
-        QCOMPARE(dialogItem("resolutionQuestion", "resolutionQuestionCase")->property("text").toString(),
-                 QStringLiteral("The video is the same shape as the subtitles, 100 % bigger."));
+        auto *caseLabel = dialogItem("resolutionQuestion", "resolutionQuestionCase");
+        QCOMPARE(caseLabel->property("text").toString(), QStringLiteral("The video is the same shape as the subtitles, twice the size."));
+        const auto caseFor = [&](int videoWidth, int videoHeight, int percent) {
+            QVariantMap other = sizes;
+            other.insert(QStringLiteral("videoWidth"), videoWidth);
+            other.insert(QStringLiteral("videoHeight"), videoHeight);
+            other.insert(QStringLiteral("percent"), percent);
+            question->setProperty("sizes", other);
+            return caseLabel->property("text").toString();
+        };
+        QCOMPARE(caseFor(1920, 1080, 200), QStringLiteral("The video is the same shape as the subtitles, 3 times the size."));
+        QCOMPARE(caseFor(1600, 900, 150), QStringLiteral("The video is the same shape as the subtitles, 2.5 times the size."));
+        QCOMPARE(caseFor(960, 540, 50), QStringLiteral("The video is the same shape as the subtitles, 50 % bigger."));
+        question->setProperty("sizes", sizes);
         QCOMPARE(resolutionChoices(), (QStringList{QStringLiteral("resample"), QStringLiteral("keep"), QStringLiteral("sizeOnly")}));
         auto *layoutBox = dialogItem("resolutionQuestion", "resolutionQuestionSetLayout");
         QVERIFY(layoutBox->isVisible());
@@ -39102,12 +39114,16 @@ private slots:
 
         QVERIFY(asked());
         QTRY_VERIFY(question->activeFocusItem());
+        QVERIFY(dialogItem("resolutionQuestion", "resolutionQuestionSetLayout")->property("checked").toBool());
+        dialogItem("resolutionQuestion", "resolutionQuestionDontAsk")->setProperty("checked", true);
+        const std::size_t beforeEscape = session->historySize();
         QTest::keyClick(question, Qt::Key_Escape);
         QTRY_VERIFY(!question->isVisible());
-        QTRY_COMPARE(info(u8"LayoutResX"), QStringLiteral("1280"));
+        QVERIFY(noOtherQuestion());
+        QCOMPARE(session->historySize(), beforeEscape);
+        QVERIFY(info(u8"LayoutResX").isEmpty());
         QCOMPARE(info(u8"PlayResX"), QStringLiteral("640"));
-        QCOMPARE(session->history().back().name, std::string(application::kLayoutResolutionStep));
-        QVERIFY(session->undo());
+        QVERIFY(application->askForBadResolution());
 
         QVERIFY(asked());
         layoutBox = dialogItem("resolutionQuestion", "resolutionQuestionSetLayout");

@@ -3236,6 +3236,14 @@ Output device: %2</source>
         <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 % பெரியது.</translation>
     </message>
     <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, இரு மடங்கு அளவு.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 மடங்கு அளவு.</translation>
+    </message>
+    <message>
         <source>The video is the same shape as the subtitles, %1 % smaller.</source>
         <translation>வீடியோ வசனங்களின் அதே வடிவத்தில் உள்ளது, %1 % சிறியது.</translation>
     </message>

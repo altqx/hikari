@@ -3212,6 +3212,14 @@ Output device: %2</source>
         <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่กว่า %1 %</translation>
     </message>
     <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่เป็นสองเท่า</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่ใหญ่เป็น %1 เท่า</translation>
+    </message>
+    <message>
         <source>The video is the same shape as the subtitles, %1 % smaller.</source>
         <translation>วิดีโอมีรูปทรงเดียวกับคำบรรยาย แต่เล็กกว่า %1 %</translation>
     </message>

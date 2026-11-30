@@ -44,7 +44,6 @@ DialogWindow {
     }
     readonly property var chosenChoice: choices.find(c => c.id === chosen) ?? choices[0]
 
-    // setLayout and dontAsk as ticked; choice "keep" for Esc and the window's close button.
     signal answered(string choice, bool setLayout, bool dontAsk)
 
     function ask(asked) {
@@ -57,7 +56,15 @@ DialogWindow {
     }
     function caseText() {
         switch (sizes.shape) {
-        case "bigger": return qsTr("The video is the same shape as the subtitles, %1 % bigger.").arg(sizes.percent)
+        case "bigger": {
+            const factor = Math.round((videoWidth / Math.max(1, subsWidth) + videoHeight / Math.max(1, subsHeight)) * 5) / 10
+            if (factor === 2)
+                return qsTr("The video is the same shape as the subtitles, twice the size.")
+            if (factor > 2)
+                return qsTr("The video is the same shape as the subtitles, %1 times the size.")
+                           .arg(factor.toLocaleString(Qt.locale(), "f", Number.isInteger(factor) ? 0 : 1))
+            return qsTr("The video is the same shape as the subtitles, %1 % bigger.").arg(sizes.percent)
+        }
         case "smaller": return qsTr("The video is the same shape as the subtitles, %1 % smaller.").arg(sizes.percent)
         case "wider": return qsTr("The video is wider than the picture the subtitles were made for.")
         }
@@ -75,7 +82,7 @@ DialogWindow {
     }
 
     onAccepted: answer(chosen)
-    onRejected: answer("keep")
+    onRejected: answered("keep", false, false)
 
     RowLayout {
         spacing: 16
@@ -202,7 +209,7 @@ DialogWindow {
                             font: question.fontAt(11, Font.DemiBold)
                             leftPadding: 6
                             rightPadding: 6
-                            background: Rectangle { color: "transparent"; radius: Theme.radius; border.color: Theme.accent }
+                            background: Rectangle { color: "transparent"; radius: 3; border.color: Theme.accent }
                         }
                         Item { Layout.fillWidth: true }
                     }

@@ -3260,6 +3260,14 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Wideo ma ten sam kształt co napisy i jest o %1 % większe.</translation>
     </message>
     <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest dwa razy większe.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>Wideo ma ten sam kształt co napisy i jest %1 razy większe.</translation>
+    </message>
+    <message>
         <source>The video is the same shape as the subtitles, %1 % smaller.</source>
         <translation>Wideo ma ten sam kształt co napisy i jest o %1 % mniejsze.</translation>
     </message>

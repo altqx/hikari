@@ -3212,6 +3212,14 @@ Output device: %2</source>
         <translation>동영상은 자막과 모양이 같고 %1% 더 큽니다.</translation>
     </message>
     <message>
+        <source>The video is the same shape as the subtitles, twice the size.</source>
+        <translation>동영상은 자막과 모양이 같고 크기는 두 배입니다.</translation>
+    </message>
+    <message>
+        <source>The video is the same shape as the subtitles, %1 times the size.</source>
+        <translation>동영상은 자막과 모양이 같고 크기는 %1배입니다.</translation>
+    </message>
+    <message>
         <source>The video is the same shape as the subtitles, %1 % smaller.</source>
         <translation>동영상은 자막과 모양이 같고 %1% 더 작습니다.</translation>
     </message>
