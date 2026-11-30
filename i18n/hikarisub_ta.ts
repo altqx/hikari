@@ -13662,6 +13662,10 @@ Failed to copy %2 fonts.</source>
         <translation>சிறிதாக்கு</translation>
     </message>
     <message>
+        <source>Reset to 100 %</source>
+        <translation>100 %க்கு மீட்டமை</translation>
+    </message>
+    <message>
         <source>Zoom in</source>
         <translation>பெரிதாக்கு</translation>
     </message>

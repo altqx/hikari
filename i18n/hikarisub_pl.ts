@@ -13781,6 +13781,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Pomniejsz</translation>
     </message>
     <message>
+        <source>Reset to 100 %</source>
+        <translation>Przywróć 100 %</translation>
+    </message>
+    <message>
         <source>Zoom in</source>
         <translation>Powiększ</translation>
     </message>

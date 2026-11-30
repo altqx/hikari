@@ -6,6 +6,7 @@ import Hikari.Ui
 Rectangle {
     id: minimap
     required property NodeGraphCanvas canvas
+    readonly property color nodeColor: Theme.highContrast ? Theme.text : Qt.alpha(Theme.muted, 0.45)
     readonly property Item view: canvas.keyTarget
     readonly property rect seen: Qt.rect(-canvas.panX / canvas.zoom, -canvas.panY / canvas.zoom,
                                          view.width / canvas.zoom, view.height / canvas.zoom)
@@ -59,7 +60,7 @@ Rectangle {
             const chosen = minimap.canvas.controller.selection
             for (const n of minimap.canvas.controller.nodes) {
                 const p = minimap.canvas.position(n)
-                ctx.fillStyle = chosen.indexOf(n.id) >= 0 ? Theme.accent : Theme.muted
+                ctx.fillStyle = chosen.indexOf(n.id) >= 0 ? Theme.accent : minimap.nodeColor
                 ctx.fillRect(o.x + p.x * s, o.y + p.y * s, Math.max(2, minimap.canvas.nodeWidth * s),
                              Math.max(2, minimap.canvas.nodeHeight(n) * s))
             }

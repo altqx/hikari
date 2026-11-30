@@ -13543,6 +13543,10 @@ Failed to copy %2 fonts.</source>
         <translation>ซูมออก</translation>
     </message>
     <message>
+        <source>Reset to 100 %</source>
+        <translation>รีเซ็ตเป็น 100 %</translation>
+    </message>
+    <message>
         <source>Zoom in</source>
         <translation>ซูมเข้า</translation>
     </message>

@@ -13543,6 +13543,10 @@ Failed to copy %2 fonts.</source>
         <translation>축소</translation>
     </message>
     <message>
+        <source>Reset to 100 %</source>
+        <translation>100%로 재설정</translation>
+    </message>
+    <message>
         <source>Zoom in</source>
         <translation>확대</translation>
     </message>

@@ -338,6 +338,10 @@ Pane {
         const chosen = controller.nodes.filter(n => controller.selection.indexOf(n.id) >= 0)
         fitNodes(chosen.length > 0 ? chosen : controller.nodes)
     }
+    function withKey(label, command) {
+        const key = MenuKeys.text(command, MenuKeys.windowOf(command)).replace(/(Ctrl|Shift|Alt|Meta|Win|Cmd)-/g, "$1+")
+        return key ? label + " (" + key + ")" : label
+    }
     function zoomBy(factor) {
         zoomAt(Qt.point(viewport.width / 2, viewport.height / 2), zoom * factor)
     }
@@ -596,16 +600,15 @@ Pane {
             text: (root.controller.nodes.length === 1 ? qsTr("1 node") : qsTr("%n nodes", "", root.controller.nodes.length))
                   + " · " + (root.controller.wires.length === 1 ? qsTr("1 wire") : qsTr("%n wires", "", root.controller.wires.length))
         }
-        ToolButton {
+        IconToolButton {
             objectName: "nodeGraphZoomOut"
             visible: root.controller.hasGraph
             Layout.leftMargin: 6
-            text: "−"
+            iconRole: "zoom-out"
+            text: qsTr("Zoom out")
+            tip: root.withKey(text, "NODE_GRAPH_ZOOM_OUT")
             enabled: root.zoom > 0.25
             focusPolicy: Qt.NoFocus
-            Accessible.name: qsTr("Zoom out")
-            ToolTip.visible: hovered
-            ToolTip.text: Accessible.name
             onClicked: root.zoomBy(1 / 1.25)
         }
         ToolButton {
@@ -614,26 +617,26 @@ Pane {
             //: The canvas zoom: "100 %"
             text: qsTr("%1 %").arg(Math.round(root.zoom * 100))
             focusPolicy: Qt.NoFocus
-            Accessible.name: qsTr("Zoom to 100 %")
+            Accessible.name: qsTr("Reset to 100 %")
             ToolTip.visible: hovered
-            ToolTip.text: Accessible.name
+            ToolTip.text: root.withKey(Accessible.name, "NODE_GRAPH_ZOOM_100")
             onClicked: root.zoomAt(Qt.point(viewport.width / 2, viewport.height / 2), 1)
         }
-        ToolButton {
+        IconToolButton {
             objectName: "nodeGraphZoomIn"
             visible: root.controller.hasGraph
-            text: "+"
+            iconRole: "zoom-in"
+            text: qsTr("Zoom in")
+            tip: root.withKey(text, "NODE_GRAPH_ZOOM_IN")
             enabled: root.zoom < 2
             focusPolicy: Qt.NoFocus
-            Accessible.name: qsTr("Zoom in")
-            ToolTip.visible: hovered
-            ToolTip.text: Accessible.name
             onClicked: root.zoomBy(1.25)
         }
         IconToolButton {
             objectName: "nodeGraphFit"
             iconRole: "zoom-reset"
             text: qsTr("Fit the graph in view")
+            tip: root.withKey(text, "NODE_GRAPH_FIT")
             enabled: root.controller.hasGraph
             onClicked: root.fit()
         }
@@ -1237,7 +1240,7 @@ Pane {
         visible: root.minimapShown && root.controller.hasGraph
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.margins: 8
+        anchors.margins: 12
         z: 4
     }
 

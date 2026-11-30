@@ -564,6 +564,9 @@ private slots:
         controller().addNode(QStringLiteral("math.random"), 6000, 5600);
         controller().commit();
         showAtFullSize(a);
+        QCOMPARE(popup(QStringLiteral("nodeGraphZoomIn"))->property("iconRole").toString(), QStringLiteral("zoom-in"));
+        QCOMPARE(popup(QStringLiteral("nodeGraphZoomOut"))->property("iconRole").toString(), QStringLiteral("zoom-out"));
+        QVERIFY(popup(QStringLiteral("nodeGraphZoomIn"))->property("tip").toString().startsWith(QStringLiteral("Zoom in")));
         QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeGraphZoomIn")), "clicked"));
         QCOMPARE(canvas()->property("zoom").toDouble(), 1.25);
         QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeGraphZoomOut")), "clicked"));
