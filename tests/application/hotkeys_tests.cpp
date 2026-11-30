@@ -71,7 +71,7 @@ constexpr ToolCommand kToolCommands[] = {
 TEST(Hotkeys, ActionTableIsLegacyIdsAndTheMigrationMap)
 {
     ASSERT_EQ(ids().size(), 243u);
-    ASSERT_EQ(hotkeyActions().size(), 481u);
+    ASSERT_EQ(hotkeyActions().size(), 488u);
     for (const auto &a : hotkeyActions().first(kLegacyHotkeyActions)) {
         EXPECT_EQ(hotkeyIdOf(a.symbol), a.id);
         EXPECT_EQ(hotkeySymbol(a.id), a.symbol);
@@ -352,7 +352,7 @@ TEST(Hotkeys, StoredLinesAreSaveHkeys)
     map[HotkeyId{ids().at("AUDIO_PLAY"), GlobalHotkey}] = Hotkey{"", "Ctrl-P"};
     const auto main = hotkeyLines(map, false);
     const auto audio = hotkeyLines(map, true);
-    EXPECT_EQ(main.size(), 62u + 2u - 1u + 1u + 12u + 9u + 1u + 1u + 4u - 4u + 1u + 1u + 2u + 2u + 1u + 1u + 5u + 2u + 21u + 1u);
+    EXPECT_EQ(main.size(), 62u + 2u - 1u + 1u + 12u + 9u + 1u + 1u + 4u - 4u + 1u + 1u + 2u + 2u + 1u + 1u + 5u + 2u + 25u + 1u);
     EXPECT_EQ(audio.size(), 23u + 3u + 2u);
     EXPECT_EQ(main.front(), "AUDIO_PLAY G=Ctrl-P");
     EXPECT_NE(std::ranges::find(main, "GLOBAL_SAVE_SUBS G=Ctrl-S"), main.end());
@@ -473,7 +473,7 @@ TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
     HotkeyList list(copy);
     auto live = defaultHotkeys();
     list.build(live);
-    ASSERT_EQ(list.rowCount(), 456u);
+    ASSERT_EQ(list.rowCount(), 463u);
     EXPECT_EQ(list.row(0).text, "Global Import text…");
     EXPECT_EQ(list.row(1).text, "Global Full screen typesetting");
     EXPECT_EQ(list.row(2).text, "Global Quick fix");
@@ -599,7 +599,7 @@ TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
     live[HotkeyId{kSave, GridHotkey}] = Hotkey{"Save", "F7"};
     HotkeyList more(copy);
     more.build(live);
-    ASSERT_EQ(more.rowCount(), 458u);
+    ASSERT_EQ(more.rowCount(), 465u);
     const int script = more.find("Global Script a.lua-1");
     const int copied = more.find("Subtitles Save");
     ASSERT_GE(script, 0);
@@ -613,13 +613,13 @@ TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
     fewer.erase(HotkeyId{hotkeyIdOf("NODE_GRAPH_ADD_NODE"), NodeGraphHotkey});
     HotkeyList cut(copy);
     cut.build(fewer);
-    EXPECT_EQ(cut.rowCount(), 455u);
+    EXPECT_EQ(cut.rowCount(), 462u);
     EXPECT_EQ(cut.find("Node graph Add node…"), -1);
     auto odd = fewer;
     odd[HotkeyId{5001, -1}] = Hotkey{"", "F1"};
     HotkeyList whole(copy);
     whole.build(odd);
-    EXPECT_EQ(whole.rowCount(), 456u);
+    EXPECT_EQ(whole.rowCount(), 463u);
 }
 
 TEST(Hotkeys, AutomationAndPluginsFiltersSplitTheScriptRows)
@@ -655,7 +655,7 @@ TEST(Hotkeys, FilterModesAndSelection)
         list.filter(mode);
         return list.shown().size();
     };
-    EXPECT_EQ(count(1), 150u);
+    EXPECT_EQ(count(1), 154u);
     EXPECT_EQ(count(3), std::size_t(std::ranges::count_if(hotkeyNames(), [](const auto &n) { return hotkeyType(n.first) == GridHotkey; })));
     EXPECT_EQ(count(6), 31u);
     list.filter(5);
@@ -665,12 +665,12 @@ TEST(Hotkeys, FilterModesAndSelection)
     list.filter(1);
     const int first = list.selection();
     list.remove(first, live);
-    EXPECT_EQ(list.shown().size(), 150u);
+    EXPECT_EQ(list.shown().size(), 154u);
     EXPECT_EQ(list.row(first).accel, "");
     list.filter(1);
-    EXPECT_EQ(list.shown().size(), 149u);
+    EXPECT_EQ(list.shown().size(), 153u);
     list.filter(0);
-    EXPECT_EQ(list.shown().size(), 456u);
+    EXPECT_EQ(list.shown().size(), 463u);
 }
 
 TEST(Hotkeys, SourceAndConflictsFilters)
@@ -951,17 +951,17 @@ TEST(Hotkeys, MapToAnotherWindowAddsOrUpdatesItsRow)
     const int save = list.find("Global Save");
     list.map(save, "F7", VideoHotkey, HotkeyAnswer::Cancel, live);
     EXPECT_EQ(list.row(save).accel, "Ctrl-S");
-    ASSERT_EQ(list.rowCount(), 457u);
-    const auto &added = list.row(456);
+    ASSERT_EQ(list.rowCount(), 464u);
+    const auto &added = list.row(463);
     EXPECT_EQ(added.text, "Video Save");
     EXPECT_EQ((added.key), (HotkeyId{kSave, VideoHotkey}));
     EXPECT_EQ(added.accel, "F7");
     EXPECT_EQ(list.selection(), -1);
     EXPECT_EQ(copy.at(HotkeyId{kSave, VideoHotkey}).accel, "F7");
     list.map(save, "F6", VideoHotkey, HotkeyAnswer::Cancel, live);
-    EXPECT_EQ(list.rowCount(), 457u);
-    EXPECT_EQ(list.row(456).accel, "F6");
-    EXPECT_EQ(list.selection(), 456);
+    EXPECT_EQ(list.rowCount(), 464u);
+    EXPECT_EQ(list.row(463).accel, "F6");
+    EXPECT_EQ(list.selection(), 463);
 }
 
 TEST(Hotkeys, ResetDeleteUndoRedo)
@@ -1042,7 +1042,7 @@ TEST(Hotkeys, TheCopyOutlivesTheDialogAndSetDefault)
     auto reset = defaultHotkeys();
     third.clear();
     third.build(reset);
-    EXPECT_EQ(third.shown().size(), 456u);
+    EXPECT_EQ(third.shown().size(), 463u);
     EXPECT_EQ(third.filterMode(), 2);
     EXPECT_EQ(rowNamed(third, "Global Open subtitles…").accel, "Ctrl-O");
     EXPECT_TRUE(third.modified());
@@ -1360,6 +1360,10 @@ TEST(Hotkeys, TheNodeGraphHasItsOwnWindowAndKeys)
     EXPECT_EQ(qtKeysOfAccel("Ctrl--"), "Ctrl+-");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_RENAME"), NodeGraphHotkey}), "F2");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_ABOUT"), NodeGraphHotkey}), "F1");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_COPY"), NodeGraphHotkey}), "Ctrl-C");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_CUT"), NodeGraphHotkey}), "Ctrl-X");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_PASTE"), NodeGraphHotkey}), "Ctrl-V");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_DUPLICATE"), NodeGraphHotkey}), "Ctrl-D");
     EXPECT_EQ(defaultHotkey(HotkeyId{5244, GlobalHotkey}), "Ctrl-Shift-E");
     EXPECT_EQ(defaultHotkey(HotkeyId{5338, GlobalHotkey}), "Ctrl-Shift-G");
 }
@@ -1391,7 +1395,7 @@ TEST(Hotkeys, NodeGraphRowsFollowTheAudioRowsAndHaveTheirOwnFilter)
     EXPECT_EQ(types, (std::vector<int>{GlobalHotkey, GridHotkey, EditorHotkey, VideoHotkey, AudioHotkey, NodeGraphHotkey}));
     list.filter(9);
     const auto shown = list.shown();
-    ASSERT_EQ(shown.size(), 21u);
+    ASSERT_EQ(shown.size(), 25u);
     EXPECT_EQ(list.row(shown.front()).text, "Node graph About this node");
     EXPECT_EQ(list.row(shown.back()).text, "Node graph Add node…");
     for (const int i : shown)

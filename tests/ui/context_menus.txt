@@ -25,6 +25,9 @@ Line editor text > Split here >
 Line editor text > Split here > Estimate times [EDITBOX_SPLIT_AT_CURSOR_ESTIMATE]
 Line editor text > Split here > Keep times [EDITBOX_SPLIT_AT_CURSOR_KEEP]
 Line editor text > Split here > At the video frame [EDITBOX_SPLIT_AT_CURSOR_VIDEO]
+Line editor text > Revert the line [EDITBOX_REVERT_LINE]
+Line editor text > Insert the line as it was [EDITBOX_INSERT_AS_IT_WAS]
+Line editor text > Show the line as it was [EDITBOX_SHOW_AS_IT_WAS]
 Line editor text > Change case >
 Line editor text > Change case > lowercase [GLOBAL_TEXT_LOWERCASE]
 Line editor text > Change case > UPPERCASE [GLOBAL_TEXT_UPPERCASE]
@@ -416,13 +419,12 @@ Home row > Copy path
 Home row > -
 Home row > Remove from list
 Home row > Remove missing files
-Home project row
-Home project row > Open
-Home project row > Show in folder
-Home project row > Copy path
-Home project row > -
-Home project row > Remove from list
-Home project row > Remove missing folders
+Home More
+Home More > Import text… [GLOBAL_IMPORT_TEXT]
+Home More > Import settings… [GLOBAL_IMPORT_LEGACY_SETTINGS]
+Home More > Load session from file… [GLOBAL_LOAD_EXTERNAL_SESSION]
+Home More > -
+Home More > New files use no catalogue…
 Reference tray
 Reference tray > Copy
 Reference tray > -

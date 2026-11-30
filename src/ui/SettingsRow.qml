@@ -12,7 +12,6 @@ Item {
     property bool project: false
     property string setting
     property var settings: setting.length > 0 ? [setting] : []
-    property string iconRole
     property string text: setting.length > 0 ? (SettingsCatalogue.revision >= 0 ? SettingsCatalogue.label(setting) : "") : ""
     property string note: setting.length > 0 ? (SettingsCatalogue.revision >= 0 ? SettingsCatalogue.description(setting) : "") : ""
     property int labelWidth: 220

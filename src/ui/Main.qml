@@ -1590,6 +1590,11 @@ ApplicationWindow {
                     { name: "foldGenerated", text: qsTranslate("HikariSub.Grid", "Fold generated lines"), checkable: true,
                       checked: () => root.shell.foldGenerated,
                       run: () => root.shell.foldGenerated = !root.shell.foldGenerated }]
+        if (dock === templateDock)
+            return [{ name: "templateApplySelected", iconRole: "select-lines",
+                      text: qsTranslate("HikariSub.TemplateEditor", "Apply to the selected lines"),
+                      enabled: () => root.templateEditor.canApplySelected,
+                      run: () => root.templateEditor.apply(true) }]
         if (dock === qcNotesDock)
             return [{ name: "qcNotesImport", text: qsTranslate("HikariSub.QcNotes", "Import notes file…"), iconRole: "import",
                       enabled: () => root.qcNotes.editable, run: () => qcNotesTool.openImport() },
@@ -1613,6 +1618,10 @@ ApplicationWindow {
                     { name: "explorerAllFiles", text: qsTranslate("HikariSub.Explorer", "Show all files"), checkable: true,
                       enabled: () => explorerTool.hasProject, checked: () => explorerModel.allFiles,
                       run: () => explorerModel.allFiles = !explorerModel.allFiles }]
+        if (dock === nodeGraphDock)
+            return [{ name: "nodeGraphMinimap", text: qsTranslate("HikariSub.NodeEffects", "Minimap"), checkable: true,
+                      enabled: () => root.nodeEffects.hasGraph, checked: () => nodeGraphTool.minimapShown,
+                      run: () => nodeGraphTool.minimapShown = !nodeGraphTool.minimapShown }]
         if (root.isPluginDock(dock))
             return root.pluginPanelItems(dock)
         return []
@@ -1647,6 +1656,12 @@ ApplicationWindow {
                     { name: "videoThenPlay", text: root.videoFollow.playName, iconRole: "play-line",
                       items: root.videoFollow.playChoices.map((text, i) => ({
                           text: text, checked: () => root.videoFollow.play === i, run: () => root.videoFollow.setPlay(i) })) }]
+        if (dock === templateDock)
+            return [{ name: "templateMode", text: qsTranslate("HikariSub.TemplateEditor", "Template language"),
+                      iconRole: "template-editor",
+                      items: ["karaOK", "Aegisub 3.2.2"].map((text, i) => ({
+                          text: text, checked: () => root.templateEditor.karaOKMode === (i === 0),
+                          run: () => root.templateEditor.setKaraOKMode(i === 0) })) }]
         return []
     }
     function closePanel(dock) {
@@ -2773,7 +2788,7 @@ ApplicationWindow {
         }
         Action {
             id: fontCollectorAction
-            text: qsTr("&Font collector")
+            text: qsTr("Collect &fonts…")
             enabled: root.shell.hasEditingTarget && root.shell.assColumns
             onTriggered: if (!root.hotkeyGesture("GLOBAL_OPEN_FONT_COLLECTOR")) root.openFontCollector()
         }
@@ -5122,6 +5137,17 @@ ApplicationWindow {
             color: palette.base
         }
     }
+    component AsItWasText: Label {
+        required property int role
+        Layout.fillWidth: true
+        leftPadding: 6
+        rightPadding: 6
+        wrapMode: Text.Wrap
+        textFormat: Text.RichText
+        color: Theme.muted
+        text: visible ? (root.editor.asItWasDiffs[role] ?? "") : ""
+        Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
+    }
     component RoleField: TextArea {
         id: field
         // MUST KILL: role is a magic int (0 Original, 1 Translated)
@@ -5655,6 +5681,7 @@ ApplicationWindow {
             onAboutToShow: {
                 const row = (root.app.settings.value("workspace.saveTiers") || []).find(r => r.startsWith("dictionary\t"))
                 dictionaryTier = row && row.endsWith("\tmine") ? "mine" : "project"
+                showAsItWasItem.checked = root.editor.showAsItWas
             }
             function wordToTier(word, tier) {
                 return tier === "project" ? qsTranslate("HikariSub.Spelling", "Add “%1” to project dictionary").arg(word)
@@ -5814,6 +5841,30 @@ ApplicationWindow {
                     enabled: splitHereMenu.canSplit && root.video.hasVideo
                     onTriggered: splitHereMenu.run(command, "video")
                 }
+            }
+            ShellMenuItem {
+                command: "EDITBOX_REVERT_LINE"
+                iconRole: "undo"
+                objectName: field.objectName + "RevertLine"
+                text: qsTranslate("HikariSub.Editor", "Revert the line")
+                enabled: !field.readOnly && root.editor.changedSinceActive
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.revertLine()
+            }
+            ShellMenuItem {
+                command: "EDITBOX_INSERT_AS_IT_WAS"
+                iconRole: "edit-paste"
+                objectName: field.objectName + "InsertAsItWas"
+                text: qsTranslate("HikariSub.Editor", "Insert the line as it was")
+                enabled: !field.readOnly && root.editor.hasLine
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd)
+            }
+            ShellMenuItem {
+                id: showAsItWasItem
+                command: "EDITBOX_SHOW_AS_IT_WAS"
+                objectName: field.objectName + "ShowAsItWas"
+                text: qsTranslate("HikariSub.Editor", "Show the line as it was")
+                checkable: true
+                onTriggered: if (!root.hotkeyGesture(command)) root.editor.showAsItWas = checked
             }
             ChangeCaseMenu {
                 shellRoot: root
@@ -6123,6 +6174,7 @@ ApplicationWindow {
         anchors.leftMargin: root.homeInset
         z: 1.5
         visible: root.windowHome
+        version: root.updates.version
         onNewRequested: root.app.addPage()
         onOpenRequested: openAction.trigger()
         onOpenFolderRequested: openFolderAction.trigger()
@@ -6131,17 +6183,23 @@ ApplicationWindow {
         onRestoreRequested: sessionWindows.load()
         offer: sessionWindows.offer
         onAutosavesRequested: autosaves.show()
-        whatsNew: root.whatsNew.releases.length > 0 ? whatsNewCard : null
         onRecentChosen: path => { if (!root.app.revealRecent(path)) root.openSubtitles(path) }
+        onQuickOpenRequested: typed => quickOpen.open(typed)
+        onCommandRequested: command => root.globalHotkey(command)
+        onSettingRequested: setting => root.openSettingLink(setting, false)
+        onPluginsRequested: (view, plugin) => {
+            if (view === "market") {
+                pluginManagerDialog.show()
+                pluginManagerDialog.showView("market")
+            } else {
+                pluginManagerDialog.showPlugin(plugin)
+            }
+        }
+        onAllNewsRequested: root.whatsNew.releases.length > 0 ? root.lazy(whatsNewDialogLoader).open()
+                                                               : root.whatsNew.openAllReleaseNotes()
+        onAiTurnOnRequested: root.app.settings.setValue("ai.off", false)
         onVisibleChanged: visible ? Qt.callLater(takeFocus) : Qt.callLater(root.focusAfterHome)
         Component.onCompleted: if (visible) Qt.callLater(takeFocus)
-    }
-    Component {
-        id: whatsNewCard
-        WhatsNewCard {
-            whatsNew: root.whatsNew
-            smallFont: homePage.smallFont
-        }
     }
     function focusAfterHome() {
         if (homePage.visible || (root.activeFocusItem && root.activeFocusItem !== root.contentItem))
@@ -8209,6 +8267,11 @@ ApplicationWindow {
                         onKeepRequested: root.review.keepLine()
                     }
 
+                    AsItWasText {
+                        objectName: "lineTextAsItWas"
+                        role: 0
+                        visible: root.editor.showAsItWas && root.editor.hasLine && lineTextSlot.visible
+                    }
                     Item {
                         id: lineTextSlot
                         objectName: "lineTextSlot"
@@ -8240,6 +8303,11 @@ ApplicationWindow {
                             visible: root.editor.translationMode
                             text: qsTranslate("HikariSub.Editor", "Original text")
                         }
+                    }
+                    AsItWasText {
+                        objectName: "translationTextAsItWas"
+                        role: 1
+                        visible: root.editor.showAsItWas && root.editor.hasLine && translationTextSlot.visible
                     }
                     Item {
                         id: translationTextSlot
@@ -9313,6 +9381,9 @@ ApplicationWindow {
                     anchors.fill: parent
                     controller: root.templateEditor
                     video: root.video
+                    automation: root.automation
+                    onShowLineRequested: id => root.shell.activateLine(id)
+                    onDetailsRequested: runId => root.openAutomationRun(runId)
                 }
             }
         }
@@ -9877,9 +9948,40 @@ ApplicationWindow {
             }
         }
         PluginJobCards {
+            id: pluginJobCards
             width: parent ? parent.width : implicitWidth
             y: automationProgress.shown ? automationProgress.implicitHeight + 8 : 0
             runtime: root.app.pluginRuntime
+        }
+        RunCard {
+            id: exportRunCard
+            objectName: "exportRunCard"
+            readonly property var window: exportLoader.item
+            x: parent ? parent.width - width : 0
+            y: pluginJobCards.y + (pluginJobCards.shown ? pluginJobCards.implicitHeight + 8 : 0)
+            width: implicitWidth
+            iconRole: "export"
+            title: window ? window.runTitle : ""
+            doing: window ? window.doingText : ""
+            progress: window ? window.runProgress : -1
+            canStop: window !== null && window.canStop
+            running: window !== null && window.exporting && !window.visible
+            onStopRequested: root.app.stopExport()
+            onOpenRequested: root.openExportDialog()
+        }
+        RunCard {
+            objectName: "fontsRunCard"
+            readonly property var window: fontCollectorLoader.item
+            x: parent ? parent.width - width : 0
+            y: exportRunCard.y + (exportRunCard.shown ? exportRunCard.implicitHeight + 8 : 0)
+            width: implicitWidth
+            iconRole: "font-collector"
+            title: window ? window.runTitle : ""
+            doing: window ? window.doingText : ""
+            progress: window ? window.runProgress : -1
+            running: window !== null && window.working && !window.visible
+            onStopRequested: root.fontCollector.cancel()
+            onOpenRequested: root.openFontCollector()
         }
     }
     readonly property alias notices: notices
@@ -12380,6 +12482,9 @@ ApplicationWindow {
         case "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE": root.app.splitAtCursor("estimate", field.role, field.selectionStart); return true
         case "EDITBOX_SPLIT_AT_CURSOR_KEEP": root.app.splitAtCursor("keep", field.role, field.selectionStart); return true
         case "EDITBOX_SPLIT_AT_CURSOR_VIDEO": if (root.video.hasVideo) root.app.splitAtCursor("video", field.role, field.selectionStart); return true
+        case "EDITBOX_SHOW_AS_IT_WAS": root.editor.showAsItWas = !root.editor.showAsItWas; return true
+        case "EDITBOX_REVERT_LINE": root.editor.revertLine(); return true
+        case "EDITBOX_INSERT_AS_IT_WAS": root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd); return true
         case "EDITBOX_SET_DOUBTFUL": root.editor.toggleUnconfirmedAndAdvance(); return true
         case "EDITBOX_TRIGGER_COMPLETION":
             root.editor.tagList.trigger(field.text, field.cursorPosition, field.role)

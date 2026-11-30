@@ -261,9 +261,13 @@ signals:
     void trustAnswered();
     // `report`: the karaoke report as JSON.
     void karaokeApplied(quint64 document, const QByteArray &report);
+    void karaokeRunStarted(quint64 document);
+    // `ended`: the run card's state ("applied", "cancelled", "failed", …); `text` what the card says.
+    void karaokeRunEnded(quint64 document, const QString &ended, const QString &text, int runId);
 
 private:
     class Templater;
+    bool isTemplaterRun(const std::string &path) const;
     struct AnsweredDialog {
         application::DialogRequest request;
         application::DialogResult answer;

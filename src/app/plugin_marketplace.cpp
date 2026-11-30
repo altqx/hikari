@@ -452,11 +452,30 @@ void PluginMarketplace::queueUpdates()
     nextUpdate();
 }
 
+void PluginMarketplace::updateAll()
+{
+    if (!m_index)
+        return;
+    const plugins::Registry registry = installedPlugins(m_manager);
+    for (const auto &[id, entry] : registry) {
+        const plugins::Listing *listing = m_index->find(id);
+        const plugins::ListedVersion *runnable = listing ? listing->newest(api::kApiVersion) : nullptr;
+        if (!runnable || entry.source != plugins::Source::Marketplace || entry.revoked ||
+            entry.key != listing->publicKey || plugins::compareVersions(runnable->version, entry.version) <= 0 ||
+            runnable->version == entry.skip || runnable->version == entry.held || m_queue.contains(text(id)) || m_waiting.contains(text(id)) ||
+            (m_updateReply && m_updating == text(id)))
+            continue;
+        m_queue << text(id);
+    }
+    nextUpdate();
+}
+
 void PluginMarketplace::nextUpdate()
 {
     if (m_updateReply || m_queue.isEmpty())
         return;
     const QString id = m_queue.takeFirst();
+    m_updating = id;
     const plugins::Listing *listing = m_index ? m_index->find(id.toStdString()) : nullptr;
     const plugins::ListedVersion *listed = listing ? listing->newest(api::kApiVersion) : nullptr;
     const QUrl url = listed ? QUrl(text(listed->url)) : QUrl();

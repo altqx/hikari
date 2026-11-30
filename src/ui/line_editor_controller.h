@@ -39,6 +39,9 @@ class LineEditorController : public QObject {
     Q_PROPERTY(bool hasLine READ hasLine NOTIFY changed)
     Q_PROPERTY(bool editable READ editable NOTIFY changed)
     Q_PROPERTY(bool showTags READ showTags WRITE setShowTags NOTIFY changed)
+    Q_PROPERTY(bool showAsItWas READ showAsItWas WRITE setShowAsItWas NOTIFY changed)
+    Q_PROPERTY(bool changedSinceActive READ changedSinceActive NOTIFY changed)
+    Q_PROPERTY(QStringList asItWasDiffs READ asItWasDiffs NOTIFY changed)
     Q_PROPERTY(TagListController *tagList READ tagList CONSTANT)
     Q_PROPERTY(QString text READ text NOTIFY changed)
     Q_PROPERTY(bool translationMode READ translationMode NOTIFY changed)
@@ -129,6 +132,12 @@ public:
     bool showTags() const { return m_showTags; }
     void setShowTags(bool show);
     void setShowTagsSetting(bool show, std::function<void(bool)> store);
+    bool showAsItWas() const { return m_showAsItWas; }
+    void setShowAsItWas(bool show);
+    void setShowAsItWasSetting(bool show, std::function<void(bool)> store);
+    bool changedSinceActive() const;
+    /// Each field as it was when the Line became active, marked against what it shows now.
+    QStringList asItWasDiffs() const;
     QString text() const { return m_shown[0]; }
     bool translationMode() const;
     QString translationText() const { return m_shown[1]; }
@@ -243,6 +252,9 @@ public:
     Q_INVOKABLE bool toggleTagIn(int role, const QString &tag, int selectionStart, int selectionEnd);
     Q_INVOKABLE bool splitLine(int role, int selectionStart, int selectionEnd);
     Q_INVOKABLE bool insertHardSpace(int role, int selectionStart, int selectionEnd);
+    /// Puts the text and translation back as they were when the Line became active, in one step.
+    Q_INVOKABLE bool revertLine();
+    Q_INVOKABLE bool insertAsItWas(int role, int selectionStart, int selectionEnd);
     // MUST KILL: type is a magic int (0 at the caret, 1 at the text start, 2 plain text)
     Q_INVOKABLE bool applyTagButton(int role, const QString &tag, int type, int selectionStart, int selectionEnd);
     Q_INVOKABLE QVariantMap beginFont(int role, int selectionStart, int selectionEnd);
@@ -407,6 +419,8 @@ private:
     MeasureOptions measureOptions() const;
     double cpsSeverity() const;
     std::optional<core::LineRecord> committedRecord() const;
+    core::LineRecord withoutCarry(core::LineRecord line) const;
+    QString fieldText(const core::LineRecord &line, int role) const;
     // MUST KILL: visual keeps the time fields' warning colour
     bool sendDraft(bool leaving = false, bool visual = false, std::optional<application::ContentId> amending = std::nullopt);
     bool visualToolOn() const { return m_visualToolActive && m_visualToolActive(); }
@@ -448,6 +462,9 @@ private:
     bool m_editable = false;
     bool m_showTags = true;
     std::function<void(bool)> m_storeShowTags;
+    bool m_showAsItWas = false;
+    std::function<void(bool)> m_storeShowAsItWas;
+    std::optional<core::LineRecord> m_asItWas;
     TagListController m_tagList;
     QString m_shown[2];
     QString m_problem;

@@ -2726,6 +2726,28 @@
    ]
   },
   {
+   "role": "zoom-in",
+   "file": "zoom-in.svg",
+   "label": "Zoom in",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ]
+  },
+  {
+   "role": "zoom-out",
+   "file": "zoom-out.svg",
+   "label": "Zoom out",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ]
+  },
+  {
    "role": "volume",
    "file": "volume.svg",
    "label": "Volume",
@@ -3791,17 +3813,6 @@
    ]
   },
   {
-   "role": "ui-font",
-   "file": "ui-font.svg",
-   "label": "Program font",
-   "accent": true,
-   "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "settings-dialog"
-   ]
-  },
-  {
    "role": "video-seek",
    "file": "video-seek.svg",
    "label": "Video seeking method",
@@ -3818,28 +3829,6 @@
    "label": "Theme",
    "accent": true,
    "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "settings-dialog"
-   ]
-  },
-  {
-   "role": "accent-colour",
-   "file": "accent-colour.svg",
-   "label": "Accent color",
-   "accent": true,
-   "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "settings-dialog"
-   ]
-  },
-  {
-   "role": "ui-colours",
-   "file": "ui-colours.svg",
-   "label": "UI colors",
-   "accent": true,
-   "mirror": true,
    "legacy": [],
    "surfaces": [
     "settings-dialog"
@@ -4208,17 +4197,6 @@
    ]
   },
   {
-   "role": "preview-text",
-   "file": "preview-text.svg",
-   "label": "Preview text",
-   "accent": true,
-   "mirror": true,
-   "legacy": [],
-   "surfaces": [
-    "settings-dialog"
-   ]
-  },
-  {
    "role": "resolution-from-video",
    "file": "resolution-from-video.svg",
    "label": "Use video resolution",
@@ -4497,18 +4475,6 @@
    "role": "open-project",
    "file": "open-project.svg",
    "label": "Open folder",
-   "accent": true,
-   "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "menu:file",
-    "home"
-   ]
-  },
-  {
-   "role": "recent-projects",
-   "file": "recent-projects.svg",
-   "label": "Recent projects",
    "accent": true,
    "mirror": false,
    "legacy": [],

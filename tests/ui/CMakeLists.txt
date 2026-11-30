@@ -279,7 +279,7 @@ hikari_add_qttest(hikari_ui_tag_list_controller_tests SOURCES tag_list_controlle
 target_include_directories(hikari_ui_tag_list_controller_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_template_editor_shell_tests SOURCES template_editor_shell_tests.cpp
     LIBRARIES hikari_composition
-    PARTS editing previews=aFileRunsNoCodeUntilTheUserPreviewsIt)
+    PARTS editing previews=aFileRunsNoCodeUntilTheUserPreviewsIt outcomes=anApplyWithAProblemNamesItAndShowsTheLine)
 target_include_directories(hikari_ui_template_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 target_compile_definitions(hikari_ui_template_editor_shell_tests PRIVATE
     HIKARI_KARAOKE_CORPUS="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-corpus")
@@ -693,6 +693,11 @@ hikari_add_qttest(hikari_ui_dialog_frame_tests SOURCES dialog_frame_tests.cpp
     LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2)
 hikari_add_qttest(hikari_ui_association_offer_tests SOURCES association_offer_tests.cpp
     LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2 Qt6::QuickTest)
+hikari_add_qttest(hikari_ui_home_page_tests SOURCES home_page_tests.cpp
+    LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2 Qt6::QuickTest)
+target_compile_definitions(hikari_ui_home_page_tests PRIVATE HIKARI_WHATS_NEW_DIR="${PROJECT_SOURCE_DIR}/src/ui/whats-new"
+    HIKARI_EN_CATALOG="${CMAKE_BINARY_DIR}/i18n/qm/hikarisub_en.qm")
+add_dependencies(hikari_ui_home_page_tests hikari_lrelease)
 hikari_add_qttest(hikari_ui_popup_kit_tests SOURCES popup_kit_tests.cpp
     LIBRARIES hikari_ui hikari_uiplugin Qt6::QuickControls2 Qt6::QuickTest)
 hikari_add_qttest(hikari_ui_qml_engine_tests SOURCES qml_engine_tests.cpp LIBRARIES hikari_composition)

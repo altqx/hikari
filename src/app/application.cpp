@@ -681,6 +681,21 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                     views->templateEditor->applied(
                         report.toStdString(), ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
             });
+    connect(m_automation.get(), &AutomationShell::karaokeRunStarted, this, [this](quint64 document) {
+        const application::DocumentId id{document};
+        if (!m_files->session(id))
+            return;
+        for (auto *views : allViews())
+            views->templateEditor->runStarted(ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
+    });
+    connect(m_automation.get(), &AutomationShell::karaokeRunEnded, this,
+            [this](quint64 document, const QString &ended, const QString &text, int runId) {
+                const application::DocumentId id{document};
+                const auto generation = m_files->session(id) ? m_files->generation(id) : 0;
+                for (auto *views : allViews())
+                    views->templateEditor->runEnded(ended, text, runId,
+                                                    ui::TemplateEditorController::DocumentKey{document, generation});
+            });
     m_settingsFile = options.settingsFile;
     m_userFolder = options.userFolder;
     m_readingDictionary = readingDictionaryPath(options.readingDictionaryDir);
@@ -2108,6 +2123,8 @@ void Application::makeViews(WindowViews &v, int shellWindow)
                                    [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
     v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
                                  [this](bool show) { m_settings->set("editor.hideTags", !show); });
+    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
+                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
     v.editor->setMoveTags(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     v.shell->setRunMarks(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     connect(v.editor.get(), &ui::LineEditorController::frameDisplayChanged, this, [&v] {
@@ -7952,6 +7969,9 @@ void Application::settingChanged(const QString &id)
     else if (id == QLatin1String("editor.hideTags") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowTags(!m_settings->boolean("editor.hideTags"));
+    else if (id == QLatin1String("editor.showAsItWas") && !m_resettingSettings)
+        for (auto *views : allViews())
+            views->editor->setShowAsItWas(m_settings->boolean("editor.showAsItWas"));
     else if (id == QLatin1String("editor.timesToFramesSwitch") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowFrames(m_settings->boolean("editor.timesToFramesSwitch"));

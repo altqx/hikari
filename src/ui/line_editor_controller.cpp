@@ -1,5 +1,7 @@
 #include "line_editor_controller.h"
 
+#include "diff_html.h"
+
 #include "hikari/application/translation_mode.h"
 #include "hikari/application/video_fullscreen.h"
 #include "hikari/core/ass_load.h"
@@ -87,19 +89,35 @@ void LineEditorController::setDocument(std::optional<application::DocumentId> do
     rebuildLists();
     m_shownLine.reset();
     m_carryEvaluated.reset();
+    m_asItWas.reset();
     refresh();
 }
 
 std::optional<core::LineRecord> LineEditorController::record() const
 {
     auto r = sessionRecord();
-    if (r && !r->translation.empty()) {
-        if (const auto c = carry(*r)) {
-            const auto inner = r->translation.size() - c->leading.size() - c->trailing.size();
-            r->translation = r->translation.substr(c->leading.size(), inner);
+    if (r)
+        return withoutCarry(std::move(*r));
+    return r;
+}
+
+core::LineRecord LineEditorController::withoutCarry(core::LineRecord line) const
+{
+    if (!line.translation.empty()) {
+        if (const auto c = carry(line)) {
+            const auto inner = line.translation.size() - c->leading.size() - c->trailing.size();
+            line.translation = line.translation.substr(c->leading.size(), inner);
         }
     }
-    return r;
+    return line;
+}
+
+QString LineEditorController::fieldText(const core::LineRecord &line, int role) const
+{
+    if (m_showTags)
+        return qs(roleText(line, role));
+    const auto p = core::project(core::toUtf16(roleText(line, role)));
+    return QString::fromUtf16(p.text.data(), static_cast<qsizetype>(p.text.size()));
 }
 
 std::optional<LineEditorController::Carry> LineEditorController::carry(const core::LineRecord &line) const
@@ -830,16 +848,10 @@ void LineEditorController::refresh()
     const auto r = record();
     if ((r ? std::optional(r->id) : std::nullopt) != m_shownLine)
         lineShown();
-    for (int role = 0; role < 2; ++role) {
-        if (!r)
-            m_shown[role].clear();
-        else if (m_showTags)
-            m_shown[role] = qs(roleText(*r, role));
-        else {
-            const auto p = core::project(core::toUtf16(roleText(*r, role)));
-            m_shown[role] = QString::fromUtf16(p.text.data(), static_cast<qsizetype>(p.text.size()));
-        }
-    }
+    if (r && (!m_asItWas || m_asItWas->id != r->id))
+        m_asItWas = committedRecord();
+    for (int role = 0; role < 2; ++role)
+        m_shown[role] = r ? fieldText(*r, role) : QString();
     if (m_attempted.isEmpty())
         m_problem = problemText();
     emit changed();
@@ -2027,6 +2039,79 @@ bool LineEditorController::splitLine(int role, int selectionStart, int selection
 bool LineEditorController::insertHardSpace(int role, int selectionStart, int selectionEnd)
 {
     return insertAtSelection(role, u"\\h", selectionStart, selectionEnd, false);
+}
+
+void LineEditorController::setShowAsItWas(bool show)
+{
+    if (m_showAsItWas == show)
+        return;
+    m_showAsItWas = show;
+    if (m_storeShowAsItWas)
+        m_storeShowAsItWas(show);
+    emit changed();
+}
+
+void LineEditorController::setShowAsItWasSetting(bool show, std::function<void(bool)> store)
+{
+    m_storeShowAsItWas = std::move(store);
+    if (std::exchange(m_showAsItWas, show) != show)
+        emit changed();
+}
+
+bool LineEditorController::changedSinceActive() const
+{
+    const auto now = sessionRecord();
+    return now && m_asItWas && m_asItWas->id == now->id &&
+           (now->text != m_asItWas->text || now->translation != m_asItWas->translation);
+}
+
+QStringList LineEditorController::asItWasDiffs() const
+{
+    const auto now = record();
+    if (!now || !m_asItWas || m_asItWas->id != now->id)
+        return {};
+    const auto was = withoutCarry(*m_asItWas);
+    return {diffHtml(fieldText(was, 0), m_shown[0]), diffHtml(fieldText(was, 1), m_shown[1])};
+}
+
+bool LineEditorController::revertLine()
+{
+    auto *s = session();
+    if (!editable() || !s || !m_asItWas)
+        return false;
+    if (!changedSinceActive()) {
+        fail(QCoreApplication::translate("HikariSub.Editor", "Nothing to revert: the line is as it was."));
+        return false;
+    }
+    const auto was = *m_asItWas;
+    discard();
+    const auto now = committedRecord();
+    if (!now || now->id != was.id)
+        return false;
+    if (now->text == was.text && now->translation == was.translation)
+        return true;
+    const auto ran = s->run(application::Command{
+        "Reverting the line", s->revision(), {was.id}, [&](core::Document &d) {
+            return d.editLine(was.id, [&](core::LineRecord &l) {
+                l.text = was.text;
+                l.translation = was.translation;
+            });
+        }});
+    if (!ran) {
+        fail(problemText());
+        return false;
+    }
+    committed();
+    return true;
+}
+
+bool LineEditorController::insertAsItWas(int role, int selectionStart, int selectionEnd)
+{
+    const auto now = record();
+    if (!now || !m_asItWas || m_asItWas->id != now->id || role < 0 || role > 1)
+        return false;
+    const auto inserted = core::toUtf16(roleText(withoutCarry(*m_asItWas), role));
+    return insertAtSelection(role, inserted, selectionStart, selectionEnd, false);
 }
 
 bool LineEditorController::insertAtSelection(int role, std::u16string_view inserted, int selectionStart,

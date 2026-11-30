@@ -16,7 +16,8 @@ HikariSub.GettingStarted	Getting started, the setup of the first start (FR1)
 HikariSub.Grid	The subtitle grid: headings, line states, selection, line groups, copy and paste of columns
 HikariSub.Explorer	The Explorer panel: the Project folder tree, its filter, grouping and file actions (PJ4)
 HikariSub.QuickPick	The command palette, Quick Open and the quick pick and input popups: their searches, rows, prompts and messages (#1236)
-HikariSub.Home	The Home page while no Document is open: New and Open, the last session, the Project, the recent projects and files and their menus
+HikariSub.Home	The Home page while no Document is open: Quick Open, New and Open, More, Continue, the recent files and projects and their menus, and the What’s New, Plugins and AI cards
+HikariSub.WhatsNew	The What’s New card’s content for each version (src/ui/whats-new): its caption and items
 HikariSub.Hotkeys	Hotkey mapping and shortcut hints
 HikariSub.Interpolate	Interpolate across lines: its window, the tags it changes and why some can't be, and its options (AU22)
 HikariSub.Karaoke	The karaoke check: its window, problems and their details

@@ -30,7 +30,6 @@ Item {
             key: "appearance.theme"
             ruled: false
             SettingsRow {
-                iconRole: "theme"
                 text: qsTr("Interface theme")
                 GridLayout {
                     objectName: "appearanceThemes"
@@ -136,7 +135,6 @@ Item {
             key: "appearance.accentColour"
             visible: Theme.accentsOf(page.shownTheme).length > 0
             SettingsRow {
-                iconRole: "accent-colour"
                 text: qsTr("Accent")
                 Row {
                     spacing: 8
@@ -219,7 +217,6 @@ Item {
                     required property int index
                     objectName: "highContrastPick_" + modelData.role
                     readonly property string colour: Theme.userColour(page.stagedList("appearance.colours"), page.shownTheme, modelData.role)
-                    iconRole: index === 0 ? "ui-colours" : ""
                     text: modelData.name
                     Rectangle {
                         Layout.preferredWidth: 24
@@ -254,7 +251,6 @@ Item {
             host: page.dialog
             key: "appearance.font"
             SettingsRow {
-                iconRole: "ui-font"
                 text: qsTr("Program font")
                 FontFamilyBox {
                     id: family
@@ -281,7 +277,6 @@ Item {
                 }
             }
             SettingsRow {
-                iconRole: "preview-text"
                 text: qsTr("Preview text")
                 note: qsTr("The sample text of the style and font previews.")
                 TextField {

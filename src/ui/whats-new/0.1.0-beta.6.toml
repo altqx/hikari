@@ -1,0 +1,23 @@
+caption = "HikariSub’s new look"
+picture = "0.1.0-beta.6.jpg"
+credit = "Sprite Fright © Blender Foundation | studio.blender.org, CC BY 4.0"
+
+[[item]]
+icon = "theme"
+name = "A quieter look"
+text = "Calmer colours, document tabs in the title bar, and a Home page that puts your work first."
+
+[[item]]
+icon = "fullscreen"
+name = "Full screen, for typesetting too"
+text = "A Simple mode keeps the whole picture in view with its controls below, and you can edit and step through styles without leaving."
+
+[[item]]
+icon = "settings"
+name = "Settings in one window"
+text = "Search finds any setting, and every change applies at once."
+
+[[item]]
+icon = "plugins"
+name = "More from plugins"
+text = "Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language."
