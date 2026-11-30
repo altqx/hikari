@@ -343,8 +343,8 @@ DialogWindow {
                     required property int index
                     readonly property string status: modelData.status
                     readonly property bool found: status === "found"
-                    readonly property color statusColour: found ? Theme.success
-                                                        : status === "simulated" ? Theme.warning : Theme.danger
+                    readonly property bool simulated: status === "simulated"
+                    readonly property color statusColour: found ? Theme.success : simulated ? Theme.warning : Theme.danger
                     objectName: "fontCollectorRow" + index
                     width: ListView.view.width
                     height: Theme.gridRowHeight
@@ -379,7 +379,7 @@ DialogWindow {
                                 Icon {
                                     objectName: "fontCollectorRowGlyph"
                                     visible: !fontRow.found
-                                    iconRole: fontRow.status === "simulated" ? "notice-warning" : "notice-error"
+                                    iconRole: fontRow.simulated ? "notice-warning" : "notice-error"
                                     size: 16
                                     color: fontRow.statusColour
                                     accentColor: fontRow.statusColour
@@ -405,7 +405,7 @@ DialogWindow {
                         Label {
                             objectName: "fontCollectorRowFile"
                             text: dialog.fileText(fontRow.modelData)
-                            font: fontRow.found || fontRow.status === "simulated" ? fontList.monoFont : fontList.rowFont
+                            font: fontRow.found || fontRow.simulated ? fontList.monoFont : fontList.rowFont
                             color: fontRow.found ? Theme.muted : fontRow.statusColour
                             elide: Text.ElideMiddle
                             Layout.fillWidth: true

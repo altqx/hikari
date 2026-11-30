@@ -510,7 +510,7 @@ ColumnLayout {
                                 font: block.host.fontAt(11)
                                 leftPadding: 8
                                 rightPadding: 8
-                                implicitHeight: Theme.controlHeight
+                                Layout.preferredHeight: Theme.controlHeight
                                 verticalAlignment: Text.AlignVCenter
                                 background: Rectangle { color: "transparent"; border.color: Theme.line; radius: height / 2 }
                             }
