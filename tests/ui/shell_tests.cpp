@@ -5912,7 +5912,7 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, at);
         QTRY_VERIFY2(popup->property("opened").toBool(),
                      qPrintable(QStringLiteral("arrow at %1,%2 in %3x%4").arg(at.x()).arg(at.y()).arg(window->width()).arg(window->height())));
-        QVERIFY(box->hasActiveFocus());
+        QTRY_VERIFY(box->hasActiveFocus());
         QCOMPARE(shown(), all);
         QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
         typeText(window, QStringLiteral("t"));
