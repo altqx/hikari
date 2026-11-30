@@ -14266,6 +14266,18 @@ Nie udało się skopiować czcionek: %2.</translation>
         <source>Mark lines on the current frame</source>
         <translation>Oznacz linijki na bieżącej klatce</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>linijka %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n linijka</numerusform>
+            <numerusform>%n linijki</numerusform>
+            <numerusform>%n linijek</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>

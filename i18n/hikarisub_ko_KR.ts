@@ -13998,6 +13998,16 @@ Failed to copy %2 fonts.</source>
         <source>Mark lines on the current frame</source>
         <translation>현재 프레임의 줄 표시</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>%1번 줄</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n줄</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>

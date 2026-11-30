@@ -773,6 +773,37 @@ class ShellTest : public QObject {
         return nullptr;
     }
     QQuickItem *visualItem(const char *name) const { return findItem(window->contentItem(), QLatin1String(name)); }
+    QString fiftyLines() const
+    {
+        QByteArray events;
+        for (int i = 1; i <= 50; ++i)
+            events += QStringLiteral("Dialogue: 0,0:00:%1.00,0:00:%1.50,Default,,0,0,0,,line %2\n")
+                          .arg(i, 2, 10, QLatin1Char('0'))
+                          .arg(i)
+                          .toUtf8();
+        return writeFile(dir, "fifty-lines.ass", events.constData());
+    }
+    void editLine46AndShiftTheFirstSix()
+    {
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        const auto lines = session->document().lines();
+        const auto line46 = lines[45]->id;
+        QVERIFY(session->run(application::Command{"Set text", session->revision(), {line46},
+                                                  [&](core::Document &d) { return d.setLineText(line46, u8"changed"); }}));
+        std::set<core::LineId> firstSix;
+        for (std::size_t row = 0; row < 6; ++row)
+            firstSix.insert(lines[row]->id);
+        QVERIFY(session->run(application::Command{"Shift times", session->revision(), firstSix, [&](core::Document &d) {
+            for (const auto id : firstSix)
+                d.editLine(id, [](core::LineRecord &line) {
+                    line.start.value = core::DocumentTime(line.start.value.microseconds() + 100'000);
+                    line.end.value = core::DocumentTime(line.end.value.microseconds() + 100'000);
+                });
+            return true;
+        }}));
+        application->shell().refresh(&session->document(), nullptr);
+        application->editor().reloadFromSession();
+    }
     bool runGlobal(const char *symbol) const
     {
         return QMetaObject::invokeMethod(window, "runGlobalHotkey", Q_ARG(QVariant, QString::fromLatin1(symbol)));
@@ -3827,6 +3858,72 @@ private slots:
         QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first12"));
     }
 
+    void historyRowsSayWhatEachStepTouched()
+    {
+        QVERIFY(application->openFile(fiftyLines()));
+        editLine46AndShiftTheFirstSix();
+        if (QTest::currentTestFailed())
+            return;
+
+        const QString bars = sideBars();
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "showHistory"));
+        QTRY_VERIFY(panelShown("historyDock"));
+        auto *list = item("historyList");
+        const auto touchedLabels = [&] {
+            QList<QQuickItem *> out;
+            std::vector<QQuickItem *> pending{list};
+            while (!pending.empty()) {
+                QQuickItem *at = pending.back();
+                pending.pop_back();
+                if (at->objectName() == QLatin1String("historyTouched") && at->isVisible())
+                    out << at;
+                for (auto *child : at->childItems())
+                    pending.push_back(child);
+            }
+            return out;
+        };
+        const auto shownTouched = [&] {
+            QStringList out;
+            for (auto *label : touchedLabels())
+                out << label->property("text").toString();
+            out.sort();
+            return out;
+        };
+        auto &editor = application->editor();
+        const auto steps = editor.historySteps();
+        QCOMPARE(steps.size(), qsizetype(3));
+        QCOMPARE(steps[1].toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Set text"));
+        QCOMPARE(steps[1].toMap().value(QStringLiteral("touched")).toString(), QStringLiteral("line 46"));
+        QCOMPARE(steps[2].toMap().value(QStringLiteral("touched")).toString(), QStringLiteral("6 lines"));
+        QCOMPARE(steps[0].toMap().value(QStringLiteral("touched")).toString(), QString());
+        const QStringList expected{QStringLiteral("6 lines"), QStringLiteral("line 46")};
+        QTRY_COMPARE(shownTouched(), expected);
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
+        for (const auto code : ui::theme::kCodes) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            const auto labels = touchedLabels();
+            const auto current = std::ranges::find_if(labels, [](QQuickItem *label) {
+                return label->property("text").toString() == QLatin1String("6 lines");
+            });
+            QVERIFY(current != labels.end());
+            const double ratio = ui::theme::contrastRatio((*current)->property("color").value<QColor>(),
+                                                          ui::theme::current().roles.select);
+            QVERIFY2(ratio >= 4.5, qPrintable(ui::theme::codeName(code) + QStringLiteral(": %1:1").arg(ratio)));
+        }
+        settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(ui::theme::kCodes.front()));
+
+        QVERIFY(editor.undo());
+        QTRY_COMPARE(editor.historyCursor(), 1);
+        QCOMPARE(editor.historySteps(), steps);
+        QCOMPARE(shownTouched(), expected);
+        QVERIFY(editor.redo());
+        QCOMPARE(editor.historySteps(), steps);
+        restoreSideBars(bars);
+    }
+
     void editHistoryOpensHistoryBesideThePostprocessorAndFocusesTheCurrentStep()
     {
         QObject *root = engine->rootObjects().first();
@@ -3868,7 +3965,7 @@ private slots:
         QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
         const QString bars = sideBars();
         QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
-        QVERIFY(application->openFile(episode));
+        QVERIFY(application->openFile(fiftyLines()));
         item("editingGrid")->forceActiveFocus();
         press(Qt::Key_Home);
         QTRY_VERIFY(application->editor().hasLine());
@@ -3876,6 +3973,9 @@ private slots:
             application->editor().setActorText(QString::fromLatin1(text));
             QVERIFY(application->editor().commit());
         }
+        editLine46AndShiftTheFirstSix();
+        if (QTest::currentTestFailed())
+            return;
         const QString tag = qEnvironmentVariable("HIKARI_SURFACE_SHOT_TAG");
         const auto shoot = [&](const QString &what, const QSize size) {
             for (const auto code : ui::theme::kCodes) {
@@ -3907,6 +4007,17 @@ private slots:
             QTRY_VERIFY2(panelShown("historyDock"), qPrintable(sideBars()));
             shoot(QStringLiteral("editing-menu"), size);
         }
+        const QSize size(1366, 768);
+        window->resize(size);
+        QTRY_COMPARE(window->size(), size);
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Timing")));
+        QVERIFY(application->workspaceLayout().resetCurrentLayout());
+        QVERIFY(application->editor().undo());
+        QVERIFY(application->editor().undo());
+        QVERIFY(QMetaObject::invokeMethod(named("historyMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(panelShown("historyDock"));
+        shoot(QStringLiteral("timing-undone"), size);
         restoreSideBars(bars);
     }
 
