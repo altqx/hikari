@@ -31,11 +31,17 @@ Rectangle {
         clip: interactive
         ScrollBar.vertical: ScrollBar {
             id: bar
+            objectName: "homeCardScrollBar"
+            parent: card
+            anchors.top: scroller.top
+            anchors.bottom: scroller.bottom
+            anchors.left: scroller.right
+            anchors.leftMargin: Math.max(0, (card.padding - width) / 2)
             policy: scroller.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         }
         ColumnLayout {
             id: column
-            width: scroller.width - (scroller.interactive ? bar.width : 0)
+            width: scroller.width
             spacing: 8
         }
     }
