@@ -7833,8 +7833,8 @@ Failed to copy %2 fonts.</source>
         <translation>பாணி</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>தேர்ந்தெடுத்த வரிகளை மறை (வடிகட்டி)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>வடிகட்டி தேர்ந்தெடுத்த வரிகளை மறைக்கும்</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9200,8 +9200,8 @@ Failed to copy %2 fonts.</source>
         <translation>வடிகட்டலை முடக்கு</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>தேர்ந்தெடுத்த வரிகளை மறை</translation>
+        <source>Hide selected lines now</source>
+        <translation>தேர்ந்தெடுத்த வரிகளை இப்போதே மறை</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9580,8 +9580,8 @@ Failed to copy %2 fonts.</source>
         <translation>முந்தைய வரியுடன் நேரங்களைத் தொடர்ச்சியாக்கு</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>வடிப்பி: தேர்ந்தெடுத்த வரிகளை மறை</translation>
+        <source>Filter hides selected lines</source>
+        <translation>வடிகட்டி தேர்ந்தெடுத்த வரிகளை மறைக்கும்</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -14239,6 +14239,14 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Edits this file’s node effects on a canvas, with a preview on the video</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” தவிர்க்கப்பட்டது: எதையும் கடத்தவில்லை</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” தவிர்க்கப்பட்டது: %2-ஐ அப்படியே கடத்துகிறது</translation>
     </message>
     <message>
         <source>Node effects</source>

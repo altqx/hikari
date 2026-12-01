@@ -7758,8 +7758,8 @@ Failed to copy %2 fonts.</source>
         <translation>스타일</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>선택 줄 숨김 (필터)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>필터에서 선택한 줄 숨김</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9104,8 +9104,8 @@ Failed to copy %2 fonts.</source>
         <translation>필터링 해제</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>선택 줄 숨김</translation>
+        <source>Hide selected lines now</source>
+        <translation>선택한 줄 바로 숨김</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9484,8 +9484,8 @@ Failed to copy %2 fonts.</source>
         <translation>이전 줄과 시간을 연속으로 설정</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>필터: 선택 줄 숨김</translation>
+        <source>Filter hides selected lines</source>
+        <translation>필터에서 선택한 줄 숨김</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -14104,6 +14104,14 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Edits this file’s node effects on a canvas, with a preview on the video</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” 우회됨: 아무것도 전달하지 않음</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” 우회됨: %2 값을 그대로 전달</translation>
     </message>
     <message>
         <source>Node effects</source>

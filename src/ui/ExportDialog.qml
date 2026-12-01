@@ -404,10 +404,11 @@ DialogWindow {
                                         color: srv3Row.changed ? Theme.accent : "transparent"
                                     }
                                     Label {
+                                        objectName: "srv3PresetName"
                                         text: srv3Row.row.name
                                         elide: Text.ElideRight
                                         Layout.fillWidth: srv3Row.row.builtIn !== true
-                                        Layout.maximumWidth: implicitWidth
+                                        Layout.maximumWidth: Math.ceil(implicitWidth)
                                     }
                                     Label {
                                         visible: srv3Row.row.builtIn === true
@@ -684,16 +685,6 @@ DialogWindow {
         visible: dialog.exporting
         spacing: 4
         Layout.fillWidth: true
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 2
-            color: Theme.line
-            Rectangle {
-                height: parent.height
-                width: parent.width * beforeExport.progressValue
-                color: Theme.accent
-            }
-        }
         RowLayout {
             spacing: 8
             Layout.fillWidth: true
@@ -716,6 +707,10 @@ DialogWindow {
                 text: qsTr("Stop")
                 onClicked: app.stopExport()
             }
+        }
+        RunLine {
+            Layout.fillWidth: true
+            progress: beforeExport.progressValue
         }
     }
     Label {

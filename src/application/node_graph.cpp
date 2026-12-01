@@ -30,6 +30,19 @@ std::optional<GraphEnd> endOf(std::string_view text)
     return GraphEnd{std::string(text.substr(0, dot)), std::string(text.substr(dot + 1))};
 }
 
+std::optional<std::pair<double, double>> pairOf(const Json *json)
+{
+    if (!json || !json->isArray() || json->asArray().size() != 2 || !json->asArray()[0].isNumber() ||
+        !json->asArray()[1].isNumber())
+        return std::nullopt;
+    return std::pair{json->asArray()[0].asNumber(), json->asArray()[1].asNumber()};
+}
+
+Json pairJson(const std::pair<double, double> &pair)
+{
+    return Json::array({Json(pair.first), Json(pair.second)});
+}
+
 bool onlyKeys(const Json &object, std::initializer_list<std::string_view> keys, std::string *unknown)
 {
     for (const Json::Member &m : object.asObject())
@@ -48,7 +61,7 @@ std::expected<GraphNode, GraphProblem> nodeOf(const Json &json, std::size_t inde
     std::string unknown;
     const Json *id = json.find("id");
     const std::string name = id && id->isString() ? id->asString() : where;
-    if (!onlyKeys(json, {"id", "type", "fields", "at"}, &unknown))
+    if (!onlyKeys(json, {"id", "type", "fields", "at", "bypass", "collapsed", "shown"}, &unknown))
         return std::unexpected(problem(name, {}, "has an unknown key \"" + unknown + "\""));
     if (!id || !id->isString())
         return std::unexpected(problem({}, {}, where + " has no id"));
@@ -62,10 +75,26 @@ std::expected<GraphNode, GraphProblem> nodeOf(const Json &json, std::size_t inde
         node.fields = *fields;
     }
     if (const Json *at = json.find("at")) {
-        if (!at->isArray() || at->asArray().size() != 2 || !at->asArray()[0].isNumber() ||
-            !at->asArray()[1].isNumber())
+        node.at = pairOf(at);
+        if (!node.at)
             return std::unexpected(problem(name, {}, "at is not [x, y]"));
-        node.at = std::pair{at->asArray()[0].asNumber(), at->asArray()[1].asNumber()};
+    }
+    for (const auto &[key, flag] : {std::pair{"bypass", &node.bypass}, std::pair{"collapsed", &node.collapsed}})
+        if (const Json *value = json.find(key)) {
+            if (!value->isBool())
+                return std::unexpected(problem(name, {}, std::string(key) + " is not true or false"));
+            *flag = value->asBool();
+        }
+    if (const Json *shown = json.find("shown")) {
+        if (!shown->isArray())
+            return std::unexpected(problem(name, {}, "shown is not a list of input names"));
+        for (const Json &input : shown->asArray()) {
+            if (!input.isString() || input.asString().empty())
+                return std::unexpected(problem(name, {}, "shown is not a list of input names"));
+            if (std::ranges::find(node.shown, input.asString()) != node.shown.end())
+                return std::unexpected(problem(name, {}, "shown names \"" + input.asString() + "\" twice"));
+            node.shown.push_back(input.asString());
+        }
     }
     return node;
 }
@@ -74,7 +103,7 @@ std::expected<GraphWire, GraphProblem> wireOf(const Json &json, std::size_t inde
 {
     const std::string where = "wires[" + std::to_string(index) + "]";
     std::string unknown;
-    if (!json.isObject() || !onlyKeys(json, {"from", "to"}, &unknown))
+    if (!json.isObject() || !onlyKeys(json, {"from", "to", "via"}, &unknown))
         return std::unexpected(problem({}, {}, where + " is not {\"from\", \"to\"}"));
     const Json *from = json.find("from");
     const Json *to = json.find("to");
@@ -82,7 +111,32 @@ std::expected<GraphWire, GraphProblem> wireOf(const Json &json, std::size_t inde
     const auto b = to && to->isString() ? endOf(to->asString()) : std::nullopt;
     if (!a || !b)
         return std::unexpected(problem({}, {}, where + " needs \"from\" and \"to\" as \"node.port\""));
-    return GraphWire{*a, *b};
+    GraphWire wire{*a, *b, {}};
+    if (const Json *via = json.find("via")) {
+        if (!via->isArray())
+            return std::unexpected(problem({}, {}, where + " has via that is not a list of [x, y]"));
+        for (const Json &point : via->asArray()) {
+            const auto at = pairOf(&point);
+            if (!at)
+                return std::unexpected(problem({}, {}, where + " has via that is not a list of [x, y]"));
+            wire.via.push_back(*at);
+        }
+    }
+    return wire;
+}
+
+std::expected<GraphFrame, GraphProblem> frameOf(const Json &json, std::size_t index)
+{
+    const std::string where = "frames[" + std::to_string(index) + "]";
+    std::string unknown;
+    if (!json.isObject() || !onlyKeys(json, {"title", "at", "size"}, &unknown))
+        return std::unexpected(problem({}, {}, where + " is not {\"title\", \"at\", \"size\"}"));
+    const Json *title = json.find("title");
+    const auto at = pairOf(json.find("at"));
+    const auto size = pairOf(json.find("size"));
+    if (!title || !title->isString() || !at || !size || size->first <= 0 || size->second <= 0)
+        return std::unexpected(problem({}, {}, where + " needs a title, \"at\" as [x, y] and \"size\" as [w, h] above 0"));
+    return GraphFrame{title->asString(), *at, *size};
 }
 
 std::expected<std::vector<PortSpec>, GraphProblem> portsOf(const GraphNode &node, std::string_view fieldName)
@@ -114,7 +168,7 @@ std::expected<NodeGraph, GraphProblem> innerGraph(const GraphNode &group)
         return std::unexpected(problem(group.id, "graph", "is not an object"));
     Json whole = Json::object({{"format", Json(kNodeGraphFormat)}});
     for (const Json::Member &m : inner.asObject()) {
-        if (m.key != "nodes" && m.key != "wires")
+        if (m.key != "nodes" && m.key != "wires" && m.key != "frames")
             return std::unexpected(problem(group.id, "graph", "has an unknown key \"" + m.key + "\""));
         whole[m.key] = m.value;
     }
@@ -145,12 +199,30 @@ Json graphJson(const NodeGraph &graph)
     for (const GraphNode &n : graph.nodes) {
         Json node = Json::object({{"id", Json(n.id)}, {"type", Json(n.type)}, {"fields", n.fields}});
         if (n.at)
-            node["at"] = Json::array({Json(n.at->first), Json(n.at->second)});
+            node["at"] = pairJson(*n.at);
+        if (n.bypass)
+            node["bypass"] = Json(true);
+        if (n.collapsed)
+            node["collapsed"] = Json(true);
+        if (!n.shown.empty()) {
+            Json shown = Json::array();
+            for (const std::string &input : n.shown)
+                shown.push(Json(input));
+            node["shown"] = std::move(shown);
+        }
         nodes.push(std::move(node));
     }
     Json wires = Json::array();
-    for (const GraphWire &w : graph.wires)
-        wires.push(Json::object({{"from", Json(endText(w.from))}, {"to", Json(endText(w.to))}}));
+    for (const GraphWire &w : graph.wires) {
+        Json wire = Json::object({{"from", Json(endText(w.from))}, {"to", Json(endText(w.to))}});
+        if (!w.via.empty()) {
+            Json via = Json::array();
+            for (const auto &point : w.via)
+                via.push(pairJson(point));
+            wire["via"] = std::move(via);
+        }
+        wires.push(std::move(wire));
+    }
     Json out = Json::object({{"format", Json(graph.format)}, {"seed", Json(graph.seed)}});
     if (graph.allStyles)
         out["allStyles"] = Json(true);
@@ -158,6 +230,12 @@ Json graphJson(const NodeGraph &graph)
         out["target"] = Json("lines");
     out["nodes"] = std::move(nodes);
     out["wires"] = std::move(wires);
+    if (!graph.frames.empty()) {
+        Json frames = Json::array();
+        for (const GraphFrame &f : graph.frames)
+            frames.push(Json::object({{"title", Json(f.title)}, {"at", pairJson(f.at)}, {"size", pairJson(f.size)}}));
+        out["frames"] = std::move(frames);
+    }
     return out;
 }
 
@@ -166,7 +244,7 @@ std::expected<NodeGraph, GraphProblem> graphFromJson(const Json &json)
     if (!json.isObject())
         return std::unexpected(problem({}, {}, "the graph is not a JSON object"));
     std::string unknown;
-    if (!onlyKeys(json, {"format", "seed", "allStyles", "target", "nodes", "wires"}, &unknown))
+    if (!onlyKeys(json, {"format", "seed", "allStyles", "target", "nodes", "wires", "frames"}, &unknown))
         return std::unexpected(problem({}, {}, "the graph has an unknown key \"" + unknown + "\""));
     NodeGraph graph;
     const Json *format = json.find("format");
@@ -208,6 +286,16 @@ std::expected<NodeGraph, GraphProblem> graphFromJson(const Json &json)
             if (!wire)
                 return std::unexpected(wire.error());
             graph.wires.push_back(std::move(*wire));
+        }
+    }
+    if (const Json *frames = json.find("frames")) {
+        if (!frames->isArray())
+            return std::unexpected(problem({}, {}, "frames is not a list"));
+        for (std::size_t i = 0; i < frames->asArray().size(); ++i) {
+            auto frame = frameOf(frames->asArray()[i], i);
+            if (!frame)
+                return std::unexpected(frame.error());
+            graph.frames.push_back(std::move(*frame));
         }
     }
     return graph;
@@ -298,12 +386,51 @@ std::expected<NodePorts, GraphProblem> nodePorts(const GraphNode &node)
     return ports;
 }
 
+std::vector<BypassPass> bypassPasses(const GraphNode &node)
+{
+    std::vector<BypassPass> out;
+    const auto ports = nodePorts(node);
+    if (!ports)
+        return out;
+    for (const PortSpec &output : ports->outputs) {
+        const auto input = std::ranges::find(ports->inputs, output.type, &PortSpec::type);
+        out.push_back({output.name, input == ports->inputs.end() ? std::nullopt : std::optional(input->name)});
+    }
+    return out;
+}
+
+namespace {
+
+void collectBypassed(const NodeGraph &graph, const std::string &prefix, std::vector<GraphNode> &out)
+{
+    for (const GraphNode &node : graph.nodes) {
+        if (node.bypass) {
+            GraphNode copy = node;
+            copy.id = prefix + node.id;
+            out.push_back(std::move(copy));
+        } else if (node.type == "groups.group") {
+            if (const auto inner = innerGraph(node))
+                collectBypassed(*inner, prefix + node.id + "/", out);
+        }
+    }
+}
+
+}
+
+std::vector<GraphNode> bypassedNodes(const NodeGraph &graph)
+{
+    std::vector<GraphNode> out;
+    collectBypassed(graph, {}, out);
+    return out;
+}
+
 namespace {
 
 struct Flat {
     std::vector<GraphNode> nodes;
     std::vector<GraphWire> wires;
     std::set<std::string> relays;
+    std::map<std::string, std::vector<BypassPass>> bypassed;
 };
 
 std::optional<GraphProblem> flattenInto(const NodeGraph &graph, const std::string &prefix, Flat &out)
@@ -314,6 +441,10 @@ std::optional<GraphProblem> flattenInto(const NodeGraph &graph, const std::strin
     std::map<std::string, Relays> groups;
     for (const GraphNode &node : graph.nodes) {
         const std::string id = prefix + node.id;
+        if (node.bypass) {
+            out.bypassed[id] = bypassPasses(node);
+            continue;
+        }
         if (node.type != "groups.group") {
             GraphNode copy = node;
             copy.id = id;
@@ -340,7 +471,7 @@ std::optional<GraphProblem> flattenInto(const NodeGraph &graph, const std::strin
             return p;
     }
     for (const GraphWire &wire : graph.wires) {
-        GraphWire w{{prefix + wire.from.node, wire.from.port}, {prefix + wire.to.node, wire.to.port}};
+        GraphWire w{{prefix + wire.from.node, wire.from.port}, {prefix + wire.to.node, wire.to.port}, {}};
         if (const auto g = groups.find(w.to.node); g != groups.end()) {
             if (g->second.input.empty())
                 continue;
@@ -369,6 +500,18 @@ std::expected<NodeGraph, GraphProblem> flattenGraph(const NodeGraph &graph)
                 return w.from;
         return std::nullopt;
     };
+    const auto passedOn = [&](const GraphEnd &output) -> std::optional<GraphEnd> {
+        const auto bypassed = flat.bypassed.find(output.node);
+        if (bypassed == flat.bypassed.end())
+            return feeding(output);
+        const auto pass = std::ranges::find(bypassed->second, output.port, &BypassPass::output);
+        if (pass == bypassed->second.end() || !pass->input)
+            return std::nullopt;
+        return feeding({output.node, *pass->input});
+    };
+    const auto skipped = [&](const std::string &node) {
+        return flat.relays.contains(node) || flat.bypassed.contains(node);
+    };
     NodeGraph out;
     out.format = graph.format;
     out.seed = graph.seed;
@@ -378,16 +521,19 @@ std::expected<NodeGraph, GraphProblem> flattenGraph(const NodeGraph &graph)
         if (!flat.relays.contains(node.id))
             out.nodes.push_back(std::move(node));
     for (const GraphWire &wire : flat.wires) {
-        if (flat.relays.contains(wire.to.node))
+        if (skipped(wire.to.node))
             continue;
         std::optional<GraphEnd> from = wire.from;
-        for (std::size_t hops = 0; from && flat.relays.contains(from->node); ++hops) {
+        for (std::size_t hops = 0; from && skipped(from->node); ++hops) {
             if (hops > flat.wires.size())
-                return std::unexpected(problem(from->node, from->port, "is wired in a loop through groups"));
-            from = feeding(*from);
+                return std::unexpected(problem(from->node, from->port,
+                                               flat.bypassed.contains(from->node)
+                                                   ? "is bypassed in a loop"
+                                                   : "is wired in a loop through groups"));
+            from = passedOn(*from);
         }
         if (from)
-            out.wires.push_back({*from, wire.to});
+            out.wires.push_back({*from, wire.to, {}});
     }
     return out;
 }

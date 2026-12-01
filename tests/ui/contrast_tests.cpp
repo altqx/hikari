@@ -255,6 +255,33 @@ class ContrastTests : public QObject {
         return problems;
     }
 
+    void shootRunLines()
+    {
+        QQmlComponent component(engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import Hikari.Ui
+Window {
+    width: 240; height: 104; visible: true; color: Theme.panel
+    Column {
+        x: 12; y: 8; spacing: 6
+        Label { text: "Before"; color: Theme.text; font.pixelSize: 11 }
+        Rectangle { width: 216; height: 2; color: Theme.line; Rectangle { width: 86; height: 2; color: Theme.accent } }
+        Label { text: "After"; color: Theme.text; font.pixelSize: 11 }
+        RunLine { width: 216; progress: 0.4 }
+        Rectangle { width: 216; height: 18; color: Theme.raised; RunLine { anchors.centerIn: parent; width: 200; progress: 0.4 } }
+    }
+}
+)", QUrl());
+        std::unique_ptr<QQuickWindow> strip(qobject_cast<QQuickWindow *>(component.create()));
+        QVERIFY2(strip, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(strip.get()));
+        const QImage image = strip->grabWindow();
+        image.scaled(image.size() * 3, Qt::IgnoreAspectRatio, Qt::FastTransformation)
+            .save(shots + QStringLiteral("/run-line-") + QString::fromLatin1(QTest::currentDataTag()) + QStringLiteral(".png"));
+    }
+
 private slots:
     void initTestCase()
     {
@@ -358,6 +385,38 @@ private slots:
         if (!problems.isEmpty())
             QFAIL(qPrintable(QStringLiteral("%1 text items under %2:1\n").arg(problems.size()).arg(kMinimumContrast)
                              + problems.join(QLatin1Char('\n'))));
+    }
+
+    void runLinesStayVisibleInEveryTheme_data()
+    {
+        QTest::addColumn<int>("code");
+        for (const auto code : theme::kCodes)
+            QTest::newRow(qPrintable(theme::codeName(code))) << int(code);
+    }
+    void runLinesStayVisibleInEveryTheme()
+    {
+        QFETCH(int, code);
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        settings.setValue(QStringLiteral("appearance.theme"), theme::codeName(theme::Code(code)));
+        QCOMPARE(theme::current().id, theme::codeName(theme::Code(code)));
+        QQmlComponent component(engine);
+        component.setData("import Hikari.Ui\nRunLine { width: 200; progress: 0.5; fillName: \"runLineFill\" }", QUrl());
+        std::unique_ptr<QQuickItem> line(qobject_cast<QQuickItem *>(component.create()));
+        QVERIFY2(line, qPrintable(component.errorString()));
+        auto *fill = line->findChild<QQuickItem *>(QStringLiteral("runLineFill"));
+        auto *track = line->findChild<QQuickItem *>(QStringLiteral("runLineTrack"));
+        QVERIFY(fill && track);
+        const auto colour = [](QQuickItem *item) { return item->property("color").value<QColor>(); };
+        const QColor panel = theme::current().roles.panel;
+        QVERIFY2(theme::contrastRatio(colour(fill), panel) >= 3, qPrintable(colour(fill).name()));
+        if (track->x() <= fill->x() + fill->width())
+            QVERIFY2(theme::contrastRatio(colour(fill), colour(track)) >= 3,
+                     qPrintable(colour(fill).name() + QLatin1String(" on ") + colour(track).name()));
+        else
+            QVERIFY2(theme::contrastRatio(colour(track), panel) >= 3, qPrintable(colour(track).name()));
+        if (!shots.isEmpty())
+            shootRunLines();
     }
 };
 
