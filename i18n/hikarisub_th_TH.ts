@@ -10368,6 +10368,10 @@ Failed to copy %2 fonts.</source>
         <translation>จัดกลุ่ม</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>ใส่ในกรอบ</translation>
+    </message>
+    <message>
         <source>Go into the group</source>
         <translation>เข้าไปในกลุ่ม</translation>
     </message>
@@ -14198,6 +14202,11 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>กรอบ</translation>
+    </message>
+    <message>
         <source>Bypassed</source>
         <translation>ถูกข้าม</translation>
     </message>
@@ -14526,6 +14535,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>จัดกลุ่ม</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>ใส่ในกรอบ</translation>
+    </message>
+    <message>
         <source>About “%1”</source>
         <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
         <translation>เกี่ยวกับ “%1”</translation>
@@ -14547,6 +14560,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>เลือกทั้งหมด</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>เพิ่มกรอบ</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>ซูมให้พอดีกับกราฟ</translation>
     </message>
@@ -14562,6 +14579,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>แทรกโหนดที่นี่…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>เพิ่มจุดเปลี่ยนเส้นทาง</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14596,6 +14617,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>ไม่มีเอาต์พุตใดป้อนให้อินพุตนี้ได้</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>ลบกรอบ</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -15396,6 +15422,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>
             <numerusform>กราฟจากปลั๊กอิน %1 โหนด %n โหนดของกราฟนี้จะถูกเพิ่มเป็นกลุ่มเดียว</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>ชื่อกรอบ</translation>
     </message>
 </context>
 <context>

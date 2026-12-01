@@ -501,6 +501,20 @@ private slots:
         QVERIFY2(inside >= 3.0, qPrintable(QStringLiteral("muted on the faded card: %1").arg(inside)));
     }
 
+    void aFramesEdgeStandsOutFromTheCanvas_data()
+    {
+        QTest::addColumn<int>("code");
+        for (const auto code : theme::kCodes)
+            QTest::newRow(qPrintable(theme::codeName(code))) << int(code);
+    }
+    void aFramesEdgeStandsOutFromTheCanvas()
+    {
+        QFETCH(int, code);
+        const theme::Roles roles = theme::resolve(theme::Code(code), theme::Choice{});
+        const double canvas = theme::contrastRatio(roles.control, roles.background);
+        QVERIFY2(canvas >= 3.0, qPrintable(QStringLiteral("control on background: %1").arg(canvas)));
+    }
+
     void menuAndDialogTextIsReadable_data()
     {
         QTest::addColumn<int>("code");

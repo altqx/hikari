@@ -10368,6 +10368,10 @@ Failed to copy %2 fonts.</source>
         <translation>그룹으로 묶기</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>프레임에 넣기</translation>
+    </message>
+    <message>
         <source>Go into the group</source>
         <translation>그룹 안으로 들어가기</translation>
     </message>
@@ -14198,6 +14202,11 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>프레임</translation>
+    </message>
+    <message>
         <source>Bypassed</source>
         <translation>우회됨</translation>
     </message>
@@ -14526,6 +14535,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>그룹으로 묶기</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>프레임에 넣기</translation>
+    </message>
+    <message>
         <source>About “%1”</source>
         <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
         <translation>“%1” 정보</translation>
@@ -14547,6 +14560,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>모두 선택</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>프레임 추가</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>그래프 맞춤</translation>
     </message>
@@ -14562,6 +14579,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>여기에 노드 삽입…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>경유점 추가</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14596,6 +14617,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>이 입력에 연결할 수 있는 출력이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>프레임 삭제</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -15400,6 +15426,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>
             <numerusform>플러그인 %1의 그래프입니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>프레임 제목</translation>
     </message>
 </context>
 <context>

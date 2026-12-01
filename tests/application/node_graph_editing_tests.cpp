@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <string>
 
 using namespace hikari;
@@ -227,6 +228,84 @@ TEST(NodeGraphEditing, BypassAndCollapseAreSetOnTheChosenNodesOnly)
     EXPECT_TRUE(collapsed.nodes[1].collapsed);
     EXPECT_FALSE(collapsed.nodes[1].bypass);
     EXPECT_FALSE(withNodesCollapsed(collapsed, std::vector<std::string>{"fade2"}, false).nodes[1].collapsed);
+}
+
+namespace {
+
+std::optional<std::pair<double, double>> at(const NodeGraph &graph, std::string_view id)
+{
+    const auto it = std::ranges::find(graph.nodes, id, &GraphNode::id);
+    return it == graph.nodes.end() ? std::nullopt : it->at;
+}
+
+NodeGraph twoNodesAndAWire()
+{
+    return graphOf(R"({"format": 1, "nodes": [
+        {"id": "n", "type": "values.number", "at": [100, 100]},
+        {"id": "sum", "type": "math.calculate", "at": [400, 100]},
+        {"id": "far", "type": "values.number", "at": [900, 600]}],
+        "wires": [{"from": "n.value", "to": "sum.a", "via": [[250, 150]]}]})");
+}
+
+}
+
+TEST(NodeGraphEditing, AFrameHoldsTheNodesWhosePositionFallsInIt)
+{
+    NodeGraph graph = withFrame(twoNodesAndAWire(), GraphFrame{"Intro", {80, 60}, {500, 200}});
+    EXPECT_EQ(nodesInFrame(graph, 0), (std::vector<std::string>{"n", "sum"}));
+    EXPECT_TRUE(nodesInFrame(graph, 1).empty());
+
+    const NodeGraph moved = withFrameMoved(graph, 0, 40, -20);
+    EXPECT_EQ(moved.frames[0].at, std::pair(120.0, 40.0));
+    EXPECT_EQ(at(moved, "n"), std::pair(140.0, 80.0));
+    EXPECT_EQ(at(moved, "sum"), std::pair(440.0, 80.0));
+    EXPECT_EQ(at(moved, "far"), std::pair(900.0, 600.0));
+    EXPECT_EQ(moved.wires[0].via, (std::vector<std::pair<double, double>>{{290, 130}}));
+
+    const NodeGraph reshaped = withFrameReshaped(graph, 0, {80, 60}, {200, 200});
+    EXPECT_EQ(nodesInFrame(reshaped, 0), std::vector<std::string>{"n"});
+    EXPECT_EQ(withFrameRenamed(graph, 0, "Outro").frames[0].title, "Outro");
+
+    const NodeGraph gone = withoutFrame(graph, 0);
+    EXPECT_TRUE(gone.frames.empty());
+    EXPECT_EQ(gone.nodes.size(), 3u);
+    EXPECT_EQ(graphText(withoutFrame(graph, 3)), graphText(graph));
+}
+
+TEST(NodeGraphEditing, ReroutePointsSitOnTheWireIntoAnInputInOrder)
+{
+    const GraphEnd into{"sum", "a"};
+    const NodeGraph first = withReroute(twoNodesAndAWire(), into, 0, {180, 120});
+    EXPECT_EQ(first.wires[0].via, (std::vector<std::pair<double, double>>{{180, 120}, {250, 150}}));
+    const NodeGraph last = withReroute(first, into, 9, {320, 140});
+    EXPECT_EQ(last.wires[0].via.back(), std::pair(320.0, 140.0));
+    EXPECT_EQ(withRerouteMoved(last, into, 1, {260, 160}).wires[0].via[1], std::pair(260.0, 160.0));
+    EXPECT_EQ(withoutReroute(last, into, 0).wires[0].via,
+              (std::vector<std::pair<double, double>>{{250, 150}, {320, 140}}));
+    EXPECT_EQ(graphText(withReroute(last, GraphEnd{"sum", "b"}, 0, {0, 0})), graphText(last));
+}
+
+TEST(NodeGraphEditing, MovingBothEndsOfAWireMovesItsReroutePoints)
+{
+    const NodeGraph graph = twoNodesAndAWire();
+    const std::vector<std::string> both{"n", "sum"}, one{"n"};
+    EXPECT_EQ(withNodesMoved(graph, both, 10, 20).wires[0].via[0], std::pair(260.0, 170.0));
+    EXPECT_EQ(withNodesMoved(graph, one, 10, 20).wires[0].via[0], std::pair(250.0, 150.0));
+}
+
+TEST(NodeGraphEditing, CopyTakesTheFramesOfTheCopiedNodesAndPasteMovesThemWithTheReroutes)
+{
+    NodeGraph graph = withFrame(twoNodesAndAWire(), GraphFrame{"Intro", {80, 60}, {500, 200}});
+    graph = withFrame(std::move(graph), GraphFrame{"Far", {880, 580}, {300, 200}});
+    const std::vector<std::string> both{"n", "sum"};
+    const NodeGraph clip = copiedNodes(graph, both);
+    ASSERT_EQ(clip.frames.size(), 1u);
+    EXPECT_EQ(clip.frames[0].title, "Intro");
+
+    const PastedNodes pasted = withPasted(graph, clip, {1100, 100});
+    ASSERT_EQ(pasted.graph.frames.size(), 3u);
+    EXPECT_EQ(pasted.graph.frames[2].at, std::pair(1080.0, 60.0));
+    EXPECT_EQ(pasted.graph.wires.back().via, (std::vector<std::pair<double, double>>{{1250, 150}}));
 }
 
 TEST(NodeGraphEditing, AFieldIsSetOnSeveralNodesOrTakenOffThem)

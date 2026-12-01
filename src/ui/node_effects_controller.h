@@ -56,6 +56,7 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(QStringList path READ path NOTIFY graphChanged)
     Q_PROPERTY(QVariantList nodes READ nodes NOTIFY graphChanged)
     Q_PROPERTY(QVariantList wires READ wires NOTIFY graphChanged)
+    Q_PROPERTY(QVariantList frames READ frames NOTIFY graphChanged)
     Q_PROPERTY(QVariantList problems READ problems NOTIFY graphChanged)
     Q_PROPERTY(QStringList selection READ selection WRITE setSelection NOTIFY selectionChanged)
     Q_PROPERTY(QString selected READ selected NOTIFY selectionChanged)
@@ -156,6 +157,7 @@ public:
     QStringList path() const;
     QVariantList nodes() const;
     QVariantList wires() const;
+    QVariantList frames() const;
     QVariantList problems() const;
     QStringList selection() const { return m_selection; }
     void setSelection(const QStringList &nodes);
@@ -251,6 +253,15 @@ public:
     Q_INVOKABLE void moveNodes(const QStringList &nodes, double dx, double dy);
     Q_INVOKABLE void setBypassed(const QStringList &nodes, bool bypass);
     Q_INVOKABLE void setCollapsed(const QStringList &nodes, bool collapsed);
+    Q_INVOKABLE void addFrame(double x, double y, double width, double height, const QString &title);
+    Q_INVOKABLE void moveFrame(int frame, double dx, double dy);
+    Q_INVOKABLE void reshapeFrame(int frame, double x, double y, double width, double height);
+    Q_INVOKABLE void renameFrame(int frame, const QString &title);
+    Q_INVOKABLE void deleteFrame(int frame);
+    Q_INVOKABLE QStringList nodesInFrame(int frame) const;
+    Q_INVOKABLE void addReroute(const QString &toNode, const QString &toPort, int index, double x, double y);
+    Q_INVOKABLE void moveReroute(const QString &toNode, const QString &toPort, int index, double x, double y);
+    Q_INVOKABLE void deleteReroute(const QString &toNode, const QString &toPort, int index);
     bool canPaste() const;
     // The catalogue's node types with an input a `portType` output can feed.
     Q_INVOKABLE QStringList nodeTypesTaking(const QString &portType) const;
@@ -335,6 +346,7 @@ private:
     std::optional<application::NodeGraph> view() const;
     void edit(const application::NodeGraph &root);
     void editView(const application::NodeGraph &view);
+    void editViewIfChanged(const application::NodeGraph &from, const application::NodeGraph &to);
     void watchClipboard();
     QStringList placed(application::NodeGraph view, const application::NodeGraph &clip, double x, double y);
     bool runGraphCommand(const std::function<bool(application::EditSession &)> &command);

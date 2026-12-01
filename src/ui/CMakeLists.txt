@@ -30,7 +30,7 @@ list(APPEND hikari_ui_qml_files QuickPick.qml QuickPickRow.qml QuickOpen.qml Inp
 list(APPEND hikari_ui_qml_files ChangeAlignmentMenu.qml AlignDistributeMenu.qml PhantomMenu.qml CycleValuesPage.qml)
 list(APPEND hikari_ui_qml_files TagListPopup.qml EditorTagList.qml)
 list(APPEND hikari_ui_qml_files TagButton.qml TagButtonEditor.qml)
-list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeMinimap.qml LuaTrustBar.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
+list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeCanvasFrames.qml NodeCanvasReroutes.qml NodeMinimap.qml LuaTrustBar.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
     NodeSourceLines.qml NodeModeBar.qml NodePresetMenu.qml NodeLibraryMenu.qml NodeLibraryDialog.qml NodeAddPreview.qml)
 target_link_libraries(hikari_ui PUBLIC hikari_application hikari_themes Qt6::Quick PRIVATE Qt6::QuickControls2 KDAB::kddockwidgets)
 find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS ShaderTools)
