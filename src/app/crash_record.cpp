@@ -547,10 +547,16 @@ std::optional<Record> read(const QString &path)
     }
     if (record.type.isEmpty() || record.mechanism.isEmpty() || record.version.isEmpty())
         return std::nullopt;
-    if (record.freeze() != (record.type == QLatin1String(kFreezeType)) ||
+    const bool watchdogType = record.type == QLatin1String(kFreezeType) || record.slowStart();
+    if (record.freeze() != watchdogType || (record.slowStart() && !record.startup) ||
         (!record.freeze() && (record.seconds || !record.renderFrames.isEmpty() || record.startup)))
         return std::nullopt;
     return record;
+}
+
+bool Record::slowStart() const
+{
+    return type == QLatin1String(kSlowStartType);
 }
 
 bool write(const QString &path, const Record &record)

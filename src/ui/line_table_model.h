@@ -53,6 +53,7 @@ public:
     static constexpr int LabelColoursRole = Qt::UserRole + 54;
     static constexpr int QcMarkedRole = Qt::UserRole + 55;
     static constexpr int RowMarkedRole = Qt::UserRole + 56;
+    static constexpr int RunsFoldedRole = Qt::UserRole + 57;
     enum Role {
         LineIdRole = Qt::UserRole + 1,
         CommentRole,
