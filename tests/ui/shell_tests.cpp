@@ -32751,6 +32751,7 @@ private slots:
             }
         };
         shoot(QStringLiteral("one"), {random});
+        shoot(QStringLiteral("code"), {fades[1]});
         shoot(QStringLiteral("three"), {fades[0], fades[1], fades[2]});
         shoot(QStringLiteral("mixed"), {number, random, fades[0]});
         effects.setSelection({random});

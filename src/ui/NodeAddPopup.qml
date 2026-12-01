@@ -346,7 +346,7 @@ Popup {
                     rightPadding: 8
                     Accessible.role: heading ? Accessible.StaticText : Accessible.ListItem
                     Accessible.name: modelData.title
-                    Accessible.description: modelData.kind === "node" ? modelData.entry.summary : ""
+                    Accessible.description: modelData.kind === "node" ? CodeSpans.plain(modelData.entry.summary) : ""
                     background: Rectangle {
                         radius: 4
                         color: row.highlighted ? Theme.select : row.hovered && !row.heading ? Theme.raised : "transparent"

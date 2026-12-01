@@ -1,3 +1,4 @@
+#include "code_spans.h"
 #include "node_catalogue_text.h"
 #include "node_effects_controller.h"
 #include "template_editor_controller.h"
@@ -16,6 +17,7 @@
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QtTest>
 
 #include <algorithm>
@@ -153,6 +155,41 @@ private slots:
     {
         const auto missing = ui::untranslatedCatalogueText(application::nodeCatalogue());
         QVERIFY2(missing.empty(), missing.empty() ? "" : missing.front().c_str());
+    }
+
+    void everyCatalogueTextShowsItsCodeSpansWithoutBackticks()
+    {
+        int spans = 0;
+        for (const QString language : {QString(), QStringLiteral("ko_KR"), QStringLiteral("pl"), QStringLiteral("ta"),
+                                       QStringLiteral("th_TH")}) {
+            QTranslator translator;
+            if (!language.isEmpty()) {
+                QVERIFY(translator.load(QStringLiteral(HIKARI_QM_DIR "/hikarisub_%1.qm").arg(language)));
+                QCoreApplication::installTranslator(&translator);
+            }
+            auto remove = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+            for (const application::NodeSpec &node : application::nodeCatalogue()) {
+                QStringList texts{ui::nodeSummary(node.id)};
+                for (const application::FieldSpec &field : node.fields)
+                    texts << ui::nodeFieldSummary(node.id, field.name);
+                for (const QString &text : texts) {
+                    const QString where = language + QStringLiteral(" ") + QString::fromStdString(node.id) + QStringLiteral(": ") + text;
+                    const auto marks = text.count(u'`');
+                    QVERIFY2(marks % 2 == 0, qPrintable(where));
+                    const QString rich = ui::codeSpansRichText(text, Qt::gray);
+                    QVERIFY2(!rich.contains(u'`'), qPrintable(where));
+                    QCOMPARE(rich.count(QStringLiteral("background-color")), marks / 2);
+                    QCOMPARE(rich.count(QStringLiteral("<span")), rich.count(QStringLiteral("</span>")));
+                    QVERIFY2(!ui::withoutCodeMarks(text).contains(u'`'), qPrintable(where));
+                    spans += int(marks / 2);
+                }
+            }
+        }
+        QVERIFY(spans > 0);
+        QCOMPARE(ui::codeSpansRichText(QStringLiteral("\\t over `tags` <after> `before`"), QColor(0x223344)),
+                 QStringLiteral("\\t over <span style=\"background-color:#223344;\">&#8239;<span style=\"font-family:monospace;\">tags</span>&#8239;</span>"
+                                " &lt;after&gt; <span style=\"background-color:#223344;\">&#8239;<span style=\"font-family:monospace;\">before</span>&#8239;</span>"));
+        QCOMPARE(ui::withoutCodeMarks(QStringLiteral("\\t over `tags`")), QStringLiteral("\\t over tags"));
     }
 
     void aFileWithoutGraphsOffersPresets()
