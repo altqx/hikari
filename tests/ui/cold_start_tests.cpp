@@ -104,6 +104,13 @@ QStringList objectNamesIn(const QObject *root)
     return names;
 }
 
+QStringList only(QStringList names, const QStringList &other)
+{
+    for (const QString &name : other)
+        names.removeOne(name);
+    return names;
+}
+
 QStringList loadersStillLoading(const QObject *root)
 {
     QStringList loading;
@@ -308,7 +315,11 @@ private slots:
         }});
         QVERIFY(window);
         QVERIFY2(loading.isEmpty(), qPrintable(loading.join(QStringLiteral(", "))));
-        QCOMPARE(incubated, synchronous);
+        const QStringList missing = only(synchronous, incubated);
+        const QStringList extra = only(incubated, synchronous);
+        QVERIFY2(missing.isEmpty() && extra.isEmpty(),
+                 qPrintable(QStringLiteral("missing: %1; extra: %2")
+                                .arg(missing.join(QStringLiteral(", ")), extra.join(QStringLiteral(", ")))));
     }
 
     void gettingStartedOpensAfterTheFirstFrameOfAnIncubatedMain()
