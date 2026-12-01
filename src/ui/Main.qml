@@ -2370,12 +2370,13 @@ ApplicationWindow {
         function onTabShown(scroll) {
             if (root.app.lastUsedWindow !== root.shellWindow)
                 return
-            root.whenIdle(() => {
-                grid.contentY = scroll * grid.rowHeight
-                root.app.scrollRestored()
-                root.checkExternalChange()
-            })
+            Qt.callLater(root.restoreTabScroll, scroll)
         }
+    }
+    function restoreTabScroll(scroll) {
+        grid.contentY = scroll * grid.rowHeight
+        root.app.scrollRestored()
+        root.checkExternalChange()
     }
 
     property string titleBarChoice: root.app.settings.value("appearance.titleBar")
