@@ -14106,6 +14106,14 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” ถูกข้าม: ไม่ส่งต่ออะไร</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” ถูกข้าม: ส่งต่อ %2</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>

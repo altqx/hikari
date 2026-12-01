@@ -35,10 +35,15 @@ The Lines a graph generates carry the Effect `fx <name>`, and the Grid folds the
   - an `id` (letters, digits, `_` and `-`, unique in its graph);
   - a `type` from the catalogue;
   - `fields`, which may be left out;
-  - an optional canvas position `at`.
+  - an optional canvas position `at`;
+  - `bypass: true` when it doesn't run. Each of its outputs then passes on its first input of the same type; an output with no such input is unwired for the nodes it feeds. Export as template lines exports the pass-through;
+  - `collapsed: true` when the canvas draws only its title row;
+  - `shown`, the inputs the card edits, such as `["scale"]`.
 - A field holds a typed constant only. A computed value reaches a node only through a wire.
 - An input that is wired ignores the field of the same name.
-- A wire runs from `node.output` to `node.input`. An input takes one wire.
+- A wire runs from `node.output` to `node.input`. An input takes one wire. Its optional `via` lists the reroute points it bends through, `[[x, y], …]`, from the output.
+- `frames` (optional) are the canvas's titled boxes, `[{"title": "Intro", "at": [x, y], "size": [w, h]}, …]`. A group's graph may hold its own.
+- `bypass`, `collapsed`, `shown`, `via` and `frames` are written only when used; the engine ignores all of them but `bypass`.
 
 Unknown keys are refused, so a later format can add keys safely.
 
