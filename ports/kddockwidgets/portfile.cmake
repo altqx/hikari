@@ -12,6 +12,8 @@ vcpkg_from_github(
     REF 674f28453219dddedafd4b8f33cf094e8e546be3 # v2.5.1
     SHA512 d332afb5b23072457df58c2df91982df5c6dbefb51d9d0766993d2607425f949eff66f3a6885063eae9a4397da07353fff18296387add43f44f508a48fdb9fa5
     HEAD_REF main
+    PATCHES
+        hikari-precompile-view-qml.patch
 )
 # The bundled third-party copies (kdbindings, nlohmann) come from vcpkg instead.
 file(REMOVE_RECURSE "${SOURCE_PATH}/src/3rdparty")

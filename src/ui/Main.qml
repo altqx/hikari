@@ -88,6 +88,7 @@ ApplicationWindow {
     required property var review
     required property var agent
     required property var inlineAi
+    required property var skills
     required property var hotkeys
     required property var settingsImport
     required property VisualToolsController visualTools
@@ -840,6 +841,7 @@ ApplicationWindow {
         root.sendShrinkableWidth()
     }
     readonly property int sideBarsWidth: (root.leftSideBarShown ? leftSideBar.width : 0) + (root.rightSideBarShown ? rightSideBar.width : 0)
+    property int sideBarRefits: 0
     readonly property int sideBarsLeast: ((root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)) * SideBarModel.minimumWidth
     onSideBarsWidthChanged: if (root.arrangementSettled) root.sendShrinkableWidth()
     property int sentShrinkableWidth: -1
@@ -850,7 +852,8 @@ ApplicationWindow {
     }
     function sideBarRoom() {
         const shown = (root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)
-        const middleLeast = root.arrangementSettled ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
+        const middleLeast = root.arrangementSettled && root.sideBarRefits >= 0
+                            ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
         return Math.floor(Math.max(SideBarModel.minimumWidth, (root.width - middleLeast) / Math.max(1, shown)))
     }
     function sideBarWidth(width) {
@@ -1203,6 +1206,10 @@ ApplicationWindow {
     }
     Connections {
         target: Docking
+        function onLayoutMinimumChanged() {
+            if (root.arrangementSettled && Docking.layoutMinimumSize(dockingArea.uniqueName).width > dockingArea.width)
+                ++root.sideBarRefits
+        }
         function onLayoutChangeRefused() {
             if (root.lockRefusalShown)
                 return
@@ -9405,6 +9412,7 @@ ApplicationWindow {
                     automation: root.automation
                     onShowLineRequested: id => root.shell.activateLine(id)
                     onDetailsRequested: runId => root.openAutomationRun(runId)
+                    onTrustGuideRequested: root.nodeEffects.openTrustGuide()
                 }
             }
         }
@@ -11461,6 +11469,7 @@ ApplicationWindow {
                 crashReports: root.crashReports
                 ai: root.aiSettings
                 inlineAi: root.inlineAi
+                skills: root.skills
                 colourPicker: root.colourPicker
                 tagButtons: root.tagButtons
                 importer: root.settingsImport
