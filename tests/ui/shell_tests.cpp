@@ -9512,6 +9512,55 @@ private slots:
         QVERIFY2(least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height()), qPrintable(places()));
     }
 
+    void sideBarsSqueezedByOpenedPanelsGrowBackWithTheWindowButNotWithTheArrangement()
+    {
+        QObject *root = engine->rootObjects().first();
+        auto *left = item("leftSideBar");
+        auto *right = item("rightSideBar");
+        auto *area = item("dockingArea");
+        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
+        const auto saved = [&](const char *state) { return root->property(state).toMap().value(QStringLiteral("width")).toReal(); };
+        const auto fits = [&] {
+            return docking->layoutMinimumSize(area->property("uniqueName").toString()).width() <= qCeil(area->width());
+        };
+        window->resize(1280, 800);
+        QTRY_COMPARE(window->size(), QSize(1280, 800));
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(episode));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTRY_VERIFY(left->isVisible() && right->isVisible());
+        QTRY_VERIFY(fits());
+        const qreal editing = left->width();
+        QVERIFY2(editing < saved("leftSideBarState"), qPrintable(QString::number(editing)));
+
+        QVERIFY(QMetaObject::invokeMethod(root, "setNodeEffects", Q_ARG(QVariant, true)));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::qWait(300);
+        QCOMPARE(left->width(), editing);
+        QCOMPARE(right->width(), editing);
+
+        window->resize(1366, 768);
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+        QVERIFY(application->openReference(original));
+        for (const char *name : {"referenceDock", "spellDock", "logDock"}) {
+            auto *dock = item<QObject>(name);
+            QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
+            QTRY_VERIFY2(dock->property("isOpen").toBool(), name);
+        }
+        QTRY_VERIFY(fits());
+        QVERIFY2(left->width() < saved("leftSideBarState"), qPrintable(QString::number(left->width())));
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+
+        window->resize(1920, 1080);
+        QTRY_COMPARE(window->size(), QSize(1920, 1080));
+        QTRY_COMPARE(left->width(), saved("leftSideBarState"));
+        QTRY_COMPARE(right->width(), saved("rightSideBarState"));
+        QVERIFY(fits());
+        QVERIFY(QMetaObject::invokeMethod(root, "setNodeEffects", Q_ARG(QVariant, false)));
+    }
+
     void panelMenusReadInTheOrderTheyShow()
     {
         window->resize(1280, 1000);
