@@ -111,6 +111,13 @@ QStringList only(QStringList names, const QStringList &other)
     return names;
 }
 
+void namesAtFirstFrame(QQuickWindow &window, QStringList &names)
+{
+    QObject::connect(
+        &window, &QQuickWindow::frameSwapped, &window, [&window, &names] { names = objectNamesIn(&window); },
+        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
+}
+
 QStringList loadersStillLoading(const QObject *root)
 {
     QStringList loading;
@@ -302,7 +309,9 @@ private slots:
     void anIncubatedMainIsBuiltLikeASynchronousOne()
     {
         load();
-        const QStringList synchronous = objectNamesIn(window);
+        QStringList synchronous;
+        namesAtFirstFrame(*window, synchronous);
+        QTRY_VERIFY_WITH_TIMEOUT(!synchronous.isEmpty(), 20000);
         QVERIFY(synchronous.size() > 500);
         cleanup();
 
@@ -310,11 +319,11 @@ private slots:
         QStringList incubated;
         QStringList loading;
         incubate({.complete = [&](QQuickWindow &complete) {
-            incubated = objectNamesIn(&complete);
             loading = loadersStillLoading(&complete);
+            namesAtFirstFrame(complete, incubated);
         }});
-        QVERIFY(window);
         QVERIFY2(loading.isEmpty(), qPrintable(loading.join(QStringLiteral(", "))));
+        QTRY_VERIFY_WITH_TIMEOUT(!incubated.isEmpty(), 20000);
         const QStringList missing = only(synchronous, incubated);
         const QStringList extra = only(incubated, synchronous);
         QVERIFY2(missing.isEmpty() && extra.isEmpty(),
