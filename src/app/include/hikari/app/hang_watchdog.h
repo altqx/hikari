@@ -6,6 +6,8 @@
 #include <QString>
 #include <QTimer>
 
+class QQuickWindow;
+
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -30,6 +32,8 @@ public:
     explicit HangWatchdog(Config config, QObject *parent = nullptr);
     ~HangWatchdog() override;
 
+    // The main window: its render thread's stack goes into freeze records, and its first frame ends the start.
+    void watchWindow(QQuickWindow *window);
     // Call on a window's render thread so a freeze record keeps its stack too; cheap to repeat, and
     // the latest render thread wins. Ignored on the watched thread (a non-threaded render loop).
     void recordRenderThread();

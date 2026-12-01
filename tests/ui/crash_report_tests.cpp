@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -374,21 +375,44 @@ private slots:
         QCOMPARE(later->type, QStringLiteral("APP_HANG"));
     }
 
+    void theWatchedWindowsFirstFrameEndsTheStart()
+    {
+        HangWatchdog watchdog({path("hang-record.txt"), QStringLiteral("0.1.0-test.1"), 300, 50});
+        QSignalSpy recovered(&watchdog, &HangWatchdog::recovered);
+        QQuickWindow window;
+        window.resize(64, 64);
+        watchdog.watchWindow(&window);
+        QSignalSpy swapped(&window, &QQuickWindow::frameSwapped);
+        window.show();
+        QVERIFY(swapped.wait(10000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        QVERIFY(recovered.wait(5000));
+        const auto record = recovered.takeFirst().at(0).value<crash::Record>();
+        QVERIFY(!record.startup);
+        QCOMPARE(record.type, QStringLiteral("APP_HANG"));
+    }
+
     void aStartStuckPastItsLimitIsAFreeze()
     {
-        HangWatchdog::Config config{path("hang-record.txt"), QStringLiteral("0.1.0-test.1"), 300, 50};
-        config.startLimitMs = 1000;
+        HangWatchdog::Config config{path("hang-record.txt"), QStringLiteral("0.1.0-test.1"), 300, 100};
+        config.startLimitMs = 3000;
         HangWatchdog watchdog(config);
         QSignalSpy recovered(&watchdog, &HangWatchdog::recovered);
-        std::this_thread::sleep_for(std::chrono::milliseconds(600));
-        const auto slowSoFar = crash::read(path("hang-record.txt"));
-        QVERIFY(slowSoFar && slowSoFar->slowStart());
-        std::this_thread::sleep_for(std::chrono::milliseconds(1400));
+        const auto stuckFrom = std::chrono::steady_clock::now();
+        std::optional<crash::Record> slowSoFar;
+        while (!(slowSoFar = crash::read(path("hang-record.txt"))) &&
+               std::chrono::steady_clock::now() - stuckFrom < std::chrono::milliseconds(2500))
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        QFile raw(path("hang-record.txt"));
+        const QByteArray text = raw.open(QIODevice::ReadOnly) ? raw.readAll() : QByteArray("(no file)");
+        QVERIFY2(slowSoFar, text.constData());
+        QCOMPARE(slowSoFar->type, QStringLiteral("APP_SLOW_START"));
+        std::this_thread::sleep_until(stuckFrom + std::chrono::milliseconds(3500));
         QVERIFY(recovered.wait(5000));
         const auto record = recovered.takeFirst().at(0).value<crash::Record>();
         QVERIFY(record.startup);
         QCOMPARE(record.type, QStringLiteral("APP_HANG"));
-        QVERIFY(record.seconds >= 1);
+        QVERIFY(record.seconds >= 3);
     }
 
     void aRecoveredSlowStartIsCountedButNotOffered()

@@ -1,6 +1,7 @@
 #include "hikari/app/hang_watchdog.h"
 
 #include <QFile>
+#include <QQuickWindow>
 #include <QThread>
 
 #include <chrono>
@@ -139,6 +140,14 @@ void HangWatchdog::forgetRenderThread()
     std::lock_guard lock(m_mutex);
     m_render.reset();
     m_renderId.store({});
+}
+
+void HangWatchdog::watchWindow(QQuickWindow *window)
+{
+    connect(window, &QQuickWindow::beforeSynchronizing, this, [this] { recordRenderThread(); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::sceneGraphInvalidated, this, [this] { forgetRenderThread(); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::frameSwapped, this, [this] { firstFrameShown(); },
+            Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
 }
 
 QString HangWatchdog::typeFor(bool startup, qint64 stuckMs) const
