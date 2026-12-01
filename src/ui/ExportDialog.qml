@@ -684,10 +684,6 @@ DialogWindow {
         visible: dialog.exporting
         spacing: 4
         Layout.fillWidth: true
-        RunLine {
-            Layout.fillWidth: true
-            progress: beforeExport.progressValue
-        }
         RowLayout {
             spacing: 8
             Layout.fillWidth: true
@@ -710,6 +706,10 @@ DialogWindow {
                 text: qsTr("Stop")
                 onClicked: app.stopExport()
             }
+        }
+        RunLine {
+            Layout.fillWidth: true
+            progress: beforeExport.progressValue
         }
     }
     Label {
