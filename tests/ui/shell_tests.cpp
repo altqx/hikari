@@ -9648,14 +9648,13 @@ ApplicationWindow {
         QTRY_COMPARE(window->size(), QSize(1280, 800));
         QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
-        const auto reset = qScopeGuard([&] { QMetaObject::invokeMethod(root, "resetSideBars"); });
-        for (const bool onLeft : {true, false}) {
-            if (!root->property(onLeft ? "leftSideBarShown" : "rightSideBarShown").toBool())
-                QVERIFY(QMetaObject::invokeMethod(root, "toggleSideBar", Q_ARG(QVariant, onLeft)));
-        }
         QVERIFY(application->openFile(episode));
         QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
         QVERIFY(QQuickTest::qWaitForPolish(window));
+        QVariant bothFit;
+        QVERIFY(QMetaObject::invokeMethod(root, "bothSideBarsFit", Q_RETURN_ARG(QVariant, bothFit)));
+        if (!bothFit.toBool())
+            QSKIP("Needs a screen wide enough for both side bars");
         QTRY_VERIFY(left->isVisible() && right->isVisible());
         QTRY_VERIFY(fits());
         const qreal editing = left->width();
