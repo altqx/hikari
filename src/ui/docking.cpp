@@ -988,6 +988,7 @@ public:
             m_layoutLeast = layoutLeast;
             m_layoutMinimumChanged();
         }
+        fitLayoutToRoom();
         QScreen *screen = window->screen();
         const QMargins margins = window->frameMargins();
         const bool whole = screen && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
@@ -1019,6 +1020,18 @@ private:
     QQuickItem *item() const { return m_view; }
 
     void schedule() { m_settle.start(); }
+
+    // KDDockWidgets lays out again only when its view resizes, so a layout that outgrew the area keeps that width.
+    void fitLayoutToRoom()
+    {
+        KDDockWidgets::Core::Layout *layout = m_main->layout();
+        const QSize room = m_main->view()->size();
+        const QSize least = layout->layoutMinimumSize();
+        if (room.isEmpty() || layout->layoutSize() == room || least.boundedTo(room) != least)
+            return;
+        qCDebug(lcDocking) << "layout" << layout->layoutSize() << "fits its area" << room;
+        layout->setLayoutSize(room);
+    }
 
     static constexpr int kSettleMs = 100;
     KDDockWidgets::Core::MainWindow *m_main;
