@@ -9,7 +9,7 @@ ShellMenu {
     readonly property var ready: controller ? controller.ready : ({})
     property bool editor: false
     property int lineCount: 1
-    property var field: null
+    property var textField: null
     property var wordAt: ({start: -1, end: -1, text: ""})
     property string synonymWord: ""
     readonly property var synonyms: controller ? controller.synonyms : ({})
@@ -22,8 +22,8 @@ ShellMenu {
     readonly property var customActions: controller ? controller.actions : []
     readonly property var lastAsk: controller ? controller.last : ({})
     onAboutToShow: {
-        wordAt = field ? {start: field.selectionStart, end: field.selectionEnd, text: field.text} : {start: -1, end: -1, text: ""}
-        synonymWord = editor && field && controller ? controller.synonymWord(wordAt.start, wordAt.end, wordAt.text) : ""
+        wordAt = textField ? {start: textField.selectionStart, end: textField.selectionEnd, text: textField.text} : {start: -1, end: -1, text: ""}
+        synonymWord = editor && textField && controller ? controller.synonymWord(wordAt.start, wordAt.end, wordAt.text) : ""
     }
     onClosed: if (controller) controller.cancelSynonyms()
 
