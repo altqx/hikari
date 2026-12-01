@@ -249,7 +249,7 @@ node-effects.md has the `sources` and `skip` rows (part 4); the other rows land 
 
 #1205 area 8, the [Node effects mode](effects-mode.md) design (Q730–Q734), is built with these parts rather than on its own: the canvas look and the Lua trust bar with part 1, the Node panel with part 2, and the window arrangement, the mode bar, the problems pill and list, and the preview badge with part 4. Fixed with it:
 
-- the node card is 180–200 wide (now a fixed 156), radius 6, with 26-unit title rows and 22-unit port rows;
+- the node card is 180 wide, growing in 20-unit steps to fit its longest row up to 260 (it was a fixed 156), radius 6, with 26-unit title rows and 22-unit port rows;
 - the typesetting graph's empty text says “lines”, not “karaoke lines”;
 - the empty canvas's “From the library” loses its “…”, since it opens a submenu ([context-menus.md](context-menus.md)).
 

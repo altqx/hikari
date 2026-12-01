@@ -6,6 +6,7 @@ Item {
     id: tags
     required property TextArea field
     required property TagListController controller
+    property SnippetWalk walk: null
     enabled: true
 
     property string typedKey: ""
@@ -18,6 +19,11 @@ Item {
             return false
         field.text = result.text
         field.cursorPosition = result.caret
+        if (walk && result.snippet !== undefined) {
+            const first = walk.begin(field.text, result.snippetAt, result.snippet)
+            if (first.from !== undefined)
+                field.select(first.from, first.to)
+        }
         return true
     }
 

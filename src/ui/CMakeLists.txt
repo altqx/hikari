@@ -11,7 +11,7 @@ qt_add_library(hikari_ui STATIC line_table_model.cpp line_table_model.h line_gri
     settings_store.cpp settings_store.h settings_files.cpp settings_files.h project_file.cpp project_file.h project_credentials.cpp project_credentials.h toml_file.cpp toml_file.h list_files.cpp list_files.h dialog_placement.cpp dialog_placement.h
     audio_controller.cpp audio_controller.h audio_display_item.cpp audio_display_item.h
     visual_tools_controller.cpp visual_tools_controller.h command_names.cpp command_names.h shape_editor.cpp shape_editor.h
-    tag_list_controller.cpp tag_list_controller.h
+    tag_list_controller.cpp tag_list_controller.h snippet_walk.cpp snippet_walk.h
     all_tags_editor.cpp all_tags_editor.h time_field_mask.cpp time_field_mask.h
     script_resolution_prompt.cpp script_resolution_prompt.h
     number_field_mouse.cpp number_field_mouse.h key_router.cpp key_router.h wheel_scroll.cpp wheel_scroll.h)
@@ -30,7 +30,7 @@ list(APPEND hikari_ui_qml_files QuickPick.qml QuickPickRow.qml QuickOpen.qml Inp
 list(APPEND hikari_ui_qml_files ChangeAlignmentMenu.qml AlignDistributeMenu.qml PhantomMenu.qml CycleValuesPage.qml)
 list(APPEND hikari_ui_qml_files TagListPopup.qml EditorTagList.qml)
 list(APPEND hikari_ui_qml_files TagButton.qml TagButtonEditor.qml)
-list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeMinimap.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
+list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeMinimap.qml LuaTrustBar.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
     NodeSourceLines.qml NodeModeBar.qml NodePresetMenu.qml NodeLibraryMenu.qml NodeLibraryDialog.qml NodeAddPreview.qml)
 target_link_libraries(hikari_ui PUBLIC hikari_application hikari_themes Qt6::Quick PRIVATE Qt6::QuickControls2 KDAB::kddockwidgets)
 find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS ShaderTools)
