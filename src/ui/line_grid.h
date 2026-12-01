@@ -59,7 +59,7 @@ class LineGrid : public QQuickPaintedItem {
     Q_PROPERTY(QRectF hoverToolTipCell READ hoverToolTipCell NOTIFY hoverToolTipChanged)
     // Each shown row on the current video frame, as (row + 0.5) / rows.
     Q_PROPERTY(QList<qreal> onFrameTicks READ onFrameTicks NOTIFY onFrameTicksChanged)
-    Q_PROPERTY(bool mutedNumberAndStart READ mutedNumberAndStart WRITE setMutedNumberAndStart NOTIFY mutedNumberAndStartChanged)
+    Q_PROPERTY(bool mutedNumberAndTimes READ mutedNumberAndTimes WRITE setMutedNumberAndTimes NOTIFY mutedNumberAndTimesChanged)
 
 public:
     explicit LineGrid(QQuickItem *parent = nullptr);
@@ -120,13 +120,13 @@ public:
     QString hoverToolTip() const { return m_hoverToolTip; }
     QRectF hoverToolTipCell() const { return m_hoverToolTipCell; }
     QList<qreal> onFrameTicks() const { return m_onFrameTicks; }
-    bool mutedNumberAndStart() const { return m_mutedNumberAndStart; }
-    void setMutedNumberAndStart(bool on)
+    bool mutedNumberAndTimes() const { return m_mutedNumberAndTimes; }
+    void setMutedNumberAndTimes(bool on)
     {
-        if (on == m_mutedNumberAndStart)
+        if (on == m_mutedNumberAndTimes)
             return;
-        m_mutedNumberAndStart = on;
-        emit mutedNumberAndStartChanged();
+        m_mutedNumberAndTimes = on;
+        emit mutedNumberAndTimesChanged();
         update();
     }
     int columnAt(qreal x) const;
@@ -156,7 +156,7 @@ signals:
     void accessibleNameChanged();
     void hoverToolTipChanged();
     void onFrameTicksChanged();
-    void mutedNumberAndStartChanged();
+    void mutedNumberAndTimesChanged();
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
@@ -229,10 +229,11 @@ private:
     void drawRowMarks(QPainter *painter, const QRectF &cell, const QVariantList &colours) const;
     bool m_qcMarked = false;
     bool m_rowMarked = false;
+    bool m_runsFolded = false;
     void updateColumns();
     void updateOnFrameTicks();
     QList<qreal> m_onFrameTicks;
-    bool m_mutedNumberAndStart = false;
+    bool m_mutedNumberAndTimes = false;
     std::optional<core::LineId> m_dragLine;
     std::optional<core::LineId> m_announcedActive;
     int m_announcedSelected = 0;

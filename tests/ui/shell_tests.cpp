@@ -29724,6 +29724,14 @@ private slots:
         QCOMPARE(editor.text(), expected);
 
         const int okeStart = int(view.xAtMs(700)), okeEnd = int(view.xAtMs(1200));
+        auto *displayItem = qobject_cast<ui::AudioDisplayItem *>(display);
+        QVERIFY(displayItem);
+        QTest::mouseMove(window, at(okeStart + 3, 8));
+        QVERIFY(!displayItem->splitHover());
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(okeStart + 3, 8));
+        QCOMPARE(audio.currentSyllable(), 2);
+        QCOMPARE(audio.karaokeModel().count(), 3);
+        QCOMPARE(editor.history().size(), steps + 1);
         int split = -1;
         for (int x = okeStart; x < okeEnd && split < 0; x++) {
             QTest::mouseMove(window, at(x, 8));
@@ -29732,6 +29740,14 @@ private slots:
         }
         QVERIFY(split > 0);
         QVERIFY(!audio.cursor());
+        QVERIFY(displayItem->splitHover());
+        QCOMPARE(display->cursor().shape(), Qt::IBeamCursor);
+        QTRY_COMPARE(application->shell().statusText(), QStringLiteral("Click to split here"));
+        bool splitLine = false;
+        for (const auto &shape : audio.scene([](application::AudioShape::Font, std::string_view) { return 7; }))
+            splitLine |= shape.kind == application::AudioShape::Kind::Line &&
+                         shape.colour == audio.options().currentSyllableEdge && shape.y1 == 4;
+        QVERIFY(splitLine);
         QTest::mouseClick(window, Qt::LeftButton, {}, at(split, 8));
         QCOMPARE(audio.karaokeModel().count(), 4);
         QCOMPARE(audio.currentSyllable(), 2);
@@ -29740,6 +29756,13 @@ private slots:
         QVERIFY(editor.text().endsWith(QStringLiteral("{\\k16}o{\\k34}ke")));
         QTest::mouseMove(window, at(okeEnd - 3, y));
         QVERIFY(audio.cursor());
+        QVERIFY(!displayItem->splitHover());
+        QTRY_VERIFY(application->shell().statusText().isEmpty());
+        QVERIFY(editor.undo());
+        QTRY_COMPARE(audio.karaokeModel().count(), 3);
+        QVERIFY(editor.text().endsWith(QStringLiteral("{\\k50}oke")));
+        QVERIFY(editor.redo());
+        QTRY_COMPARE(audio.karaokeModel().count(), 4);
 
         QTest::mouseMove(window, at(int(view.xAtMs(860)), y));
         QTest::mouseClick(window, Qt::MiddleButton, {}, at(int(view.xAtMs(860)), y));
@@ -29882,6 +29905,11 @@ private slots:
             const auto [from, to] = audio.karaokeModel().syllableTimes(i, audio.selectionStart());
             return application::legacyZeroIt(from + (to - from) / 2);
         };
+        const int hanaLeft = int(view.xAtMs(audio.karaokeModel().syllableTimes(1, audio.selectionStart()).first)) + 3;
+        QVERIFY(hanaLeft > 0);
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(hanaLeft, 8));
+        QCOMPARE(audio.currentSyllable(), 1);
+        QCOMPARE(audio.karaokeModel().count(), 2);
         int letter = -1;
         for (int lx = std::max(int(view.xAtMs(600)), 1); lx < std::min(int(view.xAtMs(1800)), view.width()) && letter < 0;
              lx++) {
@@ -29893,6 +29921,8 @@ private slots:
         press(Qt::Key_K);
         QCOMPARE(editor.text(), QStringLiteral("{\\k40}sakura{\\k30}h{\\k90}ana"));
         QVERIFY(editor.undo());
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(hanaLeft, 8));
+        QCOMPARE(audio.currentSyllable(), 1);
         QTest::mouseMove(window, at(letter - 1, 8));
         QTest::mouseMove(window, at(letter, 8));
         QCOMPARE(audio.karaokeModel().hover, 1);

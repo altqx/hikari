@@ -264,6 +264,7 @@ void LineGrid::updateColumns()
     m_markWidth = m_model && m_model->headerData(0, Qt::Horizontal, LineTableModel::FilteredRole).toBool() ? 11 : 0;
     m_qcMarked = m_model && m_model->headerData(0, Qt::Horizontal, LineTableModel::QcMarkedRole).toBool();
     m_rowMarked = m_model && m_model->headerData(0, Qt::Horizontal, LineTableModel::RowMarkedRole).toBool();
+    m_runsFolded = m_model && m_model->headerData(0, Qt::Horizontal, LineTableModel::RunsFoldedRole).toBool();
     const auto it = std::find(m_columns.begin(), m_columns.end(), previous);
     m_currentColumn = it != m_columns.end() ? static_cast<int>(it - m_columns.begin())
                                             : static_cast<int>(m_columns.size()) - 1;
@@ -910,7 +911,7 @@ int LineGrid::rowAt(qreal y) const
 std::vector<double> LineGrid::widthsFor(double total) const
 {
     const QFontMetricsF m(QFont{});
-    auto fit = [&](const char *sample, double pad) { return m.horizontalAdvance(QLatin1String(sample)) + pad; };
+    auto fit = [&](const QString &sample, double pad) { return m.horizontalAdvance(sample) + pad; };
     std::vector<double> w;
     double used = 0;
     for (const int c : m_columns) {
@@ -921,7 +922,10 @@ std::vector<double> LineGrid::widthsFor(double total) const
             continue;
         }
         switch (c) {
-        case LineTableModel::NumberColumn: width = fit("00000", 8) + numberIndent() + rowMarkGutter(); break;
+        case LineTableModel::NumberColumn:
+            width = fit(m_runsFolded ? QStringLiteral("000–000") : QStringLiteral("00000"), 8) + numberIndent() +
+                    rowMarkGutter();
+            break;
         case LineTableModel::LayerColumn: width = fit("000", 8); break;
         case LineTableModel::StartColumn:
         case LineTableModel::EndColumn: width = fit("00:00:00,000", 12); break;
@@ -1275,7 +1279,7 @@ void LineGrid::paint(QPainter *painter)
         painter->setPen(comment ? commentInk(roles, compared.value_or(background)) : roles.text);
         if (fold == 1) {
             painter->save();
-            painter->setPen(QPen(roles.control, 1, Qt::DashLine));
+            painter->setPen(QPen(roles.line, 1, Qt::DashLine));
             painter->drawLine(QPointF(0, top + 0.5), QPointF(viewWidth, top + 0.5));
             painter->drawLine(QPointF(0, top + rh - 0.5), QPointF(viewWidth, top + rh - 0.5));
             painter->restore();
@@ -1311,8 +1315,9 @@ void LineGrid::paint(QPainter *painter)
                                   : 0) + (mc == LineTableModel::NumberColumn ? numberIndent() : 0);
             const bool untranslated =
                 mc == LineTableModel::TextColumn && idx.data(LineTableModel::UntranslatedRole).toBool();
-            const bool quiet = m_mutedNumberAndStart &&
-                               (mc == LineTableModel::NumberColumn || mc == LineTableModel::StartColumn);
+            const bool quiet = m_mutedNumberAndTimes &&
+                               (mc == LineTableModel::NumberColumn || mc == LineTableModel::StartColumn ||
+                                mc == LineTableModel::EndColumn);
             if (untranslated || quiet) {
                 painter->save();
                 QFont font = quiet ? monoFont : painter->font();
@@ -1341,9 +1346,9 @@ void LineGrid::paint(QPainter *painter)
             const bool count = fold == 1 && mc == LineTableModel::TextColumn;
             if (count) {
                 painter->save();
-                QFont bold = painter->font();
-                bold.setBold(true);
-                painter->setFont(bold);
+                QFont semibold = painter->font();
+                semibold.setWeight(QFont::DemiBold);
+                painter->setFont(semibold);
                 painter->setPen(roles.text);
             }
             const double room = widths[c] - 8 - indent - (mc == LineTableModel::NumberColumn ? rowMarkGutter() : 0);

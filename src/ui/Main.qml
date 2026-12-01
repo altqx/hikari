@@ -6701,6 +6701,9 @@ ApplicationWindow {
                     Accessible.role: Accessible.Graphic
                     Accessible.name: qsTranslate("HikariSub.Audio", "Audio display")
                     Accessible.description: root.audio.status
+                    onSplitHoverChanged: splitHover
+                                         ? StatusHelp.show(audioDisplay, qsTranslate("HikariSub.Audio", "Click to split here"))
+                                         : StatusHelp.hide(audioDisplay)
                 }
                 Item {
                     id: audioTapLane
