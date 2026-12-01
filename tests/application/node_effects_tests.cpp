@@ -1916,3 +1916,172 @@ TEST(NodeEffects, AFileWithPlayResKeepsIt)
     ASSERT_TRUE(applyNodeEffect(doc, run));
     EXPECT_EQ(writtenScriptResolution(doc), (Resolution{1280, 720}));
 }
+
+namespace {
+
+template <typename Graph>
+auto &nodeNamed(Graph &graph, std::string_view id)
+{
+    const auto it = std::ranges::find(graph.nodes, id, &GraphNode::id);
+    EXPECT_NE(it, graph.nodes.end()) << id;
+    return *it;
+}
+
+NodeGraph withBypassed(std::string_view json, std::string_view id)
+{
+    NodeGraph graph = graphOf(json);
+    nodeNamed(graph, id).bypass = true;
+    return graph;
+}
+
+NodeGraph withoutNode(std::string_view json, std::string_view id, std::vector<GraphWire> wires)
+{
+    NodeGraph graph = graphOf(json);
+    std::erase_if(graph.nodes, [&](const GraphNode &n) { return n.id == id; });
+    std::erase_if(graph.wires, [&](const GraphWire &w) { return w.from.node == id || w.to.node == id; });
+    graph.wires.insert(graph.wires.end(), wires.begin(), wires.end());
+    return graph;
+}
+
+std::vector<std::string> fillLines(const NodeGraph &graph)
+{
+    return linesOf(runGraph(fixtureWith(commentLine("graph fill", graphText(graph)) + commentLine("", "")), u8"fill"));
+}
+
+bool hasWire(const NodeGraph &graph, std::string_view from, std::string_view to)
+{
+    return std::ranges::any_of(graph.wires, [&](const GraphWire &w) {
+        return w.from.node + "." + w.from.port == from && w.to.node + "." + w.to.port == to;
+    });
+}
+
+}
+
+TEST(NodeGraphFormat, BypassCollapsedShownViaAndFramesRoundTripAndAreWrittenOnlyWhenUsed)
+{
+    const std::string plain = graphText(graphOf(kClassicFill));
+    for (const char *key : {"bypass", "collapsed", "shown", "via", "frames"})
+        EXPECT_EQ(plain.find(key), std::string::npos) << key;
+
+    NodeGraph graph = graphOf(kClassicFill);
+    nodeNamed(graph, "k").bypass = true;
+    nodeNamed(graph, "fade").collapsed = true;
+    nodeNamed(graph, "fade").shown = {"fade_in", "fade_out"};
+    graph.wires[0].via = {{10, 20}, {30.5, -4}};
+    graph.frames = {{"Intro", {0, 0}, {400, 220}}};
+    const std::string text = graphText(graph);
+    const auto back = parseGraph(text);
+    ASSERT_TRUE(back) << back.error().message;
+    EXPECT_EQ(graphText(*back), text);
+    EXPECT_TRUE(nodeNamed(*back, "k").bypass);
+    EXPECT_EQ(back->wires[0].via, graph.wires[0].via);
+    ASSERT_EQ(back->frames.size(), 1u);
+    EXPECT_EQ(back->frames[0].title, "Intro");
+    EXPECT_EQ(back->frames[0].size, (std::pair{400.0, 220.0}));
+
+    EXPECT_TRUE(parseGraph(R"({"format": 1, "nodes": [{"id": "g", "type": "groups.group", "fields": {"graph": {
+        "nodes": [], "frames": [{"title": "Inside", "at": [0, 0], "size": [100, 60]}]}}}]})"));
+    const auto refused = [](std::string_view json) {
+        const auto graph = parseGraph(json);
+        return graph ? std::string("read") : graph.error().message;
+    };
+    EXPECT_EQ(refused(R"({"format": 1, "nodes": [{"id": "a", "type": "values.number", "bypass": "yes"}]})"),
+              "bypass is not true or false");
+    EXPECT_EQ(refused(R"({"format": 1, "nodes": [{"id": "a", "type": "values.number", "shown": [1]}]})"),
+              "shown is not a list of input names");
+    EXPECT_EQ(refused(R"({"format": 1, "nodes": [{"id": "a", "type": "values.number", "shown": ["value", "value"]}]})"),
+              "shown names \"value\" twice");
+    EXPECT_EQ(refused(R"({"format": 1, "nodes": [], "wires": [{"from": "a.b", "to": "c.d", "via": [[1]]}]})"),
+              "wires[0] has via that is not a list of [x, y]");
+    EXPECT_EQ(refused(R"({"format": 1, "nodes": [], "frames": [{"title": "a", "at": [0, 0], "size": [0, 5]}]})"),
+              "frames[0] needs a title, \"at\" as [x, y] and \"size\" as [w, h] above 0");
+}
+
+TEST(NodeEffectsBypass, ABypassedNodePassesOnItsFirstInputOfTheSameType)
+{
+    const NodeGraph bypassed = withBypassed(kClassicFill, "k");
+    EXPECT_TRUE(validateGraph(bypassed).empty());
+    const std::vector<std::string> lines = fillLines(bypassed);
+    ASSERT_FALSE(lines.empty());
+    EXPECT_EQ(lines, fillLines(withoutNode(kClassicFill, "k", {{{"fade", "tags"}, {"emit", "tags"}, {}}})));
+    EXPECT_NE(lines.front().find("\\fad(300,300)"), std::string::npos) << lines.front();
+    EXPECT_EQ(lines.front().find("\\k30"), std::string::npos) << lines.front();
+    EXPECT_EQ(bypassPasses(nodeNamed(bypassed, "k")).front().input, "before");
+}
+
+TEST(NodeEffectsBypass, AnOutputWithNothingToPassLeavesTheNodesItFeedsOnTheirFields)
+{
+    const NodeGraph bypassed = withBypassed(kClassicFill, "fade");
+    EXPECT_TRUE(validateGraph(bypassed).empty());
+    const std::vector<std::string> lines = fillLines(bypassed);
+    ASSERT_FALSE(lines.empty());
+    EXPECT_EQ(lines, fillLines(withoutNode(kClassicFill, "fade", {})));
+    EXPECT_EQ(lines.front().find("\\fad"), std::string::npos) << lines.front();
+}
+
+TEST(NodeEffectsBypass, InsideAGroupOrOnAGroupItPassesThroughTheGroupsWires)
+{
+    const std::string_view grouped = R"({"format": 1, "nodes": [
+    {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+    {"id": "in", "type": "values.number", "fields": {"value": 300}},
+    {"id": "intro", "type": "groups.group", "fields": {"graph": {"nodes": [
+        {"id": "input", "type": "groups.input", "fields": {"ports": [{"name": "fade_in", "type": "Time"}]}},
+        {"id": "fade", "type": "tags.fade"},
+        {"id": "k", "type": "tags.tag", "fields": {"tag": "k", "value": 30}},
+        {"id": "output", "type": "groups.output", "fields": {"ports": [{"name": "tags", "type": "Tags"}]}}],
+      "wires": [{"from": "input.fade_in", "to": "fade.fade_in"}, {"from": "fade.tags", "to": "k.before"},
+                {"from": "k.tags", "to": "output.tags"}]}}},
+    {"id": "emit", "type": "output.emit"}],
+  "wires": [{"from": "in.value", "to": "intro.fade_in"}, {"from": "line.units", "to": "emit.units"},
+            {"from": "intro.tags", "to": "emit.tags"}]})";
+    NodeGraph inner = graphOf(grouped);
+    GraphNode &intro = nodeNamed(inner, "intro");
+    Json innerGraph = intro.fields["graph"];
+    Json nodes = Json::array();
+    for (Json node : innerGraph.find("nodes")->asArray()) {
+        if (node.find("id")->asString() == "k")
+            node["bypass"] = Json(true);
+        nodes.push(std::move(node));
+    }
+    innerGraph["nodes"] = std::move(nodes);
+    intro.fields["graph"] = std::move(innerGraph);
+    const auto flatInner = flattenGraph(inner);
+    ASSERT_TRUE(flatInner);
+    EXPECT_TRUE(hasWire(*flatInner, "intro/fade.tags", "emit.tags"));
+    EXPECT_FALSE(std::ranges::any_of(flatInner->nodes, [](const GraphNode &n) { return n.id == "intro/k"; }));
+    ASSERT_EQ(bypassedNodes(inner).size(), 1u);
+    EXPECT_EQ(bypassedNodes(inner).front().id, "intro/k");
+
+    const NodeGraph group = withBypassed(grouped, "intro");
+    const auto flatGroup = flattenGraph(group);
+    ASSERT_TRUE(flatGroup);
+    EXPECT_FALSE(std::ranges::any_of(flatGroup->nodes, [](const GraphNode &n) { return n.id.starts_with("intro"); }));
+    EXPECT_FALSE(std::ranges::any_of(flatGroup->wires, [](const GraphWire &w) { return w.to.node == "emit" && w.to.port == "tags"; }));
+    EXPECT_TRUE(validateGraph(group).empty());
+}
+
+TEST(NodeEffectsBypass, ABypassedNodeIsNotCheckedButWhatItCutsOffIs)
+{
+    NodeGraph broken = withBypassed(kClassicFill, "k");
+    nodeNamed(broken, "k").fields["value"] = Json("thirty");
+    EXPECT_TRUE(validateGraph(broken).empty());
+    EXPECT_EQ(validateGraph(withBypassed(kClassicFill, "line")),
+              (std::vector<GraphProblem>{{"emit", "units", "needs units wired in"}}));
+    NodeGraph loop = graphOf(R"({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each"}, {"id": "a", "type": "tags.fade", "bypass": true},
+        {"id": "b", "type": "tags.fade", "bypass": true}, {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "line.units", "to": "emit.units"}, {"from": "a.tags", "to": "b.before"},
+                {"from": "b.tags", "to": "a.before"}, {"from": "b.tags", "to": "emit.tags"}]})");
+    ASSERT_FALSE(flattenGraph(loop));
+    EXPECT_EQ(flattenGraph(loop).error().message, "is bypassed in a loop");
+}
+
+TEST(NodeEffectExport, ABypassedNodeExportsAsItsPassThrough)
+{
+    const auto lines = exportTemplateLines(withBypassed(kClassicFill, "k"), u8"Classic fill");
+    ASSERT_TRUE(lines.has_value());
+    const std::vector<TemplateLine> expected{
+        {0, u8"template pre-line classic_fill_emit", u8"!retime(\"line\", (-300), 300)!{\\fad(300,300)}"},
+        {0, u8"template line classic_fill_emit", u8"{\\kf$kdur}"}};
+    EXPECT_EQ(*lines, expected);
+}

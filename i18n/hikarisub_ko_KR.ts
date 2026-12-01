@@ -14106,6 +14106,14 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” 우회됨: 아무것도 전달하지 않음</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” 우회됨: %2 값을 그대로 전달</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>

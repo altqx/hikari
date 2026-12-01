@@ -25,6 +25,11 @@ struct GraphNode {
     json::Json fields = json::Json::object();
     // Where the canvas draws it; the engine ignores it.
     std::optional<std::pair<double, double>> at;
+    // Doesn't run: each output passes on its first input of the same type, see bypassPasses.
+    bool bypass = false;
+    bool collapsed = false;
+    // The inputs whose values the card edits.
+    std::vector<std::string> shown;
 };
 
 struct GraphEnd {
@@ -33,6 +38,13 @@ struct GraphEnd {
 
 struct GraphWire {
     GraphEnd from, to;
+    // The reroute points it bends through, from the output.
+    std::vector<std::pair<double, double>> via;
+};
+
+struct GraphFrame {
+    std::string title;
+    std::pair<double, double> at, size;
 };
 
 // A Line the graph names. In an .ass file, which keeps no Line ids, by its times, Style and text hash;
@@ -55,6 +67,7 @@ struct NodeGraph {
     std::vector<GraphWire> wires;
     // The chosen Lines of a Lines graph, and the karaoke Lines a Karaoke graph leaves out.
     std::vector<GraphLineRef> sources, skip;
+    std::vector<GraphFrame> frames;
 };
 
 // Empty `node`: the graph as a whole.
@@ -79,8 +92,17 @@ std::expected<NodePorts, GraphProblem> nodePorts(const GraphNode &node);
 // The field's value, or its catalogue fallback; null for an unknown field.
 json::Json nodeField(const GraphNode &node, std::string_view name);
 
+// What a bypassed node's output passes on: its first input of the same type, or nothing.
+struct BypassPass {
+    std::string output;
+    std::optional<std::string> input;
+};
+std::vector<BypassPass> bypassPasses(const GraphNode &node);
+// The bypassed nodes, ids prefixed as flattenGraph prefixes them; none inside a bypassed group.
+std::vector<GraphNode> bypassedNodes(const NodeGraph &graph);
+
 // Every group's nodes in place of the group, ids prefixed "<group id>/", and their wires joined
-// through the groups' inputs and outputs.
+// through the groups' inputs and outputs. Bypassed nodes go, their outputs fed through bypassPasses.
 std::expected<NodeGraph, GraphProblem> flattenGraph(const NodeGraph &graph);
 
 // Everything wrong with the graph, each at its node; empty when it can run.

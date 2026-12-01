@@ -14241,6 +14241,14 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” தவிர்க்கப்பட்டது: எதையும் கடத்தவில்லை</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” தவிர்க்கப்பட்டது: %2-ஐ அப்படியே கடத்துகிறது</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>
