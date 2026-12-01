@@ -21,22 +21,25 @@ namespace fs = std::filesystem;
 namespace {
 
 #ifdef _WIN32
-// std::ifstream opens without FILE_SHARE_DELETE, so another program's atomic save could not replace the file mid-read.
+// Windows refuses a replace while any handle is open, whatever the sharing; keep the read to one call.
 std::optional<std::string> readBytes(const fs::path &path)
 {
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return std::nullopt;
-    std::string bytes;
-    char buffer[64 * 1024];
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart > MAXDWORD) {
+        CloseHandle(file);
+        return std::nullopt;
+    }
+    std::string bytes(std::size_t(size.QuadPart), '\0');
     DWORD got = 0;
-    BOOL ok = TRUE;
-    while ((ok = ReadFile(file, buffer, sizeof buffer, &got, nullptr)) && got > 0)
-        bytes.append(buffer, got);
+    const BOOL ok = ReadFile(file, bytes.data(), DWORD(bytes.size()), &got, nullptr);
     CloseHandle(file);
     if (!ok)
         return std::nullopt;
+    bytes.resize(got);
     return bytes;
 }
 

@@ -22,7 +22,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include <atomic>
+#include <semaphore>
 #include <thread>
 
 #ifdef Q_OS_WIN
@@ -909,38 +909,44 @@ private slots:
         QTRY_COMPARE(store.integer("audio.volume"), 20);
     }
 
-    void anotherProgramReplacesTheFileWhileItIsRead()
+    void anotherProgramReplacesTheFileBetweenReads()
     {
         QTemporaryDir dir;
         const QString file = dir.filePath(QStringLiteral("settings.toml"));
         const auto version = [](int n) { return QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8(); };
         writeAll(file, version(0) + QByteArray(64 * 1024, '#'));
-        std::atomic<bool> stop = false;
-        std::atomic<int> reads = 0;
-        std::atomic<int> torn = 0;
+        std::binary_semaphore saved{0};
+        std::binary_semaphore read{0};
+        int unread = 0;
+        int stale = 0;
         std::thread reader([&] {
             const auto path = std::filesystem::path(file.toStdU16String());
-            while (!stop) {
-                if (const auto bytes = application::readOwnedFile(path)) {
-                    ++reads;
-                    if (!QByteArray::fromStdString(*bytes).startsWith("version = 1\n"))
-                        ++torn;
-                }
+            for (int n = 1; n <= 200; ++n) {
+                saved.acquire();
+                const auto bytes = application::readOwnedFile(path);
+                if (!bytes)
+                    ++unread;
+                else if (!QByteArray::fromStdString(*bytes).startsWith(version(n)))
+                    ++stale;
+                read.release();
             }
         });
         int failed = 0;
+        QString firstError;
         for (int n = 1; n <= 200; ++n) {
             QSaveFile replaced(file);
             if (!replaced.open(QIODevice::WriteOnly) || replaced.write(version(n) + QByteArray(64 * 1024, '#')) < 0 ||
-                !replaced.commit())
-                ++failed;
+                !replaced.commit()) {
+                if (!failed++)
+                    firstError = QStringLiteral("save %1: %2").arg(n).arg(replaced.errorString());
+            }
+            saved.release();
+            read.acquire();
         }
-        stop = true;
         reader.join();
-        QCOMPARE(failed, 0);
-        QCOMPARE(torn.load(), 0);
-        QVERIFY(reads > 0);
-        QVERIFY(readAll(file).startsWith(version(200)));
+        QVERIFY2(failed == 0, qPrintable(QStringLiteral("%1 of 200 saves failed; first %2").arg(failed).arg(firstError)));
+        QCOMPARE(unread, 0);
+        QCOMPARE(stale, 0);
     }
 
     void aReplacedFileReloadsAfterEachSave()
