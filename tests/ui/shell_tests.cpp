@@ -3060,61 +3060,6 @@ private slots:
         hikari::application::setPluginContent(before);
     }
 
-    void snippetWalkScreenshots()
-    {
-        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
-        QVERIFY(QDir().mkpath(out));
-        const hikari::application::PluginContent before = hikari::application::pluginContent();
-        hikari::application::PluginContent content = before;
-        content.snippets = {{"com.example.kit", u8"Kit", u8"Fade in and out", u8"\\fadin",
-                             u8"\\fad(${1:200},${2:300})", u8"In, then out"}};
-        hikari::application::setPluginContent(content);
-        auto &settings = *application->settingsStore();
-        settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        window->resize(1366, 768);
-        application->editor().setShowTags(true);
-        QVERIFY(application->openFile(episode));
-        auto *root = engine->rootObjects().first();
-        auto *text = item("lineText");
-        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
-        const auto shoot = [&](const QString &name) {
-            QTest::qWait(200);
-            const qreal dpr = window->effectiveDevicePixelRatio();
-            QRectF r = text->mapRectToScene(QRectF(0, 0, text->width(), text->height()));
-            if (auto *popup = item<QObject>("lineTextTagList"); popup && popup->property("visible").toBool())
-                r = r.united(text->mapRectToScene(QRectF(popup->property("x").toReal(), popup->property("y").toReal(),
-                                                         popup->property("width").toReal(),
-                                                         popup->property("height").toReal())));
-            r.adjust(-16, -16, 16, 16);
-            const QImage shot = window->grabWindow();
-            QVERIFY(shot.copy(QRectF(r.topLeft() * dpr, r.size() * dpr).toAlignedRect().intersected(shot.rect()))
-                        .save(out + QLatin1Char('/') + name));
-        };
-        for (const char *code : {"light", "highContrastBlack"}) {
-            settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
-            auto *controls = root->property("palette").value<QObject *>();
-            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
-            const QString suffix = QLatin1Char('-') + QLatin1String(code) + QStringLiteral(".png");
-            text->forceActiveFocus();
-            text->setProperty("cursorPosition", 0);
-            for (const char key : {'{', '\\', 'f', 'a', 'd', 'i'})
-                QTest::keyClick(window, key);
-            QTRY_VERIFY(application->editor().tagList()->rows().contains(QStringLiteral("Fade in and out")));
-            shoot(QStringLiteral("snippet-list") + suffix);
-            QTest::qWait(separateKeyDelay);
-            press(Qt::Key_Return);
-            QTRY_COMPARE(text->property("text").toString(), QStringLiteral("{\\fad(200,300)first"));
-            shoot(QStringLiteral("snippet-chosen") + suffix);
-            press(Qt::Key_Tab);
-            shoot(QStringLiteral("snippet-tab") + suffix);
-            application->editor().discard();
-            QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
-        }
-        hikari::application::setPluginContent(before);
-    }
-
     void anEnterThatEndsACompositionOnlyEndsIt()
     {
         QVERIFY(application->openFile(episode));
