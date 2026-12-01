@@ -56,6 +56,7 @@ ColumnLayout {
         fillName: "translationRunLine"
         visible: runState.running
         Layout.fillWidth: true
+        Layout.bottomMargin: 4
         progress: (runState.bar.progress.done || 0) / Math.max(1, runState.bar.progress.total || 0)
     }
     RowLayout {
