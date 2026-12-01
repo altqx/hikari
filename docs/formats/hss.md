@@ -1,8 +1,8 @@
 # HikariSub Source File (`.hss`), version 1
 
-A HikariSub Source File holds one subtitle track and everything about how it is made: script properties, styles, Lines, comment Lines, karaoke, notes, groups, templates, node graphs, effects and motion. It is plain text, so it can be read and written by hand and diffed and merged in Git. HikariSub compiles it to ASS and the other formats. The Lines that templates, graphs, effects and motion generate are build output, and the file never stores them ([ADR 0036](../adr/0036-hss-is-the-native-source-format.md)).
+A HikariSub Source File holds one subtitle track and everything about how it is made: script properties, styles, Lines, comment Lines, karaoke, notes, groups, templates, node graphs, effects, motion, chapters and the mux recipe. It is plain text, so it can be read and written by hand and diffed and merged in Git. HikariSub compiles it to ASS and the other formats. The Lines that templates, graphs, effects and motion generate are build output, and the file never stores them ([ADR 0036](../adr/0036-hss-is-the-native-source-format.md)).
 
-The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q918. The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
+The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q918, and its chapters and mux recipe on [#1572](https://github.com/altqx/hikari/issues/1572), in Q919–Q949 ([Muxing to MKV](../ux/mkv-mux.md)). The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
 
 This page is the public specification. A reader written from it should load every file HikariSub writes, and HikariSub loads every file that follows it.
 
@@ -82,7 +82,8 @@ title         = { char } ;
 block-item    = field | flag | text-line | syllable | word-break | comment ;
 field         = key , ":" , ( SP , value | "" ) , LF , { body-line } ;
 flag          = key , LF ;
-key           = lower , { lower | digit | "-" } ;
+key           = lower , { lower | digit | "-" } , [ "." , lang-tag ] ;
+lang-tag      = alnum , { alnum | "-" } ;         (* a BCP 47 tag, as in name.pt-BR *)
 value         = { char } ;
 body-line     = ( "  " , { char } | "" ) , LF ;   (* an empty body line counts only when an indented line follows *)
 text-line     = ">" , [ SP , { char } ] , LF ;
@@ -103,6 +104,7 @@ minutes       = digit , [ digit ] ;
 seconds       = digit , [ digit ] ;
 fraction      = digit , [ digit , [ digit ] ] ;
 lower         = "a" | "b" | ... | "z" ;
+alnum         = lower | "A" | "B" | ... | "Z" | digit ;
 digit         = "0" | "1" | ... | "9" ;
 ```
 
@@ -120,7 +122,7 @@ Rules the grammar can't say:
 ## Ids
 
 - **Shape.** Eight characters from the lowercase base32 alphabet `a`–`z` and `2`–`7` (RFC 4648 letters, written in lowercase), picked at random. They are never counters (Q881). This is the same alphabet as the app's `_hikari_kara_source` tokens.
-- **Who has one.** Lines, karaoke blocks, notes, groups, templates, graphs, effects and motion blocks. Styles are known by their unique name. The header and the `[ass]` block have none.
+- **Who has one.** Lines, karaoke blocks, notes, groups, templates, graphs, effects, motion blocks, editions and chapters. Styles are known by their unique name, `[mux-track]` blocks by their track key and `[mux-attachment]` blocks by their name. The header, the `[mux]` block and the `[ass]` block have none.
 - **Scope.** An id is unique within its file. One namespace covers every block kind. References (`group:`, `line:`, `source:` and `parent:`) name an id in the same file.
 - **Duplicates.** A duplicate found on load keeps the first and gives the later block a new id, which marks the Document as changed (Q881). Copy and paste always makes new ids. Moving a Line keeps its id.
 - **A dangling reference** (a `group:` naming no group, for example) is kept as written and listed in Problems.
@@ -142,7 +144,8 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 | `seed:` | An id-shaped master seed, chosen when the file is made (Q906). Always written | — | — |
 | `title:` | Text | `Title` | none |
 | `original-script:`, `original-translation:`, `original-editing:`, `original-timing:`, `synch-point:`, `updated-by:`, `update-details:` | Text | the `Original Script` … `Update Details` keys | none |
-| `language:` | The track's BCP 47 language tag | — | none |
+| `episode:` | The episode, as text. Filled from the file name when the file is made: `S01E04` gives `04`, or else the last run of digits not followed by `p` or `i` (Q927) | — | none |
+| `language:` | The track's BCP 47 language tag. It is the muxed track's language too (Q936) | — | none |
 | `source-language:` | The language of the Lines' `source:` text | — | none |
 | `playres:` | Width and height | `PlayResX`, `PlayResY` | none |
 | `layoutres:` | Width and height | `LayoutResX`, `LayoutResY` | none |
@@ -176,6 +179,8 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 - **Ids** stay scoped to their own file. If two files in one compile share an id, the compile fails and names both.
 - **Editing.** Included Lines show in the Grid as read-only rows with the file's name. **Open include** opens that file in its own tab. Editing an included style asks: **Change shared file** or **Override here** (Q872).
 - **A styles-only file** is a `.hss` with styles and no Lines. It is the way to share styles across episodes.
+- **Chapters** in an included file are dropped, with a note in Problems (Q931).
+- **Mux blocks** in an included file are the series recipe, the usual one being `series.hss`. This file's `[mux]` and `[mux-track]` blocks override them field by field, by track key (Q926). The include's offset doesn't apply to them.
 
 ## Blocks
 
@@ -185,11 +190,14 @@ After the header, the blocks come in this order. Within each kind, file order is
 2. `[group]` blocks
 3. Lines (`@`), comment Lines and `[karaoke]` blocks, mixed, in Line order
 4. `[note]` blocks
-5. `[template]` blocks
-6. `[graph]` blocks
-7. `[effect]` blocks
-8. `[motion]` blocks
-9. the `[ass]` block
+5. `[edition]` blocks
+6. `[chapter]` blocks, in chapter order
+7. `[template]` blocks
+8. `[graph]` blocks
+9. `[effect]` blocks
+10. `[motion]` blocks
+11. the `[mux]` block, then `[mux-track]` blocks in track order, then `[mux-attachment]` blocks
+12. the `[ass]` block
 
 A reader accepts the kinds in any order. The writer puts a block it re-lays out back in its kind's place.
 
@@ -444,6 +452,134 @@ Motion data and its options, generated at compile (Q892, Q911):
 | `track:` | One frame for each body line: x, y, scale x, scale y and rotation (Q885) | — |
 | `clip-track:` | The separate clip track, the same way | none |
 
+### `[edition id]`
+
+```
+[edition e4t7k2qa]
+name: Main
+name.ja: 本編
+default
+```
+
+A Matroska edition (Q932). Chapters without an edition don't need one: a file with chapters and no `[edition]` block has one implicit edition, which is the default.
+
+| Field | Value | Default |
+| --- | --- | --- |
+| `name:`, `name.<bcp47>:` | The edition's name. `name:` is in the header's `language:`, or `und` without one, and each `name.<tag>:` adds a language | none |
+| `default`, `hidden`, `ordered` | Flags | off |
+
+- **One default edition.** When none has `default`, the first is the default. A second `default` is listed in Problems.
+- **Ordered editions** need an `end:` on each of their chapters. Linked segments are a Future card.
+
+### `[chapter id] start`
+
+```
+[chapter c7m2p4xa] 1:30.197
+name: Opening
+name.ja: オープニング
+end: 3:00.013
+
+[chapter c3k9d2ma] 3:00.013
+name: Part A
+```
+
+A chapter, its start time as the title (Q924, Q932, Q933).
+
+| Field | Value | Default |
+| --- | --- | --- |
+| `name:`, `name.<bcp47>:` | As on an edition | none |
+| `end:` | A time | none |
+| `parent:` | An edition id, or a chapter id to nest under that chapter | the default edition |
+| `hidden` | Flag | off |
+| `disabled` | Flag: Matroska's enabled flag set to 0 | off |
+
+- **Times** are milliseconds. With a video loaded, the app snaps them to frame starts and stores the millisecond-rounded time mkvmerge writes for that frame, through the timecodes for variable frame rate. There is no early shift (Q933).
+- **Chapter order** is file order within each parent, and the app keeps it by start time.
+- **Nesting** has no limit. A cycle, or a `parent:` naming a Line, is listed in Problems and the chapter goes to the default edition.
+- **Compiling to ASS** leaves chapters out. The [mux](../ux/mkv-mux.md#chapters) writes them, and the app shows them on the seek bar and in the Chapters panel.
+
+### `[mux]`
+
+```
+[mux]
+source: ../raws/ep04.mkv
+output: mux/{video}.mkv
+title: {title} – {episode}
+chapters: hss
+```
+
+The recipe for muxing this track into a video ([Muxing to MKV](../ux/mkv-mux.md)) (Q926, Q937). It holds concrete picks, which override the Project's preset rules. A file with only mux blocks is a series recipe for episodes to include.
+
+| Field | Value | Default |
+| --- | --- | --- |
+| `source:` | The source video, a relative path | the header's `video:` |
+| `output:` | The output name pattern, with [the tokens](../ux/mkv-mux.md#output-names) | the preset's, or `mux/{video}.mkv` |
+| `title:` | The segment title, with the tokens | none |
+| `chapters:` | `hss`, `video` or `none` (Q931) | `hss` when this file has chapters, else `video` when the video has some, else `none` |
+| `legacy-font-types` | Flag (Q935) | the preset's |
+| `subset-fonts` | Flag (Q934) | the preset's |
+| `global-tags:`, `segment-info:` | A relative path | none |
+| `split:` | mkvmerge's `--split` value | none |
+| `options:` | Additional mkvmerge options, as one shell-quoted line (Q947) | none |
+
+### `[mux-track key]`
+
+```
+[mux-track source audio ja]
+name: Japanese
+default: yes
+
+[mux-track this]
+name: English (Signs & Songs)
+default: yes
+
+[mux-track source subtitles en]
+drop
+```
+
+One track of the mux, by its key, with what differs from the preset's rules. File order is track order. Tracks that no block names follow in the source's order.
+
+- **Keys.**
+  - `this`: this file, compiled to ASS;
+  - `source <type> [<lang>] [<n>]`: a track of the source video, where type is `video`, `audio` or `subtitles`, the language is a BCP 47 prefix, and `n` counts from 1 among the matching tracks (`source audio ja 2`);
+  - a relative path: another `.hss`, `.ass` or media file, with `#<n>` for its nth track (`../signs.hss`, `extra/commentary.mka#1`).
+- **Fields:**
+
+  | Field | Value | Default |
+  | --- | --- | --- |
+  | `drop` | Flag: leave the track out | off |
+  | `name:` | Text | the track's own |
+  | `language:` | A BCP 47 tag | the track's own; `this` takes the header's `language:` |
+  | `default:`, `forced:`, `enabled:`, `hearing-impaired:`, `visual-impaired:`, `text-descriptions:`, `original:`, `commentary:` | `yes` or `no` | the rules', else the track's own |
+  | `delay:` | A time, which may be negative | `0` |
+  | `stretch:` | A ratio, as mkvmerge's `--sync` takes it | none |
+  | `default-duration:` | mkvmerge's `--default-duration` value | none |
+  | `timestamps:` | A relative path | none |
+  | `character-set:`, `cues:`, `compression:` | mkvmerge's values | none |
+  | `tags:` | A relative path | none |
+  | `options:` | Additional options for this track | none |
+
+- **Video and audio properties** (display size, cropping, colour and the rest) use mkvmerge's option names without the `--`, as fields (`display-dimensions: 1920x1080`).
+- **A key that matches no track** is listed in the Mux window and in Problems. A mux with one fails its check before running.
+
+### `[mux-attachment name]`
+
+```
+[mux-attachment cover.jpg]
+file: art/cover.jpg 3a9c…e01f
+mime: image/jpeg
+description: Episode 4 cover
+```
+
+An attachment besides the collected fonts, by its name in the MKV. Collected fonts aren't written: the font check finds them again (Q920).
+
+| Field | Value | Default |
+| --- | --- | --- |
+| `file:` | A relative path and the file's SHA-256 in lowercase hex | none: the source's attachment of this name |
+| `mime:` | A MIME type | from the file |
+| `description:` | Text | none |
+| `drop` | Flag: leave out the source's attachment of this name, or a collected font | off |
+
 ### `[ass]`
 
 ASS data with no `.hss` field, kept so a compile writes it back (Q887, Q893):
@@ -500,7 +636,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   - every Line, with comment Lines as `Comment:`;
   - each karaoke block's `\k` Lines, or its templates' output;
   - the Lines that every graph, effect and motion block generates.
-- **What doesn't:** karaoke sources, templates, graphs, effects, motion, notes, groups, bookmarks and the hidden flag.
+- **What doesn't:** karaoke sources, templates, graphs, effects, motion, notes, groups, bookmarks, the hidden flag, chapters and mux blocks.
 - **Include sources for Aegisub** (Export, off by default) also writes:
   - karaoke blocks as karaoke Comment lines, with `\k`, `#`, `|` and `\-` built from them;
   - templates as `template …` and `code …` Comment lines, and the `Karaoke Templater` key for `karaok`;
@@ -675,7 +811,7 @@ Git needs one unchanged text line between two edits, and the empty text line bet
 
 ## Parts
 
-Eight parts in beta.7, after beta.6, in Q916's order. Each one interleaves with [#1562's parts](../ux/source-control.md#implementing) where they meet. Every part with operations adds them to the API reference with additions only, and new strings follow [the translations rule](../localisation.md).
+Eight parts in beta.7, after beta.6, in Q916's order. The `[edition]`, `[chapter]` and mux blocks land with [#1572's parts](../ux/mkv-mux.md#implementing) 2 and 3, after part 1. Each one interleaves with [#1562's parts](../ux/source-control.md#implementing) where they meet. Every part with operations adds them to the API reference with additions only, and new strings follow [the translations rule](../localisation.md).
 
 | Part | What | Needs | #1562 | Done when |
 | --- | --- | --- | --- | --- |
