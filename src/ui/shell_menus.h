@@ -99,7 +99,8 @@ public:
         for (bool built = true; built && root;) {
             built = false;
             for (QObject *menu : root->findChildren<QObject *>()) {
-                if (menu->property("lazyContent").value<QObject *>() && !menu->property("lazyItems").value<QObject *>()) {
+                const auto *items = menu->property("lazyItems").value<QObject *>();
+                if (menu->property("lazyContent").value<QObject *>() && (!items || !items->property("placed").toBool())) {
                     QMetaObject::invokeMethod(menu, "build");
                     built = builtAny = true;
                 }

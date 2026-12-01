@@ -546,13 +546,13 @@ bool VideoController::goToLineEnd()
 
 int VideoController::boundaryInLine(int direction) const
 {
-    const auto shown = m_session.reportedFrame();
-    if (!hasVideo() || !m_lineTimes || !shown || direction == 0)
+    const auto from = m_session.currentFrame();
+    if (!hasVideo() || !m_lineTimes || !from || direction == 0)
         return -1;
     const application::LineFrames line{m_session.frameAtOrAfter(m_lineTimes->first).value_or(frameCount() - 1),
                                        m_session.lastFrameBefore(m_lineTimes->second).value_or(0)};
-    const auto target = direction > 0 ? application::nextBoundaryInLine(line, *shown)
-                                      : application::previousBoundaryInLine(line, *shown);
+    const auto target = direction > 0 ? application::nextBoundaryInLine(line, *from)
+                                      : application::previousBoundaryInLine(line, *from);
     return target ? int(*target) : -1;
 }
 

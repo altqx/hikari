@@ -3,6 +3,7 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQmlProperty>
 #include <QQuickItem>
@@ -17,6 +18,7 @@
 #include <windows.h>
 #endif
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -138,6 +140,20 @@ class ColdStartTests : public QObject {
         }
         return menus;
     }
+    bool titleBarMenusPrepared() const
+    {
+        const QList<QObject *> menus = titleBarMenus();
+        return !menus.isEmpty() && std::ranges::all_of(menus, [](const QObject *menu) {
+            return menu->property("lazyItems").value<QObject *>() != nullptr;
+        });
+    }
+    QVariantMap commandPlaces() const
+    {
+        QVariant places;
+        if (!QMetaObject::invokeMethod(window, "commandMenus", Q_RETURN_ARG(QVariant, places)))
+            return {};
+        return places.canConvert<QJSValue>() ? places.value<QJSValue>().toVariant().toMap() : places.toMap();
+    }
     static bool isMenuRow(const QObject *object)
     {
         for (const QMetaObject *type = object->metaObject(); type; type = type->superClass())
@@ -191,12 +207,12 @@ private slots:
         QTRY_VERIFY(gettingStarted());
     }
 
-    void theCommandPalettesFirstOpenIsReported()
+    void theCommandPalettesFirstOpenBuildsNoMenu()
     {
         start();
         auto *quickOpen = window->findChild<QObject *>(QStringLiteral("quickOpen"));
         QVERIFY(quickOpen);
-        QTest::qWait(500);
+        QTRY_VERIFY2(titleBarMenusPrepared(), "the title bar menus' rows are made at idle after the first frame");
         Heartbeat beat;
         QElapsedTimer opening;
         opening.start();
@@ -205,6 +221,28 @@ private slots:
         QTest::qWait(500);
         qInfo("the command palette's first open took %lld ms; the longest main-thread block was %lld ms",
               static_cast<long long>(opened), static_cast<long long>(beat.longest));
+        QVERIFY2(opened < 100, qPrintable(QString::number(opened)));
+        for (QObject *menu : titleBarMenus())
+            QVERIFY2(menu->property("count").toInt() == 0, qPrintable(menu->property("title").toString()));
+    }
+
+    void thePalettesPlacesAreTheSameWithTheMenusBuilt()
+    {
+        start();
+        const QVariantMap unbuilt = commandPlaces();
+        QVERIFY(unbuilt.size() > 100);
+        for (QObject *menu : titleBarMenus())
+            QVERIFY2(menu->property("count").toInt() == 0, qPrintable(menu->property("title").toString()));
+
+        QVERIFY(QMetaObject::invokeMethod(window, "buildMenus"));
+        for (QObject *menu : titleBarMenus())
+            QVERIFY2(menu->property("count").toInt() > 0, qPrintable(menu->property("title").toString()));
+        const QVariantMap built = commandPlaces();
+        for (auto it = built.begin(); it != built.end(); ++it)
+            QVERIFY2(unbuilt.value(it.key()) == it.value(),
+                     qPrintable(it.key() + QStringLiteral(": ") + it.value().toStringList().join(QStringLiteral(" | ")) +
+                                QStringLiteral(" vs ") + unbuilt.value(it.key()).toStringList().join(QStringLiteral(" | "))));
+        QCOMPARE(unbuilt.keys(), built.keys());
     }
 
     void kddwViewsAreCompiledAtBuildTime()

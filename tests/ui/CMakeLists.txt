@@ -267,7 +267,9 @@ add_dependencies(hikari_ui_template_editor_tests hikari_lua_helper hikari_automa
 hikari_add_qttest(hikari_ui_node_effects_controller_tests SOURCES node_effects_controller_tests.cpp
     LIBRARIES hikari_ui OFFSCREEN_ONLY)
 target_compile_definitions(hikari_ui_node_effects_controller_tests PRIVATE
-    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets"
+    HIKARI_QM_DIR="${CMAKE_BINARY_DIR}/i18n/qm")
+add_dependencies(hikari_ui_node_effects_controller_tests hikari_lrelease)
 target_include_directories(hikari_ui_node_effects_controller_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_node_canvas_tests SOURCES node_canvas_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
 target_compile_definitions(hikari_ui_node_canvas_tests PRIVATE
