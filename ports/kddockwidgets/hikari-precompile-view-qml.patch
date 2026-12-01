@@ -1,7 +1,7 @@
-diff --git i/src/CMakeLists.txt w/src/CMakeLists.txt
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 8c0e50d..53f82bb 100644
---- i/src/CMakeLists.txt
-+++ w/src/CMakeLists.txt
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
 @@ -575,6 +575,41 @@ if(KDDW_FRONTEND_QTQUICK)
          if(KDDockWidgets_STATIC)
              target_link_libraries(kddockwidgets PRIVATE kddockwidgetsplugin)
@@ -60,3 +60,15 @@ index 8c0e50d..53f82bb 100644
      if(KDDockWidgets_QML_MODULE AND KDDockWidgets_STATIC)
          install(TARGETS kddockwidgetsplugin EXPORT kddockwidgetsTargets)
  
+diff --git a/src/qtquick/Platform.cpp b/src/qtquick/Platform.cpp
+index 504c43f..f0c69da 100644
+--- a/src/qtquick/Platform.cpp
++++ b/src/qtquick/Platform.cpp
+@@ -44,6 +44,7 @@ static void initResources()
+ 
+ #ifndef KDDW_QML_MODULE
+     Q_INIT_RESOURCE(kddockwidgets_qtquick);
++    Q_INIT_RESOURCE(qmlcache_kddockwidgets_views_qml);
+ #endif
+ }
+ #endif
