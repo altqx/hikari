@@ -26,6 +26,7 @@
 #include "hikari/application/spell_checker.h"
 #include "hikari/application/center_times.h"
 #include "hikari/application/qc_notes.h"
+#include "hikari/application/plugin_content.h"
 #include "hikari/backends/simulated_output.h"
 #include "docking.h"
 #include "style/text_menus.h"
@@ -3015,6 +3016,68 @@ private slots:
         item("editingGrid")->forceActiveFocus();
         QVERIFY(!list->open());
         application->editor().discard();
+    }
+
+    void tabWalksTheStopsOfAChosenSnippet()
+    {
+        const hikari::application::PluginContent before = hikari::application::pluginContent();
+        hikari::application::PluginContent content = before;
+        content.snippets = {{"com.example.kit", u8"Kit", u8"Glow", u8"\\bglow", u8"\\blur${1:3}\\bord${2:2}", {}}};
+        hikari::application::setPluginContent(content);
+        application->editor().setShowTags(true);
+        QVERIFY(application->openFile(episode));
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
+        auto *list = application->editor().tagList();
+        const auto choose = [&] {
+            text->forceActiveFocus();
+            text->setProperty("cursorPosition", 0);
+            for (const char key : {'{', '\\', 'b', 'g'})
+                QTest::keyClick(window, key);
+            QTRY_COMPARE(list->rows(), QStringList{QStringLiteral("Glow")});
+            QTest::qWait(separateKeyDelay);
+            press(Qt::Key_Return);
+            QTRY_COMPARE(text->property("text").toString(), QStringLiteral("{\\blur3\\bord2first"));
+        };
+        const auto selected = [&] { return text->property("selectedText").toString(); };
+
+        choose();
+        QCOMPARE(selected(), QStringLiteral("3"));
+        QTest::keyClick(window, '5');
+        QTRY_COMPARE(application->editor().text(), QStringLiteral("{\\blur5\\bord2first"));
+        press(Qt::Key_Tab);
+        QCOMPARE(selected(), QStringLiteral("2"));
+        QVERIFY(text->hasActiveFocus());
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(selected(), QStringLiteral("5"));
+        press(Qt::Key_Tab);
+        press(Qt::Key_Tab);
+        QCOMPARE(selected(), QString());
+        QCOMPARE(text->property("cursorPosition").toInt(), 13);
+        QVERIFY(text->hasActiveFocus());
+        press(Qt::Key_Tab);
+        QTRY_VERIFY(!text->hasActiveFocus());
+
+        application->editor().discard();
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
+        choose();
+        QTRY_COMPARE(application->editor().text(), QStringLiteral("{\\blur3\\bord2first"));
+        press(Qt::Key_Escape);
+        QCOMPARE(text->property("text").toString(), QStringLiteral("{\\blur3\\bord2first"));
+        QVERIFY(text->hasActiveFocus());
+        press(Qt::Key_Escape);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
+        QCOMPARE(application->editor().text(), QStringLiteral("first"));
+
+        choose();
+        text->setProperty("cursorPosition", text->property("length").toInt());
+        const QRectF last = text->property("cursorRectangle").toRectF();
+        QTest::mouseClick(window, Qt::LeftButton, {}, text->mapToScene(last.center()).toPoint());
+        press(Qt::Key_Tab);
+        QTRY_VERIFY(!text->hasActiveFocus());
+
+        application->editor().discard();
+        hikari::application::setPluginContent(before);
     }
 
     void anEnterThatEndsACompositionOnlyEndsIt()
