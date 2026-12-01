@@ -95,7 +95,7 @@ A prefix at the start of the field switches what is searched. A space after the 
 - the Lua macros the user loaded, by their names;
 - plugin commands, by their titles.
 
-The description is the command's menu path ("Video › Zoom", "Automation › Line tools"). A command that has no menu row shows its group from the hotkey list instead. A plugin command's `description` is the row's tooltip and accessible description.
+The description is the command's menu path ("Video › Zoom", "Automation › Line tools"). A command that has no menu row shows its group from the hotkey list instead. A plugin command's `description` is the row's tooltip and accessible description. The menus' rows are made at idle after start without being placed in their menus, and the palette reads the paths from them, so its first open builds no menu ([#1528](https://github.com/altqx/hikari/issues/1528)).
 
 Menu-only entries that are lists of things (Open recent's files, the layout entries, the windows) aren't commands here; Quick Open and `view ` reach them.
 
