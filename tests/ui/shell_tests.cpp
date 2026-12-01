@@ -37199,7 +37199,9 @@ private slots:
                 QQuickItem *video = dockHeader(QStringLiteral("Video"));
                 QVERIFY(video);
                 QQuickItem *gridGroup = groupOf(dockHeader(QStringLiteral("Grid")));
-                const QPoint start = window->mapToGlobal(video->mapToScene(QPointF(60, video->height() / 2)).toPoint());
+                const QPointF grip = video->mapToScene(QPointF(12, video->height() / 2));
+                QVERIFY(!panelMenuButtonRect(QStringLiteral("Video")).contains(grip));
+                const QPoint start = window->mapToGlobal(grip.toPoint());
                 const QRectF g = gridGroup->mapRectToScene(QRectF(0, 0, gridGroup->width(), gridGroup->height()));
                 const QPoint target = window->mapToGlobal(QPointF(g.left() + g.width() / 8, g.center().y()).toPoint());
                 sendMouse(window, QEvent::MouseButtonPress, start, Qt::LeftButton);
