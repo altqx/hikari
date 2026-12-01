@@ -542,7 +542,8 @@ One track of the mux, by its key, with what differs from the preset's rules. Fil
 - **Keys.**
   - `this`: this file, compiled to ASS;
   - `source <type> [<lang>] [<n>]`: a track of the source video, where type is `video`, `audio` or `subtitles`, the language is a BCP 47 prefix, and `n` counts from 1 among the matching tracks (`source audio ja 2`);
-  - a relative path: another `.hss`, `.ass` or media file, with `#<n>` for its nth track (`../signs.hss`, `extra/commentary.mka#1`).
+  - a relative path: another `.hss` (compiled to ASS), `.ass` or media file, with `#<n>` for its nth track (`../signs.hss`, `extra/commentary.mka#1`).
+- **Only compiled ASS is muxed.** `this` and every `.hss` key go into the MKV as their compiled ASS, never as `.hss`, and a `[mux-attachment]` can't name a `.hss`.
 - **Fields:**
 
   | Field | Value | Default |

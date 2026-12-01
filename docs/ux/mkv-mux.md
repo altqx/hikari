@@ -2,6 +2,8 @@
 
 HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.7 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q955; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
 
+**A `.hss` is never muxed.** Only its compiled ASS goes into the MKV, as a subtitle track (owner, 2026-12-01).
+
 **A mux is a recipe run on inputs** (Q926). The same recipe and the same inputs always give the same MKV, byte for byte (Q945). A `.hss` keeps its recipe in `[mux]` blocks, which a series can share through an included `series.hss`. A plain `.ass` keeps its recipe in the Project file. The window, the queue and the CLI all run recipes.
 
 ## Where it starts
@@ -51,7 +53,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - Miscellaneous: cues and **Additional options** for this track.
 - **Tabs** under the tree and panel: **Output**, **Attachments** and **Chapters**.
   - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947).
-  - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file. Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
+  - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
   - **Chapters:** the [chapter editor](#the-chapter-editor).
 - **Edit this file in place** is in the ⋯ menu ([Edit in place](#edit-in-place)).
 
@@ -177,7 +179,7 @@ Q925, Q928, Q938:
 ## Running a mux
 
 - **The plan.** The window, the queue and the CLI build the same plan from the recipe and inputs, then write it as an mkvmerge options file and run `mkvmerge --gui-mode @options.json` ([ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md)). Progress comes from `#GUI#progress` lines, and warnings from `#GUI#warning`.
-- **Compiling.** Each `.hss` subtitle track is [compiled](../formats/hss.md#compiling) to ASS in a temporary folder first, with the generated-Line cache.
+- **Compiling.** Each `.hss` subtitle track is [compiled](../formats/hss.md#compiling) to ASS in a temporary folder first, with the generated-Line cache. mkvmerge only ever gets that ASS: no `.hss`, as a track or an attachment, reaches the plan.
 - **Byte-identical output** (Q945). Every mux runs with `--deterministic <seed>`. The seed is the first 8 bytes, as an unsigned number, of the SHA-256 of the `.hss` header's `seed:` and `episode:`, joined by a NUL byte. A plain `.ass` uses its path from the Project root in place of the seed. The same inputs, recipe, HikariSub and MKVToolNix give the same bytes.
 
 ### Output safety
@@ -380,3 +382,4 @@ The owner decided [#1572](https://github.com/altqx/hikari/issues/1572) in five r
 | Q954 | Every chapter in an ordered edition needs an `end:` |
 | Q955 | **Legacy font types** needs MKVToolNix 67.0 or newer, and is off on older ones |
 | Owner (12-01) | Simple edits track name/language; Save as template |
+| Owner (12-01) | A `.hss` is never muxed into the MKV, only its compiled ASS |
