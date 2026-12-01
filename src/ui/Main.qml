@@ -5266,8 +5266,16 @@ ApplicationWindow {
         onCommitsTypingChanged: if (typingCommit.running) field.commitTyping()
         Component.onCompleted: sync()
         onTextChanged: {
-            if (syncing)
+            if (syncing) {
+                snippetWalk.end()
                 return
+            }
+            const mirrored = snippetWalk.edited(text, cursorPosition)
+            if (mirrored.text !== undefined) {
+                text = mirrored.text
+                cursorPosition = mirrored.caret
+                return
+            }
             Qt.callLater(field.report)
             if (commitsTyping)
                 typingCommit.restart()
@@ -5961,13 +5969,17 @@ ApplicationWindow {
         onInputMethodComposingChanged: compositionEndedAt = inputMethodComposing ? -1 : Date.now()
         onActiveFocusChanged: {
             if (!activeFocus) {
+                snippetWalk.end()
                 compositionEndedAt = -1
                 if (typingCommit.running)
                     field.commitTyping()
             } else if (focusReason !== Qt.ActiveWindowFocusReason && focusReason !== Qt.PopupFocusReason)
                 root.lastTextField = field
         }
-        onPressed: compositionEndedAt = -1
+        onPressed: event => {
+            compositionEndedAt = -1
+            snippetWalk.pressedAt(positionAt(event.x, event.y))
+        }
         function compositionKey(event) {
             const mods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
             if (mods !== 0 || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter
@@ -6013,13 +6025,37 @@ ApplicationWindow {
             if (next && next !== field)
                 next.forceActiveFocus(reason)
         }
+        SnippetWalk {
+            id: snippetWalk
+        }
+        function walkTakes(event) {
+            if (!snippetWalk.active || field.inputMethodComposing)
+                return false
+            const mods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+            const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+            return (mods === 0 && (tab || event.key === Qt.Key_Escape)) || (mods === Qt.ShiftModifier && tab)
+        }
+        function walkKey(event) {
+            if (!field.walkTakes(event))
+                return false
+            tagListPopup.controller.close()
+            if (event.key === Qt.Key_Escape) {
+                snippetWalk.end()
+                return true
+            }
+            const forward = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier)
+            const stop = forward ? snippetWalk.next() : snippetWalk.previous()
+            field.select(stop.from, stop.to)
+            return true
+        }
         // Claimed whatever the platform's undo keys are, or on xcb Ctrl+Y reaches GLOBAL_REDO.
         function undoRedoKey(event) {
             return (event.modifiers & ~Qt.ShiftModifier) === Qt.ControlModifier
                    && (event.key === Qt.Key_Z || (event.key === Qt.Key_Y && !(event.modifiers & Qt.ShiftModifier)))
         }
         Keys.onShortcutOverride: event => event.accepted = field.compositionKey(event) || hotkeyAction(event) !== ""
-                                                           || tagListPopup.takesKey(event) || field.undoRedoKey(event)
+                                                           || tagListPopup.takesKey(event) || field.walkTakes(event)
+                                                           || field.undoRedoKey(event)
                                                            || root.timingKey(event, true) !== ""
         Keys.onPressed: event => {
             if (field.compositionKey(event)) {
@@ -6028,7 +6064,7 @@ ApplicationWindow {
                 return
             }
             field.compositionEndedAt = -1
-            if (tagListPopup.key(event)) {
+            if (tagListPopup.key(event) || field.walkKey(event)) {
                 event.accepted = true
                 return
             }
@@ -6036,6 +6072,7 @@ ApplicationWindow {
             const action = hotkeyAction(event)
             const plain = (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
             if (action !== "") {
+                snippetWalk.end()
                 root.runEditorHotkey(action, field)
                 event.accepted = true
             } else if (root.runTimingKey(event, true)) {
@@ -6062,6 +6099,7 @@ ApplicationWindow {
             id: tagListPopup
             field: field
             controller: root.editor.tagList
+            walk: snippetWalk
             enabled: root.editor.showTags && !field.readOnly
         }
     }
