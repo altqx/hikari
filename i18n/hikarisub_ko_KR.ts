@@ -1422,6 +1422,10 @@
         <translation>각 음절</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>클릭하여 여기서 분할하십시오</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>키를 누르고 있기: 떼면 간격이 생김</translation>
     </message>
