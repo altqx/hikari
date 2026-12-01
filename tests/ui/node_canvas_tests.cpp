@@ -705,11 +705,16 @@ private slots:
         press(Qt::Key_B);
         QTRY_VERIFY(flagOf(to, QStringLiteral("bypass")));
         QVERIFY(!flagOf(from, QStringLiteral("bypass")));
-        QTRY_COMPARE(item(card)->opacity(), 0.5);
+        const QString rows = QStringLiteral("nodeRows_") + to;
+        QTRY_COMPARE(item(rows)->opacity(), 0.5);
+        QCOMPARE(item(card)->opacity(), 1.0);
+        QCOMPARE(item(chip)->opacity(), 1.0);
         QVERIFY(item(chip)->isVisible());
         QCOMPARE(item(chip)->childItems().front()->property("text").toString(), QStringLiteral("Bypassed"));
         QVERIFY(item(card)->width() >= plainWidth);
         QVERIFY(!item(edge)->isVisible());
+        QCOMPARE(item(QStringLiteral("nodeEdge_") + to)->opacity(), 1.0);
+        QCOMPARE(item(QStringLiteral("nodeEdge_") + to)->property("border").value<QObject *>()->property("width").toInt(), 2);
         controller().setSelection({});
         QTRY_VERIFY(item(edge)->isVisible());
 
@@ -720,7 +725,7 @@ private slots:
         press(Qt::Key_B);
         QTRY_VERIFY(!flagOf(from, QStringLiteral("bypass")));
         QVERIFY(!flagOf(to, QStringLiteral("bypass")));
-        QTRY_COMPARE(item(card)->opacity(), 1.0);
+        QTRY_COMPARE(item(rows)->opacity(), 1.0);
 
         controller().setEditable(false);
         QVERIFY(!claims(Qt::Key_B, Qt::NoModifier));

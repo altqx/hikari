@@ -942,7 +942,7 @@ Pane {
                     width: root.widthOf(node)
                     height: root.nodeHeight(node)
                     z: chosen ? 1 : 0
-                    opacity: node.bypass ? 0.5 : 1
+                    readonly property real faded: node.bypass ? 0.5 : 1
                     onXChanged: moved()
                     onYChanged: moved()
                     function moved() {
@@ -966,6 +966,13 @@ Pane {
                         anchors.fill: parent
                         radius: 6
                         color: Theme.panel
+                        opacity: card.faded
+                    }
+                    Rectangle {
+                        objectName: "nodeEdge_" + card.node.id
+                        anchors.fill: parent
+                        radius: 6
+                        color: "transparent"
                         border.width: card.chosen || card.node.problem ? 2 : 1
                         border.color: !card.node.known || (card.node.bypass && !card.chosen && !card.node.problem) ? "transparent"
                                       : card.node.problem ? Theme.danger : card.chosen ? Theme.accent : Theme.line
@@ -1065,6 +1072,7 @@ Pane {
                         }
                         Label {
                             objectName: "nodeTitle_" + card.node.id
+                            opacity: card.faded
                             x: problemMark.visible ? problemMark.width + 6 : 0
                             width: (bypassChip.visible ? bypassChip.x : idLabel.x) - x - 8
                             anchors.verticalCenter: parent.verticalCenter
@@ -1098,6 +1106,7 @@ Pane {
                             id: idLabel
                             objectName: "nodeId_" + card.node.id
                             visible: root.renaming !== card.node.id
+                            opacity: card.faded
                             x: parent.width - width
                             width: Math.min(implicitWidth, parent.width / 2)
                             anchors.verticalCenter: parent.verticalCenter
@@ -1175,6 +1184,7 @@ Pane {
                     NodePort {
                         objectName: "nodeCollapsedInput_" + card.node.id
                         visible: card.node.collapsed && card.node.inputs.length > 0
+                        opacity: card.faded
                         x: -width / 2
                         y: (root.headerHeight - height) / 2
                         type: card.node.inputs.length > 0 ? card.node.inputs[0].type : "Any"
@@ -1182,12 +1192,15 @@ Pane {
                     NodePort {
                         objectName: "nodeCollapsedOutput_" + card.node.id
                         visible: card.node.collapsed && card.node.outputs.length > 0
+                        opacity: card.faded
                         x: parent.width - width / 2
                         y: (root.headerHeight - height) / 2
                         type: card.node.outputs.length > 0 ? card.node.outputs[0].type : "Any"
                     }
                     Column {
+                        objectName: "nodeRows_" + card.node.id
                         visible: !card.node.collapsed
+                        opacity: card.faded
                         y: root.headerHeight
                         width: parent.width
                         Repeater {
