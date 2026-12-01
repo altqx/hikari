@@ -14376,6 +14376,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>„%1” pominięty: nic nie przekazuje dalej</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>„%1” pominięty: przekazuje dalej %2</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>
