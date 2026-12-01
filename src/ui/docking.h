@@ -96,8 +96,6 @@ class Docking : public QObject {
     Q_PROPERTY(QString openMenu READ openMenu WRITE setOpenMenu NOTIFY openMenuChanged FINAL)
     Q_PROPERTY(int windowTitleRevision READ windowTitleRevision NOTIFY windowSystemTitlesChanged FINAL)
     Q_PROPERTY(bool layoutLocked READ isLayoutLocked NOTIFY layoutLockedChanged FINAL)
-    // Changes whenever a followed main window's layoutMinimumSize() does.
-    Q_PROPERTY(int layoutMinimumRevision READ layoutMinimumRevision NOTIFY layoutMinimumChanged FINAL)
 public:
     explicit Docking(QObject *parent = nullptr);
     ~Docking() override;
@@ -105,7 +103,6 @@ public:
     static int floatingShadow() { return dockchrome::floatingShadow(); }
     static int resizeGrip() { return dockchrome::kResizeGrip; }
     int headerRevision() const { return m_revision; }
-    int layoutMinimumRevision() const { return m_layoutMinimumRevision; }
     QString openMenu() const { return m_openMenu; }
     void setOpenMenu(const QString &uniqueName);
     int windowTitleRevision() const { return m_windowTitleRevision; }
@@ -165,6 +162,7 @@ signals:
     void windowSystemTitlesChanged();
     void layoutLockedChanged();
     void layoutChangeRefused();
+    // A followed main window's layoutMinimumSize() changed.
     void layoutMinimumChanged();
 
 private:
@@ -175,7 +173,6 @@ private:
     QHash<QString, Header> m_headers;
     QHash<QString, QString> m_tips;
     int m_revision = 0;
-    int m_layoutMinimumRevision = 0;
     QString m_openMenu;
     int m_windowTitleRevision = 0;
 };

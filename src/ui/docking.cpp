@@ -1045,10 +1045,8 @@ bool Docking::followLayoutMinimum(const QString &mainName)
         keeper->apply();
     else
         new LayoutMinimumKeeper(main, view, [docking = QPointer<Docking>(this)] {
-            if (!docking)
-                return;
-            ++docking->m_layoutMinimumRevision;
-            emit docking->layoutMinimumChanged();
+            if (docking)
+                emit docking->layoutMinimumChanged();
         });
     return true;
 }
