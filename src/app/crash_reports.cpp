@@ -293,6 +293,8 @@ void CrashReports::freezeRecovered(const crash::Record &record)
     if (m_analytics.active() && m_analytics.capture(QStringLiteral("$exception"), m_freeze->exceptionProperties()))
         m_freeze->exceptionSent = true;
     emit changed();
+    if (record.slowStart())
+        return;
     if (!m_settings.boolean(kAlwaysSend) || !canSend() || !sendAuto(QStringLiteral("freeze")))
         emit freezeNoticed(record.seconds);
 }

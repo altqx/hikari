@@ -19,7 +19,7 @@ struct Frame {
 };
 
 struct Record {
-    QString type;      // a signal name, an SEH code's name or 0x… code, or kFreezeType
+    QString type;      // a signal name, an SEH code's name or 0x… code, kFreezeType or kSlowStartType
     QString mechanism; // "signal", "seh" or "watchdog"
     QString version;
     QList<Frame> frames;
@@ -27,11 +27,14 @@ struct Record {
     QList<Frame> renderFrames; // a freeze only: the window's render thread, when it has one
     bool startup = false;      // a freeze only: before the window's first frame
     bool freeze() const { return mechanism == QLatin1String("watchdog"); }
+    bool slowStart() const;
 };
 
 inline constexpr char kFreezeType[] = "APP_HANG";
 // The type of a freeze event's second exception entry: the stack of the window's render thread.
 inline constexpr char kFreezeRenderThreadType[] = "APP_HANG_RENDER_THREAD";
+// A freeze before the window's first frame that ends within HangWatchdog::Config::startLimitMs.
+inline constexpr char kSlowStartType[] = "APP_SLOW_START";
 
 // Writes recordPath when the process crashes; programFolder marks the program's own modules.
 // A second call does nothing.

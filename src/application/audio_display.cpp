@@ -1033,8 +1033,7 @@ std::vector<AudioShape> audioScene(const AudioView &view, const WaveformColumns 
         flags(float(startDraw), -10);
 
         if (marks.karaoke)
-            karaokeShapes(out, view, lineStart, *marks.karaoke, karaokeLabelMeasure(textWidth), marks.markTextHeight,
-                          options.syllableBoundaries, options.syllableText);
+            karaokeShapes(out, view, lineStart, *marks.karaoke, karaokeLabelMeasure(textWidth), options);
     }
 
     if (options.drawVideoPosition && marks.videoFrame) {
@@ -1127,7 +1126,7 @@ std::vector<AudioShape> audioCursor(const AudioView &view, float x, bool playing
     out.push_back(cursor);
     if (!playing && options.drawTimeCursor) {
         const int ms = view.msAtX(static_cast<std::int64_t>(x));
-        const float top = karaoke ? 20 : 5;
+        const float top = karaoke ? kKaraokeRowHeight + 2 : 5;
         const float left = float(static_cast<long>(x - 150)); // truncated to whole pixels
         out.push_back(text(legacyAssTime(ms), left, top, left + 300, top + 100, AudioShape::Font::Cursor,
                            AudioShape::Align::TopCenter, 0xFFFFFFFF, true));

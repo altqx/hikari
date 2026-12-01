@@ -22,7 +22,9 @@ The owner chose this design from the mode gate board on 2026-11-17 ("Lgtm", Q725
 
 ## The syllable bar
 
-Q727. A 26-unit row over the waveform, one box per syllable, each as wide as its time. Boxes are `raised`, radius 3, the syllable in 12.5-unit text. Syllables before the playhead are `muted`; the current one has the `select` fill, a 1-unit `accent` edge and semibold text. A click selects a syllable as a click in the waveform does today.
+Q727. A 26-unit row over the waveform, one box per syllable, each as wide as its time with a 1-unit gap on each side. Boxes are `raised` with square corners, as the audio view draws without antialiasing; where `raised` is the background (High Contrast) they have a 1-unit `line` edge. The syllable is in 12-unit text. While audio plays, syllables that ended before the playhead are `muted`; when it stops, none are. The current one has the `select` fill, a 1-unit `accent` edge and semibold text.
+
+A click on a box selects its syllable, as a click in the waveform does today. Over the current syllable's letters the pointer is an I-beam, a 1-unit `accent` line marks the split point, the status bar says "Click to split here", and a click splits the syllable there in one Undo step. The Split hotkey still splits at the hovered letter or the cursor.
 
 ## Folded rows
 

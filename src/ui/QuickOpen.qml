@@ -150,6 +150,7 @@ Item {
         const plugins = new Map()
         for (const p of quick.shell.app.pluginRuntime.commands)
             plugins.set(p.id, p)
+        const hotkeys = MenuKeys.hotkeys
         const recentItems = []
         const rest = []
         let checking = false
@@ -179,7 +180,7 @@ Item {
                                        : (c.disabledReason ?? "").length > 0 ? c.disabledReason : qsTr("Not available here")
             const at = recent.indexOf(c.command)
             const item = { id: c.command, label: c.title, description: description, tooltip: tooltip, icon: icon,
-                           shortcut: c.kind === "hotkey" ? MenuKeys.text(c.command, c.windowIndex).replace(/(Ctrl|Shift|Alt|Meta|Win|Cmd)-/g, "$1+") : "",
+                           shortcut: c.kind === "hotkey" && hotkeys ? hotkeys.accelOf(c.command, c.windowIndex).replace(/(Ctrl|Shift|Alt|Meta|Win|Cmd)-/g, "$1+") : "",
                            disabled: disabled, commandKind: c.kind, rank: at >= 0 ? at : 1000,
                            checkable: check.active !== undefined, checked: check.active === true }
             if (at >= 0)
@@ -188,13 +189,13 @@ Item {
                 rest.push(item)
         }
         recentItems.sort((a, b) => a.rank - b.rank)
-        rest.sort((a, b) => a.label.localeCompare(b.label))
+        const alphabetical = pick.model.alphabeticalOrder(rest.map(item => item.label)).map(i => rest[i])
         for (const item of recentItems)
             item.group = qsTr("Recently used")
-        for (const item of rest)
+        for (const item of alphabetical)
             item.group = recentItems.length > 0 ? qsTr("All commands") : ""
         quick.checkingMacros = checking
-        pick.model.items = recentItems.concat(rest)
+        pick.model.items = recentItems.concat(alphabetical)
     }
     function runCommand(item) {
         pick.finish()

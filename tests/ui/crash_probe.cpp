@@ -86,6 +86,7 @@ int main(int argc, char **argv)
         std::strcmp(argv[2], "hang-render") == 0) {
         const QString record = QString::fromLocal8Bit(argv[1]);
         hikari::app::HangWatchdog watchdog({record, QStringLiteral("0.1.0-test.1"), 300, 50});
+        watchdog.firstFrameShown();
         if (std::strcmp(argv[2], "hang-kill") == 0) {
             QTimer::singleShot(100, [] { freezeHere(10 * 60 * 1000); });
             return app.exec();

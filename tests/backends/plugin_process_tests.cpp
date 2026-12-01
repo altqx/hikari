@@ -725,6 +725,20 @@ TEST_F(PluginProcessTest, ABackgroundPluginsTimersFireOnceOrEveryHundredMillisec
     EXPECT_EQ(p->timerCount(), 0u);
 }
 
+TEST_F(PluginProcessTest, ATimerDueBeforeTheLoadEndsRunsAfterIt)
+{
+    m_holdReplies = true;
+    auto p = process(plugin("timers", "hikari.timer.after(0, function() hikari.notify('fired') end) hikari.call('api.version')"));
+    p->setBackground(true);
+    p->start();
+    ASSERT_TRUE(waitFor([&] { return m_held.size() == 1; }));
+    waitFor([] { return false; }, 100);
+    EXPECT_TRUE(m_notices.empty());
+    m_held.front()(R"({"result": {}})");
+    ASSERT_TRUE(waitFor([&] { return !m_notices.empty(); }));
+    EXPECT_EQ(m_notices, std::vector<std::string>{"fired"});
+}
+
 TEST_F(PluginProcessTest, AnEveryTimerDueWhileItsCallbackRunsIsSkippedNotQueued)
 {
     m_holdReplies = true;

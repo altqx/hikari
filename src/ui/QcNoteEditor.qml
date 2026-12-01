@@ -147,9 +147,6 @@ Pane {
                 visible: !editor.adding
                 text: qsTr("Done")
                 font: editor.font
-                implicitHeight: Theme.controlHeight
-                topPadding: 0
-                bottomPadding: 0
             }
             DangerButton {
                 objectName: "qcNoteDelete"

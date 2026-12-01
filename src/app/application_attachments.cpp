@@ -128,16 +128,9 @@ bool Application::attachFiles(bool fonts, const QList<QUrl> &files)
     return attach(kindOf(fonts), read, false);
 }
 
-bool Application::attachFonts(int tab, const std::vector<AttachmentFile> &files)
+bool Application::attachFonts(application::DocumentId tab, const std::vector<AttachmentFile> &files)
 {
-    const auto all = m_workspace.allTabs();
-    if (tab < 0 || tab >= int(all.size()))
-        return false;
-    const auto collected = all[std::size_t(tab)];
-    const auto shown = m_workspace.tabs();
-    if (const auto it = std::ranges::find(shown, collected); it != shown.end())
-        selectTab(int(it - shown.begin()));
-    return m_workspace.editingTarget() == collected && attach(core::AttachmentKind::Font, files, true);
+    return bringTabForward(tab) && attach(core::AttachmentKind::Font, files, true);
 }
 
 bool Application::attach(core::AttachmentKind kind, const std::vector<AttachmentFile> &files, bool replaceSameName)

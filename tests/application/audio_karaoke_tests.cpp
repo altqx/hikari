@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>
 
 #include <QByteArray>
@@ -586,7 +587,7 @@ TEST(AudioKaraoke, MakeVisibleCentresTheSyllable)
     EXPECT_EQ(view.positionSample(), before);
 }
 
-TEST(AudioKaraoke, TheSyllablesAreDrawnWithTheBoundaries)
+TEST(AudioKaraoke, TheSyllablesAreBoxesInARowOverTheWaveform)
 {
     const auto view = minuteView();
     auto k = split("{\\k60}ka{\\k90}ra{\\k150}oke", 3000, 6000);
@@ -595,37 +596,112 @@ TEST(AudioKaraoke, TheSyllablesAreDrawnWithTheBoundaries)
     for (int i = 0; i < k.count(); i++)
         marks.stripped.push_back(k.stripped(i));
     marks.current = 1;
-    marks.hover = 2;
+    marks.hover = 1;
     marks.character = 1;
     marks.curStartMs = 3000;
+    marks.played = 1;
+    AudioDisplayOptions options;
+    options.syllableBoundaries = 0xFF000001;
+    options.syllableText = 0xFF000002;
+    options.syllableBox = 0xFF000003;
+    options.syllableLabel = 0xFF000004;
+    options.syllableDone = 0xFF000005;
+    options.currentSyllable = 0xFF000006;
+    options.currentSyllableEdge = 0xFF000007;
     std::vector<AudioShape> out;
-    karaokeShapes(out, view, 100, marks, sevenPixels(), 13, 0xFF202225, 0xFF8791FD);
+    karaokeShapes(out, view, 100, marks, sevenPixels(), options);
     auto at = [&](std::size_t i) { return out.at(i); };
+    ASSERT_EQ(out.size(), 18u);
+
     EXPECT_EQ(at(0).kind, AudioShape::Kind::Line);
     EXPECT_FLOAT_EQ(at(0).x1, 120);
+    EXPECT_FLOAT_EQ(at(0).y1, 26);
     EXPECT_FLOAT_EQ(at(0).y2, 128);
-    EXPECT_EQ(at(0).colour, 0xFF202225u);
-    EXPECT_FLOAT_EQ(at(1).x1, 102);
+    EXPECT_EQ(at(0).colour, 0xFF000001u);
+    EXPECT_EQ(at(1).kind, AudioShape::Kind::Fill);
+    EXPECT_FLOAT_EQ(at(1).x1, 101);
+    EXPECT_FLOAT_EQ(at(1).y1, 1);
     EXPECT_FLOAT_EQ(at(1).x2, 119);
-    EXPECT_FLOAT_EQ(at(1).y1, 7);
-    EXPECT_FLOAT_EQ(at(1).width, 13);
+    EXPECT_FLOAT_EQ(at(1).y2, 25);
+    EXPECT_EQ(at(1).colour, 0xFF000003u);
     EXPECT_EQ(at(2).kind, AudioShape::Kind::Text);
     EXPECT_EQ(at(2).text, "ka");
-    EXPECT_FLOAT_EQ(at(2).x1, 103);
-    EXPECT_EQ(at(2).font, AudioShape::Font::Label);
-    EXPECT_EQ(at(2).colour, 0xFF8791FD);
+    EXPECT_FLOAT_EQ(at(2).x1, 100);
+    EXPECT_FLOAT_EQ(at(2).x2, 120);
+    EXPECT_FLOAT_EQ(at(2).y2, 26);
+    EXPECT_EQ(at(2).align, AudioShape::Align::Center);
+    EXPECT_EQ(at(2).font, AudioShape::Font::Syllable);
+    EXPECT_EQ(at(2).colour, 0xFF000005u);
+
     EXPECT_FLOAT_EQ(at(3).x1, 150);
-    EXPECT_EQ(at(5).text, "ra");
-    EXPECT_FLOAT_EQ(at(6).x1, 122);
-    EXPECT_FLOAT_EQ(at(6).y1, 1);
-    EXPECT_FLOAT_EQ(at(6).y2, 126);
-    EXPECT_FLOAT_EQ(at(8).x1, 148);
-    EXPECT_FLOAT_EQ(at(10).x1, 200);
-    EXPECT_EQ(at(12).text, "oke");
-    EXPECT_FLOAT_EQ(at(12).x1, 164);
-    EXPECT_FLOAT_EQ(at(13).x1, 171);
-    EXPECT_FLOAT_EQ(at(13).y2, 13);
-    EXPECT_EQ(out.size(), 14u);
+    EXPECT_FLOAT_EQ(at(4).x1, 121);
+    EXPECT_FLOAT_EQ(at(4).x2, 149);
+    EXPECT_EQ(at(4).colour, 0xFF000006u);
+    for (std::size_t edge = 5; edge < 9; ++edge)
+        EXPECT_EQ(at(edge).colour, 0xFF000007u) << edge;
+    EXPECT_FLOAT_EQ(at(5).y2 - at(5).y1, 1);
+    EXPECT_EQ(at(9).text, "ra");
+    EXPECT_EQ(at(9).font, AudioShape::Font::CurrentSyllable);
+    EXPECT_EQ(at(9).colour, 0xFF000004u);
+    EXPECT_EQ(at(10).kind, AudioShape::Kind::Line);
+    EXPECT_FLOAT_EQ(at(10).x1, 135);
+    EXPECT_FLOAT_EQ(at(10).y1, 4);
+    EXPECT_FLOAT_EQ(at(10).y2, 22);
+    EXPECT_EQ(at(10).colour, 0xFF000007u);
+    EXPECT_FLOAT_EQ(at(11).x1, 122);
+    EXPECT_FLOAT_EQ(at(11).y1, 27);
+    EXPECT_FLOAT_EQ(at(11).y2, 126);
+    EXPECT_EQ(at(11).colour, 0xFF000002u);
+
+    EXPECT_FLOAT_EQ(at(15).x1, 200);
+    EXPECT_EQ(at(16).colour, 0xFF000003u);
+    EXPECT_EQ(at(17).text, "oke");
+    EXPECT_EQ(at(17).font, AudioShape::Font::Syllable);
+    EXPECT_EQ(at(17).colour, 0xFF000004u);
+}
+
+TEST(AudioKaraoke, OnlyTheCurrentSyllableShowsWhereItSplits)
+{
+    const auto view = minuteView();
+    AudioKaraokeMarks marks;
+    marks.times = {3600, 4500};
+    marks.stripped = {u"ka", u"ra"};
+    marks.curStartMs = 3000;
+    marks.current = 0;
+    marks.hover = 1;
+    marks.character = 1;
+    std::vector<AudioShape> out;
+    karaokeShapes(out, view, 100, marks, sevenPixels(), AudioDisplayOptions{});
+    for (const auto &shape : out)
+        EXPECT_FALSE(shape.kind == AudioShape::Kind::Line && shape.y1 == 4) << shape.x1;
+}
+
+TEST(AudioKaraoke, ABoxGetsAnEdgeWhenItsFillIsTheBackground)
+{
+    const auto view = minuteView();
+    AudioKaraokeMarks marks;
+    marks.times = {3600, 4500};
+    marks.stripped = {u"ka", u"ra"};
+    marks.curStartMs = 3000;
+    AudioDisplayOptions options;
+    auto fills = [&] {
+        std::vector<AudioShape> out;
+        karaokeShapes(out, view, 100, marks, sevenPixels(), options);
+        return std::count_if(out.begin(), out.end(), [](const AudioShape &s) { return s.kind == AudioShape::Kind::Fill; });
+    };
+    EXPECT_EQ(fills(), 6);
+    options.syllableBoxEdge = 0xFF000008;
+    EXPECT_EQ(fills(), 10);
+}
+
+TEST(AudioKaraoke, SyllablesThatEndedBeforeThePlayheadArePlayed)
+{
+    const std::vector<int> ends{3600, 4500, 6000};
+    EXPECT_EQ(karaokeSyllablesPlayed(ends, std::nullopt), 0);
+    EXPECT_EQ(karaokeSyllablesPlayed(ends, 3000.0), 0);
+    EXPECT_EQ(karaokeSyllablesPlayed(ends, 4000.0), 1);
+    EXPECT_EQ(karaokeSyllablesPlayed(ends, 4500.0), 2);
+    EXPECT_EQ(karaokeSyllablesPlayed(ends, 7000.0), 3);
 }
 
 TEST(AudioKaraoke, TheCursorTimeMovesUnderTheSyllables)
@@ -633,7 +709,7 @@ TEST(AudioKaraoke, TheCursorTimeMovesUnderTheSyllables)
     const auto view = minuteView();
     const AudioDisplayOptions options;
     EXPECT_FLOAT_EQ(audioCursor(view, 300, false, options).at(1).y1, 5);
-    EXPECT_FLOAT_EQ(audioCursor(view, 300, false, options, true).at(1).y1, 20);
+    EXPECT_FLOAT_EQ(audioCursor(view, 300, false, options, true).at(1).y1, 28);
 }
 
 TEST(AudioKaraoke, TheSceneDrawsKaraokeOnlyInKaraokeMode)
@@ -647,7 +723,8 @@ TEST(AudioKaraoke, TheSceneDrawsKaraokeOnlyInKaraokeMode)
     auto texts = [&] {
         std::vector<std::string> out;
         for (const auto &shape : audioScene(view, {}, marks, AudioDisplayOptions{}, width))
-            if (shape.kind == AudioShape::Kind::Text && shape.font == AudioShape::Font::Label)
+            if (shape.kind == AudioShape::Kind::Text && (shape.font == AudioShape::Font::Syllable ||
+                                                         shape.font == AudioShape::Font::CurrentSyllable))
                 out.push_back(shape.text);
         return out;
     };
@@ -754,9 +831,23 @@ TEST_F(KaraokeMouseTest, MiddleOrShiftClickJoinsAtABoundary)
     EXPECT_EQ(karaoke.count(), 1);
 }
 
-TEST_F(KaraokeMouseTest, AClickOnTheLettersSplitsTheSyllable)
+TEST_F(KaraokeMouseTest, AClickOnAnotherBoxChoosesItWithoutSplitting)
 {
+    auto r = send(drag(134, AudioMouse::Button::None, 10));
+    EXPECT_FALSE(r.splitTarget);
+    EXPECT_EQ(karaoke.hover, -1);
+    r = send(press(134, 10));
+    EXPECT_EQ(karaoke.current, 1);
+    EXPECT_EQ(karaoke.count(), 3);
+    EXPECT_FALSE(r.splitTarget);
+}
+
+TEST_F(KaraokeMouseTest, AClickOnTheCurrentLettersSplitsTheSyllable)
+{
+    send(press(134, 10));
+    send(release(134, AudioMouse::Button::Left, 10));
     auto r = send(drag(130, AudioMouse::Button::None, 10));
+    EXPECT_TRUE(r.splitTarget);
     EXPECT_EQ(karaoke.hover, 1);
     EXPECT_EQ(karaoke.character, 0);
     EXPECT_TRUE(r.hideCursor);
@@ -769,9 +860,22 @@ TEST_F(KaraokeMouseTest, AClickOnTheLettersSplitsTheSyllable)
     EXPECT_EQ(r.commit, std::optional(false));
     EXPECT_TRUE(r.keepView);
     r = send(drag(134, AudioMouse::Button::None, 50));
+    EXPECT_FALSE(r.splitTarget);
     EXPECT_FALSE(r.hideCursor);
     EXPECT_EQ(karaoke.hover, -1);
     EXPECT_EQ(karaoke.character, -1);
+}
+
+TEST_F(KaraokeMouseTest, TheCurrentBoxSplitsOnlyOverItsLetters)
+{
+    send(press(134, 10));
+    send(release(134, AudioMouse::Button::Left, 10));
+    auto r = send(drag(123, AudioMouse::Button::None, 10));
+    EXPECT_FALSE(r.splitTarget);
+    EXPECT_EQ(karaoke.hover, -1);
+    r = send(press(123, 10));
+    EXPECT_EQ(karaoke.count(), 3);
+    EXPECT_EQ(karaoke.current, 1);
 }
 
 TEST_F(KaraokeMouseTest, AClickSplitsFromTheCommittedStart)
