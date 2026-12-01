@@ -7908,8 +7908,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Styl</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>Ukryj zaznaczone linijki (filtr)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>Filtr ukrywa zaznaczone linijki</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9296,8 +9296,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Wyłącz filtrowanie</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>Ukryj zaznaczone linijki</translation>
+        <source>Hide selected lines now</source>
+        <translation>Ukryj zaznaczone linijki teraz</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9676,8 +9676,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Ustaw czasy jako ciągłe z poprzednią linijką</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>Filtrowanie: ukryj zaznaczone linijki</translation>
+        <source>Filter hides selected lines</source>
+        <translation>Filtr ukrywa zaznaczone linijki</translation>
     </message>
     <message>
         <source>Make line group</source>

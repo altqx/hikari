@@ -7758,8 +7758,8 @@ Failed to copy %2 fonts.</source>
         <translation>สไตล์</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>ซ่อนบรรทัดที่เลือก (ตัวกรอง)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>ตัวกรองซ่อนบรรทัดที่เลือก</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9104,8 +9104,8 @@ Failed to copy %2 fonts.</source>
         <translation>ปิดใช้งานการกรอง</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>ซ่อนบรรทัดที่เลือก</translation>
+        <source>Hide selected lines now</source>
+        <translation>ซ่อนบรรทัดที่เลือกทันที</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9484,8 +9484,8 @@ Failed to copy %2 fonts.</source>
         <translation>กำหนดค่าเวลาให้ต่อเนื่องกับบรรทัดก่อนหน้า</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>การกรอง: ซ่อนบรรทัดที่เลือก</translation>
+        <source>Filter hides selected lines</source>
+        <translation>ตัวกรองซ่อนบรรทัดที่เลือก</translation>
     </message>
     <message>
         <source>Make line group</source>

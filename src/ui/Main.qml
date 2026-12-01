@@ -2050,7 +2050,7 @@ ApplicationWindow {
         MenuSeparator {}
         FilterCheck {
             objectName: "filterBySelection"; command: "GRID_FILTER_BY_SELECTIONS"; bit: 2
-            text: qsTranslate("HikariSub.Grid", "Hide selected lines (filter)")
+            text: qsTranslate("HikariSub.Grid", "Filter hides selected lines")
         }
         FilterCheck {
             objectName: "filterByComments"; command: "GRID_FILTER_BY_DIALOGUES"; bit: 4; assOnly: true
