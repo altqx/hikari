@@ -22,6 +22,8 @@ public:
         QString version;
         int thresholdMs = 10000;
         int tickMs = 1000;
+        // Before the first frame a stall is a slow start until it lasts this long; then it is a freeze.
+        int startLimitMs = 120000;
     };
 
     // Construct on the thread to watch; watching starts at once.
@@ -33,17 +35,18 @@ public:
     void recordRenderThread();
     // Call on that render thread before it ends.
     void forgetRenderThread();
-    // From any thread; freezes before it are tagged as the start's.
+    // From any thread; stalls before it are the start's (kSlowStartType until startLimitMs).
     void firstFrameShown() { m_shown.store(true); }
 
 signals:
-    // The watched thread answers again after `record.seconds` stuck.
+    // The watched thread answers again after `record.seconds` stuck; a freeze or a slow start.
     void recovered(const hikari::app::crash::Record &record);
 
 private:
     struct Thread;
     struct Stacks;
     void watch();
+    QString typeFor(bool startup, qint64 stuckMs) const;
     QList<crash::Frame> captureStack(Thread &thread);
 
     Config m_config;

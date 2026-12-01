@@ -367,9 +367,59 @@ private slots:
         };
         const auto atStart = freeze();
         QVERIFY(atStart && atStart->startup);
+        QCOMPARE(atStart->type, QStringLiteral("APP_SLOW_START"));
         watchdog.firstFrameShown();
         const auto later = freeze();
         QVERIFY(later && !later->startup);
+        QCOMPARE(later->type, QStringLiteral("APP_HANG"));
+    }
+
+    void aStartStuckPastItsLimitIsAFreeze()
+    {
+        HangWatchdog::Config config{path("hang-record.txt"), QStringLiteral("0.1.0-test.1"), 300, 50};
+        config.startLimitMs = 1000;
+        HangWatchdog watchdog(config);
+        QSignalSpy recovered(&watchdog, &HangWatchdog::recovered);
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        const auto slowSoFar = crash::read(path("hang-record.txt"));
+        QVERIFY(slowSoFar && slowSoFar->slowStart());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1400));
+        QVERIFY(recovered.wait(5000));
+        const auto record = recovered.takeFirst().at(0).value<crash::Record>();
+        QVERIFY(record.startup);
+        QCOMPARE(record.type, QStringLiteral("APP_HANG"));
+        QVERIFY(record.seconds >= 1);
+    }
+
+    void aRecoveredSlowStartIsCountedButNotOffered()
+    {
+        AnalyticsEndpoint endpoint;
+        hikari::ui::SettingsStore settings;
+        settings.set(CrashReports::kAlwaysSend, true);
+        Analytics analytics(settings, analyticsConfig(endpoint.url()));
+        hikari::ui::LogController log;
+        CrashReports reports(settings, analytics, log, config());
+        reports.started(QStringLiteral("appimage"), 1, 1, QStringLiteral("editing"));
+        QSignalSpy noticed(&reports, &CrashReports::freezeNoticed);
+        crash::Record slow{QStringLiteral("APP_SLOW_START"), QStringLiteral("watchdog"), QStringLiteral("0.1.0-beta.1"),
+                           {{QStringLiteral("hikarisub"), 0x31c0a8}}, 24};
+        slow.startup = true;
+        reports.freezeRecovered(slow);
+        QCOMPARE(noticed.size(), 0);
+        QVERIFY(!reports.sending());
+        const QJsonObject exception = propertiesOf(analytics.queued(), QStringLiteral("$exception"));
+        QCOMPARE(exception.value(QStringLiteral("$exception_list")).toArray().first()[QStringLiteral("type")].toString(),
+                 QStringLiteral("APP_SLOW_START"));
+        QCOMPARE(exception.value(QStringLiteral("freeze_seconds")).toInt(), 24);
+        QCOMPARE(exception.value(QStringLiteral("freeze_phase")).toString(), QStringLiteral("startup"));
+
+        report::Report withRender;
+        withRender.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        withRender.recovered = true;
+        withRender.record = slow;
+        withRender.record->renderFrames = {{QStringLiteral("d3d11.dll"), 0x20}};
+        QVERIFY(Analytics::conforms(QStringLiteral("$exception"), withRender.exceptionProperties()));
+        QVERIFY(withRender.recordText().startsWith(QStringLiteral("Slow start\n  The window took 24 s to show")));
     }
 
     void freezeKilledLeadsToReportAtNextStart()
@@ -1078,6 +1128,9 @@ private slots:
         QVERIFY(check("hikari-crash 1\nversion 0.1.0\ntype APP_HANG\nmechanism watchdog\nseconds 12\nphase startup\n"));
         QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype APP_HANG\nmechanism watchdog\nseconds 12\nphase later\n"));
         QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype SIGSEGV\nmechanism signal\nphase startup\n"));
+        QVERIFY(check("hikari-crash 1\nversion 0.1.0\ntype APP_SLOW_START\nmechanism watchdog\nseconds 24\nphase startup\n"));
+        QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype APP_SLOW_START\nmechanism watchdog\nseconds 24\n"));
+        QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype APP_SLOW_START\nmechanism signal\n"));
         const crash::Record freeze{QStringLiteral("APP_HANG"), QStringLiteral("watchdog"), QStringLiteral("0.1.0"),
                                    {{QStringLiteral("hikarisub"), 0x31c0a8}, {QStringLiteral("other"), 0}}, 40};
         QVERIFY(crash::write(path("hang-record.txt"), freeze));
