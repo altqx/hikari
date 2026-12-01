@@ -1448,6 +1448,10 @@
         <translation>Każda sylaba</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>Kliknij, aby podzielić tutaj</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>Przytrzymaj klawisz: puszczenie zostawia przerwę</translation>
     </message>
@@ -1983,7 +1987,7 @@ Urządzenie wyjściowe: %2</translation>
         <translation>%1: anulowano</translation>
     </message>
     <message>
-        <source>%1 named problems</source>
+        <source>%1 reported problems</source>
         <translation>%1: zgłoszono problemy</translation>
     </message>
     <message>
@@ -6996,8 +7000,8 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Wideo wyświetla napisy za pomocą %1; to sprawdzenie nie weryfikuje jego wyniku.</translation>
     </message>
     <message>
-        <source>The collected fonts alone reproduce every frame.</source>
-        <translation>Same zebrane czcionki odtwarzają każdą klatkę.</translation>
+        <source>With the collected fonts alone, every frame looks as it does on this computer.</source>
+        <translation>Z samymi zebranymi czcionkami każda klatka wygląda tak jak na tym komputerze.</translation>
     </message>
     <message>
         <source>found</source>
@@ -7076,8 +7080,8 @@ Urządzenie wyjściowe: %2</translation>
         <translation>Cofnij usunie je z “%1” w jednym kroku.</translation>
     </message>
     <message>
-        <source>Finished in %1ms</source>
-        <translation>Zakończono w %1ms</translation>
+        <source>Finished in %1</source>
+        <translation>Zakończono w czasie %1</translation>
     </message>
     <message>
         <source>Cancelled; nothing was written.</source>

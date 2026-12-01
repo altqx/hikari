@@ -143,6 +143,7 @@ class Application : public QObject {
     Q_OBJECT
 signals:
     void sideBarsRestored(int shellWindow);
+    void shellWindowRaiseRequested(int shellWindow);
     void closeFinished(bool done, const QString &problem);
     // A changed program font closed the Select dialog.
     void selectLinesDestroyed();
@@ -1749,7 +1750,8 @@ private:
     std::vector<std::pair<std::shared_ptr<const std::vector<std::byte>>, std::vector<std::string>>> m_leasedFontNames;
     ui::GdiFontLeases m_gdiFonts;
     bool runFilter(const std::function<std::expected<void, application::CommandRefusal>(application::EditSession &)> &command);
-    bool attachFonts(int tab, const std::vector<AttachmentFile> &files);
+    bool bringTabForward(application::DocumentId tab);
+    bool attachFonts(application::DocumentId tab, const std::vector<AttachmentFile> &files);
     bool attach(core::AttachmentKind kind, const std::vector<AttachmentFile> &files, bool replaceSameName);
     std::uint64_t m_seenGroupBreaks = 0;
     std::unique_ptr<application::RecoveryStore> m_recovery;

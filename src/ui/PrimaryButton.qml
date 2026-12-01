@@ -5,6 +5,7 @@ import Hikari.Ui
 
 T.Button {
     id: button
+    property int joinedEdges: 0
     implicitWidth: Math.max(80, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(Theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
     topPadding: 3
@@ -20,7 +21,19 @@ T.Button {
         border.width: button.enabled ? 0 : 1
         border.color: Theme.line
         radius: Theme.radius
+        topLeftRadius: button.joinedEdges & Qt.LeftEdge ? 0 : radius
+        bottomLeftRadius: topLeftRadius
+        topRightRadius: button.joinedEdges & Qt.RightEdge ? 0 : radius
+        bottomRightRadius: topRightRadius
         FocusRing { control: button }
+        Rectangle {
+            objectName: "primaryButtonDivider"
+            visible: (button.joinedEdges & Qt.LeftEdge) !== 0 && button.enabled
+            width: 1
+            height: parent.height - 10
+            anchors.verticalCenter: parent.verticalCenter
+            color: Theme.highContrast ? Theme.onAccent : Color.transparent(Theme.onAccent, 0.4)
+        }
     }
     contentItem: Label {
         text: button.text

@@ -100,7 +100,8 @@ ColumnLayout {
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
                 ToolTip.visible: labelHover.hovered && (editor.field.summary ?? "") !== ""
-                ToolTip.text: editor.field.summary ?? ""
+                // Qt's ToolTip guesses rich text from the first tag, so a summary without code goes in as plain text
+                ToolTip.text: (editor.field.summary ?? "").includes("`") ? CodeSpans.richText(editor.field.summary, Theme.raised) : editor.field.summary ?? ""
                 HoverHandler {
                     id: labelHover
                 }
@@ -314,9 +315,6 @@ ColumnLayout {
         id: boolEditor
         CheckBox {
             objectName: "nodeFieldBool_" + editor.name
-            implicitHeight: Theme.controlHeight
-            topPadding: 0
-            bottomPadding: 0
             font: editor.labelFont
             checkState: editor.mixed ? Qt.PartiallyChecked : editor.field.value === true ? Qt.Checked : Qt.Unchecked
             enabled: editor.editable

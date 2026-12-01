@@ -367,6 +367,7 @@ private:
     void leaveTapMode();
     void tapPlayingEnded(bool atEnd);
     double positionMs() const;
+    int syllablesPlayed() const;
     void calibrationTick();
     void stopFollowingVideo();
     void releasePlayer();
@@ -438,6 +439,7 @@ private:
     QTimer m_playTimer;
     bool m_wasPlaying = false;
     bool m_wasCursorPlayback = false;
+    int m_syllablesPlayed = 0;
     std::uint64_t m_playedSerial = 0;
     bool m_syncVideo = true;
     bool m_followingVideo = false;

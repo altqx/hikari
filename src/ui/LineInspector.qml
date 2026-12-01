@@ -317,9 +317,6 @@ ColumnLayout {
                 objectName: "commentBox"
                 text: qsTr("Comment")
                 font: inspector.labelFont
-                implicitHeight: Theme.controlHeight
-                topPadding: 0
-                bottomPadding: 0
                 leftPadding: 0
                 rightPadding: 0
                 checked: inspector.editor.comment
