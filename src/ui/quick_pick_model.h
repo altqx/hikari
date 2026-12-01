@@ -89,6 +89,8 @@ public:
     Q_INVOKABLE void last();
     Q_INVOKABLE bool setCurrentById(const QString &id);
     Q_INVOKABLE QVariantMap itemAt(int row) const;
+    // The labels' indices in the user's locale's alphabetical order.
+    Q_INVOKABLE QList<int> alphabeticalOrder(const QStringList &labels) const;
     Q_INVOKABLE QVariantMap currentItem() const { return itemAt(m_current); }
     Q_INVOKABLE void toggle(int row);
     Q_INVOKABLE void pickAllShown();
