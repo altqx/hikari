@@ -406,13 +406,19 @@ void ExplorerModel::watchedFolderChanged(const QString &path)
 
 void ExplorerModel::rescanPending()
 {
-    const QSet<QString> pending = std::exchange(m_pending, {});
-    for (const QString &path : pending) {
+    QSet<QString> reloads = std::exchange(m_pending, {});
+    for (const QString &path : QSet<QString>(reloads)) {
+        if (QFileInfo(path).isDir())
+            continue;
+        if (m_watcher.directories().contains(path))
+            m_watcher.removePath(path);
+        if (path != m_root)
+            reloads.insert(QFileInfo(path).path());
+    }
+    for (const QString &path : std::as_const(reloads)) {
         Node *node = find(path);
         if (node && node->loaded && QFileInfo(path).isDir())
             load(*node);
-        else if (m_watcher.directories().contains(path) && !QFileInfo(path).isDir())
-            m_watcher.removePath(path);
     }
     rebuild();
 }
