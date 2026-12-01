@@ -22411,6 +22411,39 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
     }
 
+    void fieldMenusKeepTheirFieldAndGoAwayWithTheirWindow()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("of null")));
+        QVERIFY(buildMenus());
+        std::vector<QPointer<QObject>> fieldMenus;
+        for (QObject *object : window->findChildren<QObject *>())
+            if (object->inherits("QQuickMenu") && object->objectName().startsWith(QLatin1String("lineText")))
+                fieldMenus.emplace_back(object);
+        QVERIFY(std::ranges::any_of(fieldMenus, [](const auto &menu) { return menu->objectName() == QLatin1String("lineTextAiMenu"); }));
+
+        restartWithoutSound();
+        auto *settings = application->settingsStore();
+        auto restore = qScopeGuard([&] {
+            settings->reset(QString::fromLatin1(app::AiFeatures::kOffSetting));
+            settings->setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+        });
+        QVERIFY(application->openFile(episode));
+        buildMenus();
+        auto *aiMenu = named("lineTextAiMenu");
+        QVERIFY(aiMenu);
+        settings->set(app::AiFeatures::kOffSetting, true);
+        QTRY_VERIFY(!application->ai()->on());
+        settings->set(app::AiFeatures::kOffSetting, false);
+        QTRY_VERIFY(application->ai()->on());
+        settings->setValue(QStringLiteral("appearance.followSystem"), false);
+        settings->setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark"));
+        QTRY_COMPARE(window->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        QCOMPARE(aiMenu->property("textField").value<QObject *>(), static_cast<QObject *>(item("lineText")));
+        QTRY_VERIFY(aiMenu->property("shown").toBool());
+        QTRY_VERIFY2(std::ranges::none_of(fieldMenus, [](const auto &menu) { return !menu.isNull(); }),
+                     "a field menu outlived its window");
+    }
+
     void settingsAiPageAddsGeminiAndFoldsAwayWhenAiIsOff()
     {
         namespace ai = application::ai;
