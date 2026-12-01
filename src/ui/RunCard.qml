@@ -61,16 +61,10 @@ Item {
             Layout.fillWidth: true
             Layout.rightMargin: 8
         }
-        Rectangle {
+        RunLine {
             Layout.fillWidth: true
             Layout.rightMargin: 8
-            implicitHeight: 2
-            color: Theme.line
-            Rectangle {
-                height: parent.height
-                width: card.progress < 0 ? parent.width : parent.width * Math.min(1, card.progress)
-                color: Theme.accent
-            }
+            progress: card.progress
         }
         RowLayout {
             spacing: 8

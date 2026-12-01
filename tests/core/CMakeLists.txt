@@ -53,6 +53,7 @@ hikari_add_gtest(hikari_core_grammar_tests SOURCES grammar_tests.cpp LIBRARIES h
 
 hikari_add_gtest(hikari_core_tag_commands_tests SOURCES tag_commands_tests.cpp LIBRARIES hikari_core LABELS core)
 hikari_add_gtest(hikari_core_tag_list_tests SOURCES tag_list_tests.cpp LIBRARIES hikari_core LABELS core)
+hikari_add_gtest(hikari_core_snippet_tests SOURCES snippet_tests.cpp LIBRARIES hikari_core LABELS core)
 hikari_add_gtest(hikari_core_tag_cleanup_tests SOURCES tag_cleanup_tests.cpp LIBRARIES hikari_core LABELS core)
 hikari_add_gtest(hikari_core_cleantags_parity_tests SOURCES cleantags_parity_tests.cpp
     LIBRARIES hikari_core Hikari::luajit LABELS core)

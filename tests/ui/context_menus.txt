@@ -316,7 +316,7 @@ Grid panel options > Filtering >
 Grid panel options > Filtering > Filter [GRID_FILTER]
 Grid panel options > Filtering > Turn off filtering [GRID_FILTER_BY_NOTHING]
 Grid panel options > Filtering > -
-Grid panel options > Filtering > Hide selected lines (filter) [GRID_FILTER_BY_SELECTIONS]
+Grid panel options > Filtering > Filter hides selected lines [GRID_FILTER_BY_SELECTIONS]
 Grid panel options > Filtering > Hide comments [GRID_FILTER_BY_DIALOGUES]
 Grid panel options > Filtering > Hide lines with styles >
 Grid panel options > Filtering > Show unconfirmed [GRID_FILTER_BY_DOUBTFUL]

@@ -442,9 +442,14 @@ std::optional<ManifestProblem> badLanguageServer(const Manifest &m, std::size_t 
 
 std::optional<std::string> badStops(std::string_view insert)
 {
+    int openDefaults = 0;
     for (std::size_t i = 0; i < insert.size(); ++i) {
         if (insert[i] == '\\' && i + 1 < insert.size() && (insert[i + 1] == '$' || insert[i + 1] == '}')) {
             ++i;
+            continue;
+        }
+        if (insert[i] == '}' && openDefaults > 0) {
+            --openDefaults;
             continue;
         }
         if (insert[i] != '$' || i + 1 >= insert.size())
@@ -462,12 +467,17 @@ std::optional<std::string> badStops(std::string_view insert)
             i = j - 1;
             continue;
         }
-        if (j < insert.size() && insert[j] == ':')
-            j = insert.find('}', j);
+        if (j < insert.size() && insert[j] == ':') {
+            ++openDefaults;
+            i = j;
+            continue;
+        }
         if (j >= insert.size() || insert[j] != '}')
             return "\"${\" has no closing \"}\"";
         i = j;
     }
+    if (openDefaults > 0)
+        return "\"${\" has no closing \"}\"";
     return std::nullopt;
 }
 
