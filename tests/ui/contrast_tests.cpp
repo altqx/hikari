@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QPointer>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
@@ -12,6 +13,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 
 Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
@@ -322,6 +324,8 @@ class ContrastTests : public QObject {
                                      .arg(quick->property("naturalWidth").toInt());
             for (const QString &label : cutLabelsUnder(group))
                 cut << QStringLiteral("%1: %2 \"%3\"").arg(name, pathOf(group), label);
+            if (QQuickItem *box = group->parentItem(); box && box->inherits("QQuickLayout") && group->x() + group->width() > box->width() + 0.5)
+                cut << QStringLiteral("%1: %2 is %3 wide in a %4 layout").arg(name, pathOf(group)).arg(group->width()).arg(box->width());
             group->setProperty("currentIndex", chosen);
         }
         return cut;
@@ -398,6 +402,19 @@ private slots:
             }
             if (quick)
                 quick->hide();
+        }
+        for (const char *type : {"AllTagsEditionDialog", "ShapesEditionDialog"}) {
+            QQmlComponent component(engine);
+            component.setData(QStringLiteral("import Hikari.Ui\n%1 {}").arg(QLatin1String(type)).toUtf8(), QUrl());
+            std::unique_ptr<QQuickWindow> dialog(qobject_cast<QQuickWindow *>(component.create()));
+            QVERIFY2(dialog, qPrintable(component.errorString()));
+            for (QQuickItem *advanced : dialog->contentItem()->findChildren<QQuickItem *>(QStringLiteral("tagsAdvanced")))
+                advanced->setProperty("expanded", true);
+            dialog->show();
+            QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+            QTest::qWait(50);
+            cut << cutSegmentLabels(dialog.get(), QLatin1String(type));
+            shoot(dialog.get(), QStringLiteral("segments-") + QLatin1String(type));
         }
         QVERIFY2(cut.isEmpty(), qPrintable(QStringLiteral("%1 segment labels cut:\n").arg(cut.size()) + cut.join(u'\n')));
     }
