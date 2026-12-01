@@ -9591,7 +9591,6 @@ ApplicationWindow {
             QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
             QTRY_VERIFY2(dock->property("isOpen").toBool(), name);
         }
-        QTRY_COMPARE(window->size(), size);
         QQuickItem *area = item("dockingArea");
         auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
         QList<QObject *> docks;
@@ -9620,15 +9619,30 @@ ApplicationWindow {
             findDocked();
             unreachable.clear();
             const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
+            const auto box = [](QQuickItem *it) {
+                if (!it)
+                    return QStringLiteral("none");
+                const QRect r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height())).toRect();
+                return QStringLiteral("%1x%2+%3+%4").arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y());
+            };
             for (QObject *dock : std::as_const(docks))
-                if (!headerAndMenuButtonInside(dock, areaRect, deadline))
-                    unreachable << dock->property("uniqueName").toString();
+                if (!headerAndMenuButtonInside(dock, areaRect, deadline)) {
+                    const QString panel = dock->property("uniqueName").toString();
+                    unreachable << QStringLiteral("%1 (tab %2, header %3)").arg(panel, box(tabTitled(dock->property("title").toString())),
+                                                                              box(dockHeader(panel)));
+                }
             return unreachable.isEmpty();
         };
         const auto places = [&] {
             const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
-            QString out = QStringLiteral("area %1x%2 layout minimum %3x%4;").arg(area->width()).arg(area->height())
-                              .arg(least.width()).arg(least.height());
+            const auto bar = [&](const char *name) {
+                QQuickItem *side = item(name);
+                return side && side->isVisible() ? QString::number(side->width()) : QStringLiteral("hidden");
+            };
+            QString out = QStringLiteral("window %1x%2 (minimum %3x%4), side bars %5 | %6; area %7x%8 layout minimum %9x%10;")
+                              .arg(window->width()).arg(window->height()).arg(window->minimumWidth()).arg(window->minimumHeight())
+                              .arg(bar("leftSideBar"), bar("rightSideBar"))
+                              .arg(area->width()).arg(area->height()).arg(least.width()).arg(least.height());
             for (const QString &panel : std::as_const(docked)) {
                 const QRect place = docking->placeInLayout(panel);
                 const QSize panelLeast = docking->minimumSize(panel);
@@ -9637,6 +9651,11 @@ ApplicationWindow {
             }
             return out;
         };
+        const auto heldOnScreen = [&] {
+            return window->width() >= size.width() && window->height() >= size.height()
+                && window->screen()->availableGeometry().contains(window->geometry());
+        };
+        QTRY_VERIFY2(heldOnScreen(), qPrintable(places()));
         QTRY_VERIFY2(fits(), qPrintable(places()));
         const QDeadlineTimer deadline(std::chrono::seconds(10));
         while (!reach(deadline) && !deadline.hasExpired())

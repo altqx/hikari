@@ -1709,6 +1709,7 @@ private slots:
             } else {
                 QVERIFY(tab->property("cutOff").toBool());
                 QVERIFY(tab->width() < tab->property("naturalWidth").toReal());
+                QVERIFY(tab->width() >= std::min(tab->property("naturalWidth").toReal(), bar->property("cutOffTabWidth").toReal()));
                 QVERIFY(tab->clip());
                 QVERIFY(fade->isVisible());
                 QCOMPARE(fade->width(), qMin(20.0, tab->width() - 1));
