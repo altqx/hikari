@@ -30,7 +30,7 @@ public:
     void write(const application::SettingDefinition &setting, const application::SettingValue &value) override;
     void remove(const application::SettingDefinition &setting) override;
 
-    void flush();
+    bool flush();
 
     struct Reloaded {
         std::vector<std::string> changed; // setting ids whose value changed

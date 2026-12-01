@@ -1062,7 +1062,7 @@ void SettingsFiles::queueFlush(int delayMs)
     });
 }
 
-void SettingsFiles::flush()
+bool SettingsFiles::flush()
 {
     m_flushQueued = false;
     if (m_conversionPending) {
@@ -1070,11 +1070,13 @@ void SettingsFiles::flush()
                                   return writeConversion();
                               }) == application::Conversion::Failed;
         if (m_conversionPending)
-            return;
+            return false;
     }
+    bool written = true;
     for (const File file : {Hotkeys, State, Settings})
         if (m_dirty[file])
-            writeFile(file);
+            written = writeFile(file) && written;
+    return written;
 }
 
 SettingsFiles::Reloaded SettingsFiles::reloadSettings()

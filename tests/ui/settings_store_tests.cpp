@@ -406,7 +406,7 @@ private slots:
         QCOMPARE(buttons.button(0).icon, QStringLiteral("tag-bold"));
         again.reset("editor.tagButton5");
         again.reset("editor.tagButton3");
-        again.sync();
+        QVERIFY(again.sync());
         QCOMPARE(int(tomlOf(file)["editor"]["tagButton"].as_array()->size()), 1);
     }
 
@@ -968,7 +968,7 @@ private slots:
         const QString file = dir.filePath(QStringLiteral("settings.toml"));
         SettingsStore store(file);
         store.set("audio.volume", 70);
-        store.sync();
+        QVERIFY(store.sync());
         QVERIFY(readAll(file).contains("volume = 70"));
         HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(file.utf16()), GENERIC_READ,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -978,7 +978,7 @@ private slots:
             CloseHandle(held);
         });
         store.set("audio.volume", 40);
-        store.sync();
+        QVERIFY(store.sync());
         release.join();
         QVERIFY(readAll(file).contains("volume = 40"));
         QVERIFY(!QFileInfo::exists(file + QStringLiteral(".writing")));
@@ -994,7 +994,7 @@ private slots:
         const QString file = dir.filePath(QStringLiteral("settings.toml"));
         SettingsStore store(file);
         store.set("audio.volume", 70);
-        store.sync();
+        QVERIFY(store.sync());
         HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(file.utf16()), GENERIC_READ,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         QVERIFY(held != INVALID_HANDLE_VALUE);
@@ -1003,7 +1003,7 @@ private slots:
             CloseHandle(held);
         });
         store.set("audio.volume", 40);
-        store.sync();
+        QVERIFY(!store.sync());
         QVERIFY(readAll(file).contains("volume = 70"));
         QTRY_VERIFY_WITH_TIMEOUT(readAll(file).contains("volume = 40"), 10000);
         release.join();
@@ -1019,12 +1019,12 @@ private slots:
         const QString file = dir.filePath(QStringLiteral("settings.toml"));
         SettingsStore store(file);
         store.set("audio.volume", 70);
-        store.sync();
+        QVERIFY(store.sync());
         QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::ReadUser));
         store.set("audio.volume", 40);
         QElapsedTimer took;
         took.start();
-        store.sync();
+        QVERIFY(!store.sync());
         QVERIFY2(took.elapsed() < 500, qPrintable(QStringLiteral("%1 ms").arg(took.elapsed())));
         QVERIFY(readAll(file).contains("volume = 70"));
         QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
