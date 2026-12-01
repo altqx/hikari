@@ -1189,7 +1189,7 @@ Pane {
                         id: recorderSlot
                         implicitWidth: macroItem.recordingHere ? recorderField.implicitWidth : keysButton.implicitWidth
                         implicitHeight: macroItem.recordingHere ? recorderField.implicitHeight : keysButton.implicitHeight
-                        Layout.preferredWidth: implicitWidth
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
                         Button {
                             id: keysButton
                             objectName: "keys_" + macroItem.row.index + "_" + macroItem.row.macro.ordinal

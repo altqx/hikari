@@ -42108,6 +42108,9 @@ private slots:
         QTRY_COMPARE(item("videoStatus")->property("text").toString(),
                      QStringLiteral("frame %1 / %2").arg(video.frame()).arg(video.frameCount()));
         QVERIFY(item("videoTransport")->height() >= 34);
+        QQuickItem *timeButton = item("videoTime");
+        QTRY_VERIFY2(timeButton->width() >= timeButton->implicitWidth(),
+                     qPrintable(QStringLiteral("%1 of %2").arg(timeButton->width()).arg(timeButton->implicitWidth())));
 
         const int start = video.frame();
         auto *field = item("videoTimeField");

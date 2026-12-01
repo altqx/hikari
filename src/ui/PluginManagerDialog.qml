@@ -1053,7 +1053,7 @@ DialogWindow {
                         textFormat: Text.PlainText
                         font: dialog.fontAt(15, Font.DemiBold)
                         elide: Text.ElideRight
-                        Layout.preferredWidth: implicitWidth
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
                         Layout.minimumWidth: 40
                     }
                     Badge {
