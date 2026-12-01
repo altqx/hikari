@@ -69,7 +69,7 @@ FocusScope {
     }
     function titleOf(state) {
         const name = automation ? automation.runTitle : ""
-        return state === "problems" ? qsTr("%1 named problems").arg(name)
+        return state === "problems" ? qsTr("%1 reported problems").arg(name)
              : state === "cancelled" ? qsTr("%1 cancelled").arg(name)
              : state === "failed" ? qsTr("%1 failed").arg(name) : name
     }

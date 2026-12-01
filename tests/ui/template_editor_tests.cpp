@@ -2971,11 +2971,13 @@ private slots:
         activate(*firstKaraoke());
         editor->setShown(true);
         showPanel();
-        auto *notice = item(QStringLiteral("templatePreviewTrust"));
+        auto *notice = item(QStringLiteral("templateTrustBar"));
         QTRY_VERIFY(notice->isVisible());
-        QVERIFY(!item(QStringLiteral("templatePreviewEmpty"))->isVisible());
+        QCOMPARE(notice->property("asking").toString(), QStringLiteral("In this file, %1 templates run Lua code.").arg(editor->templateCount()));
+        QCOMPARE(textOf(QStringLiteral("templatePreviewEmpty")),
+                 QStringLiteral("Nothing runs until you trust the file’s Lua: choose Preview in the bar above."));
         QCOMPARE(templater->previews, 0);
-        click(item(QStringLiteral("templatePreviewTrustButton")));
+        click(notice->findChild<QQuickItem *>(QStringLiteral("luaTrustPreview")));
         QVERIFY(editor->trusted());
         QVERIFY(previewCame());
         QTRY_VERIFY(!notice->isVisible());

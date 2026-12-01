@@ -217,7 +217,12 @@ QString Report::recordText() const
     if (!record)
         return {};
     QStringList lines;
-    if (record->freeze())
+    if (record->slowStart())
+        lines << QStringLiteral("Slow start") << QStringLiteral("  The window took %1 s to show, %2")
+                                                     .arg(record->seconds)
+                                                     .arg(record->version)
+              << QStringLiteral("  Main thread:");
+    else if (record->freeze())
         lines << QStringLiteral("Freeze") << QStringLiteral("  The window did not respond for %1 s, %2")
                                                  .arg(record->seconds)
                                                  .arg(record->version)
@@ -551,7 +556,11 @@ Issue Issue::fromReport(const Report &report, const QString &note)
     Issue issue;
     issue.kind = Bug;
     if (report.record)
-        issue.title = report.record->freeze()
+        issue.title = report.record->slowStart()
+                          ? QStringLiteral("Slow start: the window took %1 s to show in %2")
+                                .arg(report.record->seconds)
+                                .arg(report.system.version)
+                      : report.record->freeze()
                           ? QStringLiteral("Freeze: the window did not respond for %1 s in %2")
                                 .arg(report.record->seconds)
                                 .arg(report.system.version)

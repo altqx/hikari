@@ -112,6 +112,27 @@ Window {
 }
 )";
 
+const QByteArray kCardQml = R"(
+import QtQuick
+import QtQuick.Layouts
+import Hikari.Ui
+Window {
+    width: 400; height: 480
+    HomeCard {
+        objectName: "card"
+        width: 300; height: 120
+        Text {
+            objectName: "words"
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: "Styles, fonts and timing all live in one window. Open a script, pick a style, nudge a line and play it back; "
+                  + "the preview follows every change while the video keeps its place. Collect fonts gathers what a release "
+                  + "needs, and the checks flag lines that overlap, run too fast or leave the screen."
+        }
+    }
+}
+)";
+
 QQuickItem *findItem(QQuickItem *root, const QString &name)
 {
     if (root->objectName() == name)
@@ -429,6 +450,40 @@ private slots:
         QVERIFY(inHome("homePlugins").left() > inHome("homeWhatsNew").right());
         QVERIFY(QRectF(0, 0, home->width(), home->height()).contains(inHome("homeRecentList")));
         shoot(QStringLiteral("home-narrow"));
+    }
+
+    void aScrollingCardKeepsItsTextWidthAndPutsTheBarInItsPadding()
+    {
+        QQmlComponent component(engine.get());
+        component.setData(kCardQml, QUrl(QStringLiteral("qrc:/home-card-test.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QQuickWindow> cardWindow(qobject_cast<QQuickWindow *>(component.create()));
+        QVERIFY(cardWindow);
+        cardWindow->show();
+        QVERIFY(QTest::qWaitForWindowExposed(cardWindow.get()));
+        QQuickItem *card = findItem(cardWindow->contentItem(), QStringLiteral("card"));
+        QQuickItem *words = findItem(card, QStringLiteral("words"));
+        QQuickItem *bar = findItem(card, QStringLiteral("homeCardScrollBar"));
+        QVERIFY(card && words && bar);
+        const qreal padding = card->property("padding").toReal();
+        bool scrolled = false;
+        bool still = false;
+        for (int height = 40; height <= 400; height += 2) {
+            card->setHeight(height);
+            QVERIFY2(QQuickTest::qWaitForPolish(cardWindow.get(), 2000), qPrintable(QString::number(height)));
+            QCOMPARE(words->width(), card->width() - 2 * padding);
+            const bool scrolls = card->property("scrolls").toBool();
+            QCOMPARE(bar->isVisible(), scrolls);
+            if (!scrolls) {
+                still = true;
+                continue;
+            }
+            scrolled = true;
+            const QRectF barRect = bar->mapRectToItem(card, QRectF(0, 0, bar->width(), bar->height()));
+            const qreal textRight = words->mapToItem(card, QPointF(words->width(), 0)).x();
+            QVERIFY2(barRect.left() >= textRight && barRect.right() <= card->width(), qPrintable(QString::number(height)));
+        }
+        QVERIFY(scrolled && still);
     }
 
     void continueShowsOneStateInOrder()

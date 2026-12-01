@@ -12,6 +12,7 @@ Pane {
     property var automation: null
     signal showLineRequested(var id)
     signal detailsRequested(int runId)
+    signal trustGuideRequested()
     implicitWidth: 520
     implicitHeight: 640
     padding: 0
@@ -194,6 +195,20 @@ Pane {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        LuaTrustBar {
+            id: trustBar
+            objectName: "templateTrustBar"
+            visible: root.controller.available && !root.controller.trusted && root.controller.templateCount > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            asking: root.controller.templateCount === 1
+                    ? qsTr("In this file, 1 template runs Lua code.")
+                    //: Details of the Lua trust bar over the Template editor: "In this file, 3 templates run Lua code."
+                    : qsTr("In this file, %1 templates run Lua code.").arg(root.controller.templateCount)
+            onTrustRequested: root.controller.trustDocument()
+            onGuideRequested: root.trustGuideRequested()
+        }
 
         Label {
             objectName: "templateUnavailable"
@@ -864,38 +879,17 @@ Pane {
                                     onTapped: root.previewUnfolded = !root.previewUnfolded
                                 }
                             }
-                            RowLayout {
-                                id: trustRow
-                                objectName: "templatePreviewTrust"
-                                visible: !previewSection.folded && !root.controller.trusted && root.controller.source !== 0
-                                         && root.controller.templateCount > 0
-                                Layout.fillWidth: true
-                                spacing: 8
-                                Label {
-                                    objectName: "templatePreviewTrustText"
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.Wrap
-                                    color: Theme.muted
-                                    text: qsTr("This file’s templates run Lua code with your rights. Preview them if you trust the file.")
-                                }
-                                Button {
-                                    objectName: "templatePreviewTrustButton"
-                                    text: qsTr("Preview")
-                                    icon.source: IconTheme.image("play-line", enabled ? IconTheme.normal : IconTheme.disabled,
-                                                                 enabled ? IconTheme.accent : IconTheme.disabled, false)
-                                    icon.color: "transparent"
-                                    onClicked: root.controller.trustDocument()
-                                }
-                            }
                             Label {
                                 objectName: "templatePreviewEmpty"
-                                visible: !previewSection.folded && !trustRow.visible
-                                         && (root.controller.source === 0 || !root.controller.hasPreview)
+                                visible: !previewSection.folded
+                                         && (root.controller.source === 0 || !root.controller.hasPreview || trustBar.visible)
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
                                 color: Theme.muted
                                 text: root.controller.templateCount === 0
                                       ? qsTr("No templates yet. Add one with New to preview it here.")
+                                      : trustBar.visible && root.controller.source !== 0
+                                      ? qsTr("Nothing runs until you trust the file’s Lua: choose Preview in the bar above.")
                                       : root.controller.sourceUnknown
                                       ? qsTr("These templates made the active line without a karaoke line. Apply them to the whole file to preview it.")
                                       : root.controller.source === 0

@@ -316,6 +316,43 @@ private slots:
         application = nullptr;
     }
 
+    void luaTrustBarIsReadable_data()
+    {
+        QTest::addColumn<int>("code");
+        for (const auto code : theme::kCodes)
+            QTest::newRow(qPrintable(theme::codeName(code))) << int(code);
+    }
+    void luaTrustBarIsReadable()
+    {
+        QFETCH(int, code);
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        settings.setValue(QStringLiteral("appearance.theme"), theme::codeName(theme::Code(code)));
+        auto *controls = root()->property("palette").value<QObject *>();
+        QTRY_COMPARE(controls->property("window").value<QColor>(), theme::current().roles.panel);
+        QQmlComponent component(engine);
+        component.setData("import Hikari.Ui\nLuaTrustBar { width: 900; height: 34; asking: \"In this graph, the Lua node sweep runs code.\" }",
+                          QUrl());
+        std::unique_ptr<QQuickItem> bar(qobject_cast<QQuickItem *>(component.create()));
+        QVERIFY2(bar, qPrintable(component.errorString()));
+        bar->setParentItem(window->contentItem());
+        bar->setZ(1000);
+        QTest::qWait(50);
+        QStringList problems = unreadableUnder(bar.get(), QStringLiteral("luaTrustBar"));
+        shoot(window, QStringLiteral("lua-trust-bar"));
+        auto *details = bar->findChild<QObject *>(QStringLiteral("luaTrustDetailsPopover"));
+        QVERIFY(details);
+        QVERIFY(QMetaObject::invokeMethod(bar->findChild<QObject *>(QStringLiteral("luaTrustDetails")), "clicked"));
+        QTRY_VERIFY(details->property("opened").toBool());
+        auto *content = details->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && content->parentItem());
+        problems << unreadableUnder(content->parentItem(), QStringLiteral("luaTrustDetails"));
+        QMetaObject::invokeMethod(details, "close");
+        QTRY_VERIFY(!details->property("visible").toBool());
+        if (!problems.isEmpty())
+            QFAIL(qPrintable(problems.join(QLatin1Char('\n'))));
+    }
+
     void menuAndDialogTextIsReadable_data()
     {
         QTest::addColumn<int>("code");

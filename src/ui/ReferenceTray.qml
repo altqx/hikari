@@ -82,7 +82,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.fillHeight: true
             focus: true
-            mutedNumberAndStart: true
+            mutedNumberAndTimes: true
             Accessible.role: Accessible.Table
             accessibleName: qsTr("Reference lines (protected, read-only)")
             model: tray.shell.referenceLines
