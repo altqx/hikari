@@ -241,7 +241,7 @@ ColumnLayout {
             IconToolButton {
                 objectName: "nodeDisconnect_" + editor.name
                 visible: editor.wired
-                iconRole: "remove"
+                iconRole: "node-disconnect"
                 text: qsTr("Disconnect")
                 enabled: editor.editable
                 onClicked: editor.controller.disconnectInput(editor.node, editor.name)

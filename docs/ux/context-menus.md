@@ -796,7 +796,7 @@ The Grid's ⋯ button, a right-click on its header tab, the Menu key and Shift+F
   - Filter (filter)
   - Turn off filtering (filter-off)
   - ──
-  - [x] Hide selected lines (filter) (was “Hide selected lines”)
+  - [x] Filter hides selected lines (was “Hide selected lines”)
   - [x] Hide comments
   - Hide lines with styles (styles)
   - [x] Show unconfirmed
@@ -827,7 +827,7 @@ Changes:
 
 - Filtering ▸, Columns ▸ and Ignore filtering move here from the row menu: they change the view, not the clicked lines.
 - Filtering ▸ starts with the two commands, then what to hide or show, then how filtering behaves.
-- The filter check is “Hide selected lines (filter)”, so it no longer shares its name with the one-off action.
+- The filter check is “Filter hides selected lines”, and the one-off action is “Hide selected lines now”, in the menu, Settings › Shortcuts and the command palette alike ([#1575](https://github.com/altqx/hikari/issues/1575)).
 - Shared panel rows: Float replaces Undock, and Close sits alone after a separator (menu 16).
 
 Approved:
@@ -1565,7 +1565,7 @@ Approved on [#563](https://github.com/altqx/hikari/issues/563#issuecomment-66160
 | --- | --- | --- |
 | Filtering ▸, Ignore filtering | Grid: right-click a row | Grid ⋯ (menu 3) |
 | Hide columns ▸ | Grid: right-click a row | Grid ⋯ › Columns ▸ and the header's right-click (menus 2, 3) |
-| Hide selected lines (action) | Grid: right-click a row | Hotkey GRID_HIDE_SELECTED and command search |
+| Hide selected lines (action) | Grid: right-click a row | Hotkey GRID_HIDE_SELECTED and the command palette, as “Hide selected lines now” |
 | Set new FPS, Set FPS from video | Grid: right-click a row | Subtitles › Set FPS ▸ (menu 28) |
 | Load subtitles from an MKV/OGM file | Grid: right-click a row | File › Import subtitles from MKV… (menu 28) |
 | Font collector | Grid: right-click a row | Subtitles › Font collector (already there) |

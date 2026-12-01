@@ -120,7 +120,17 @@ KDDWViews.TabBarBase {
         return sum
     }
     readonly property real selectedNaturalWidth: currentTab ? currentTab.naturalWidth : 0
-    readonly property real toolbarRoom: Math.max(0, width - selectedNaturalWidth - 12)
+    readonly property real cutOffTabWidth: 32
+    readonly property real othersLeastWidth: {
+        let sum = 0
+        for (let i = 0; i < tabRepeater.count; ++i) {
+            const tab = tabRepeater.itemAt(i)
+            if (tab && !tab.selected)
+                sum += tab.leastWidth
+        }
+        return sum
+    }
+    readonly property real toolbarRoom: Math.max(0, width - selectedNaturalWidth - othersLeastWidth - 12)
     Row {
         id: tabRow
         visible: !root.titleMode
@@ -138,6 +148,7 @@ KDDWViews.TabBarBase {
                 readonly property bool hovered: root.tabBarCpp !== null && root.tabBarCpp.hoveredTabIndex === index
                 readonly property real trailingSpace: selected ? root.menuInset + menuButton.width + root.menuInset : 10
                 readonly property real naturalWidth: Math.ceil(10 + boldMetrics.advanceWidth + trailingSpace)
+                readonly property real leastWidth: Math.min(naturalWidth, root.cutOffTabWidth)
                 readonly property bool cutOff: !selected && root.naturalTabsWidth > root.width - root.slotWidth
                 objectName: "dockTab" + index
                 height: root.height
@@ -147,7 +158,10 @@ KDDWViews.TabBarBase {
                         return naturalWidth
                     const others = root.naturalTabsWidth - root.selectedNaturalWidth
                     const left = Math.max(0, root.width - root.slotWidth - root.selectedNaturalWidth)
-                    return Math.floor(naturalWidth * left / Math.max(1, others))
+                    if (left < root.othersLeastWidth)
+                        return Math.floor(leastWidth * left / root.othersLeastWidth)
+                    const spare = left - root.othersLeastWidth
+                    return leastWidth + Math.floor((naturalWidth - leastWidth) * spare / Math.max(1, others - root.othersLeastWidth))
                 }
                 activeFocusOnTab: (selected && !root.titleMode) || activeFocus
                 Accessible.role: Accessible.PageTab
@@ -264,7 +278,9 @@ KDDWViews.TabBarBase {
         anchors.right: parent.right
         anchors.rightMargin: 4
         height: parent.height
-        width: toolbar ? Math.min(toolbar.implicitWidth, root.toolbarRoom) : 0
+        readonly property bool fits: toolbar !== null && toolbar.implicitWidth <= root.toolbarRoom
+        visible: fits
+        width: fits ? toolbar.implicitWidth : 0
     }
 
     MouseArea {

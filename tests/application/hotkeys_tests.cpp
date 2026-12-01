@@ -300,6 +300,14 @@ TEST(Hotkeys, ActionTableIsLegacyIdsAndTheMigrationMap)
     EXPECT_EQ(kGlobalQuit, ids().at("GLOBAL_QUIT"));
 }
 
+TEST(Hotkeys, TheOneOffHideAndTheSelectionFilterHaveTheirOwnNames)
+{
+    EXPECT_EQ(hotkeyIdOf("GRID_HIDE_SELECTED"), 4535);
+    EXPECT_EQ(hotkeyIdOf("GRID_FILTER_BY_SELECTIONS"), 4538);
+    EXPECT_EQ(hotkeyName(4535), "Hide selected lines now");
+    EXPECT_EQ(hotkeyName(4538), "Filter hides selected lines");
+}
+
 TEST(Hotkeys, AltF4ClosesTheWindowAndExitHasNoDefault)
 {
     EXPECT_EQ(hotkeyName(kGlobalCloseWindow), "Close window");
