@@ -1,6 +1,7 @@
 #include "hikari/app/hang_watchdog.h"
 
 #include <QFile>
+#include <QQuickWindow>
 #include <QThread>
 
 #include <chrono>
@@ -141,6 +142,19 @@ void HangWatchdog::forgetRenderThread()
     m_renderId.store({});
 }
 
+void HangWatchdog::watchWindow(QQuickWindow *window)
+{
+    connect(window, &QQuickWindow::beforeSynchronizing, this, [this] { recordRenderThread(); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::sceneGraphInvalidated, this, [this] { forgetRenderThread(); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::frameSwapped, this, [this] { firstFrameShown(); },
+            Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
+}
+
+QString HangWatchdog::typeFor(bool startup, qint64 stuckMs) const
+{
+    return QLatin1String(startup && stuckMs < m_config.startLimitMs ? crash::kSlowStartType : crash::kFreezeType);
+}
+
 void HangWatchdog::watch()
 {
     bool frozen = false;
@@ -166,15 +180,18 @@ void HangWatchdog::watch()
             if (m_render)
                 record.renderFrames = captureStack(*m_render);
             record.startup = !m_shown.load();
+            record.type = typeFor(record.startup, now - beat);
             crash::write(m_config.recordPath, record);
             written = now;
         } else if (beat > frozenFrom) {
             frozen = false;
             QFile::remove(m_config.recordPath);
             record.seconds = std::max(int((beat - frozenFrom) / 1000), m_config.thresholdMs / 1000);
+            record.type = typeFor(record.startup, beat - frozenFrom);
             QMetaObject::invokeMethod(this, [this, record] { emit recovered(record); }, Qt::QueuedConnection);
         } else if (now - written >= kRewriteMs) {
             record.seconds = int((now - frozenFrom) / 1000);
+            record.type = typeFor(record.startup, now - frozenFrom);
             crash::write(m_config.recordPath, record);
             written = now;
         }

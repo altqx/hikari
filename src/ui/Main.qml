@@ -88,6 +88,7 @@ ApplicationWindow {
     required property var review
     required property var agent
     required property var inlineAi
+    required property var skills
     required property var hotkeys
     required property var settingsImport
     required property VisualToolsController visualTools
@@ -840,6 +841,7 @@ ApplicationWindow {
         root.sendShrinkableWidth()
     }
     readonly property int sideBarsWidth: (root.leftSideBarShown ? leftSideBar.width : 0) + (root.rightSideBarShown ? rightSideBar.width : 0)
+    property int sideBarRefits: 0
     readonly property int sideBarsLeast: ((root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)) * SideBarModel.minimumWidth
     onSideBarsWidthChanged: if (root.arrangementSettled) root.sendShrinkableWidth()
     property int sentShrinkableWidth: -1
@@ -850,7 +852,8 @@ ApplicationWindow {
     }
     function sideBarRoom() {
         const shown = (root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)
-        const middleLeast = root.arrangementSettled ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
+        const middleLeast = root.arrangementSettled && root.sideBarRefits >= 0
+                            ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
         return Math.floor(Math.max(SideBarModel.minimumWidth, (root.width - middleLeast) / Math.max(1, shown)))
     }
     function sideBarWidth(width) {
@@ -1203,6 +1206,10 @@ ApplicationWindow {
     }
     Connections {
         target: Docking
+        function onLayoutMinimumChanged() {
+            if (root.arrangementSettled && Docking.layoutMinimumSize(dockingArea.uniqueName).width > dockingArea.width)
+                ++root.sideBarRefits
+        }
         function onLayoutChangeRefused() {
             if (root.lockRefusalShown)
                 return
@@ -6701,6 +6708,9 @@ ApplicationWindow {
                     Accessible.role: Accessible.Graphic
                     Accessible.name: qsTranslate("HikariSub.Audio", "Audio display")
                     Accessible.description: root.audio.status
+                    onSplitHoverChanged: splitHover
+                                         ? StatusHelp.show(audioDisplay, qsTranslate("HikariSub.Audio", "Click to split here"))
+                                         : StatusHelp.hide(audioDisplay)
                 }
                 Item {
                     id: audioTapLane
@@ -9402,6 +9412,7 @@ ApplicationWindow {
                     automation: root.automation
                     onShowLineRequested: id => root.shell.activateLine(id)
                     onDetailsRequested: runId => root.openAutomationRun(runId)
+                    onTrustGuideRequested: root.nodeEffects.openTrustGuide()
                 }
             }
         }
@@ -11458,6 +11469,7 @@ ApplicationWindow {
                 crashReports: root.crashReports
                 ai: root.aiSettings
                 inlineAi: root.inlineAi
+                skills: root.skills
                 colourPicker: root.colourPicker
                 tagButtons: root.tagButtons
                 importer: root.settingsImport
@@ -11922,7 +11934,10 @@ ApplicationWindow {
             root.workspaceLayout.resumeMode("Karaoke")
         if (root.app.gettingStartedDue())
             root.afterFirstFrame(() => root.lazy(gettingStartedDialogLoader).openSetup())
-        root.afterFirstFrame(() => gridMenu.build())
+        root.afterFirstFrame(() => {
+            gridMenu.build()
+            root.prepareMenusFrom(0)
+        })
         if (root.shellWindow === 0 && root.automationReset?.due)
             Qt.callLater(() => root.lazy(automationResetDialogLoader).open())
         if (root.shellWindow === 0 && root.crashReports.pending.length > 0
@@ -12248,7 +12263,7 @@ ApplicationWindow {
         let built = false
         for (let i = 0; i < appMenus.count; ++i) {
             const menu = appMenus.menuAt(i)
-            built = built || !menu.lazyItems
+            built = built || !menu.lazyItems?.placed
             menu.build()
         }
         return built
@@ -12257,8 +12272,19 @@ ApplicationWindow {
         const built = root.buildAppMenus()
         return ShellMenus.buildAll(root) || built
     }
+    Item {
+        id: unplacedMenuRows
+        visible: false
+    }
+    function prepareMenusFrom(index) {
+        if (index >= appMenus.count)
+            return
+        appMenus.menuAt(index).prepare(unplacedMenuRows)
+        Qt.callLater(() => root.prepareMenusFrom(index + 1))
+    }
     function commandMenus() {
-        root.buildAppMenus()
+        for (let i = 0; i < appMenus.count; ++i)
+            appMenus.menuAt(i).prepare(unplacedMenuRows)
         gridMenu.build()
         const symbolOf = new Map()
         const actions = root.globalActions()
@@ -12266,13 +12292,21 @@ ApplicationWindow {
             symbolOf.set(actions[s], s)
         const plain = text => text.replace(/&(&?)/g, "$1")
         const out = {}
+        const rowsOf = menu => {
+            if (menu.lazyItems && !menu.lazyItems.placed)
+                return menu.lazyItems.items
+            const rows = []
+            for (let i = 0; i < menu.count; ++i)
+                rows.push(menu.itemAt(i))
+            return rows
+        }
         const walk = (menu, path) => {
-            for (let i = 0; i < menu.count; ++i) {
-                const item = menu.itemAt(i)
+            for (const item of rowsOf(menu)) {
                 if (!item)
                     continue
-                if (item.subMenu) {
-                    walk(item.subMenu, path.concat(plain(item.subMenu.title)))
+                const subMenu = item instanceof Menu ? item : item.subMenu
+                if (subMenu) {
+                    walk(subMenu, path.concat(plain(subMenu.title)))
                     continue
                 }
                 const symbol = item.command || symbolOf.get(item.action)

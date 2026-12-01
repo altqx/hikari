@@ -634,21 +634,13 @@ QVariantList NodeEffectsController::nodes() const
             }
         }
         QVariantList fieldRows;
-        if (spec)
-            for (const application::FieldSpec &f : spec->fields) {
-                using enum application::FieldKind;
-                const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const application::PortSpec &p) {
-                    return p.name == f.name;
-                });
-                if (isPort || f.kind == Graph || f.kind == Ports || (n.type == kLua && f.name == "code") ||
-                    (n.type == "tags.tag" && f.name == "tag"))
-                    continue;
-                const Json value = application::nodeField(n, f.name);
-                fieldRows << QVariantMap{{QStringLiteral("name"), qstr(f.name)},
-                                         {QStringLiteral("kind"), kindName(f.kind)},
-                                         {QStringLiteral("text"), constantText(value)},
-                                         {QStringLiteral("value"), variantOf(value)}};
-            }
+        for (const application::FieldSpec *f : application::cardFields(n)) {
+            const Json value = application::nodeField(n, f->name);
+            fieldRows << QVariantMap{{QStringLiteral("name"), qstr(f->name)},
+                                     {QStringLiteral("kind"), kindName(f->kind)},
+                                     {QStringLiteral("text"), constantText(value)},
+                                     {QStringLiteral("value"), variantOf(value)}};
+        }
         QString title = nodeTitle(n.type);
         if (n.type == "tags.tag")
             title += QStringLiteral(" \\") + constantText(application::nodeField(n, "tag"));

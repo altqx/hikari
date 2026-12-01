@@ -253,7 +253,8 @@ bool exceptionsConform(const QJsonValue &value)
             return false;
     const auto typeOf = [&list](int i) { return list.at(i).toObject().value(QStringLiteral("type")).toString(); };
     return list.size() == 1 ||
-           (typeOf(0) == QLatin1String(crash::kFreezeType) && typeOf(1) == QLatin1String(crash::kFreezeRenderThreadType));
+           ((typeOf(0) == QLatin1String(crash::kFreezeType) || typeOf(0) == QLatin1String(crash::kSlowStartType)) &&
+            typeOf(1) == QLatin1String(crash::kFreezeRenderThreadType));
 }
 
 bool debugImagesConform(const QJsonValue &value)

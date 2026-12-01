@@ -1435,6 +1435,10 @@
         <translation>ஒவ்வொரு அசையும்</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>இங்கே பிரிக்கச் சொடுக்கவும்</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>விசையைப் பிடித்திருக்கவும்: விடுவித்தால் இடைவெளி விடப்படும்</translation>
     </message>
@@ -11917,6 +11921,33 @@ Failed to copy %2 fonts.</source>
     </message>
 </context>
 <context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>இந்தக் கோப்பு உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகிறது.</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>முன்னோட்டம்</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>Lua நம்பிக்கை</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>கோப்பை நம்பினால், முன்னோட்டமிடும்போதும் பயன்படுத்தும்போதும் அதன் Lua குறியீடு இயங்கும். அது உங்கள் உரிமைகளுடன் இயங்குவதால் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் நீக்கவும் முடியும்.</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>வழிகாட்டியில் Lua நம்பிக்கை</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.MainWindow</name>
     <message>
         <source>%1 - HikariSub</source>
@@ -14300,6 +14331,16 @@ Failed to copy %2 fonts.</source>
         <translation>பெரிதாக்கு</translation>
     </message>
     <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>இந்த வரைபடத்தில், “%1” என்ற முனையில் Lua குறியீடு இயங்குகிறது.</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>இந்த வரைபடத்தில், “%1” என்ற முனைகளில் Lua குறியீடு இயங்குகிறது.</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14982,10 +15023,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -26423,6 +26460,15 @@ Styles deleted:
         <translation>வார்ப்புருக்களைப் பயன்படுத்து</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>இந்தக் கோப்பில் 1 வார்ப்புரு Lua குறியீட்டை இயக்குகிறது.</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>இந்தக் கோப்பில் %1 வார்ப்புருக்கள் Lua குறியீட்டை இயக்குகின்றன.</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது · %1 %</translation>
@@ -26509,7 +26555,7 @@ Styles deleted:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>இந்தக் கோப்பின் வார்ப்புருக்கள் உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகின்றன. இந்தக் கோப்பை நீங்கள் நம்பினால் அவற்றை முன்னோட்டமிடவும்.</translation>
+        <translation type="vanished">இந்தக் கோப்பின் வார்ப்புருக்கள் உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகின்றன. இந்தக் கோப்பை நீங்கள் நம்பினால் அவற்றை முன்னோட்டமிடவும்.</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26719,6 +26765,10 @@ Styles deleted:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>கோப்பின் Lua-வை நம்பும் வரை எதுவும் இயங்காது: மேலே உள்ள பட்டையில் முன்னோட்டத்தைத் தேர்ந்தெடுக்கவும்.</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>

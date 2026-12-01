@@ -25,6 +25,7 @@ HikariSub.Layers	Blur and glow layers: the layer builder window, its status and 
 HikariSub.MainWindow	The main window: title, its title bar (menus, window buttons, the window menu), menu help, About, Credits, updates, the log and history windows
 HikariSub.Matroska	Subtitles from Matroska files
 HikariSub.NodeEffects	The Node effects mode: its graph canvas, node inspector, source Lines, preview and Apply
+HikariSub.LuaTrust	The Lua trust bar over the Graph and the Template editor, and its Details popover
 HikariSub.Nodes	The node catalogue: node names, categories and the summaries of nodes and their fields
 HikariSub.Options	The Options dialog, its Appearance page (themes, accent colours) and the interface language
 HikariSub.Reports	Crash and freeze reports, their notices, and Report an issue (CR1)

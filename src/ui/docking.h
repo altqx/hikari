@@ -162,6 +162,8 @@ signals:
     void windowSystemTitlesChanged();
     void layoutLockedChanged();
     void layoutChangeRefused();
+    // A followed main window's layoutMinimumSize() changed.
+    void layoutMinimumChanged();
 
 private:
     struct Header {

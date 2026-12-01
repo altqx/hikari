@@ -52,11 +52,13 @@ Item {
             }
             Label {
                 objectName: "nodeAddPreviewSummary"
+                readonly property string source: preview.entry ? preview.entry.summary : preview.snippetText
                 Layout.fillWidth: true
-                text: preview.entry ? preview.entry.summary : preview.snippetText
+                text: CodeSpans.richText(source, Theme.raised)
                 color: Theme.muted
                 wrapMode: Text.Wrap
-                textFormat: Text.PlainText
+                textFormat: Text.RichText
+                Accessible.name: CodeSpans.plain(source)
             }
             Rectangle {
                 objectName: "nodeAddPreviewCard"
