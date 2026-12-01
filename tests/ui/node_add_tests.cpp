@@ -3,6 +3,7 @@
 #include "hikari/application/edit_session.h"
 #include "hikari/core/ass_load.h"
 
+#include <QAccessible>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
@@ -163,6 +164,24 @@ private slots:
                     || entry.value(QStringLiteral("summary")).toString().contains(QStringLiteral("fade"), Qt::CaseInsensitive));
         }
         QVERIFY(item(QStringLiteral("nodeAddLead"))->property("text").toString().startsWith(QString::number(count)));
+    }
+
+    void aSummaryShowsItsCodeAsCodeAndReadsWithoutBackticks()
+    {
+        const bool wasActive = QAccessible::isActive();
+        QAccessible::setActive(true);
+        auto restore = qScopeGuard([&] { QAccessible::setActive(wasActive); });
+        showCanvas();
+        openAt({}, {}, {});
+        type(QStringLiteral("transform"));
+        QCOMPARE(current().value(QStringLiteral("title")).toString(), QStringLiteral("Transform"));
+        QQuickItem *summary = item(QStringLiteral("nodeAddPreviewSummary"));
+        const QString shown = summary->property("text").toString();
+        QVERIFY2(!shown.contains(u'`'), qPrintable(shown));
+        QCOMPARE(shown.count(QStringLiteral("<span")), 2);
+        QAccessibleInterface *read = QAccessible::queryAccessibleInterface(summary);
+        QVERIFY(read);
+        QCOMPARE(read->text(QAccessible::Name), QStringLiteral("\\t over tags after before; t1 and t2 when timed, accel when it is not 1."));
     }
 
     void aNameMatchRanksAboveADescriptionOnlyMatch()

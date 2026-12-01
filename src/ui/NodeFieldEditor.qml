@@ -100,7 +100,8 @@ ColumnLayout {
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
                 ToolTip.visible: labelHover.hovered && (editor.field.summary ?? "") !== ""
-                ToolTip.text: editor.field.summary ?? ""
+                // MUST KILL: ToolTip guesses rich text from the first tag, so plain summaries go through unescaped
+                ToolTip.text: (editor.field.summary ?? "").includes("`") ? CodeSpans.richText(editor.field.summary, Theme.raised) : editor.field.summary ?? ""
                 HoverHandler {
                     id: labelHover
                 }

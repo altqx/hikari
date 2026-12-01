@@ -5,6 +5,7 @@
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/core/ass_load.h"
 
+#include <QAccessible>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickView>
@@ -185,6 +186,24 @@ private slots:
         QVERIFY(!form.value(QStringLiteral("oneType")).toBool());
         QVERIFY(form.value(QStringLiteral("fields")).toList().isEmpty());
         QVERIFY(!controller().setSelectedField(QStringLiteral("fade_in"), 10));
+    }
+
+    void theNodeSummaryShowsItsCodeAsCodeAndReadsWithoutBackticks()
+    {
+        const bool wasActive = QAccessible::isActive();
+        QAccessible::setActive(true);
+        auto restore = qScopeGuard([&] { QAccessible::setActive(wasActive); });
+        controller().setSelection({controller().addNode(QStringLiteral("tags.transform"), 0, 0)});
+        showPanel();
+        QQuickItem *summary = item(QStringLiteral("nodeInspectorSummary"));
+        QVERIFY(summary);
+        QTRY_VERIFY(summary->isVisible());
+        const QString shown = summary->property("text").toString();
+        QVERIFY2(!shown.contains(u'`'), qPrintable(shown));
+        QCOMPARE(shown.count(QStringLiteral("<span")), 2);
+        QAccessibleInterface *read = QAccessible::queryAccessibleInterface(summary);
+        QVERIFY(read);
+        QCOMPARE(read->text(QAccessible::Name), QStringLiteral("\\t over tags after before; t1 and t2 when timed, accel when it is not 1."));
     }
 
     void aWiredFieldNamesItsSource()
