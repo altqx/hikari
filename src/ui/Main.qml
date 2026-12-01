@@ -339,6 +339,7 @@ ApplicationWindow {
     }
     onClosing: close => {
         if (root.shellWindow !== 0) {
+            root.stopIdleTasks()
             if (!root.app.quitApproved)
                 root.app.shellWindowClosed(root.shellWindow)
             return
@@ -355,6 +356,7 @@ ApplicationWindow {
                 return
             }
         }
+        root.stopIdleTasks()
         searchTool.save()
         root.app.endSession()
     }
@@ -11945,8 +11947,15 @@ ApplicationWindow {
     property bool framed: false
     property var waitingForFrame: []
     property var idleTasks: []
+    property bool isClosing: false
+    function stopIdleTasks() {
+        root.isClosing = true
+        idleRunner.stop()
+        root.idleTasks = []
+    }
     Timer {
         id: idleRunner
+        objectName: "idleRunner"
         interval: 0
         onTriggered: {
             const task = root.idleTasks.shift()
@@ -11956,6 +11965,8 @@ ApplicationWindow {
         }
     }
     function whenIdle(task) {
+        if (root.isClosing)
+            return
         root.idleTasks.push(task)
         idleRunner.start()
     }

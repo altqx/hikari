@@ -34,6 +34,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -233,7 +234,7 @@ class ProjectWindowsTests : public QObject {
         if (!opened)
             return;
         opened->close();
-        QTRY_VERIFY(!opened || !opened->isVisible());
+        QTRY_VERIFY(!opened);
     }
 
     static QByteArray readAll(const QString &path)
@@ -1855,6 +1856,44 @@ private slots:
         QCOMPARE(application->homeRecentProjects().size(), 1);
         application->removeRecentProject(canonical(kept));
         QVERIFY(application->homeRecentProjects().isEmpty());
+    }
+
+    void aHiddenWindowStillRunsItsIdleTasksOnceShown()
+    {
+        start();
+        QQuickWindow *first = shell(0);
+        QTRY_VERIFY(first && first->isVisible());
+        const QJSValue ran = queueIdleCounter(first);
+        first->hide();
+        first->show();
+        QTRY_COMPARE(ran.property(QStringLiteral("count")).toInt(), 1);
+    }
+
+    void aClosedWindowRunsNoMoreIdleTasks()
+    {
+        start();
+        const int w = openProjectWindow(folder("closing", true));
+        QVERIFY(w > 0);
+        QPointer<QQuickWindow> closing = shell(w);
+        const QJSValue ran = queueIdleCounter(closing);
+        auto *runner = closing->findChild<QObject *>(QStringLiteral("idleRunner"));
+        QVERIFY(runner);
+        closing->close();
+        QVERIFY(!runner->property("running").toBool());
+        QTRY_VERIFY(!closing);
+        QCOMPARE(ran.property(QStringLiteral("count")).toInt(), 0);
+    }
+
+private:
+    QJSValue queueIdleCounter(QQuickWindow *window)
+    {
+        QJSValue counter = engine->evaluate(QStringLiteral("({ count: 0, task() { this.count++ } })"));
+        QJSValue task = counter.property(QStringLiteral("task"));
+        QJSValue bound = task.property(QStringLiteral("bind")).callWithInstance(task, {counter});
+        const QJSValue self = engine->newQObject(window);
+        engine->setObjectOwnership(window, QJSEngine::CppOwnership);
+        self.property(QStringLiteral("whenIdle")).callWithInstance(self, {bound});
+        return counter;
     }
 };
 
