@@ -35,6 +35,13 @@ struct GraphWire {
     GraphEnd from, to;
 };
 
+// A Line the graph names. In an .ass file, which keeps no Line ids, by its times, Style and text hash;
+// each part is optional so later forms can name a Line in other ways.
+struct GraphLineRef {
+    std::optional<std::string> start, end, style, text;
+    friend bool operator==(const GraphLineRef &, const GraphLineRef &) = default;
+};
+
 // Karaoke: the karaoke Lines of the graph Line's Style. Lines: the Lines a run names.
 enum class GraphTarget { Karaoke, Lines };
 
@@ -46,6 +53,8 @@ struct NodeGraph {
     GraphTarget target = GraphTarget::Karaoke;
     std::vector<GraphNode> nodes;
     std::vector<GraphWire> wires;
+    // The chosen Lines of a Lines graph, and the karaoke Lines a Karaoke graph leaves out.
+    std::vector<GraphLineRef> sources, skip;
 };
 
 // Empty `node`: the graph as a whole.
@@ -88,6 +97,17 @@ bool isGraphName(std::u8string_view name);
 std::u8string generatedEffect(std::u8string_view graphName);
 bool isGeneratedBy(const core::LineRecord &line, std::u8string_view graphName);
 core::LineRecord graphLine(std::u8string_view name, std::u8string_view style, const NodeGraph &graph);
+
+GraphLineRef lineRef(const core::LineRecord &line);
+
+struct ResolvedLineRefs {
+    std::vector<core::LineId> lines;
+    std::size_t missing = 0;
+};
+// Each reference takes the first candidate with the same start, end, Style and text, else the first with
+// the same start and Style; a candidate answers one reference.
+ResolvedLineRefs resolveLineRefs(const std::vector<const core::LineRecord *> &candidates,
+                                 const std::vector<GraphLineRef> &refs);
 
 struct DocumentGraph {
     core::LineId line;
