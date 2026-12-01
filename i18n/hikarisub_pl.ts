@@ -10548,6 +10548,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Usuń</translation>
     </message>
     <message>
+        <source>Bypass</source>
+        <translation>Pomiń</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Zwiń</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>Grupuj</translation>
     </message>
@@ -14464,6 +14472,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>Pominięty</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>Pomniejsz</translation>
     </message>
@@ -14780,6 +14792,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>Rozłącz wszystko</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Pomiń</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Zwiń</translation>
     </message>
     <message>
         <source>Group</source>

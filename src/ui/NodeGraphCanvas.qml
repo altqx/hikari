@@ -65,6 +65,8 @@ Pane {
         return n.folds && !unfolded[n.id] ? n.outputs.filter(o => o.wired) : n.outputs
     }
     function rowCount(n) {
+        if (n.collapsed)
+            return 0
         return n.fields.length + luaRows(n) + n.inputs.length + shownOutputs(n).length + (foldable(n) ? 1 : 0)
     }
     function fieldName(name) {
@@ -72,6 +74,7 @@ Pane {
     }
     function fittedWidth(n) {
         let need = 16 + (n.problem ? 20 : 0) + titleMetrics.advanceWidth(n.title !== "" ? n.title : n.type) + 12 + idMetrics.advanceWidth(n.id)
+                   + (n.bypass ? bypassedMetrics.advanceWidth(bypassedText) + 20 : 0)
         for (const f of n.fields)
             need = Math.max(need, 16 + textMetrics.advanceWidth(fieldName(f.name)) + 12 + monoMetrics.advanceWidth(f.text))
         for (const i of n.inputs)
@@ -84,7 +87,7 @@ Pane {
         return widths[n.id] ?? nodeWidth
     }
     function nodeHeight(n) {
-        return headerHeight + rowCount(n) * rowHeight + 6
+        return n.collapsed ? headerHeight : headerHeight + rowCount(n) * rowHeight + 6
     }
     function position(n) {
         const at = positions[n.id] ?? Qt.point(n.x, n.y)
@@ -126,11 +129,15 @@ Pane {
     }
     function inputPoint(n, name) {
         const p = position(n)
+        if (n.collapsed)
+            return Qt.point(p.x, p.y + headerHeight / 2)
         const i = Math.max(0, n.inputs.findIndex(x => x.name === name))
         return Qt.point(p.x, p.y + headerHeight + (n.fields.length + luaRows(n) + i + 0.5) * rowHeight)
     }
     function outputPoint(n, name) {
         const p = position(n)
+        if (n.collapsed)
+            return Qt.point(p.x + widthOf(n), p.y + headerHeight / 2)
         const outs = shownOutputs(n)
         let i = outs.findIndex(x => x.name === name)
         if (i < 0)
@@ -380,9 +387,20 @@ Pane {
         const n = controller.selection.length === 1 ? nodeById(controller.selected) : null
         return n && n.known && !n.type.startsWith("plugin:") ? n : null
     }
+    function everyChosen(flag) {
+        return controller.selection.length > 0 && controller.selection.every(id => nodeById(id)?.[flag] === true)
+    }
+    function toggleBypass() {
+        controller.setBypassed(controller.selection, !everyChosen("bypass"))
+    }
+    function toggleCollapse() {
+        controller.setCollapsed(controller.selection, !everyChosen("collapsed"))
+    }
     function claims(symbol) {
         switch (symbol) {
         case "": return false
+        case "NODE_GRAPH_BYPASS":
+        case "NODE_GRAPH_COLLAPSE": return editable && controller.selection.length > 0
         case "NODE_GRAPH_ABOUT": return describedNode() !== null
         case "NODE_GRAPH_RENAME": return editable && controller.selection.length === 1
         case "NODE_GRAPH_COPY": return controller.selection.length > 0
@@ -396,6 +414,7 @@ Pane {
         if (!controller.hasGraph)
             return false
         const edits = ["NODE_GRAPH_ADD_NODE", "NODE_GRAPH_DELETE", "NODE_GRAPH_GROUP", "NODE_GRAPH_RENAME", "NODE_GRAPH_CUT",
+                       "NODE_GRAPH_BYPASS", "NODE_GRAPH_COLLAPSE",
                        "NODE_GRAPH_PASTE", "NODE_GRAPH_DUPLICATE", "NODE_GRAPH_MOVE_LEFT",
                        "NODE_GRAPH_MOVE_RIGHT", "NODE_GRAPH_MOVE_UP", "NODE_GRAPH_MOVE_DOWN"]
         if (edits.indexOf(symbol) >= 0 && !editable)
@@ -426,6 +445,16 @@ Pane {
             break
         }
         case "NODE_GRAPH_GROUP": controller.groupSelection(); break
+        case "NODE_GRAPH_BYPASS":
+            if (controller.selection.length === 0)
+                return false
+            toggleBypass()
+            break
+        case "NODE_GRAPH_COLLAPSE":
+            if (controller.selection.length === 0)
+                return false
+            toggleCollapse()
+            break
         case "NODE_GRAPH_ENTER_GROUP": {
             const n = nodeById(controller.selected)
             if (!n || !n.group)
@@ -595,6 +624,11 @@ Pane {
     FontMetrics {
         id: textMetrics
         font: fontSource.font
+    }
+    readonly property string bypassedText: qsTr("Bypassed")
+    FontMetrics {
+        id: bypassedMetrics
+        font: TypeRoles.sized(fontSource.font, 10, Font.Normal)
     }
     FontMetrics {
         id: titleMetrics
@@ -908,6 +942,7 @@ Pane {
                     width: root.widthOf(node)
                     height: root.nodeHeight(node)
                     z: chosen ? 1 : 0
+                    opacity: node.bypass ? 0.5 : 1
                     onXChanged: moved()
                     onYChanged: moved()
                     function moved() {
@@ -932,8 +967,27 @@ Pane {
                         radius: 6
                         color: Theme.panel
                         border.width: card.chosen || card.node.problem ? 2 : 1
-                        border.color: !card.node.known ? "transparent"
+                        border.color: !card.node.known || (card.node.bypass && !card.chosen && !card.node.problem) ? "transparent"
                                       : card.node.problem ? Theme.danger : card.chosen ? Theme.accent : Theme.line
+                    }
+                    Canvas {
+                        objectName: "nodeBypassEdge_" + card.node.id
+                        readonly property color edge: Theme.line
+                        visible: card.node.bypass && card.node.known && !card.chosen && !card.node.problem
+                        anchors.fill: parent
+                        onEdgeChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.setLineDash([4, 3])
+                            ctx.lineWidth = 1
+                            ctx.strokeStyle = edge
+                            ctx.beginPath()
+                            ctx.roundedRect(0.5, 0.5, width - 1, height - 1, 6, 6)
+                            ctx.stroke()
+                        }
                     }
                     Canvas {
                         objectName: "nodeUnknown_" + card.node.id
@@ -1012,12 +1066,33 @@ Pane {
                         Label {
                             objectName: "nodeTitle_" + card.node.id
                             x: problemMark.visible ? problemMark.width + 6 : 0
-                            width: idLabel.x - x - 8
+                            width: (bypassChip.visible ? bypassChip.x : idLabel.x) - x - 8
                             anchors.verticalCenter: parent.verticalCenter
                             text: card.node.title !== "" ? card.node.title : card.node.type
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
+                        }
+                        Rectangle {
+                            id: bypassChip
+                            objectName: "nodeBypassed_" + card.node.id
+                            visible: card.node.bypass
+                            x: idLabel.x - width - 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: bypassLabel.implicitWidth + 10
+                            height: bypassLabel.implicitHeight + 2
+                            radius: 3
+                            color: Theme.raised
+                            border.width: 1
+                            border.color: Theme.line
+                            Label {
+                                id: bypassLabel
+                                anchors.centerIn: parent
+                                text: root.bypassedText
+                                font: bypassedMetrics.font
+                                color: Theme.muted
+                                textFormat: Text.PlainText
+                            }
                         }
                         Label {
                             id: idLabel
@@ -1097,7 +1172,22 @@ Pane {
                             }
                         }
                     }
+                    NodePort {
+                        objectName: "nodeCollapsedInput_" + card.node.id
+                        visible: card.node.collapsed && card.node.inputs.length > 0
+                        x: -width / 2
+                        y: (root.headerHeight - height) / 2
+                        type: card.node.inputs.length > 0 ? card.node.inputs[0].type : "Any"
+                    }
+                    NodePort {
+                        objectName: "nodeCollapsedOutput_" + card.node.id
+                        visible: card.node.collapsed && card.node.outputs.length > 0
+                        x: parent.width - width / 2
+                        y: (root.headerHeight - height) / 2
+                        type: card.node.outputs.length > 0 ? card.node.outputs[0].type : "Any"
+                    }
                     Column {
+                        visible: !card.node.collapsed
                         y: root.headerHeight
                         width: parent.width
                         Repeater {

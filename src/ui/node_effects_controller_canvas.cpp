@@ -253,4 +253,24 @@ void NodeEffectsController::moveNodes(const QStringList &nodes, double dx, doubl
     editView(application::withNodesMoved(std::move(*v), idsOf(nodes), dx, dy));
 }
 
+void NodeEffectsController::setBypassed(const QStringList &nodes, bool bypass)
+{
+    std::optional<NodeGraph> v = view();
+    if (!v || nodes.isEmpty())
+        return;
+    const NodeGraph next = application::withNodesBypassed(*v, idsOf(nodes), bypass);
+    if (application::graphText(next) != application::graphText(*v))
+        editView(next);
+}
+
+void NodeEffectsController::setCollapsed(const QStringList &nodes, bool collapsed)
+{
+    std::optional<NodeGraph> v = view();
+    if (!v || nodes.isEmpty())
+        return;
+    const NodeGraph next = application::withNodesCollapsed(*v, idsOf(nodes), collapsed);
+    if (application::graphText(next) != application::graphText(*v))
+        editView(next);
+}
+
 }

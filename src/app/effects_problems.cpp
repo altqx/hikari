@@ -50,32 +50,28 @@ QString passesText(const application::GraphNode &node)
 
 }
 
-std::vector<Problem> effectsProblems(const core::Document &document)
+std::vector<Problem> graphLineProblems(const core::LineRecord &line)
 {
     std::vector<Problem> out;
-    for (const core::LineRecord *line : document.lines()) {
-        if (!application::graphNameOf(*line))
-            continue;
-        const auto graph = application::parseGraph(std::string(line->text.begin(), line->text.end()));
-        if (!graph)
-            continue;
-        const QString text = qs(line->text);
-        for (const application::GraphNode &node : application::bypassedNodes(*graph)) {
-            Problem problem;
-            problem.line = line->id;
-            problem.severity = ProblemSeverity::Info;
-            problem.code = "bypassed";
-            problem.message = passesText(node).toStdString();
-            problem.against = line->text;
-            if (const auto range = idRange(text, node.id)) {
-                problem.from = range->first;
-                problem.to = range->second;
-            }
-            out.push_back(std::move(problem));
+    if (!application::graphNameOf(line))
+        return out;
+    const auto graph = application::parseGraph(std::string(line.text.begin(), line.text.end()));
+    if (!graph)
+        return out;
+    const QString text = qs(line.text);
+    for (const application::GraphNode &node : application::bypassedNodes(*graph)) {
+        Problem problem;
+        problem.line = line.id;
+        problem.severity = ProblemSeverity::Info;
+        problem.code = "bypassed";
+        problem.message = passesText(node).toStdString();
+        problem.against = line.text;
+        if (const auto range = idRange(text, node.id)) {
+            problem.from = range->first;
+            problem.to = range->second;
         }
+        out.push_back(std::move(problem));
     }
-    if (out.size() > application::Problems::kMostPerDocument)
-        out.resize(application::Problems::kMostPerDocument);
     return out;
 }
 
@@ -91,7 +87,22 @@ void EffectsProblems::sync(const std::vector<std::pair<application::DocumentId, 
         if (seen.revision == session->revision())
             continue;
         seen.revision = session->revision();
-        std::vector<Problem> problems = effectsProblems(session->document());
+        std::map<std::uint64_t, Seen::Line> lines;
+        std::vector<Problem> problems;
+        for (const core::LineRecord *line : session->document().lines()) {
+            if (!application::graphNameOf(*line))
+                continue;
+            const auto known = seen.lines.find(line->id.value);
+            Seen::Line &entry = lines[line->id.value];
+            if (known != seen.lines.end() && known->second.text == line->text)
+                entry = std::move(known->second);
+            else
+                entry = {line->text, graphLineProblems(*line)};
+            problems.insert(problems.end(), entry.problems.begin(), entry.problems.end());
+        }
+        seen.lines = std::move(lines);
+        if (problems.size() > application::Problems::kMostPerDocument)
+            problems.resize(application::Problems::kMostPerDocument);
         if (problems == seen.problems)
             continue;
         seen.problems = problems;

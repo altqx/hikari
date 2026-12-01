@@ -10356,6 +10356,14 @@ Failed to copy %2 fonts.</source>
         <translation>삭제</translation>
     </message>
     <message>
+        <source>Bypass</source>
+        <translation>우회</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>접기</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>그룹으로 묶기</translation>
     </message>
@@ -14190,6 +14198,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>우회됨</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>축소</translation>
     </message>
@@ -14500,6 +14512,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>모든 연결 끊기</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>우회</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>접기</translation>
     </message>
     <message>
         <source>Group</source>

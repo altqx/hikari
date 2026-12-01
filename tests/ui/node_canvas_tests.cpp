@@ -132,6 +132,7 @@ class NodeCanvasTests : public QObject {
         return onScreen(point.toPointF());
     }
 
+    QQuickItem *item(const QString &name) const { return named(m_view->contentItem(), name); }
     QObject *popup(const QString &name) const { return m_view->rootObject()->findChild<QObject *>(name); }
 
     void wireTwoNodes(QString &from, QString &to)
@@ -187,6 +188,21 @@ class NodeCanvasTests : public QObject {
         QVariant point;
         QMetaObject::invokeMethod(canvas(), "pastePoint", Q_RETURN_ARG(QVariant, point));
         return point.toPointF();
+    }
+
+    bool flagOf(const QString &id, const QString &flag) const
+    {
+        for (const QVariant &n : m_controller->nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == id)
+                return n.toMap().value(flag).toBool();
+        return false;
+    }
+
+    QVariantMap endsOf(const QVariantMap &wire) const
+    {
+        QVariant ends;
+        QMetaObject::invokeMethod(canvas(), "wireEnds", Q_RETURN_ARG(QVariant, ends), Q_ARG(QVariant, wire));
+        return ends.toMap();
     }
 
     QPointF positionOf(const QString &id) const
@@ -670,6 +686,91 @@ private slots:
         QTRY_VERIFY(!bar->isVisible());
         QVERIFY(!dim->isVisible());
         QCOMPARE(keyTarget()->y(), 0.0);
+    }
+
+    void bBypassesTheSelectionAndTheCardShowsIt()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({});
+        QVERIFY(!claims(Qt::Key_B, Qt::NoModifier));
+        controller().setSelection({to});
+        QVERIFY(claims(Qt::Key_B, Qt::NoModifier));
+        const QString card = QStringLiteral("node_") + to, chip = QStringLiteral("nodeBypassed_") + to,
+                      edge = QStringLiteral("nodeBypassEdge_") + to;
+        QVERIFY(item(card) && item(chip) && item(edge));
+        QVERIFY(!item(chip)->isVisible());
+        const double plainWidth = item(card)->width();
+
+        press(Qt::Key_B);
+        QTRY_VERIFY(flagOf(to, QStringLiteral("bypass")));
+        QVERIFY(!flagOf(from, QStringLiteral("bypass")));
+        QTRY_COMPARE(item(card)->opacity(), 0.5);
+        QVERIFY(item(chip)->isVisible());
+        QCOMPARE(item(chip)->childItems().front()->property("text").toString(), QStringLiteral("Bypassed"));
+        QVERIFY(item(card)->width() >= plainWidth);
+        QVERIFY(!item(edge)->isVisible());
+        controller().setSelection({});
+        QTRY_VERIFY(item(edge)->isVisible());
+
+        controller().setSelection({from, to});
+        press(Qt::Key_B);
+        QTRY_VERIFY(flagOf(from, QStringLiteral("bypass")));
+        QVERIFY(flagOf(to, QStringLiteral("bypass")));
+        press(Qt::Key_B);
+        QTRY_VERIFY(!flagOf(from, QStringLiteral("bypass")));
+        QVERIFY(!flagOf(to, QStringLiteral("bypass")));
+        QTRY_COMPARE(item(card)->opacity(), 1.0);
+
+        controller().setEditable(false);
+        QVERIFY(!claims(Qt::Key_B, Qt::NoModifier));
+        QVERIFY(!claims(Qt::Key_H, Qt::NoModifier));
+    }
+
+    void hCollapsesACardToItsTitleRowWithOnePortEachSide()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        const QString card = QStringLiteral("node_") + to;
+        const double open = item(card)->height();
+        controller().setSelection({to});
+        press(Qt::Key_H);
+        QTRY_VERIFY(flagOf(to, QStringLiteral("collapsed")));
+        QTRY_COMPARE(item(card)->height(), 26.0);
+        QVERIFY(open > 26.0);
+        QVERIFY(item(QStringLiteral("nodeCollapsedInput_") + to)->isVisible());
+        QVERIFY(item(QStringLiteral("nodeCollapsedOutput_") + to)->isVisible());
+        QVERIFY(!item(QStringLiteral("nodeCollapsedInput_") + from)->isVisible());
+        QCOMPARE(endsOf(wireInto(to, QStringLiteral("a"))).value(QStringLiteral("b")).toPointF(), positionOf(to) + QPointF(0, 13));
+
+        press(Qt::Key_H);
+        QTRY_VERIFY(!flagOf(to, QStringLiteral("collapsed")));
+        QTRY_COMPARE(item(card)->height(), open);
+        QVERIFY(!item(QStringLiteral("nodeCollapsedInput_") + to)->isVisible());
+    }
+
+    void theNodeMenuBypassAndCollapseRowsAreChecked()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({to});
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, onScreen(positionOf(to) + QPointF(78, 15)).toPoint());
+        QObject *menu = popup(QStringLiteral("nodeMenu"));
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QObject *bypass = popup(QStringLiteral("nodeMenuBypass"));
+        QObject *collapse = popup(QStringLiteral("nodeMenuCollapse"));
+        QVERIFY(bypass && collapse);
+        QVERIFY(bypass->property("checkable").toBool());
+        QVERIFY(!bypass->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(bypass, "triggered"));
+        QTRY_VERIFY(flagOf(to, QStringLiteral("bypass")));
+        QTRY_VERIFY(bypass->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(collapse, "triggered"));
+        QTRY_VERIFY(flagOf(to, QStringLiteral("collapsed")));
+        QTRY_VERIFY(collapse->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(bypass, "triggered"));
+        QTRY_VERIFY(!flagOf(to, QStringLiteral("bypass")));
+        QTRY_VERIFY(!bypass->property("checked").toBool());
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

@@ -231,6 +231,8 @@ public:
     // Copies of the selection, 20 units down and right and wired as the originals; their ids.
     Q_INVOKABLE QStringList duplicateSelection();
     Q_INVOKABLE void moveNodes(const QStringList &nodes, double dx, double dy);
+    Q_INVOKABLE void setBypassed(const QStringList &nodes, bool bypass);
+    Q_INVOKABLE void setCollapsed(const QStringList &nodes, bool collapsed);
     bool canPaste() const;
     // The catalogue's node types with an input a `portType` output can feed.
     Q_INVOKABLE QStringList nodeTypesTaking(const QString &portType) const;
