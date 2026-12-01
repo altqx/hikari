@@ -22307,30 +22307,6 @@ private slots:
             const QByteArray row = "aiSkill_builtin_" + QByteArray::fromStdString(skill.name);
             QVERIFY2(dialogItem("settingsDialog", row.constData()), row.constData());
         }
-        if (const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR"); !out.isEmpty()) {
-            QVERIFY(QDir().mkpath(out));
-            auto &settings = *application->settingsStore();
-            settings.setValue(QStringLiteral("appearance.followSystem"), false);
-            auto restoreTheme = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
-            auto *settingsView = qobject_cast<QQuickWindow *>(settingsWindow());
-            QVERIFY(settingsView);
-            QQuickItem *skills = dialogItem("settingsDialog", "aiSkills");
-            const auto skillsAtTheTop = [&] {
-                QMetaObject::invokeMethod(settingsView, "scrollTo", Q_ARG(QVariant, QVariant::fromValue<QObject *>(skills)),
-                                          Q_ARG(QVariant, 8));
-                const qreal y = skills->mapToScene(QPointF()).y();
-                return y > 0 && y < settingsView->height() / 3.0;
-            };
-            for (const QString theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
-                settings.setValue(QStringLiteral("appearance.theme"), theme);
-                auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
-                QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
-                QTest::qWait(300);
-                QTRY_VERIFY(skillsAtTheTop());
-                QTest::qWait(300);
-                QVERIFY(settingsView->grabWindow().save(out + QStringLiteral("/settings-ai-skills-") + theme + QStringLiteral(".png")));
-            }
-        }
         QVERIFY(dialogItem("settingsDialog", "aiSandboxNote")->isVisible());
         QCOMPARE(dialogItem("settingsDialog", "aiSandboxNote")->property("text").toString().contains(QStringLiteral("isn’t sandboxed")),
                  !application->ai()->sandboxed());
