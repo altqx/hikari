@@ -9527,6 +9527,11 @@ private slots:
         QTRY_COMPARE(window->size(), QSize(1280, 800));
         QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        const auto reset = qScopeGuard([&] { QMetaObject::invokeMethod(root, "resetSideBars"); });
+        for (const bool onLeft : {true, false}) {
+            if (!root->property(onLeft ? "leftSideBarShown" : "rightSideBarShown").toBool())
+                QVERIFY(QMetaObject::invokeMethod(root, "toggleSideBar", Q_ARG(QVariant, onLeft)));
+        }
         QVERIFY(application->openFile(episode));
         QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
         QVERIFY(QQuickTest::qWaitForPolish(window));
