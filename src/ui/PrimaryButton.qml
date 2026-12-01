@@ -32,7 +32,7 @@ T.Button {
             width: 1
             height: parent.height - 10
             anchors.verticalCenter: parent.verticalCenter
-            color: Color.transparent(Theme.onAccent, 0.4)
+            color: Theme.highContrast ? Theme.onAccent : Color.transparent(Theme.onAccent, 0.4)
         }
     }
     contentItem: Label {
