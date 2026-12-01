@@ -736,7 +736,7 @@ private slots:
         QCOMPARE(QGuiApplication::font().families().value(0), QStringLiteral("DejaVu Sans"));
         QTRY_COMPARE(label->property("font").value<QFont>().pointSizeF(), statusSize(14));
         QVERIFY(QMetaObject::invokeMethod(root(), "showHistory"));
-        QVERIFY(item("historyGo"));
+        QTRY_VERIFY(item("historyGo"));
         QCOMPARE(item("historyGo")->property("font").value<QFont>().pointSize(), 14);
         QTRY_COMPARE(label->property("font").value<QFont>().families().value(0), QStringLiteral("DejaVu Sans"));
         application->settingsStore()->set("program.fontSize", 0);
