@@ -6723,6 +6723,7 @@ private slots:
         }
         QSignalSpy changed(&catalogs, &app::FontCatalogsController::fontsChanged);
         const int before = catalogs.generation();
+        const int refreshesBefore = service->refreshes;
         application->settingsStore()->set("fonts.externalDirectory", fonts.path() + QStringLiteral("/"));
         QCOMPARE(catalogs.environment().externalFonts.size(), std::size_t(1));
         QCOMPARE(QString::fromStdString(catalogs.environment().externalFonts[0].name), fonts.path() + QStringLiteral("/extra.ttf"));
@@ -6730,10 +6731,12 @@ private slots:
         QCOMPARE(catalogs.generation(), before + 1);
         QVERIFY(!changed.isEmpty());
         QCOMPARE(catalogs.externalFontLeases().size(), std::size_t(1));
-        const int refreshes = service->refreshes;
+        QVERIFY(catalogs.waitScanned());
+        QCOMPARE(service->refreshes.load(), refreshesBefore + 1);
         catalogs.refreshFonts();
         QCOMPARE(catalogs.generation(), before + 2);
-        QTRY_COMPARE(service->refreshes.load(), refreshes + 1);
+        QVERIFY(catalogs.waitScanned());
+        QCOMPARE(service->refreshes.load(), refreshesBefore + 2);
         {
             QFile c(fonts.filePath(QStringLiteral("more.otf")));
             c.open(QIODevice::WriteOnly);
