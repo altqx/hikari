@@ -13,6 +13,7 @@
 #include "hikari/core/ass_save.h"
 #include "hikari/core/extradata.h"
 #include "hikari/application/node_graph.h"
+#include "hikari/application/node_graph_editing.h"
 #include "hikari/application/typesetting_graphs.h"
 #include "hikari/application/document_overlay.h"
 #include "hikari/application/resample.h"
@@ -32771,6 +32772,79 @@ private slots:
         QVERIFY(effects.connectPorts(number, QStringLiteral("value"), random, QStringLiteral("max")).isEmpty());
         effects.commit();
         shoot(QStringLiteral("wired"), {random});
+    }
+
+    void nodeSourcesScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(visualDocument("sources.ass", "Dialogue: 0,0:00:02.00,0:00:03.00,Sign,,0,0,0,,{\\an8}Bakery\n"
+                                                                    "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,See you there\n"
+                                                                    "Dialogue: 0,0:00:04.00,0:00:05.00,Sign,,0,0,0,,{\\an8}Station board\n"
+                                                                    "Dialogue: 0,0:00:05.00,0:00:06.00,Sign,,0,0,0,,{\\an8}Poster\n")));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        const auto graphs = application::typesettingGraphs();
+        const auto shake = std::ranges::find(graphs, std::string_view("shake"), &application::TypesettingGraph::id);
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        QVERIFY(session);
+        QVariantList signs;
+        for (const core::LineRecord *l : session->document().lines())
+            if (l->style == u8"Sign" && signs.size() < 2)
+                signs.append(qulonglong(l->id.value));
+        QVERIFY(effects.addTypesettingGraph(int(shake - graphs.begin())));
+        effects.setChosen(signs, true);
+        effects.commit();
+        QTRY_COMPARE(effects.chosenCount(), 2);
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *root = engine->rootObjects().first();
+        auto *panel = item("nodeSourceLines");
+        QVERIFY(panel);
+        const auto shoot = [&](const QString &state) {
+            for (const auto code : ui::theme::kCodes) {
+                settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QQuickTest::qWaitForPolish(window);
+                QTest::qWait(200);
+                QVERIFY(window->grabWindow().save(out + QStringLiteral("/sources-%1-%2x%3-%4.png").arg(state, size.value(0), size.value(1),
+                                                                                                      ui::theme::codeName(code))));
+            }
+        };
+        shoot(QStringLiteral("chosen"));
+        panel->setProperty("styleFilter", QStringLiteral("Sign"));
+        QTRY_VERIFY(item("nodeSourceChooseAll")->property("text").toString().endsWith(QStringLiteral("Sign")));
+        shoot(QStringLiteral("style"));
+        panel->setProperty("styleFilter", QString());
+
+        const core::LineId graphLine{effects.current()};
+        std::optional<application::NodeGraph> graph;
+        for (const core::LineRecord *l : session->document().lines())
+            if (l->id == graphLine)
+                if (auto parsed = application::parseGraph(std::string(l->text.begin(), l->text.end())))
+                    graph = *parsed;
+        QVERIFY(graph);
+        graph->sources.push_back(application::GraphLineRef{"0:00:09.00", "0:00:10.00", "Sign", "0123456789abcdef"});
+        QVERIFY(application::editGraph(*session, graphLine, *graph).has_value());
+        effects.refresh();
+        QTRY_VERIFY(item("nodeSourcesNotFound")->isVisible());
+        shoot(QStringLiteral("notfound"));
+
+        auto *arrow = item("nodeApplyArrow");
+        QTest::mouseClick(window, Qt::LeftButton, {}, arrow->mapToScene(QPointF(arrow->width() / 2, arrow->height() / 2)).toPoint());
+        QTRY_VERIFY(item("nodeApplyPlayhead") && item("nodeApplyPlayhead")->isVisible());
+        shoot(QStringLiteral("menu"));
+        press(Qt::Key_Escape);
     }
 
     void nodeAddScreenshots()
