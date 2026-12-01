@@ -1,11 +1,16 @@
+#include "hikari/app/ai_features.h"
+#include "hikari/app/ai_mcp.h"
+#include "hikari/app/ai_settings.h"
 #include "hikari/app/application.h"
 #include "hikari/app/forwarded_launches.h"
 #include "hikari/app/main_incubation.h"
 #include "docking.h"
+#include "settings_store.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQmlProperty>
@@ -134,7 +139,7 @@ class ColdStartTests : public QObject {
     std::unique_ptr<app::MainIncubation> incubation;
     QQuickWindow *window = nullptr;
 
-    void prepare(bool gettingStarted = false)
+    void prepare(bool gettingStarted = false, const std::function<void(app::Application::Options &)> &adjust = {})
     {
         dir = std::make_unique<QTemporaryDir>();
         QVERIFY(dir->isValid());
@@ -143,6 +148,8 @@ class ColdStartTests : public QObject {
         options.recoveryDir = dir->filePath(QStringLiteral("Recovery"));
         options.spellingBackend = {};
         options.gettingStarted = gettingStarted;
+        if (adjust)
+            adjust(options);
         application = std::make_unique<app::Application>(options);
         engine = std::make_unique<QQmlApplicationEngine>();
         hikari::ui::attachDocking(*engine);
@@ -342,6 +349,50 @@ private slots:
         QVERIFY(takenWhileIncubating);
         QVERIFY2(!titlesAtCompletion.contains(QStringLiteral("forwarded.ass")), qPrintable(titlesAtCompletion.join(u',')));
         QTRY_VERIFY_WITH_TIMEOUT(titles().contains(QStringLiteral("forwarded.ass")), 10000);
+    }
+
+    void aPanelAPluginShowsAtStartOpensInAnIncubatedMain()
+    {
+        prepare(false, [this](app::Application::Options &options) {
+            const auto put = [this](const QString &path, const QByteArray &bytes) {
+                QDir().mkpath(QFileInfo(dir->filePath(path)).absolutePath());
+                QFile file(dir->filePath(path));
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                file.write(bytes);
+            };
+            put(QStringLiteral("plugins/com.example.shows/hikari-plugin.json"), R"({"id": "com.example.shows", "name": "Shows",
+                "version": "1.0.0", "api": 1, "main": "main.lua", "authors": ["Ana"],
+                "contributes": {"panels": [{"id": "notes", "title": "Notes", "area": "bottom"}]}})");
+            put(QStringLiteral("plugins/com.example.shows/main.lua"), "hikari.panels.show('notes')\n");
+            put(QStringLiteral("plugins.json"), R"({"format": 1, "plugins": {"com.example.shows": {"version": "1.0.0", "enabled": true}}})");
+            options.plugins = {dir->filePath(QStringLiteral("plugins")), dir->filePath(QStringLiteral("plugin-data")),
+                               dir->filePath(QStringLiteral("plugin-cache")), dir->filePath(QStringLiteral("plugins.json"))};
+            options.pluginHelper = QStringLiteral(HIKARI_PLUGIN_HELPER);
+            options.startServicesAfterMainWindow = true;
+        });
+        incubate({});
+        QVERIFY(window);
+        const QString dock = QStringLiteral("pluginDock_plugin:com.example.shows/notes");
+        QObject *notes = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((notes = window->findChild<QObject *>(dock)) && notes->property("isOpen").toBool(), 15000);
+    }
+
+    void theMcpServerListensOnlyOnceTheIncubatedMainHasLoaded()
+    {
+        prepare(false, [](app::Application::Options &options) { options.startServicesAfterMainWindow = true; });
+        application->settingsStore()->set(app::AiFeatures::kOffSetting, false);
+        application->settingsStore()->set(app::AiMcp::kSetting, true);
+        auto *mcp = qobject_cast<app::AiMcp *>(application->aiSettings()->mcp());
+        QVERIFY(mcp);
+        QVERIFY(!mcp->server());
+        bool listeningWhileIncubating = true;
+        bool listeningOnceLoaded = false;
+        incubate({.created = [&](QQuickWindow &) { listeningWhileIncubating = mcp->server() != nullptr; },
+                  .complete = [&](QQuickWindow &) { listeningOnceLoaded = mcp->server() != nullptr; }});
+        QVERIFY(window);
+        QVERIFY(!listeningWhileIncubating);
+        QVERIFY(listeningOnceLoaded);
+        QVERIFY(!mcp->server()->socketName().isEmpty());
     }
 
     void theCommandPalettesFirstOpenBuildsNoMenu()

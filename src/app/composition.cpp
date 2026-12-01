@@ -279,6 +279,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     options.plugins = {userFolder.plugins(), userFolder.pluginData(), userFolder.pluginCache(), userFolder.pluginRegistry(),
                        userFolder.pluginPrograms()};
     options.gettingStarted = true;
+    options.startServicesAfterMainWindow = true;
     options.askVideoProperties = true;
     options.settingsFile = userFolder.settingsFile();
     options.recoveryDir = userFolder.recovery();
