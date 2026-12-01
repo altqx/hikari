@@ -1,6 +1,6 @@
 # Muxing to MKV
 
-HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.7 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q949; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
+HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.7 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q955; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
 
 **A mux is a recipe run on inputs** (Q926). The same recipe and the same inputs always give the same MKV, byte for byte (Q945). A `.hss` keeps its recipe in `[mux]` blocks, which a series can share through an included `series.hss`. A plain `.ass` keeps its recipe in the Project file. The window, the queue and the CLI all run recipes.
 
@@ -15,16 +15,18 @@ Q919:
 
 ## The Mux window
 
-One window with two views, **Simple** and **Advanced**, as a `seg` in its header (Q921). Switching keeps every choice (Q948). The window's footer has **Export recipe…**, the view's summary in `muted`, then **Add to queue** and **Mux** (primary).
+One window with two views, **Simple** and **Advanced**, as a `seg` in its header (Q921). Switching keeps every choice (Q948). The window's footer has **Export recipe…**, **Save as template…** in the Simple view, the view's summary in `muted`, then **Add to queue** and **Mux** (primary).
 
 ### Simple view
 
 Four steps in one column, each a card with a header and a one-line summary in `muted` when it's folded (Q948). The current step is open; a click on another opens it.
 
+Every track row in the Video and Subtitles steps edits its **name** (a text field) and its **language** (the [BCP 47 picker](#languages)) in place. Flags and every other property stay in the Advanced view (owner, 2026-12-01).
+
 | Step | Holds | Summary, folded |
 | --- | --- | --- |
-| 1. Video | The source video, with **Browse…**. Its tracks as rows picked by the preset's rules: a tick, the type glyph, the codec, the language and the name. A source with no video track is refused | "ep04.mkv · 1 video, 2 audio (ja, en) kept" |
-| 2. Subtitles | The subtitle tracks: this Document (compiled on the way if it's a `.hss`), any added `.hss` or `.ass` (**Add subtitles…**), and the source's own subtitle tracks ([Existing tracks](#existing-tracks)). Each row has its language, name, Default and Forced. Under the rows, the [font check](#fonts) | "2 subtitle tracks · 14 fonts, all found" |
+| 1. Video | The source video, with **Browse…**. Its tracks as rows picked by the preset's rules: a tick, the type glyph and codec, the name and the language. A source with no video track is refused | "ep04.mkv · 1 video, 2 audio (ja, en) kept" |
+| 2. Subtitles | The subtitle tracks: this Document (compiled on the way if it's a `.hss`), any added `.hss` or `.ass` (**Add subtitles…**), and the source's own subtitle tracks ([Existing tracks](#existing-tracks)). Each row has a tick, its name and its language, and a note in `muted` saying where it comes from. Under the rows, the [font check](#fonts) | "2 subtitle tracks · 14 fonts, all found" |
 | 3. Chapters | The [chapter picker](#chapters): `.hss` chapters, the video's chapters, or None | "12 chapters from ep04.hss" |
 | 4. Output | The output path from the [name pattern](#output-names), the title, and Replace when the file exists | "mux/ep04.mkv · new file" |
 
@@ -123,7 +125,7 @@ Q936:
 Q923, Q937, with the owner's change that there is no separate mux file:
 
 - **A preset holds rules, not tracks**, in HandBrake's model. The rules are applied to each new source.
-- **The Project's preset** is the `[mux]` table in `.hikari/project.toml`. Personal presets are files in the User folder's `mux-presets/`, with the same keys. The preset menu lists **This project** first, then **Yours**.
+- **The Project's presets** are in `.hikari/project.toml`: the `[mux]` table is the Project's default, and each `[mux.preset."<name>"]` table is a named one with the same keys. Personal presets are files in the User folder's `mux-presets/`, with the same keys. The Preset menu lists **This project**, then the named ones, then **Yours**.
 - **What a rule holds:**
 
   ```toml
@@ -151,7 +153,12 @@ Q923, Q937, with the owner's change that there is no separate mux file:
 
   The first rule that matches a track sets it. Tracks no rule matches are kept with their own properties.
 - **A `.hss` Document's `[mux]` blocks** hold the concrete picks: which tracks are kept and their properties ([hss.md](../formats/hss.md#mux-track-key)). A plain `.ass` Document's picks are in `project.toml`, under `[mux.files."<path from the Project root>"]`.
-- **Save as preset…** (⋯) turns the window's choices into rules, and asks **This project | Yours**.
+- **Save as template…** (the Simple view's footer, and ⋯ in both views) turns the window's choices into a preset of rules (owner, 2026-12-01):
+  - one rule for each track, matching source tracks by type and language (and `from = "source"` for the source's own), holding its tick, name and language, with the flags the window has;
+  - the output pattern, title, chapter source, font settings and additional options as the preset's keys;
+  - a dialog with **Replace "<current preset>"** or **New template** with a name, and **This project | Yours** for where it goes.
+
+  The Preset menu then offers it for other episodes. A `.hss` episode's own `[mux]` blocks still override it.
 
 ## The queue
 
@@ -322,28 +329,15 @@ Eight PR-sized parts, all in beta.7 after beta.6. Parts 1 and 2 start at once. N
 | 1. MKVToolNix | Finding MKVToolNix (system first, 54.0 or newer; Settings › Conversion › Muxing; the install card); the Windows bundle with checksums, the GPL-2 notice and the source tarball asset; `mkvmerge -J` and `mkvextract chapters` readers into a `MuxSource` model; the options file writer; running `mkvmerge --gui-mode` with progress, warnings, exit codes and cancel | none | Tests read fixture `-J` JSON from MKVToolNix 54.0 and 104.0, and chapter XML, into the model, write options files for fixture plans and compare them to goldens, and run a fake mkvmerge for progress, warnings, exit codes 0, 1 and 2, and cancel. On the Winix VM, the installer and the portable zip hold the three programs with matching checksums, and a system 104.0 is preferred |
 | 2. Chapters in `.hss` | The `[edition]` and `[chapter]` blocks (reader, writer, round trip); chapters on the seek bar; the Chapters panel (23) and Add chapter here (2047); the chapter editor; import from XML, OGM, the video, Lines marked as chapters, and Every N minutes; frame snapping; chapters in includes dropped | #859 part 1 | Tests round-trip fixture chapter blocks; import fixture XML and OGM files to the expected blocks; snap to frames at CFR and through a VFR timecodes file to mkvmerge's rounded times; read chapter Lines; generate by interval. RF has shots of the panel and the editor in four themes |
 | 3. Recipes and presets | The `[mux]`, `[mux-track]` and `[mux-attachment]` blocks with series overrides by key; `episode:`; `project.toml [mux]` presets with rules and `mux-presets/`; `[mux.files]` for `.ass`; the plan builder; output name tokens; the `--deterministic` seed | 1, #859 part 1 | Tests build plans from fixture recipes and presets: rules matching, an episode overriding a series track by key, a dropped track, the tokens, a plain `.ass` recipe from `project.toml`, and the seed. Two runs of a fixture mux give the same bytes |
-| 4. The Mux window | Simple view's four steps with summaries; Advanced view's tree, property panel and tabs; existing tracks (Q940); fonts with the check, unused fonts, restricted fonts, subsetting and MIME types; the chapter picker; languages; File › Mux to MKV… (5394); Export's Mux into the video step; the `matroskaFonts` fix | 1, 3; 2 for the picker | `hikari_ui` tests drive both views over fixture MKVs (Sprite Fright or fixtures only): switching keeps choices, an earlier HikariSub track starts unticked, unused fonts start unticked, a restricted font waits for its tick, a No-subsetting font is attached whole, and the picker's greyed choices. RF has shots in four themes against the gate board |
+| 4. The Mux window | Simple view's four steps with summaries; Advanced view's tree, property panel and tabs; existing tracks (Q940); fonts with the check, unused fonts, restricted fonts, subsetting and MIME types; the chapter picker; languages; File › Mux to MKV… (5394); Export's Mux into the video step; the `matroskaFonts` fix | 1, 3; 2 for the picker | `hikari_ui` tests drive both views over fixture MKVs (Sprite Fright or fixtures only): switching keeps choices, an earlier HikariSub track starts unticked, unused fonts start unticked, a restricted font waits for its tick, a No-subsetting font is attached whole, the picker's greyed choices, name and language edits in the Simple view, and Save as template replacing the current preset and making a new named one that the Preset menu lists. RF has shots in four themes against the gate board |
 | 5. Running and checking | Output safety (temp file, refusal, Replace); the check after the mux (`-J`, chapters, fonts re-rendered); Done with warnings and Failed with the kept temp file; the `{crc32}` rename | 1, 3 | Tests over fixture muxes: an output equal to an input is refused, an existing output asks, a forced mismatch fails and keeps the temp file, exit code 1 gives Done with warnings, the font render from read-back attachments, and the CRC rename |
 | 6. The queue | Panel 22 with its badge, states and row actions; Jobs at once; saved across restarts; Mux all and Mux changed with `HIKARISUB_MUX_INPUT` and cached video hashes; keys 5395–5397 | 5 | Tests: a restart keeps pending jobs and restarts a running one; Edit takes a job back; two jobs at once; Mux changed skips an up-to-date output and reruns one whose subtitle changed |
 | 7. Recipes in and out | Export recipe (`.mux.hss`, `@options.json`, the command line, the files folder); Import MKVToolNix settings (5399) for JSON and INI `.mtxcfg`, versions 1–3, the Not imported box; Edit in place with mkvpropedit | 3, 4 | Tests: an exported options file runs in mkvmerge to the same bytes as the app's mux; fixture `.mtxcfg` files (JSON and INI, versions 1, 2 and 3, made with MKVToolNix GUI 104.0 and older) import to the expected recipe and Not imported list; an in-place edit of title, names, flags and chapters passes the check |
 | 8. The CLI | `hikarisub mux` with every form above, `--jobs`, `--dry-run`, exit codes | 6, 7 | Tests run each form against fixtures with no display, check exit codes, and compare `--dry-run` output to goldens |
 
-## Open questions
-
-The spec uses these choices as written until the owner answers:
-
-| Q | Choice |
-| --- | --- |
-| Q950 | Up to date is read from the input hash the mux writes into the output's global tags as `HIKARISUB_MUX_INPUT` |
-| Q951 | The `--deterministic` seed is the first 8 bytes of SHA-256 of `seed:`, a NUL byte and `episode:`; a plain `.ass` uses its path from the Project root in place of `seed:` |
-| Q952 | mkvmerge writes `<name>.partial.mkv` in the output folder, renamed after the check |
-| Q953 | `{height}` is an output name token, as Q927 named it |
-| Q954 | Every chapter in an ordered edition needs an `end:` |
-| Q955 | **Legacy font types** needs MKVToolNix 67.0 or newer, and is off on older ones |
-
 ## Decisions
 
-The owner decided [#1572](https://github.com/altqx/hikari/issues/1572) in five rounds on 2026-12-01:
+The owner decided [#1572](https://github.com/altqx/hikari/issues/1572) in five rounds on 2026-12-01, then Q950–Q955 and the Simple view change after the gate:
 
 | Q | Decision |
 | --- | --- |
@@ -379,3 +373,10 @@ The owner decided [#1572](https://github.com/altqx/hikari/issues/1572) in five r
 | Q948 | The Simple view's four steps with one-line summaries, ending in Mux or Add to queue |
 | Q949 | Output name tokens, `{crc32}` filled by a rename after the check; default `{video}.mkv` in `mux/` |
 | Owner addition | Import MKVToolNix GUI `.mtxcfg` files; what doesn't map is listed and kept as Additional options where possible |
+| Q950 | Up to date is read from the input hash the mux writes into the output's global tags as `HIKARISUB_MUX_INPUT` |
+| Q951 | The `--deterministic` seed is the first 8 bytes of SHA-256 of `seed:`, a NUL byte and `episode:`; a plain `.ass` uses its path from the Project root in place of `seed:` |
+| Q952 | mkvmerge writes `<name>.partial.mkv` in the output folder, renamed after the check |
+| Q953 | `{height}` is an output name token, as Q927 named it |
+| Q954 | Every chapter in an ordered edition needs an `end:` |
+| Q955 | **Legacy font types** needs MKVToolNix 67.0 or newer, and is off on older ones |
+| Owner (12-01) | Simple edits track name/language; Save as template |
