@@ -2,7 +2,7 @@
 
 A HikariSub Source File holds one subtitle track and everything about how it is made: script properties, styles, Lines, comment Lines, karaoke, notes, groups, templates, node graphs, effects and motion. It is plain text, so it can be read and written by hand and diffed and merged in Git. HikariSub compiles it to ASS and the other formats. The Lines that templates, graphs, effects and motion generate are build output, and the file never stores them ([ADR 0036](../adr/0036-hss-is-the-native-source-format.md)).
 
-The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q916. The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
+The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q918. The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
 
 This page is the public specification. A reader written from it should load every file HikariSub writes, and HikariSub loads every file that follows it.
 
@@ -402,7 +402,7 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 | `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines above the source Line, which stays |
 | `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
 
-- **One generator for each Line.** A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
+- **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
 
 ### `[motion id]`
@@ -514,7 +514,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   - Then the `[ass]` block's sections, and `[Fonts]` and `[Graphics]` when **Embed fonts** is on (Q861).
   - Line ends and the byte order mark are as the app's ASS writer writes a new file.
 - **Event order** is Line order. Each karaoke block's output sits in the block's place. A gradient's or frames output takes its source Line's place, a `layers` output goes right before its source Line, and motion output takes its source Line's place. A graph's output follows its source.
-- **Generated Lines are linked** to their source by Hikari's existing extradata. Template and graph output carries `_hikari_kara_from` with `1;` and the karaoke block's id. Effect and motion output carries `_hikari_from` with `1;` and the source Line's id. So HikariSub's `.ass` Grid folds them under their source, and the read-back below can split them.
+- **Generated Lines are linked** to their source by Hikari's existing extradata (Q917). Template and graph output carries `_hikari_kara_from` with `1;` and the karaoke block's id. Effect and motion output carries `_hikari_from` with `1;` and the source Line's id. So HikariSub's `.ass` Grid folds them under their source, and the read-back below can split them.
 - **The stamp** is the last `[Script Info]` key (Q905):
 
   ```

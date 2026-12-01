@@ -5,7 +5,7 @@ amends: 0013, 0023
 
 # `.hss` is the native source format; generated Lines are build output
 
-On 2026-12-01 altqx decided, in nine grilling rounds on [#859](https://github.com/altqx/hikari/issues/859) (Q859–Q916), that HikariSub gets its own source format in 0.1.0-beta.7. That format is the HikariSub Source File, `.hss`. The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke and the Grid](../research/hss-karaoke-and-grid.md). The format is specified in [hss.md](../formats/hss.md). Where this record and that page differ, the page wins on detail and this record on intent.
+On 2026-12-01 altqx decided, in nine grilling rounds on [#859](https://github.com/altqx/hikari/issues/859) (Q859–Q916), with the spec's follow-ups Q917 and Q918, that HikariSub gets its own source format in 0.1.0-beta.7. That format is the HikariSub Source File, `.hss`. The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke and the Grid](../research/hss-karaoke-and-grid.md). The format is specified in [hss.md](../formats/hss.md). Where this record and that page differ, the page wins on detail and this record on intent.
 
 ## Why a format of our own
 
