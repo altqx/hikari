@@ -71,6 +71,9 @@ void NodeEffectsController::changeChoice(const std::function<void(std::set<core:
         if (chosen.contains(id) == typesetting())
             c.lines.insert(id);
     updateSources();
+    const auto isSource = [&](std::optional<core::LineId> id) { return id && std::ranges::find(m_sources, *id) != m_sources.end(); };
+    if (!m_sources.empty() && !isSource(m_source))
+        m_source = isSource(activeSource()) ? activeSource() : std::optional(m_sources.front());
     edit(*m_graph);
 }
 

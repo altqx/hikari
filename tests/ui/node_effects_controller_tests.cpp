@@ -634,6 +634,26 @@ private slots:
         QVERIFY(application::isGeneratedBy(**(at + 1), u8"Typewriter"));
     }
 
+    void thePreviewMovesToAChosenLineWhenTheChoiceChanges()
+    {
+        const auto dialogue = lineIds(*m_session);
+        m_session->setSelection({dialogue[1], {dialogue[1]}, {}, {}});
+        controller().refresh();
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        QCOMPARE(controller().chosenCount(), 0);
+        QCOMPARE(controller().source(), qulonglong(dialogue[1].value));
+
+        controller().setChosen({qulonglong(dialogue[3].value)}, true);
+        QCOMPARE(controller().source(), qulonglong(dialogue[3].value));
+
+        controller().setSource(qulonglong(dialogue[0].value));
+        controller().refresh();
+        QCOMPARE(controller().source(), qulonglong(dialogue[0].value));
+
+        controller().setChosen({qulonglong(dialogue[1].value)}, true);
+        QCOMPARE(controller().source(), qulonglong(dialogue[1].value));
+    }
+
     void theChoiceIsPartOfTheGraphAndFollowsItsLines()
     {
         const auto dialogue = lineIds(*m_session);
