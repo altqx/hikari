@@ -271,6 +271,22 @@ NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, do
     return graph;
 }
 
+NodeGraph withNodesBypassed(NodeGraph graph, std::span<const std::string> nodes, bool bypass)
+{
+    for (GraphNode &n : graph.nodes)
+        if (std::ranges::find(nodes, n.id) != nodes.end())
+            n.bypass = bypass;
+    return graph;
+}
+
+NodeGraph withNodesCollapsed(NodeGraph graph, std::span<const std::string> nodes, bool collapsed)
+{
+    for (GraphNode &n : graph.nodes)
+        if (std::ranges::find(nodes, n.id) != nodes.end())
+            n.collapsed = collapsed;
+    return graph;
+}
+
 std::string freeNodeId(const NodeGraph &graph, std::string_view type)
 {
     const auto dot = type.rfind('.');

@@ -15,6 +15,9 @@ Item {
     readonly property var single: nodes.length === 1 ? canvas.nodeById(nodes[0]) : null
     readonly property bool editable: canvas.editable
 
+    function every(flag) {
+        return nodes.length > 0 && nodes.every(id => canvas.nodeById(id)?.[flag] === true)
+    }
     function portName(node, port) {
         //: A node's port in a heading: "pop › scale"
         return qsTr("%1 › %2").arg(node, port)
@@ -92,6 +95,30 @@ Item {
             onTriggered: {
                 for (const id of menus.nodes)
                     menus.controller.disconnectAll(id)
+            }
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuBypass"
+            text: qsTr("Bypass")
+            command: "NODE_GRAPH_BYPASS"
+            checkable: true
+            checked: menus.every("bypass")
+            enabled: menus.editable
+            onTriggered: {
+                menus.controller.setBypassed(menus.nodes, !menus.every("bypass"))
+                checked = Qt.binding(() => menus.every("bypass"))
+            }
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuCollapse"
+            text: qsTr("Collapse")
+            command: "NODE_GRAPH_COLLAPSE"
+            checkable: true
+            checked: menus.every("collapsed")
+            enabled: menus.editable
+            onTriggered: {
+                menus.controller.setCollapsed(menus.nodes, !menus.every("collapsed"))
+                checked = Qt.binding(() => menus.every("collapsed"))
             }
         }
         MenuSeparator {}

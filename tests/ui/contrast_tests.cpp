@@ -353,6 +353,25 @@ private slots:
             QFAIL(qPrintable(problems.join(QLatin1Char('\n'))));
     }
 
+    void aBypassedNodesDashedEdgeStandsOutFromTheCanvas_data()
+    {
+        QTest::addColumn<int>("code");
+        for (const auto code : theme::kCodes)
+            QTest::newRow(qPrintable(theme::codeName(code))) << int(code);
+    }
+    void aBypassedNodesDashedEdgeStandsOutFromTheCanvas()
+    {
+        QFETCH(int, code);
+        const theme::Roles roles = theme::resolve(theme::Code(code), theme::Choice{});
+        QColor fadedFill = roles.panel;
+        fadedFill.setAlphaF(0.5f);
+        const QColor card = theme::composite(fadedFill, roles.background);
+        const double canvas = theme::contrastRatio(roles.muted, roles.background);
+        const double inside = theme::contrastRatio(roles.muted, card);
+        QVERIFY2(canvas >= 3.0, qPrintable(QStringLiteral("muted on background: %1").arg(canvas)));
+        QVERIFY2(inside >= 3.0, qPrintable(QStringLiteral("muted on the faded card: %1").arg(inside)));
+    }
+
     void menuAndDialogTextIsReadable_data()
     {
         QTest::addColumn<int>("code");
