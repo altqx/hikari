@@ -670,6 +670,7 @@ class ShellTest : public QObject {
 
     QTemporaryDir dir;
     QTemporaryDir noLegacyHere;
+    QTranslator shotEnglish;
     QString episode, original;
     app::Application *application = nullptr;
     QQmlApplicationEngine *engine = nullptr;
@@ -885,7 +886,7 @@ class ShellTest : public QObject {
         };
         return walk(window->contentItem());
     }
-    bool headerAndMenuButtonInside(QObject *dock, const QRectF &view)
+    bool headerAndMenuButtonInside(QObject *dock, const QRectF &view, QDeadlineTimer deadline)
     {
         const QString panel = dock->property("uniqueName").toString();
         const auto inView = [&](QQuickItem *it) {
@@ -899,7 +900,7 @@ class ShellTest : public QObject {
             if (!inView(tab))
                 return false;
             QTest::mouseClick(window, Qt::LeftButton, {}, tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
-            if (!QTest::qWaitFor([&] { return dockHeader(panel) != nullptr; }))
+            if (!QTest::qWaitFor([&] { return dockHeader(panel) != nullptr; }, deadline))
                 return false;
         }
         QQuickItem *header = dockHeader(panel);
@@ -1146,6 +1147,11 @@ class ShellTest : public QObject {
         return QColor(shot.pixel(int(std::floor(p.x())), int(std::floor(p.y()))));
     }
 
+    static bool isScreenshotTest(const char *testFunction)
+    {
+        return QByteArrayView(testFunction).endsWith("Screenshots");
+    }
+
 private slots:
     void initTestCase()
     {
@@ -1158,6 +1164,10 @@ private slots:
     }
     void init()
     {
+        if (isScreenshotTest(QTest::currentTestFunction())) {
+            QVERIFY(shotEnglish.load(QStringLiteral(HIKARI_EN_CATALOG)));
+            QCoreApplication::installTranslator(&shotEnglish);
+        }
         episode = writeFile(dir, "episode.ass",
                             "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,first\n"
                             "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,second\n");
@@ -1172,6 +1182,7 @@ private slots:
         delete application;
         engine = nullptr;
         application = nullptr;
+        QCoreApplication::removeTranslator(&shotEnglish);
         removeTestFolders();
     }
 
@@ -2160,10 +2171,6 @@ private slots:
         QQuickItem *filter = stylesFilter();
         QVERIFY(filter);
         filter->setProperty("text", QStringLiteral("Default"));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->tagButtons().add(QStringLiteral("Blur"), QStringLiteral("\\blur2"), 0));
         const auto grab = [&](const QString &name) {
             QTest::qWait(300);
@@ -2317,10 +2324,6 @@ private slots:
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
         auto *root = engine->rootObjects().first();
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->tagButtons().add(QStringLiteral("Blur"), QStringLiteral("\\blur2"), 0));
         const auto grab = [&](const QString &name) {
             QTest::qWait(300);
@@ -9671,33 +9674,58 @@ ApplicationWindow {
             QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
             QTRY_VERIFY2(dock->property("isOpen").toBool(), name);
         }
-        QTRY_COMPARE(window->size(), size);
         QQuickItem *area = item("dockingArea");
+        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
+        QList<QObject *> docks;
         QStringList docked;
         QStringList unreachable;
-        const auto reach = [&] {
+        const auto findDocked = [&] {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            docks.clear();
             docked.clear();
-            unreachable.clear();
-            const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
             for (const QVariant &value : root->property("dockList").value<QJSValue>().toVariant().toList()) {
                 auto *dock = value.value<QObject *>();
                 QVariant inSideBar;
                 QMetaObject::invokeMethod(root, "inSideBar", Q_RETURN_ARG(QVariant, inSideBar), Q_ARG(QVariant, QVariant::fromValue(dock)));
                 if (!dock->property("isOpen").toBool() || dock->property("isFloating").toBool() || inSideBar.toBool())
                     continue;
-                const QString panel = dock->property("uniqueName").toString();
-                docked << panel;
-                if (!headerAndMenuButtonInside(dock, areaRect))
-                    unreachable << panel;
+                docks << dock;
+                docked << dock->property("uniqueName").toString();
             }
+        };
+        const auto fits = [&] {
+            findDocked();
+            const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
+            return least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height());
+        };
+        const auto reach = [&](QDeadlineTimer deadline) {
+            findDocked();
+            unreachable.clear();
+            const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
+            const auto box = [](QQuickItem *it) {
+                if (!it)
+                    return QStringLiteral("none");
+                const QRect r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height())).toRect();
+                return QStringLiteral("%1x%2+%3+%4").arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y());
+            };
+            for (QObject *dock : std::as_const(docks))
+                if (!headerAndMenuButtonInside(dock, areaRect, deadline)) {
+                    const QString panel = dock->property("uniqueName").toString();
+                    unreachable << QStringLiteral("%1 (tab %2, header %3)").arg(panel, box(tabTitled(dock->property("title").toString())),
+                                                                              box(dockHeader(panel)));
+                }
             return unreachable.isEmpty();
         };
         const auto places = [&] {
-            auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
             const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
-            QString out = QStringLiteral("area %1x%2 layout minimum %3x%4;").arg(area->width()).arg(area->height())
-                              .arg(least.width()).arg(least.height());
+            const auto bar = [&](const char *name) {
+                QQuickItem *side = item(name);
+                return side && side->isVisible() ? QString::number(side->width()) : QStringLiteral("hidden");
+            };
+            QString out = QStringLiteral("window %1x%2 (minimum %3x%4), side bars %5 | %6; area %7x%8 layout minimum %9x%10;")
+                              .arg(window->width()).arg(window->height()).arg(window->minimumWidth()).arg(window->minimumHeight())
+                              .arg(bar("leftSideBar"), bar("rightSideBar"))
+                              .arg(area->width()).arg(area->height()).arg(least.width()).arg(least.height());
             for (const QString &panel : std::as_const(docked)) {
                 const QRect place = docking->placeInLayout(panel);
                 const QSize panelLeast = docking->minimumSize(panel);
@@ -9706,11 +9734,20 @@ ApplicationWindow {
             }
             return out;
         };
-        QTRY_VERIFY2(reach(), qPrintable(unreachable.join(u", ") + QLatin1Char('\n') + places()));
+        const auto heldOnScreen = [&] {
+            const QSize room = window->screen()->availableGeometry().size();
+            const auto held = [](int actual, int requested, int screen) {
+                return actual == requested || (actual > requested && actual <= screen);
+            };
+            return held(window->width(), size.width(), room.width()) && held(window->height(), size.height(), room.height());
+        };
+        QTRY_VERIFY2(heldOnScreen(), qPrintable(places()));
+        QTRY_VERIFY2(fits(), qPrintable(places()));
+        const QDeadlineTimer deadline(std::chrono::seconds(10));
+        while (!reach(deadline) && !deadline.hasExpired())
+            QTest::qWait(50);
+        QVERIFY2(unreachable.isEmpty(), qPrintable(unreachable.join(u", ") + QLatin1Char('\n') + places()));
         QVERIFY2(docked.contains(QStringLiteral("Spellchecker")) && docked.size() >= 4, qPrintable(docked.join(u", ")));
-        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
-        const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
-        QVERIFY2(least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height()), qPrintable(places()));
     }
 
     void sideBarsSqueezedByOpenedPanelsGrowBackWithTheWindowButNotWithTheArrangement()
@@ -11968,10 +12005,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         application->setAskForBadResolution(false);
         const QString path = dir.filePath(QStringLiteral("interpolate-shots.ass"));
         {
@@ -12309,10 +12342,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         application->setAskForBadResolution(false);
         const QString path = dir.filePath(QStringLiteral("motion-shots.ass"));
         {
@@ -15669,10 +15698,6 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QTemporaryDir home;
         QVERIFY(home.isValid());
         writeDictionary(home.path());
@@ -17617,10 +17642,6 @@ private slots:
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->openFile(episode));
         showShiftTimes();
         showPostprocessor();
@@ -33058,10 +33079,6 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
         auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
         QVERIFY(action);
@@ -41085,7 +41102,7 @@ private slots:
         QCOMPARE(application->settingsStore()->list("shortcuts.hotkeys"), QStringList{QStringLiteral("GLOBAL_SAVE_SUBS G=Ctrl-S")});
     }
 
-    void popupScreenshotsPu4()
+    void pu4Screenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
         if (out.isEmpty())

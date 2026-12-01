@@ -289,6 +289,7 @@ The general rules:
 | Check box | 14 × 14 box, radius 3, `field` with `control` boundary; label `text` | box + `hover` | box + `pressed` | ring round the box | `disabled` box and label | `accent` fill and boundary, `onaccent` tick; mixed: `onaccent` bar |
 | Radio button | 14 round, as the check box | as check box | as check box | ring round the circle | as check box | `accent` boundary and a 6-unit `accent` dot on `field` |
 | Slider | 3-unit groove in `line` (HC `muted`), `accent` fill to the value; 12-unit round handle in `text` with a 2-unit `panel` ring and a 1-unit `control` edge | handle + `hover` halo | handle grows to 14 | ring round the handle | groove and handle `disabled` | — |
+| Busy indicator | a ring in `line` (none in HC) with a quarter arc in `accent`, round caps, turning once in 1.2 s; the line is the side ÷ 16 in half units, so at 16 it is the `run-busy` icon | — | — | — | — | — |
 | Panel tab | `muted`, regular | `hover` | `pressed` | ring 1 inside | `disabled` | `text`, semibold, 2-unit `accent` underline |
 | Document tab (title bar) | `muted` on `bg` | `hover` | `pressed` | ring 1 inside | — | `panel` fill, `text`, 2-unit `accent` bar along its top; HC adds a `line` boundary |
 | Menu title, layout switcher | `text`, transparent | `raised` | `raised` + `pressed` | ring | `disabled` | open: `raised` |
