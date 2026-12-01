@@ -25,6 +25,16 @@ T.Button {
         bottomLeftRadius: topLeftRadius
         topRightRadius: button.joinedEdges & Qt.RightEdge ? 0 : radius
         bottomRightRadius: topRightRadius
+        Rectangle {
+            objectName: "primaryButtonJoinedPatch"
+            // Drawn over the rounded edge: GL antialiasing blends that edge with what lies behind, a line down the seam.
+            visible: button.joinedEdges !== 0
+            antialiasing: false
+            x: button.joinedEdges & Qt.LeftEdge ? 0 : parent.width - width
+            width: Math.min(parent.radius, parent.width)
+            height: parent.height
+            color: parent.color
+        }
         FocusRing { control: button }
         Rectangle {
             objectName: "primaryButtonDivider"
