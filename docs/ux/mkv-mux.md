@@ -328,6 +328,19 @@ Eight PR-sized parts, all in beta.7 after beta.6. Parts 1 and 2 start at once. N
 | 7. Recipes in and out | Export recipe (`.mux.hss`, `@options.json`, the command line, the files folder); Import MKVToolNix settings (5399) for JSON and INI `.mtxcfg`, versions 1–3, the Not imported box; Edit in place with mkvpropedit | 3, 4 | Tests: an exported options file runs in mkvmerge to the same bytes as the app's mux; fixture `.mtxcfg` files (JSON and INI, versions 1, 2 and 3, made with MKVToolNix GUI 104.0 and older) import to the expected recipe and Not imported list; an in-place edit of title, names, flags and chapters passes the check |
 | 8. The CLI | `hikarisub mux` with every form above, `--jobs`, `--dry-run`, exit codes | 6, 7 | Tests run each form against fixtures with no display, check exit codes, and compare `--dry-run` output to goldens |
 
+## Open questions
+
+The spec uses these choices as written until the owner answers:
+
+| Q | Choice |
+| --- | --- |
+| Q950 | Up to date is read from the input hash the mux writes into the output's global tags as `HIKARISUB_MUX_INPUT` |
+| Q951 | The `--deterministic` seed is the first 8 bytes of SHA-256 of `seed:`, a NUL byte and `episode:`; a plain `.ass` uses its path from the Project root in place of `seed:` |
+| Q952 | mkvmerge writes `<name>.partial.mkv` in the output folder, renamed after the check |
+| Q953 | `{height}` is an output name token, as Q927 named it |
+| Q954 | Every chapter in an ordered edition needs an `end:` |
+| Q955 | **Legacy font types** needs MKVToolNix 67.0 or newer, and is off on older ones |
+
 ## Decisions
 
 The owner decided [#1572](https://github.com/altqx/hikari/issues/1572) in five rounds on 2026-12-01:
