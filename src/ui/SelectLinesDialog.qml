@@ -139,6 +139,10 @@ DialogWindow {
                 width: ListView.view ? ListView.view.width : implicitWidth
                 implicitHeight: 24
                 highlighted: fields.highlightedIndex === index
+                background: Rectangle {
+                    visible: field.highlighted || field.down
+                    color: Theme.select
+                }
                 contentItem: RowLayout {
                     spacing: 6
                     Icon {
