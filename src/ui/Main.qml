@@ -5917,11 +5917,10 @@ ApplicationWindow {
                 MenuSeparator { visible: fieldAiMenu.shown; height: visible ? implicitHeight : 0 }
                 InlineAiMenu {
                     id: fieldAiMenu
-                    // MUST KILL: `field` here is InlineAiMenu's own property, which goes null when the field is destroyed first
-                    objectName: editMenu.objectName.replace(/Menu$/, "AiMenu")
+                    objectName: field.objectName + "AiMenu"
                     controller: root.inlineAi
                     editor: true
-                    field: field
+                    textField: field
                     shown: root.inlineAi.on && field.role === 0 && root.editor.hasLine
                     onChosen: ask => inlineAiBox.begin(ask, true, field)
                     onRepeatRequested: root.repeatInlineAi(true, field)
@@ -8279,7 +8278,7 @@ ApplicationWindow {
                         objectName: "editorAiMenu"
                         controller: root.inlineAi
                         editor: true
-                        field: lineText
+                        textField: lineText
                         onChosen: ask => inlineAiBox.begin(ask, true, lineText)
                         onRepeatRequested: root.repeatInlineAi(true, lineText)
                         onSettingsRequested: root.openSettings("ai")
@@ -11907,9 +11906,24 @@ ApplicationWindow {
 
     property bool framed: false
     property var waitingForFrame: []
+    property var idleTasks: []
+    Timer {
+        id: idleRunner
+        interval: 0
+        onTriggered: {
+            const task = root.idleTasks.shift()
+            if (root.idleTasks.length > 0)
+                start()
+            task()
+        }
+    }
+    function whenIdle(task) {
+        root.idleTasks.push(task)
+        idleRunner.start()
+    }
     function afterFirstFrame(task) {
         if (root.framed)
-            Qt.callLater(task)
+            root.whenIdle(task)
         else
             root.waitingForFrame.push(task)
     }
@@ -11919,7 +11933,7 @@ ApplicationWindow {
         function onFrameSwapped() {
             root.framed = true
             for (const task of root.waitingForFrame.splice(0))
-                Qt.callLater(task)
+                root.whenIdle(task)
         }
     }
 
@@ -12280,7 +12294,7 @@ ApplicationWindow {
         if (index >= appMenus.count)
             return
         appMenus.menuAt(index).prepare(unplacedMenuRows)
-        Qt.callLater(() => root.prepareMenusFrom(index + 1))
+        root.whenIdle(() => root.prepareMenusFrom(index + 1))
     }
     function commandMenus() {
         for (let i = 0; i < appMenus.count; ++i)
