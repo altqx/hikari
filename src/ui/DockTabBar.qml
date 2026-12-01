@@ -278,7 +278,9 @@ KDDWViews.TabBarBase {
         anchors.right: parent.right
         anchors.rightMargin: 4
         height: parent.height
-        width: toolbar ? Math.min(toolbar.implicitWidth, root.toolbarRoom) : 0
+        readonly property bool fits: toolbar !== null && toolbar.implicitWidth <= root.toolbarRoom
+        visible: fits
+        width: fits ? toolbar.implicitWidth : 0
     }
 
     MouseArea {

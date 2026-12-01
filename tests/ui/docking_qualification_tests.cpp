@@ -23,6 +23,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStyleHints>
 #include <QtQml/qqmlextensionplugin.h>
@@ -1721,6 +1722,29 @@ private slots:
             }
         }
         QVERIFY2(used <= bar->width() + 0.5, qPrintable(QStringLiteral("%1 > %2").arg(used).arg(bar->width())));
+    }
+
+    void toolbarShowsWholeOrNotAtAll()
+    {
+        restoreInitial();
+        QQuickItem *bar = nullptr;
+        QTRY_VERIFY(bar = header(QStringLiteral("Grid")));
+        QQuickItem *slot = childNamed(bar, QStringLiteral("dockToolbarSlot"));
+        auto *toolbar = window->findChild<QQuickItem *>(QStringLiteral("gridToolbar"));
+        auto *tool = window->findChild<QQuickItem *>(QStringLiteral("gridTool"));
+        QVERIFY(slot && toolbar && tool);
+        QTRY_VERIFY(slot->isVisible());
+        QCOMPARE(slot->width(), toolbar->implicitWidth());
+        const QString text = tool->property("text").toString();
+        auto restore = qScopeGuard([&] { tool->setProperty("text", text); });
+        tool->setProperty("text", QString(200, u'W'));
+        QTRY_VERIFY(toolbar->implicitWidth() > bar->property("toolbarRoom").toReal());
+        QTRY_VERIFY(!slot->isVisible());
+        QCOMPARE(slot->width(), 0.0);
+        QCOMPARE(childNamed(bar, QStringLiteral("dockTab0"))->width(), childNamed(bar, QStringLiteral("dockTab0"))->property("naturalWidth").toReal());
+        tool->setProperty("text", text);
+        QTRY_VERIFY(slot->isVisible());
+        QCOMPARE(slot->width(), toolbar->implicitWidth());
     }
 
 };
