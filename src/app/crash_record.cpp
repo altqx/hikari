@@ -7,6 +7,7 @@
 #include <QSaveFile>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 
@@ -511,6 +512,8 @@ std::optional<Record> read(const QString &path)
     static const QRegularExpression module(QStringLiteral("^[A-Za-z0-9_.+-]{1,80}$"));
     static const QRegularExpression offset(QStringLiteral("^0x[0-9a-f]{1,16}$"));
     static const QRegularExpression seconds(QStringLiteral("^[0-9]{1,6}$"));
+    static const QRegularExpression count(QStringLiteral("^[0-9]{1,9}$"));
+    static const QRegularExpression decimal(QStringLiteral("^[0-9]{1,4}(\\.[0-9]{1,2})?$"));
     Record record;
     for (const QString &line : lines.mid(1)) {
         const int space = line.indexOf(QLatin1Char(' '));
@@ -527,6 +530,17 @@ std::optional<Record> read(const QString &path)
             record.seconds = value.toInt();
         else if (key == QLatin1String("phase") && value == QLatin1String("startup"))
             record.startup = true;
+        else if (key == QLatin1String("cpu-ms") && count.match(value).hasMatch())
+            record.cpuMs = value.toLongLong();
+        else if (key == QLatin1String("load") && decimal.match(value).hasMatch())
+            record.load = value.toDouble();
+        else if (key == QLatin1String("memory-stall-ms") && count.match(value).hasMatch())
+            record.memoryStallMs = value.toLongLong();
+        else if (key == QLatin1String("memory-load") && seconds.match(value).hasMatch() && value.toInt() <= 100)
+            record.memoryLoad = value.toInt();
+        else if (key == QLatin1String("diagnosis") &&
+                 (value == QLatin1String(kBusy) || value == QLatin1String(kStarved) || value == QLatin1String(kBlocked)))
+            record.diagnosis = value;
         else if ((key == QLatin1String("frame") && record.frames.size() < kMaxFrames) ||
                  (key == QLatin1String("render-frame") && record.renderFrames.size() < kMaxFrames)) {
             const QStringList parts = value.split(QLatin1Char(' '));
@@ -547,11 +561,27 @@ std::optional<Record> read(const QString &path)
     }
     if (record.type.isEmpty() || record.mechanism.isEmpty() || record.version.isEmpty())
         return std::nullopt;
+    const bool strain = record.cpuMs || record.load || record.memoryStallMs || record.memoryLoad || !record.diagnosis.isEmpty();
     const bool watchdogType = record.type == QLatin1String(kFreezeType) || record.slowStart();
     if (record.freeze() != watchdogType || (record.slowStart() && !record.startup) ||
-        (!record.freeze() && (record.seconds || !record.renderFrames.isEmpty() || record.startup)))
+        (!record.freeze() && (record.seconds || !record.renderFrames.isEmpty() || record.startup || strain)))
         return std::nullopt;
     return record;
+}
+
+QString diagnose(qint64 freezeMs, std::optional<qint64> cpuMs, std::optional<double> load,
+                 std::optional<qint64> memoryStallMs, std::optional<int> memoryLoad)
+{
+    if (!cpuMs || freezeMs <= 0)
+        return {};
+    const double ran = double(*cpuMs) / double(freezeMs);
+    if (ran >= 0.5)
+        return QLatin1String(kBusy);
+    const bool shortOfMemory = (memoryStallMs && double(*memoryStallMs) / double(freezeMs) >= 0.2) ||
+                               (memoryLoad && *memoryLoad >= 90);
+    if (ran < 0.2 && (shortOfMemory || (load && *load >= 1.5)))
+        return QLatin1String(kStarved);
+    return QLatin1String(kBlocked);
 }
 
 bool Record::slowStart() const
@@ -567,6 +597,18 @@ bool write(const QString &path, const Record &record)
         text += "seconds " + QByteArray::number(record.seconds) + '\n';
     if (record.freeze() && record.startup)
         text += "phase startup\n";
+    if (record.freeze()) {
+        if (record.cpuMs)
+            text += "cpu-ms " + QByteArray::number(*record.cpuMs) + '\n';
+        if (record.load)
+            text += "load " + QByteArray::number(std::min(*record.load, 9999.99), 'f', 2) + '\n';
+        if (record.memoryStallMs)
+            text += "memory-stall-ms " + QByteArray::number(*record.memoryStallMs) + '\n';
+        if (record.memoryLoad)
+            text += "memory-load " + QByteArray::number(*record.memoryLoad) + '\n';
+        if (!record.diagnosis.isEmpty())
+            text += "diagnosis " + record.diagnosis.toLatin1() + '\n';
+    }
     const auto add = [&text](const QByteArray &key, const QList<Frame> &frames) {
         for (const Frame &frame : frames.mid(0, kMaxFrames)) {
             text += key + ' ' + frame.module.toLatin1() + " 0x" + QByteArray::number(frame.offset, 16);

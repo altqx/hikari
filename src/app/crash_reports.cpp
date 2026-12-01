@@ -17,6 +17,7 @@
 #include <QUuid>
 #include <QtCore/private/qzipwriter_p.h>
 
+#include <algorithm>
 #include <utility>
 
 #ifdef Q_OS_UNIX
@@ -290,13 +291,36 @@ void CrashReports::freezeRecovered(const crash::Record &record)
     m_freeze->when = QDateTime::currentDateTime().addSecs(-record.seconds);
     m_freeze->log = m_tail;
     m_freeze->recovered = true;
-    if (m_analytics.active() && m_analytics.capture(QStringLiteral("$exception"), m_freeze->exceptionProperties()))
-        m_freeze->exceptionSent = true;
+    if (m_analytics.active()) {
+        const auto now = m_config.now ? m_config.now()
+                                      : std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            std::chrono::steady_clock::now().time_since_epoch());
+        const auto send = record.slowStart() ? std::optional(FreezeSendLimit::Skipped{})
+                                             : m_freezeSends.offer(now, record.seconds);
+        QJsonObject properties = m_freeze->exceptionProperties();
+        if (send && send->count > 0) {
+            properties.insert(QStringLiteral("freezes_skipped"), send->count);
+            properties.insert(QStringLiteral("longest_skipped_seconds"), send->longestSeconds);
+        }
+        if (send && m_analytics.capture(QStringLiteral("$exception"), properties))
+            m_freeze->exceptionSent = true;
+    }
     emit changed();
     if (record.slowStart())
         return;
     if (!m_settings.boolean(kAlwaysSend) || !canSend() || !sendAuto(QStringLiteral("freeze")))
         emit freezeNoticed(record.seconds);
+}
+
+std::optional<FreezeSendLimit::Skipped> FreezeSendLimit::offer(std::chrono::milliseconds now, int seconds)
+{
+    if (m_lastSent && now - *m_lastSent < m_gap) {
+        ++m_skipped.count;
+        m_skipped.longestSeconds = std::max(m_skipped.longestSeconds, seconds);
+        return std::nullopt;
+    }
+    m_lastSent = now;
+    return std::exchange(m_skipped, {});
 }
 
 bool CrashReports::aiComponentFailed(const QString &failedVersion, const QString &failure)
