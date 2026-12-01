@@ -30,7 +30,8 @@ Values are in viewBox units; one unit is one pixel at 16 px.
 | Minimum gap | 1 at 16 px |
 | Tones | `currentColor` only, plus one accent layer `<g id="accent">` that the image provider tints in the theme's accent: the modifier, the direction of a move, the part a tool acts on, a colour swatch. The icon must read in one colour |
 | Modifiers | Badges in the lower-right box 9–15, centre (12, 12), the base cut back to leave a 1-unit gap. Plus, clock, cross, reload and up arrow, each the same for its family |
-| Signature | Circular arrows open at the top with a solid head; a keyframe is a diamond; a note's head is a tilted oval |
+| Arrowheads | Open chevrons: two strokes at 90°, the tip on the line's end, never filled. Solid triangles are play and playhead marks only |
+| Signature | Circular arrows open at the top; a keyframe is a diamond; a note's head is a tilted oval |
 
 ## Pipeline
 
@@ -45,6 +46,7 @@ Values are in viewBox units; one unit is one pixel at 16 px.
 ## Decisions
 
 - **Line weight 1, not 1.25 or 1.5.** All three were drawn and compared in a menu, the tool rail and a panel header in four themes (`evidence/w9-ds-1578`). 1 matched the labels and stayed crisp at 100 %.
+- **Open arrowheads.** Before #1578 the circular arrows had solid heads while every straight arrow had a chevron; the owner asked for one open head everywhere (2026-12-01), so a filled triangle only ever means play or a playhead.
 - **No filled selected state.** The product shows selection on the button, never by filling the icon, so bodies aren't drawn as one fillable outline.
 - **Corners come from the pipeline, not from each icon.** One pass keeps the radius the same on every icon and makes a radius change one constant.
 - **`rect` with `rx="1"` means "a frame".** The pass rounds those to the frame rule; other radii are kept as drawn.

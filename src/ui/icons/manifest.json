@@ -6009,19 +6009,6 @@
    "pending": "#1562"
   },
   {
-   "role": "check-running",
-   "file": "check-running.svg",
-   "label": "Check running",
-   "accent": true,
-   "mirror": false,
-   "legacy": [],
-   "surfaces": [
-    "pull-request-panel",
-    "status-bar"
-   ],
-   "pending": "#1562"
-  },
-  {
    "role": "verified",
    "file": "verified.svg",
    "label": "Verified",

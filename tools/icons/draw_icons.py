@@ -210,9 +210,9 @@ def waveform(x=1.5, top=4.5, bottom=11.5):
     return stroke("".join(d))
 
 
-RELOAD_CW = stroke("M13.5 8a5.5 5.5 0 1 1-5.5-5.5") + solid("M8 1l2.5 1.5L8 4z")
-RELOAD_CCW = stroke("M2.5 8a5.5 5.5 0 1 0 5.5-5.5") + solid("M8 1L5.5 2.5 8 4z")
-RELOAD_BADGE = accent(stroke("M14.25 12.75a2.25 2.25 0 1 1-2.25-2.25"), solid("M12 9.5l1.75 1L12 11.5z"))
+RELOAD_CW = stroke("M13.5 8a5.5 5.5 0 1 1-5.5-5.5") + stroke("M6.5 1L8 2.5 6.5 4")
+RELOAD_CCW = stroke("M2.5 8a5.5 5.5 0 1 0 5.5-5.5") + stroke("M9.5 1L8 2.5 9.5 4")
+RELOAD_BADGE = accent(stroke("M14.25 12.75a2.25 2.25 0 1 1-2.25-2.25"), stroke("M11 9.5l1 1-1 1"))
 
 
 def triangle(x, y, w, h, right=True):
@@ -710,8 +710,8 @@ icon("import", "Load", [], [LISTS, "settings-dialog"],
 icon("clear", "Clear", [], [LISTS, VISUAL, GRIDMENU, AUTOPANEL],
      stroke("M9 2l5 5-6.5 6.5-5-5z") + accent(stroke("M5.5 5.5l5 5")) + stroke("M7.5 13.5h6"))
 icon("refresh", "Refresh", [], ["font-catalog", AUTOPANEL, "explorer"],
-     stroke("M2.5 8a5.5 5.5 0 0 1 9.25-3.75") + solid("M12.75 3.25L13 5.5l-2.25-.25z")
-     + stroke("M13.5 8a5.5 5.5 0 0 1-9.25 3.75") + solid("M3.25 12.75L3 10.5l2.25.25z"))
+     stroke("M2.5 8a5.5 5.5 0 0 1 9.25-3.75") + stroke("M11.75 2.25v2h-2")
+     + stroke("M13.5 8a5.5 5.5 0 0 1-9.25 3.75") + stroke("M4.25 13.75v-2h2"))
 icon("filter", "Filter", [], [GRIDMENU, "font-catalog"], stroke("M1.5 2.5h13L9.5 8.5V13l-3 1.5v-6z"))
 icon("edit-copy", "Copy", [], [GRIDMENU, TEXTMENU],
      stroke("M5.5 4.5v-2a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-2") + rect(2.5, 4.5, 8, 10, 1))
@@ -1528,8 +1528,6 @@ icon("check-passed", "Check passed", [], ["pull-request-panel", "status-bar"],
      RING + accent(stroke("M5 8.25l2 2 4-4.25")))
 icon("check-failed", "Check failed", [], ["pull-request-panel", "status-bar"],
      RING + accent(stroke("M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5")))
-icon("check-running", "Check running", [], ["pull-request-panel", "status-bar"],
-     stroke("M8 1.5a6.5 6.5 0 1 1-6.5 6.5") + accent(dot(8, 8, 1.75)))
 icon("verified", "Verified", [], ["source-control-panel", "pull-request-panel"],
      scalloped(8, 8, 6.75, 5.25, 8) + accent(stroke("M5.5 8.25l1.75 1.75L10.75 6.5")))
 icon("account", "Account", [], ["settings-dialog"],
@@ -1559,7 +1557,7 @@ for card, roles in {
     "PL7 #419": ["plugin-sandbox"],
     "AU6 #845": ["clip-to-shape", "shape-to-clip", "shape-merge"],
     "#1562": ["source-control", "branch", "git-commit", "push", "pull", "sync", "stash", "merge", "merge-conflict",
-              "pull-request", "review-comment", "check-passed", "check-failed", "check-running", "verified",
+              "pull-request", "review-comment", "check-passed", "check-failed", "verified",
               "account"],
     "#1572": ["mux", "mux-queue", "chapter-add"],
     "#859": ["bake", "convert-to-hss"],
