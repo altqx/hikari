@@ -30,7 +30,7 @@ Values are in viewBox units; one unit is one pixel at 16 px.
 | Minimum gap | 1 at 16 px |
 | Tones | `currentColor` only, plus one accent layer `<g id="accent">` that the image provider tints in the theme's accent: the modifier, the direction of a move, the part a tool acts on, a colour swatch. The icon must read in one colour |
 | Modifiers | Badges in the lower-right box 9–15, centre (12, 12), the base cut back to leave a 1-unit gap. Plus, clock, cross, reload and up arrow, each the same for its family |
-| Arrowheads | A notched solid head: 2.75 deep and 5 wide with a 1-unit notch at its back, or 1.75 deep, 3 wide, 0.75 notch in a badge and on a shaft shorter than 6 per head. On a line it ends at the line's end; on an arc its back sits on the arc's end and it points along the tangent. Plain solid triangles are play and playhead marks only |
+| Arrowheads | A notched solid head: 2.75 deep and 5 wide with a 1-unit notch at its back, or 1.75 deep, 2.5 wide, 0.75 notch in a badge and on a shaft shorter than 6 per head. On a line it ends at the line's end; on an arc its back sits on the arc's end and it points along the tangent. A head keeps 1.5 from the rest of the icon (1 for a badge head), or no less than the drawn chevron did; the regular head that doesn't fit takes the badge size, and an icon where a head fits neither keeps its chevrons. Plain solid triangles are play and playhead marks only. `OPEN_HEAD_ROLES` keep their drawn open chevrons (owner) |
 | Signature | Circular arrows open at the top; a keyframe is a diamond; a note's head is a tilted oval |
 
 ## Pipeline

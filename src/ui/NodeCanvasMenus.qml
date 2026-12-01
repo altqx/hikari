@@ -86,7 +86,7 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuDisconnect"
-            iconRole: "unload"
+            iconRole: "node-disconnect"
             text: qsTr("Disconnect all")
             enabled: menus.editable
             onTriggered: {
@@ -161,7 +161,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodeCanvasMenuZoom"
-            iconRole: "zoom"
+            iconRole: "zoom-reset"
             text: qsTr("Zoom to 100 %")
             command: "NODE_GRAPH_ZOOM_100"
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_ZOOM_100")
@@ -200,7 +200,7 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeWireMenuDisconnect"
-            iconRole: "unload"
+            iconRole: "node-disconnect"
             text: qsTr("Disconnect")
             command: "NODE_GRAPH_DELETE"
             enabled: menus.editable
@@ -225,7 +225,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodePortMenuDisconnect"
-            iconRole: "unload"
+            iconRole: "node-disconnect"
             visible: menus.port !== null && menus.port.wired
             height: visible ? implicitHeight : 0
             text: qsTr("Disconnect")

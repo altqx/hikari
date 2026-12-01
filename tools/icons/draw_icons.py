@@ -212,7 +212,9 @@ def waveform(x=1.5, top=4.5, bottom=11.5):
 
 RELOAD_CW = stroke("M13.5 8a5.5 5.5 0 1 1-5.5-5.5") + stroke("M6.5 1L8 2.5 6.5 4")
 RELOAD_CCW = stroke("M2.5 8a5.5 5.5 0 1 0 5.5-5.5") + stroke("M9.5 1L8 2.5 9.5 4")
-RELOAD_BADGE = accent(stroke("M14.25 12.75a2.25 2.25 0 1 1-2.25-2.25"), stroke("M11 9.5l1 1-1 1"))
+RELOAD_BADGE = accent(stroke("M14 13a2 2 0 1 1-2-2"), stroke("M11 10l1 1-1 1"))
+REPEAT_BADGE = accent(stroke("M14.5 11.75a1.25 1.25 0 0 0-1.25-1.25H10"), stroke("M11 9.5l-1 1 1 1"),
+                      stroke("M9.5 13a1.25 1.25 0 0 0 1.25 1.25H14"), stroke("M13 13.25l1 1-1 1"))
 
 
 def triangle(x, y, w, h, right=True):
@@ -822,8 +824,7 @@ icon("session-save", "Save session to file", [], [FILE],
 icon("rerun-macro", "Rerun last macro", [], [AUTO],
      SCRIPT_CUT + RELOAD_BADGE)
 icon("repeat-run", "Repeat last run", [], [AUTO, AUTOPANEL],
-     SCRIPT_CUT + accent(stroke("M9.5 11.5v-.5A1.5 1.5 0 0 1 11 9.5h3.5"), stroke("M13.5 8.5l1 1-1 1"),
-                         stroke("M14.5 12.5v.5A1.5 1.5 0 0 1 13 14.5H9.5"), stroke("M10.5 13.5l-1 1 1 1")))
+     SCRIPT_CUT + REPEAT_BADGE)
 icon("automation-manager", "Show panel", [], [AUTO],
      stroke("M4.5 3.5v-2h6l3 3v8h-2") + stroke("M10.5 14.5h-9v-10h6l3 3z")
      + accent(stroke("M5 9L3.75 10.25 5 11.5M7 9l1.25 1.25L7 11.5")))
@@ -1215,8 +1216,6 @@ def grad_handle(x1, y1, x2, y2):
 
 GRAD_FRAME = rect(1.5, 2.5, 13, 11, 1)
 DOWNLOAD_BADGE = accent(stroke("M12 9.5v3.5M10.25 11.25L12 13l1.75-1.75M9.5 14.5h5"))
-REPEAT_BADGE = accent(stroke("M9.5 11.5v-.5A1.5 1.5 0 0 1 11 9.5h3.5"), stroke("M13.5 8.5l1 1-1 1"),
-                      stroke("M14.5 12.5v.5A1.5 1.5 0 0 1 13 14.5H9.5"), stroke("M10.5 13.5l-1 1 1 1"))
 MINUS_BADGE = stroke("M9.5 12.5h5")
 BREAK_MARK = "M11.5 5.5v3h-6M7 7l-1.5 1.5L7 10"
 LAYERS_TOP = solid("M8 1.5l6.5 3.5L8 8.5 1.5 5z")
@@ -1488,6 +1487,7 @@ RING = circle(8, 8, 6.5)
 MUX_BOX = rect(7.5, 3.5, 7, 9, 1)
 MUX_LANES = accent(stroke("M1.5 5.5h3.5l2.5 1.5M1.5 8h6M1.5 10.5h3.5l2.5-1.5"))
 SCM, MUXCARD, HSSCARD, NODECARD = "#1562", "#1572", "#859", "#1436"
+SCM_PANEL = "source-control-panel"
 
 
 def scalloped(cx, cy, ro, ri, points):
@@ -1532,6 +1532,61 @@ icon("verified", "Verified", [], ["source-control-panel", "pull-request-panel"],
      scalloped(8, 8, 6.75, 5.25, 8) + accent(stroke("M5.5 8.25l1.75 1.75L10.75 6.5")))
 icon("account", "Account", [], ["settings-dialog"],
      RING + circle(8, 6.5, 2.25) + stroke("M4.25 12.75a4.5 4.5 0 0 1 7.5 0"))
+REPO_CUT = stroke("M8.5 13.5h-5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v5") + stroke("M1.5 5h13M6.5 8h3")
+CHANGES = stroke("M5.5 11.5h4") + accent(stroke("M7.5 4.5v4M5.5 6.5h4"))
+BUBBLE_CUT = stroke("M8.5 10.5H6l-2.5 2.5v-2.5h-.5a1.5 1.5 0 0 1-1.5-1.5v-5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v3.5")
+PR_LEFT = node(4, 3) + node(4, 13) + stroke("M4 4.75v6.5")
+RECIPE_CUT = page(True) + stroke("M5.5 6h4M5.5 8.5h2.5")
+
+icon("fetch", "Fetch", [], ["status-bar", SCM_PANEL],
+     stroke("M8.75 10.25a2 2 0 0 1 1 1M9.75 12.75a2 2 0 0 1-1 1M7.25 13.75a2 2 0 0 1-1-1M6.25 11.25a2 2 0 0 1 1-1")
+     + accent(stroke("M8 2v5.5M5.5 5l2.5 2.5L10.5 5")))
+icon("stage", "Stage", [], [SCM_PANEL, "changes-tab"], rect(1.5, 1.5, 13, 13, 1) + accent(stroke("M8 5v6M5 8h6")))
+icon("unstage", "Unstage", [], [SCM_PANEL, "changes-tab"], rect(1.5, 1.5, 13, 13, 1) + accent(stroke("M5 8h6")))
+icon("changes", "Open changes", [], [SCM_PANEL], page() + CHANGES)
+icon("discard", "Discard changes…", [], [SCM_PANEL, "changes-tab"], page(True) + CHANGES + cross_badge())
+icon("change-previous", "Previous change", [], ["changes-tab", "merge-tab", GRIDMENU],
+     stroke("M1.5 2.5h6M1.5 13.5h6") + rect(1.5, 6, 6, 4, 0.5) + accent(stroke("M11.5 13.5v-11M9.5 4.5l2-2 2 2")))
+icon("change-next", "Next change", [], ["changes-tab", "merge-tab", GRIDMENU],
+     stroke("M1.5 2.5h6M1.5 13.5h6") + rect(1.5, 6, 6, 4, 0.5) + accent(stroke("M11.5 2.5v11M9.5 11.5l2 2 2-2")))
+icon("line-history", "Line history…", [], [GRIDMENU],
+     stroke("M1.5 3.5h13M1.5 7h13M1.5 10.5h6M1.5 14h6") + clock_badge())
+icon("merge-abort", "Abort merge", [], [SCM_PANEL],
+     node(3.5, 3) + node(9.5, 3) + stroke("M3.5 4.75v.25a3 3 0 0 0 3 3 3 3 0 0 0 3-3v-.25M6.5 8v5.5") + cross_badge())
+icon("clone-repository", "Clone repository…", [], [FILE, "home", SCM_PANEL], REPO_CUT + DOWNLOAD_BADGE)
+icon("repository-new", "Start a repository", [], [SCM_PANEL], REPO_CUT + plus_badge())
+icon("publish", "Publish to…", [], [SCM_PANEL], REPO_CUT + UP_BADGE)
+icon("pull-request-new", "Create pull request…", [], ["pull-request-panel"],
+     PR_LEFT + accent(stroke("M11 8V6a2 2 0 0 0-2-2H6.5M8 2.5L6.5 4 8 5.5")) + plus_badge())
+icon("pull-request-draft", "Draft pull request", [], ["pull-request-panel", "pull-request-tab"],
+     PR_LEFT + circle(12, 13, 1.75) + accent(stroke("M12 4v.5M12 6.75v.5M12 9.5v.5")))
+icon("pull-request-merged", "Merged pull request", [], ["pull-request-panel", "pull-request-tab"],
+     PR_LEFT + accent(stroke("M4 4.75a4.25 4.25 0 0 0 4.25 4.25h2"), node(12, 9)))
+icon("pull-request-closed", "Closed pull request", [], ["pull-request-panel", "pull-request-tab"],
+     PR_LEFT + node(12, 13) + stroke("M12 11.25V8") + accent(stroke("M10.5 2.5l3 3M13.5 2.5l-3 3")))
+icon("review-approved", "Approved", [], ["pull-request-tab", "pull-request-panel"],
+     BUBBLE_CUT + accent(stroke("M9.5 12.25l1.75 1.75 3.25-3.5")))
+icon("review-changes-requested", "Changes requested", [], ["pull-request-tab", "pull-request-panel"],
+     BUBBLE_CUT + accent(stroke("M12 9v3.5M10.25 10.75h3.5M10.25 14.5h3.5")))
+icon("commit-push", "Commit and push", [], [SCM_PANEL],
+     stroke("M1.5 10h1.5M8 10h.5") + circle(5.5, 10, 2.5) + accent(stroke("M12.5 14.5v-12M10.5 4.5l2-2 2 2")))
+icon("commit-amend", "Amend last commit", [], [SCM_PANEL],
+     stroke("M1.5 6h1.5M8 6h6.5") + circle(5.5, 6, 2.5) + accent(stroke("M9.5 14.5l.5-2 3.5-3.5 1.5 1.5-3.5 3.5z")))
+icon("stash-apply", "Apply stash", [], [SCM_PANEL], TRAY + accent(stroke("M8 8V2.5M6 4.5l2-2 2 2")))
+icon("stash-pop", "Pop stash", [], [SCM_PANEL], TRAY + accent(stroke("M8 9V5.5M6 7.5l2-2 2 2"), circle(8, 2.75, 1.25)))
+icon("mux-all", "Mux all episodes", [], ["mux-queue-panel"],
+     stroke("M9.5 3.5h3a2 2 0 0 1 2 2v6.5") + rect(7.5, 5.5, 5, 9, 1)
+     + accent(stroke("M1.5 7.5h2.5l2.5 1.5M1.5 10h5M1.5 12.5h2.5l2.5-1.5")))
+icon("mux-changed", "Mux changed episodes", [], ["mux-queue-panel"], MUX_BOX + MUX_LANES + accent(dot(11, 8, 1.5)))
+icon("mux-import-mtx", "Import MKVToolNix settings…", [], ["mux-window"], RECIPE_CUT + DOWNLOAD_BADGE)
+icon("mux-recipe-export", "Export recipe…", [], ["mux-window"],
+     RECIPE_CUT + accent(stroke("M9.5 12h5M12.5 10l2 2-2 2")))
+icon("mux-template-save", "Save as template…", [], ["mux-window"], floppy(True) + plus_badge())
+icon("append-files", "Append files…", [], ["mux-window"],
+     rect(1.5, 3.5, 6, 9, 1) + stroke("M9.5 3.5h1M13 3.5h.5a1 1 0 0 1 1 1v.5M14.5 11v.5a1 1 0 0 1-1 1H13M10.5 12.5h-1")
+     + accent(stroke("M12 6v4M10 8h4")))
+icon("node-disconnect", "Disconnect", [], ["node-editor"],
+     circle(3, 8, 1.5) + circle(13, 8, 1.5) + stroke("M4.5 8h2M9.5 8h2") + accent(stroke("M7.75 5.5l-1 5M9.25 5.5l-1 5")))
 icon("mux", "Mux to MKV", [], [FILE], MUX_BOX + MUX_LANES)
 icon("mux-queue", "Mux queue", [], ["side-bar"],
      rect(7.5, 1.5, 7, 7, 1) + accent(stroke("M1.5 3.5h3.5l2.5 1.5M1.5 6.5h3.5l2.5-1.5")) + stroke("M1.5 11.5h13M1.5 14.5h13"))
@@ -1558,8 +1613,12 @@ for card, roles in {
     "AU6 #845": ["clip-to-shape", "shape-to-clip", "shape-merge"],
     "#1562": ["source-control", "branch", "git-commit", "push", "pull", "sync", "stash", "merge", "merge-conflict",
               "pull-request", "review-comment", "check-passed", "check-failed", "verified",
-              "account"],
-    "#1572": ["mux", "mux-queue", "chapter-add"],
+              "account", "fetch", "stage", "unstage", "changes", "discard", "change-previous", "change-next",
+              "line-history", "merge-abort", "clone-repository", "repository-new", "publish", "pull-request-new",
+              "pull-request-draft", "pull-request-merged", "pull-request-closed", "review-approved",
+              "review-changes-requested", "commit-push", "commit-amend", "stash-apply", "stash-pop"],
+    "#1572": ["mux", "mux-queue", "chapter-add", "mux-all", "mux-changed", "mux-import-mtx", "mux-recipe-export",
+              "mux-template-save", "append-files"],
     "#859": ["bake", "convert-to-hss"],
     "#1436": ["node-frame", "node-reroute", "node-group"],
 }.items():
@@ -1739,9 +1798,12 @@ def quiet_corners(body):
 
 
 HEAD = (2.75, 2.5, 1)
-HEAD_BADGE = (1.75, 1.5, 0.75)
+HEAD_BADGE = (1.75, 1.25, 0.75)
 BADGE_ARM = 1.8
 SHORT_SHAFT = 6
+HEAD_CLEARANCE = 1.5
+BADGE_HEAD_CLEARANCE = 1
+OPEN_HEAD_ROLES = {"layout-restore", "scale-y", "tool-move-all", "aspect-ratio", "side-bars-swap"}
 
 
 def _chevron(seg):
@@ -1768,50 +1830,149 @@ def _length(seg):
     return sum(math.dist(a[1], b[1]) for a, b in zip(seg, seg[1:]))
 
 
-def _notched_head(tip, u, size):
+def _head_corners(tip, u, size):
     depth, half, notch = size
 
     def at(back, side):
-        return "%s %s" % (q(tip[0] - u[0] * back - u[1] * side), q(tip[1] - u[1] * back + u[0] * side))
+        return (round((tip[0] - u[0] * back - u[1] * side) * 4) / 4, round((tip[1] - u[1] * back + u[0] * side) * 4) / 4)
 
-    return '<path d="M%s L%s L%s L%sz" fill="currentColor"/>' % (
-        at(0, 0), at(depth, half), at(depth - notch, 0), at(depth, -half))
+    return [at(0, 0), at(depth, half), at(depth - notch, 0), at(depth, -half)]
+
+
+def _notched_head(corners):
+    return '<path d="M%sz" fill="currentColor"/>' % "L".join("%s %s" % (q(x), q(y)) for x, y in corners)
+
+
+def _arc_points(p0, extra, p1):
+    rx, ry, rot, large, sweep = extra
+    if rx == 0 or ry == 0 or p0 == p1:
+        return [p1]
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    dx, dy = (p0[0] - p1[0]) / 2, (p0[1] - p1[1]) / 2
+    x1, y1 = c * dx + s * dy, -s * dx + c * dy
+    scale = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
+    if scale > 1:
+        rx, ry = rx * math.sqrt(scale), ry * math.sqrt(scale)
+    num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    coef = math.sqrt(max(0.0, num / (rx * rx * y1 * y1 + ry * ry * x1 * x1)))
+    coef = -coef if large == sweep else coef
+    cxp, cyp = coef * rx * y1 / ry, -coef * ry * x1 / rx
+    cx = c * cxp - s * cyp + (p0[0] + p1[0]) / 2
+    cy = s * cxp + c * cyp + (p0[1] + p1[1]) / 2
+    a0 = math.atan2((y1 - cyp) / ry, (x1 - cxp) / rx)
+    a1 = math.atan2((-y1 - cyp) / ry, (-x1 - cxp) / rx)
+    span = a1 - a0
+    if sweep and span < 0:
+        span += 2 * math.pi
+    elif not sweep and span > 0:
+        span -= 2 * math.pi
+    n = max(2, int(abs(span) * max(rx, ry) / 0.25))
+    return [(cx + c * rx * math.cos(a0 + span * k / n) - s * ry * math.sin(a0 + span * k / n),
+             cy + s * rx * math.cos(a0 + span * k / n) + c * ry * math.sin(a0 + span * k / n)) for k in range(1, n + 1)]
+
+
+def _outline(seg):
+    """Points every quarter unit or so along a subpath."""
+    out, pos = [seg[0][1]], seg[0][1]
+    for cmd, p, extra in seg[1:]:
+        if cmd == "A":
+            out += _arc_points(pos, extra, p)
+        elif cmd in "CQS" and extra:
+            ctrl = [pos] + [extra[k:k + 2] for k in range(0, len(extra), 2)] + [p]
+            n = max(2, int(sum(math.dist(a, b) for a, b in zip(ctrl, ctrl[1:])) / 0.25))
+            for k in range(1, n + 1):
+                pts, t = ctrl, k / n
+                while len(pts) > 1:
+                    pts = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(pts, pts[1:])]
+                out.append(pts[0])
+        else:
+            n = max(1, int(math.dist(pos, p) / 0.25))
+            out += [(pos[0] + (p[0] - pos[0]) * k / n, pos[1] + (p[1] - pos[1]) * k / n) for k in range(1, n + 1)]
+        pos = p
+    return out
+
+
+def _shape_outline(tag):
+    num = lambda k: float(re.search(r' %s="([^"]*)"' % k, tag).group(1))
+    if tag.startswith("<circle"):
+        cx, cy, r = num("cx"), num("cy"), num("r")
+        return [(cx + r * math.cos(k * math.pi / 16), cy + r * math.sin(k * math.pi / 16)) for k in range(32)]
+    x, y, w, h = num("x"), num("y"), num("width"), num("height")
+    return _outline(_segments("M%s %sh%sv%sh-%sz" % (x, y, w, h, w))[0])
+
+
+def _on_line(points, tip, u):
+    return all(abs((p[0] - tip[0]) * u[1] - (p[1] - tip[1]) * u[0]) < 0.1 for p in points)
+
+
+def _clearance(point, corners, closed=True):
+    inside = False
+    for a, b in zip(corners, corners[1:] + corners[:1]) if closed else ():
+        if (a[1] > point[1]) != (b[1] > point[1]) and point[0] < a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]):
+            inside = not inside
+    if inside:
+        return 0.0
+    best = float("inf")
+    for a, b in zip(corners, corners[1:] + corners[:1]) if closed else zip(corners, corners[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy or 1e-9)))
+        best = min(best, math.dist(point, (a[0] + t * dx, a[1] + t * dy)))
+    return best
 
 
 def arrowheads(body):
-    """Every chevron at a line's end becomes the notched solid head, in one of two sizes."""
-    tags = list(re.finditer(r"<path [^>]*/>", body))
-    stroked = [(m, _segments(re.search(r' d="([^"]*)"', m.group(0)).group(1)))
-               for m in tags if "fill=" not in m.group(0)]
-    tips = [c[0] for _, subs in stroked for c in map(_chevron, subs) if c]
+    """Every chevron at a line's end becomes the notched solid head, in the largest size that keeps a 1-unit gap."""
+    tags = list(re.finditer(r"<(?:path|circle|rect) [^>]*/>", body))
+    parts = []
+    for t, m in enumerate(tags):
+        tag = m.group(0)
+        if tag.startswith("<path"):
+            subs = _segments(re.search(r' d="([^"]*)"', tag).group(1))
+            parts += [((t, i), _outline(sp), sp if "fill=" not in tag else None) for i, sp in enumerate(subs)]
+        else:
+            parts.append(((t, 0), _shape_outline(tag), None))
+    tips = [c[0] for _, _, sp in parts if sp for c in [_chevron(sp)] if c]
     line_ends = []
-    for k, (_, subs) in enumerate(stroked):
-        for i, sp in enumerate(subs):
-            if _chevron(sp):
-                continue
+    for key, _, sp in parts:
+        if sp and not _chevron(sp):
             ends = _ends(sp)
             heads = sum(1 for p, _ in ends for t in tips if math.dist(p, t) < 0.3) or 1
-            line_ends += [(p, arc, _length(sp) / heads, k, i) for p, arc in ends]
+            line_ends += [(p, arc, _length(sp) / heads, key) for p, arc in ends]
+    replaced, fitted = {}, True
+    for key, _, sp in parts:
+        c = sp and _chevron(sp)
+        touching = [(arc, n, k) for p, arc, n, k in line_ends if c and math.dist(p, c[0]) < 0.3]
+        if not touching:
+            continue
+        tip, u, arm = c
+        own = {key} | {k for _, _, k in touching} | {k for k, pts, sub in parts if sub and _on_line(pts, tip, u)}
+        ink = [p for k, pts, _ in parts if k not in own for p in pts]
+        drawn = [p for _, p, _ in sp]
+        drawn_gap = min([HEAD_CLEARANCE] + [_clearance(p, drawn, closed=False) for p in ink]) - 0.05
+        short = arm <= BADGE_ARM or max(n for _, n, _ in touching) < SHORT_SHAFT
+        for size in ([HEAD_BADGE] if short else [HEAD, HEAD_BADGE]):
+            at = (tip[0] + u[0] * size[0], tip[1] + u[1] * size[0]) if any(a for a, _, _ in touching) else tip
+            corners = _head_corners(at, u, size)
+            need = min(drawn_gap, BADGE_HEAD_CLEARANCE) if size is HEAD_BADGE else drawn_gap
+            inside = all(0.5 <= c <= 15.5 for corner in corners for c in corner)
+            if inside and all(_clearance(p, corners) >= need for p in ink):
+                replaced[key] = corners
+                break
+        else:
+            fitted = False
+    if not fitted:
+        return body
     out, pos = [], 0
-    for k, (m, subs) in enumerate(stroked):
-        heads, rest = [], []
-        for i, sp in enumerate(subs):
-            c = _chevron(sp)
-            touching = [(arc, n) for p, arc, n, kk, ii in line_ends
-                        if (kk, ii) != (k, i) and c and math.dist(p, c[0]) < 0.3]
-            if not touching:
-                rest.append(sp)
-                continue
-            tip, u, arm = c
-            short = arm <= BADGE_ARM or max(n for _, n in touching) < SHORT_SHAFT
-            size = HEAD_BADGE if short else HEAD
-            if any(arc for arc, _ in touching):
-                tip = (tip[0] + u[0] * size[0], tip[1] + u[1] * size[0])
-            heads.append(_notched_head(tip, u, size))
+    for t, m in enumerate(tags):
+        if not m.group(0).startswith("<path") or "fill=" in m.group(0):
+            continue
+        subs = _segments(re.search(r' d="([^"]*)"', m.group(0)).group(1))
+        heads = [replaced[(t, i)] for i in range(len(subs)) if (t, i) in replaced]
         if not heads:
             continue
+        rest = [sp for i, sp in enumerate(subs) if (t, i) not in replaced]
         kept = '<path d="%s"/>' % _write(rest) if rest else ""
-        out.append(body[pos:m.start()] + kept + "".join(heads))
+        out.append(body[pos:m.start()] + kept + "".join(_notched_head(h) for h in heads))
         pos = m.end()
     out.append(body[pos:])
     return "".join(out)
@@ -1874,7 +2035,8 @@ def main(out):
         name = item["role"] + ".svg"
         keep.add(name)
         with open(os.path.join(out, name), "w", encoding="utf-8", newline="\n") as f:
-            f.write(svg(arrowheads(item["body"] if item["role"] in SHARP_ROLES else quiet_corners(item["body"]))))
+            body = item["body"] if item["role"] in SHARP_ROLES else quiet_corners(item["body"])
+            f.write(svg(body if item["role"] in OPEN_HEAD_ROLES else arrowheads(body)))
         manifest.append({
             "role": item["role"],
             "file": name,

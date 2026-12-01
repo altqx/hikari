@@ -6034,6 +6034,368 @@
    "pending": "#1562"
   },
   {
+   "role": "fetch",
+   "file": "fetch.svg",
+   "label": "Fetch",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "status-bar",
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "stage",
+   "file": "stage.svg",
+   "label": "Stage",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel",
+    "changes-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "unstage",
+   "file": "unstage.svg",
+   "label": "Unstage",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel",
+    "changes-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "changes",
+   "file": "changes.svg",
+   "label": "Open changes",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "discard",
+   "file": "discard.svg",
+   "label": "Discard changes…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel",
+    "changes-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "change-previous",
+   "file": "change-previous.svg",
+   "label": "Previous change",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "changes-tab",
+    "merge-tab",
+    "grid-menu"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "change-next",
+   "file": "change-next.svg",
+   "label": "Next change",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "changes-tab",
+    "merge-tab",
+    "grid-menu"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "line-history",
+   "file": "line-history.svg",
+   "label": "Line history…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "grid-menu"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "merge-abort",
+   "file": "merge-abort.svg",
+   "label": "Abort merge",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "clone-repository",
+   "file": "clone-repository.svg",
+   "label": "Clone repository…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "menu:file",
+    "home",
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "repository-new",
+   "file": "repository-new.svg",
+   "label": "Start a repository",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "publish",
+   "file": "publish.svg",
+   "label": "Publish to…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "pull-request-new",
+   "file": "pull-request-new.svg",
+   "label": "Create pull request…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "pull-request-draft",
+   "file": "pull-request-draft.svg",
+   "label": "Draft pull request",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel",
+    "pull-request-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "pull-request-merged",
+   "file": "pull-request-merged.svg",
+   "label": "Merged pull request",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel",
+    "pull-request-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "pull-request-closed",
+   "file": "pull-request-closed.svg",
+   "label": "Closed pull request",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel",
+    "pull-request-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "review-approved",
+   "file": "review-approved.svg",
+   "label": "Approved",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-tab",
+    "pull-request-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "review-changes-requested",
+   "file": "review-changes-requested.svg",
+   "label": "Changes requested",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-tab",
+    "pull-request-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "commit-push",
+   "file": "commit-push.svg",
+   "label": "Commit and push",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "commit-amend",
+   "file": "commit-amend.svg",
+   "label": "Amend last commit",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "stash-apply",
+   "file": "stash-apply.svg",
+   "label": "Apply stash",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "stash-pop",
+   "file": "stash-pop.svg",
+   "label": "Pop stash",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "mux-all",
+   "file": "mux-all.svg",
+   "label": "Mux all episodes",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "mux-queue-panel"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "mux-changed",
+   "file": "mux-changed.svg",
+   "label": "Mux changed episodes",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "mux-queue-panel"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "mux-import-mtx",
+   "file": "mux-import-mtx.svg",
+   "label": "Import MKVToolNix settings…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "mux-window"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "mux-recipe-export",
+   "file": "mux-recipe-export.svg",
+   "label": "Export recipe…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "mux-window"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "mux-template-save",
+   "file": "mux-template-save.svg",
+   "label": "Save as template…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "mux-window"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "append-files",
+   "file": "append-files.svg",
+   "label": "Append files…",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "mux-window"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "node-disconnect",
+   "file": "node-disconnect.svg",
+   "label": "Disconnect",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ]
+  },
+  {
    "role": "mux",
    "file": "mux.svg",
    "label": "Mux to MKV",
