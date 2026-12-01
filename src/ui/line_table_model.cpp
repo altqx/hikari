@@ -835,6 +835,7 @@ void LineTableModel::setFoldGenerated(bool on)
     m_foldGenerated = on;
     m_unfolded.clear();
     emitFoldsChanged();
+    emit headerDataChanged(Qt::Horizontal, NumberColumn, NumberColumn);
 }
 
 void LineTableModel::setRunFolded(core::LineId first, bool folded)
@@ -914,6 +915,8 @@ QVariant LineTableModel::headerData(int section, Qt::Orientation orientation, in
         return !m_qcMarks.empty();
     if (role == RowMarkedRole)
         return !m_rowMarks.empty();
+    if (role == RunsFoldedRole)
+        return m_foldGenerated && !m_runs.empty();
     if (role == ComparisonColoursRole)
         return QVariantList(m_comparisonColours.begin(), m_comparisonColours.end());
     if (role == LabelColoursRole)
