@@ -1,5 +1,5 @@
 diff --git i/src/CMakeLists.txt w/src/CMakeLists.txt
-index 8c0e50d..8d6f6c6 100644
+index 8c0e50d..53f82bb 100644
 --- i/src/CMakeLists.txt
 +++ w/src/CMakeLists.txt
 @@ -575,6 +575,41 @@ if(KDDW_FRONTEND_QTQUICK)
@@ -44,12 +44,17 @@ index 8c0e50d..8d6f6c6 100644
      endif()
  
      install(FILES ${KDDW_QTQUICK_HEADERS} DESTINATION ${DOCKS_INCLUDES_INSTALL_PATH}/kddockwidgets/qtquick)
-@@ -593,6 +628,10 @@ if(KDDW_FRONTEND_QT)
+@@ -593,6 +628,15 @@ if(KDDW_FRONTEND_QT)
          ARCHIVE DESTINATION ${INSTALL_ARCHIVE_DIR}
      )
  
 +    if(KDDW_FRONTEND_QTQUICK AND NOT KDDockWidgets_QML_MODULE)
-+        install(TARGETS kddockwidgets_views_qml ${KDDW_VIEWS_QML_OUTPUT_TARGETS} EXPORT kddockwidgetsTargets)
++        install(
++            TARGETS kddockwidgets_views_qml ${KDDW_VIEWS_QML_OUTPUT_TARGETS}
++            EXPORT kddockwidgetsTargets
++            ARCHIVE DESTINATION ${INSTALL_ARCHIVE_DIR}
++            OBJECTS DESTINATION ${INSTALL_ARCHIVE_DIR}/objects
++        )
 +    endif()
 +
      if(KDDockWidgets_QML_MODULE AND KDDockWidgets_STATIC)
