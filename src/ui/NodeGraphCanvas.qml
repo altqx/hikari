@@ -979,7 +979,7 @@ Pane {
                     }
                     Canvas {
                         objectName: "nodeBypassEdge_" + card.node.id
-                        readonly property color edge: Theme.line
+                        readonly property color edge: Theme.muted
                         visible: card.node.bypass && card.node.known && !card.chosen && !card.node.problem
                         anchors.fill: parent
                         onEdgeChanged: requestPaint()

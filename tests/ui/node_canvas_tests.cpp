@@ -1,5 +1,6 @@
 #include "node_effects_controller.h"
 #include "template_editor_controller.h"
+#include "theme.h"
 
 #include "hikari/application/edit_session.h"
 #include "hikari/application/hotkeys.h"
@@ -717,6 +718,7 @@ private slots:
         QCOMPARE(item(QStringLiteral("nodeEdge_") + to)->property("border").value<QObject *>()->property("width").toInt(), 2);
         controller().setSelection({});
         QTRY_VERIFY(item(edge)->isVisible());
+        QCOMPARE(item(edge)->property("edge").value<QColor>(), ui::theme::current().roles.muted);
 
         controller().setSelection({from, to});
         press(Qt::Key_B);
