@@ -669,6 +669,7 @@ class ShellTest : public QObject {
 
     QTemporaryDir dir;
     QTemporaryDir noLegacyHere;
+    QTranslator shotEnglish;
     QString episode, original;
     app::Application *application = nullptr;
     QQmlApplicationEngine *engine = nullptr;
@@ -1145,6 +1146,11 @@ class ShellTest : public QObject {
         return QColor(shot.pixel(int(std::floor(p.x())), int(std::floor(p.y()))));
     }
 
+    static bool isScreenshotTest(const char *testFunction)
+    {
+        return QByteArrayView(testFunction).endsWith("Screenshots");
+    }
+
 private slots:
     void initTestCase()
     {
@@ -1157,6 +1163,10 @@ private slots:
     }
     void init()
     {
+        if (isScreenshotTest(QTest::currentTestFunction())) {
+            QVERIFY(shotEnglish.load(QStringLiteral(HIKARI_EN_CATALOG)));
+            QCoreApplication::installTranslator(&shotEnglish);
+        }
         episode = writeFile(dir, "episode.ass",
                             "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,first\n"
                             "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,second\n");
@@ -1171,6 +1181,7 @@ private slots:
         delete application;
         engine = nullptr;
         application = nullptr;
+        QCoreApplication::removeTranslator(&shotEnglish);
         removeTestFolders();
     }
 
@@ -2159,10 +2170,6 @@ private slots:
         QQuickItem *filter = stylesFilter();
         QVERIFY(filter);
         filter->setProperty("text", QStringLiteral("Default"));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->tagButtons().add(QStringLiteral("Blur"), QStringLiteral("\\blur2"), 0));
         const auto grab = [&](const QString &name) {
             QTest::qWait(300);
@@ -2316,10 +2323,6 @@ private slots:
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
         auto *root = engine->rootObjects().first();
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->tagButtons().add(QStringLiteral("Blur"), QStringLiteral("\\blur2"), 0));
         const auto grab = [&](const QString &name) {
             QTest::qWait(300);
@@ -11888,10 +11891,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         application->setAskForBadResolution(false);
         const QString path = dir.filePath(QStringLiteral("interpolate-shots.ass"));
         {
@@ -12229,10 +12228,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         application->setAskForBadResolution(false);
         const QString path = dir.filePath(QStringLiteral("motion-shots.ass"));
         {
@@ -15589,10 +15584,6 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QTemporaryDir home;
         QVERIFY(home.isValid());
         writeDictionary(home.path());
@@ -17537,10 +17528,6 @@ private slots:
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->openFile(episode));
         showShiftTimes();
         showPostprocessor();
@@ -32978,10 +32965,6 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
         auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
         QVERIFY(action);
@@ -41005,7 +40988,7 @@ private slots:
         QCOMPARE(application->settingsStore()->list("shortcuts.hotkeys"), QStringList{QStringLiteral("GLOBAL_SAVE_SUBS G=Ctrl-S")});
     }
 
-    void popupScreenshotsPu4()
+    void pu4Screenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
         if (out.isEmpty())
