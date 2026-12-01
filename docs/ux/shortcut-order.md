@@ -10,7 +10,8 @@ Settings › Shortcuts lists the commands of each context in the order below. Th
 - Inside a group, the command a person reaches for first comes first.
 - Pairs go back/earlier/less first, then forward/later/more: Previous before Next, Move up before
   Move down, Volume down before Volume up, Scroll left before Scroll right, Slower before Faster,
-  5 s back before 5 s forward.
+  5 s back before 5 s forward. Commands about places in time follow the timeline: Play 500 ms
+  before the start, the first 500 ms, the last 500 ms, then 500 ms after the end.
 - A command and its "alt" variant sit together, the plain one first.
 - Macros and plugin commands come after a context's named commands, sorted by their shown name
   (numbers in names compare as numbers, so "Macro 2" comes before "Macro 10"). Two rows with the same
@@ -25,7 +26,8 @@ Settings › Shortcuts lists the commands of each context in the order below. Th
    a copy to keep up to date.
 2. The commands that are not on the menu bar, in these groups:
    files and session; editing lines (selection moves, line edits, tag cycling, karaoke, tags in the
-   Grid, line groups); timing; audio; view, panels and layouts; tools and automation.
+   Grid, line groups); timing, which starts with playing the active line; view, panels and layouts;
+   tools and automation.
 
 ## Subtitles grid
 
