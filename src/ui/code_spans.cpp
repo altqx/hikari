@@ -10,9 +10,9 @@ constexpr QChar kMark = u'`';
 
 QString codeSpansRichText(const QString &text, const QColor &fill)
 {
-    const QString open = QStringLiteral("<span style=\"font-family:monospace; background-color:%1;\">&#8239;")
+    const QString open = QStringLiteral("<span style=\"background-color:%1;\">&#8239;<span style=\"font-family:monospace;\">")
                              .arg(fill.name(QColor::HexRgb));
-    const QString close = QStringLiteral("&#8239;</span>");
+    const QString close = QStringLiteral("</span>&#8239;</span>");
     QString out;
     qsizetype from = 0;
     while (from < text.size()) {

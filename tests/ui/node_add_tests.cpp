@@ -178,7 +178,7 @@ private slots:
         QQuickItem *summary = item(QStringLiteral("nodeAddPreviewSummary"));
         const QString shown = summary->property("text").toString();
         QVERIFY2(!shown.contains(u'`'), qPrintable(shown));
-        QCOMPARE(shown.count(QStringLiteral("<span")), 2);
+        QCOMPARE(shown.count(QStringLiteral("background-color")), 2);
         QAccessibleInterface *read = QAccessible::queryAccessibleInterface(summary);
         QVERIFY(read);
         QCOMPARE(read->text(QAccessible::Name), QStringLiteral("\\t over tags after before; t1 and t2 when timed, accel when it is not 1."));

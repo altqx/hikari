@@ -178,8 +178,8 @@ private slots:
                     QVERIFY2(marks % 2 == 0, qPrintable(where));
                     const QString rich = ui::codeSpansRichText(text, Qt::gray);
                     QVERIFY2(!rich.contains(u'`'), qPrintable(where));
-                    QCOMPARE(rich.count(QStringLiteral("<span")), marks / 2);
-                    QCOMPARE(rich.count(QStringLiteral("</span>")), marks / 2);
+                    QCOMPARE(rich.count(QStringLiteral("background-color")), marks / 2);
+                    QCOMPARE(rich.count(QStringLiteral("<span")), rich.count(QStringLiteral("</span>")));
                     QVERIFY2(!ui::withoutCodeMarks(text).contains(u'`'), qPrintable(where));
                     spans += int(marks / 2);
                 }
@@ -187,8 +187,8 @@ private slots:
         }
         QVERIFY(spans > 0);
         QCOMPARE(ui::codeSpansRichText(QStringLiteral("\\t over `tags` <after> `before`"), QColor(0x223344)),
-                 QStringLiteral("\\t over <span style=\"font-family:monospace; background-color:#223344;\">&#8239;tags&#8239;</span>"
-                                " &lt;after&gt; <span style=\"font-family:monospace; background-color:#223344;\">&#8239;before&#8239;</span>"));
+                 QStringLiteral("\\t over <span style=\"background-color:#223344;\">&#8239;<span style=\"font-family:monospace;\">tags</span>&#8239;</span>"
+                                " &lt;after&gt; <span style=\"background-color:#223344;\">&#8239;<span style=\"font-family:monospace;\">before</span>&#8239;</span>"));
         QCOMPARE(ui::withoutCodeMarks(QStringLiteral("\\t over `tags`")), QStringLiteral("\\t over tags"));
     }
 
