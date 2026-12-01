@@ -24,6 +24,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <set>
 #include <utility>
@@ -1251,6 +1252,53 @@ Window {
         QFile text(dir + QStringLiteral("/k2-contrast.txt"));
         QVERIFY(text.open(QIODevice::WriteOnly | QIODevice::Text));
         text.write(report.toUtf8());
+    }
+
+    void settingLabelsThatFitStayOnOneLine()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Hikari.Ui
+Window {
+    width: 700; height: 900
+    property alias rows: rows
+    ColumnLayout {
+        id: rows
+        width: 600
+        Repeater {
+            model: ["Translate to", "Lines of context", "Program font", "Preview text", "Search service", "Thread cap",
+                    "Daily cap", "Mode", "Time per character", "Resolution width", "Frame rate", "Trace level",
+                    "Kf threshold", "Idle minutes", "Link label", "Cache files limit", "Style catalogue", "New end times"]
+            SettingsRow { required property string modelData; text: modelData; TextField {} }
+        }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/setting-labels.qml")));
+        std::unique_ptr<QObject> created(component.create());
+        QVERIFY2(created, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(created.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QList<QQuickItem *> labels;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->objectName() == QLatin1String("settingLabel"))
+                labels.append(item);
+            for (QQuickItem *child : item->childItems())
+                collect(child);
+        };
+        collect(window->contentItem());
+        QCOMPARE(labels.size(), 18);
+        for (QQuickItem *label : labels)
+            QTRY_VERIFY2(label->property("lineCount").toInt() == 1,
+                         qPrintable(QStringLiteral("\"%1\" wraps at %2 px of %3")
+                                        .arg(label->property("text").toString())
+                                        .arg(label->width())
+                                        .arg(label->implicitWidth())));
     }
 };
 

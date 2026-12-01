@@ -54,7 +54,8 @@ Item {
             visible: !row.inline && text.length > 0
             wrapMode: Text.Wrap
             color: Theme.text
-            Layout.maximumWidth: implicitWidth
+            // Layouts snap widths to whole pixels, so a fractional text width rounds down and wraps the last word.
+            Layout.maximumWidth: Math.ceil(implicitWidth)
             Layout.fillWidth: true
         }
         RowLayout {
