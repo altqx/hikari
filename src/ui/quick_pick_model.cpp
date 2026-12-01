@@ -1,5 +1,7 @@
 #include "quick_pick_model.h"
 
+#include <QCollator>
+
 #include <algorithm>
 #include <limits>
 #include <numeric>
@@ -466,6 +468,20 @@ QStringList QuickPickModel::pickedIds() const
             out.append(id);
     }
     return out;
+}
+
+
+QList<int> QuickPickModel::alphabeticalOrder(const QStringList &labels) const
+{
+    QCollator collator;
+    std::vector<QCollatorSortKey> keys;
+    keys.reserve(std::size_t(labels.size()));
+    for (const QString &label : labels)
+        keys.push_back(collator.sortKey(label));
+    QList<int> order(labels.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return keys[std::size_t(a)].compare(keys[std::size_t(b)]) < 0; });
+    return order;
 }
 
 }
