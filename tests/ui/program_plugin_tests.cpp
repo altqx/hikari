@@ -62,12 +62,21 @@ class ProgramPluginTests : public QObject {
         return process;
     }
 
-    QString logged(const QString &prefix) const
+    // The program writes each line to stderr before it answers on stdout, but the two pipes can be read in either order.
+    QString awaitLogged(const QString &prefix) const
     {
-        for (const QString &line : m_log)
-            if (line.startsWith(prefix))
-                return line.mid(prefix.size());
-        return {};
+        QString found;
+        const bool arrived = QTest::qWaitFor(
+            [&] {
+                for (const QString &line : m_log)
+                    if (line.startsWith(prefix)) {
+                        found = line.mid(prefix.size());
+                        return true;
+                    }
+                return false;
+            },
+            20000);
+        return arrived ? found : QString();
     }
 
 private slots:
@@ -121,7 +130,7 @@ private slots:
         process->start();
         QVERIFY(loaded.wait(20000));
         QCOMPARE(process->handledCommands().size(), std::size_t(6));
-        const QJsonObject init = QJsonDocument::fromJson(logged(QStringLiteral("init ")).toUtf8()).object();
+        const QJsonObject init = QJsonDocument::fromJson(awaitLogged(QStringLiteral("init ")).toUtf8()).object();
         const QJsonObject params = init.value(QStringLiteral("params")).toObject();
         QCOMPARE(params.value(QStringLiteral("protocol")).toInt(), 1);
         QCOMPARE(params.value(QStringLiteral("locale")).toString(), QStringLiteral("pl"));
@@ -141,11 +150,11 @@ private slots:
         QCOMPARE(m_served[0].text, std::string("hi"));
         QCOMPARE(m_served[1].service, backends::plugin::Service::Call);
         QCOMPARE(m_served[1].name, std::string("lines.list"));
-        QVERIFY(logged(QStringLiteral("notify ")).contains(QStringLiteral("\"result\":null")));
-        QVERIFY(logged(QStringLiteral("call ")).contains(QStringLiteral("\"result\":{\"lines\":[]}")));
-        QVERIFY(logged(QStringLiteral("setting ")).contains(QStringLiteral("\"result\":\"Ann\"")));
+        QVERIFY(awaitLogged(QStringLiteral("notify ")).contains(QStringLiteral("\"result\":null")));
+        QVERIFY(awaitLogged(QStringLiteral("call ")).contains(QStringLiteral("\"result\":{\"lines\":[]}")));
+        QVERIFY(awaitLogged(QStringLiteral("setting ")).contains(QStringLiteral("\"result\":\"Ann\"")));
         const QJsonObject call =
-            QJsonDocument::fromJson(logged(QStringLiteral("hello ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
+            QJsonDocument::fromJson(awaitLogged(QStringLiteral("hello ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
         QCOMPARE(call.value(QStringLiteral("args")).toObject().value(QStringLiteral("n")).toInt(), 2);
         QCOMPARE(call.value(QStringLiteral("context")).toObject().value(QStringLiteral("via")).toString(), QStringLiteral("palette"));
     }
@@ -166,11 +175,11 @@ private slots:
         QCOMPARE(QJsonDocument::fromJson(QByteArray::fromStdString(results[2].value())).object().value(QStringLiteral("lines")).toArray().size(), 1);
         QVERIFY(!results[3]);
         const QJsonObject exported =
-            QJsonDocument::fromJson(logged(QStringLiteral("export ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
+            QJsonDocument::fromJson(awaitLogged(QStringLiteral("export ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
         QCOMPARE(exported.value(QStringLiteral("format")).toString(), QStringLiteral("text"));
         QCOMPARE(exported.value(QStringLiteral("options")).toObject().value(QStringLiteral("path")).toString(), QStringLiteral("a.txt"));
         const QJsonObject imported =
-            QJsonDocument::fromJson(logged(QStringLiteral("import ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
+            QJsonDocument::fromJson(awaitLogged(QStringLiteral("import ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
         QCOMPARE(imported.value(QStringLiteral("data")).toString(), QStringLiteral("AQI="));
         QCOMPARE(imported.value(QStringLiteral("name")).toString(), QStringLiteral("a.txt"));
     }
@@ -202,7 +211,7 @@ private slots:
         QCOMPARE(hover.value(QStringLiteral("to")).toInt(), 4);
         QCOMPARE(results[2].value(), std::string("null"));
         const QJsonObject asked =
-            QJsonDocument::fromJson(logged(QStringLiteral("complete ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
+            QJsonDocument::fromJson(awaitLogged(QStringLiteral("complete ")).toUtf8()).object().value(QStringLiteral("params")).toObject();
         QCOMPARE(asked.value(QStringLiteral("trigger")).toString(), slash);
         QCOMPARE(asked.value(QStringLiteral("offset")).toInt(), 2);
     }
@@ -218,7 +227,7 @@ private slots:
         process->start();
         QVERIFY(process->run("hello", R"({"args":{"n":2},"context":{"via":"palette"}})"));
         QVERIFY(finished.wait(20000));
-        QVERIFY(logged(QStringLiteral("call ")).contains(QStringLiteral("\"code\":-32601")));
+        QVERIFY(awaitLogged(QStringLiteral("call ")).contains(QStringLiteral("\"code\":-32601")));
         QVERIFY(process->run("fail", "{}"));
         QVERIFY(failed.wait(20000));
         QCOMPARE(failed.first().at(1).toString(), QStringLiteral("it broke"));
@@ -236,7 +245,7 @@ private slots:
         QVERIFY(finished.wait(20000));
         QCOMPARE(m_served.front().service, backends::plugin::Service::Subscribe);
         QCOMPARE(m_served.front().name, std::string("document.changed"));
-        QVERIFY(logged(QStringLiteral("subscribe ")).contains(QStringLiteral("\"result\":null")));
+        QVERIFY(awaitLogged(QStringLiteral("subscribe ")).contains(QStringLiteral("\"result\":null")));
         QVERIFY(process->push("document.changed", R"({"document":1})"));
         QVERIFY(process->deliver("panel:main", R"({"kind":"click","id":"go"})", {}));
         QTRY_VERIFY_WITH_TIMEOUT(m_log.filter(QStringLiteral("\"method\":\"panel\"")).size() == 1, 20000);
@@ -268,7 +277,7 @@ private slots:
         QCOMPARE(m_served[1].json, std::string(R"({"name":"Fix"})"));
         QCOMPARE(m_served[2].name, std::string("document.group_end"));
         QCOMPARE(m_served[3].service, backends::plugin::Service::Unlock);
-        QVERIFY(logged(QStringLiteral("end ")).contains(QStringLiteral("\"result\":{\"steps\":2}")));
+        QVERIFY(awaitLogged(QStringLiteral("end ")).contains(QStringLiteral("\"result\":{\"steps\":2}")));
     }
 
     void callsOutsideARequestNeedTheBackgroundPermission()
@@ -278,7 +287,7 @@ private slots:
         QSignalSpy loaded(quiet.get(), &PluginProcess::loaded);
         quiet->start();
         QVERIFY(loaded.wait(20000));
-        QTRY_VERIFY_WITH_TIMEOUT(logged(QStringLiteral("early ")).contains(QStringLiteral("not_background")), 20000);
+        QVERIFY(awaitLogged(QStringLiteral("early ")).contains(QStringLiteral("not_background")));
         QVERIFY(m_served.empty());
         quiet->end();
 
@@ -287,9 +296,9 @@ private slots:
         QSignalSpy started(background.get(), &PluginProcess::loaded);
         background->start();
         QVERIFY(started.wait(20000));
-        QTRY_VERIFY_WITH_TIMEOUT(!logged(QStringLiteral("early ")).isEmpty(), 20000);
+        const QString early = awaitLogged(QStringLiteral("early "));
         QCOMPARE(m_served.front().text, std::string("too soon"));
-        QVERIFY(logged(QStringLiteral("early ")).contains(QStringLiteral("\"result\":null")));
+        QVERIFY(early.contains(QStringLiteral("\"result\":null")));
     }
 
     void anythingButJsonRpcOnStdoutStopsIt()
