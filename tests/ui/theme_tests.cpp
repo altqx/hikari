@@ -928,24 +928,37 @@ import QtQuick.Controls
 import Hikari.Ui
 Window {
     width: 400; height: 400
-    property var heights: [check.height, bare.height, radio.height, field.height]
+    property var heights: ({"check box": check.height, "bare check box": bare.height, "radio button": radio.height, "combo box": field.height,
+                            "check box with 16 px text": tallCheck.height, "combo box with 16 px text": tallField.height})
     property int controlHeight: Theme.controlHeight
     property real markOffset: check.indicator.y + check.indicator.height / 2 - check.height / 2
     property real labelOffset: check.contentItem.y + check.contentItem.height / 2 - check.height / 2
+    property real fieldTextOffset: tallField.contentItem.y + tallField.contentItem.height / 2 - tallField.height / 2
+    property var outgrown: [hugeCheck.height - hugeCheck.contentItem.implicitHeight, hugeField.height - hugeField.contentItem.contentHeight]
     Column {
         CheckBox { id: check; text: "Show this again" }
         CheckBox { id: bare }
         RadioButton { id: radio; text: "Yours" }
         ComboBox { id: field; model: ["One"] }
+        CheckBox { id: tallCheck; text: "Show this again"; font.pixelSize: 16 }
+        ComboBox { id: tallField; model: ["One"]; font.pixelSize: 16 }
+        CheckBox { id: hugeCheck; text: "Show this again"; font.pixelSize: 40 }
+        ComboBox { id: hugeField; model: ["One"]; font.pixelSize: 40 }
     }
 }
 )", QUrl(QStringLiteral("qrc:/check-heights.qml")));
         std::unique_ptr<QObject> window(component.create());
         QVERIFY2(window, qPrintable(component.errorString()));
-        for (const QVariant &height : window->property("heights").toList())
-            QCOMPARE(height.toInt(), window->property("controlHeight").toInt());
+        const int controlHeight = window->property("controlHeight").toInt();
+        const QVariantMap heights = window->property("heights").toMap();
+        for (const auto &[control, height] : heights.asKeyValueRange())
+            QVERIFY2(height.toInt() == controlHeight,
+                     qPrintable(QStringLiteral("%1 is %2 px, not %3").arg(control).arg(height.toInt()).arg(controlHeight)));
         QCOMPARE(window->property("markOffset").toReal(), 0.0);
         QCOMPARE(window->property("labelOffset").toReal(), 0.0);
+        QCOMPARE(window->property("fieldTextOffset").toReal(), 0.0);
+        for (const QVariant &room : window->property("outgrown").toList())
+            QVERIFY2(room.toReal() >= 0, "text taller than the control height is clipped");
     }
 
     void comboBoxFieldCarriesTheBoxName()
