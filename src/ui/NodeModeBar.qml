@@ -219,6 +219,7 @@ Rectangle {
                 spacing: 0
                 PrimaryButton {
                     objectName: "nodeApply"
+                    joinedEdges: Qt.RightEdge
                     text: qsTr("Apply")
                     enabled: root.controller.typesetting ? root.controller.canApplySelected : root.controller.canApply
                     onClicked: root.controller.apply(root.controller.typesetting)
@@ -228,6 +229,7 @@ Rectangle {
                 PrimaryButton {
                     id: applyArrow
                     objectName: "nodeApplyArrow"
+                    joinedEdges: Qt.LeftEdge
                     implicitWidth: 24
                     leftPadding: 4
                     rightPadding: 4

@@ -24,3 +24,7 @@ set_tests_properties(tools.app-icons PROPERTIES LABELS "tools;packaging" TIMEOUT
 add_test(NAME tools.plugin-guide
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/plugin_guide_tests.py")
 set_tests_properties(tools.plugin-guide PROPERTIES LABELS "tools" TIMEOUT 60)
+add_test(NAME tools.vcpkg-tool-download
+    COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vcpkg-tool-download"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_tool_download_tests.cmake")
+set_tests_properties(tools.vcpkg-tool-download PROPERTIES LABELS "tools" TIMEOUT 60)
