@@ -14763,6 +14763,48 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>all styles</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>고른 줄 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>고른 줄 %n개를 찾지 못했습니다</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text, actor or time</source>
+        <translation>텍스트, 배우 또는 시간</translation>
+    </message>
+    <message>
+        <source>Chosen</source>
+        <translation>고른 줄</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>표시</translation>
+    </message>
+    <message>
+        <source>Choose all</source>
+        <extracomment>Ticks every Line of the Style the list shows, such as &quot;Choose all Sign&quot;</extracomment>
+        <translation>모두 고르기</translation>
+    </message>
+    <message>
+        <source>Choose all %1</source>
+        <translation>%1 모두 고르기</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>지우기</translation>
+    </message>
+    <message>
+        <source>Use the Grid’s selection</source>
+        <translation>자막 목록의 선택 사용</translation>
+    </message>
     <message>
         <source>1 selected line</source>
         <translation type="unfinished"></translation>
@@ -14778,15 +14820,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">%1번 줄, %2</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>%1번 줄</translation>
+    </message>
+    <message>
         <source>Pick or add a graph to see the karaoke lines it applies to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No graph</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Target: selected lines</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -14874,6 +14916,17 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Replace</source>
         <translation>교체</translation>
     </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>원본: 고른 줄 %n개</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Apply to the chosen lines</source>
+        <translation>고른 줄에 적용</translation>
+    </message>
     <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
@@ -14899,6 +14952,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Runs on every karaoke line of the graph’s style, ticked or not.</source>
+        <translation>체크 여부와 관계없이 그래프 스타일의 모든 노래방 줄에 실행합니다.</translation>
+    </message>
+    <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">선택한 줄에 적용</translation>
     </message>
@@ -14917,6 +14974,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Select karaoke lines in “Source lines” first.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply to the line at the playhead</source>
+        <translation>재생 위치의 줄에 적용</translation>
     </message>
     <message>
         <source>These nodes have no form in a karaoke template, so the graph can’t be exported:</source>

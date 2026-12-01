@@ -1040,10 +1040,33 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>%n chosen line</numerusform>
+            <numerusform>%n chosen lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>%n chosen line wasn’t found</numerusform>
+            <numerusform>%n chosen lines weren’t found</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n selected lines</source>
         <translation>
             <numerusform>%n selected line</numerusform>
             <numerusform>%n selected lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>Sources: %n chosen line</numerusform>
+            <numerusform>Sources: %n chosen lines</numerusform>
         </translation>
     </message>
     <message numerus="yes">
