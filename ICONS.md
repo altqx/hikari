@@ -30,23 +30,23 @@ Values are in viewBox units; one unit is one pixel at 16 px.
 | Minimum gap | 1 at 16 px |
 | Tones | `currentColor` only, plus one accent layer `<g id="accent">` that the image provider tints in the theme's accent: the modifier, the direction of a move, the part a tool acts on, a colour swatch. The icon must read in one colour |
 | Modifiers | Badges in the lower-right box 9–15, centre (12, 12), the base cut back to leave a 1-unit gap. Plus, clock, cross, reload and up arrow, each the same for its family |
-| Arrowheads | Open chevrons: two strokes at 90°, the tip on the line's end, never filled. Solid triangles are play and playhead marks only |
+| Arrowheads | A notched solid head: 2.75 deep and 5 wide with a 1-unit notch at its back, or 1.75 deep, 3 wide, 0.75 notch in a badge and on a shaft shorter than 6 per head. On a line it ends at the line's end; on an arc its back sits on the arc's end and it points along the tangent. Plain solid triangles are play and playhead marks only |
 | Signature | Circular arrows open at the top; a keyframe is a diamond; a note's head is a tilted oval |
 
 ## Pipeline
 
-`draw_icons.py` writes every icon through `quiet_corners`, which reads the stroked paths and `rect`s and applies the frame-corner and fill rules above, so the per-icon geometry keeps the plain corners it was drawn with. `SHARP_ROLES` lists the icons it leaves alone. The script is the pipeline; nothing else builds the icons.
+`draw_icons.py` writes every icon through `quiet_corners`, which reads the stroked paths and `rect`s and applies the frame-corner and fill rules above, then `arrowheads`, which turns each chevron drawn at a line's end into the head above. So the per-icon geometry keeps the plain corners and chevrons it was drawn with. `SHARP_ROLES` lists the icons it leaves alone. The script is the pipeline; nothing else builds the icons.
 
 ## Sizes
 
 - **16 px** in menus, tool strips, panel headers, the tool rail, tabs and the status bar: the drawings above.
-- **32 px** in message boxes, empty states, the Home page's Recent rows, What's New, the update and crash windows, and a few large buttons. These draw the 16 px vectors at the device's pixels for now. Dedicated 32 px drawings, with the full detail a 32-unit canvas allows, are a later part: they need the Icon item to pick a per-size file.
+- **32 px** in message boxes, empty states, the Home page's Recent rows, What's New, the update and crash windows, and a few large buttons. These draw the 16 px vectors at the device's pixels for now. Dedicated 32 px drawings, with the full detail a 32-unit canvas allows, are [#1579](https://github.com/altqx/hikari/issues/1579): they need the Icon item to pick a per-size file.
 - Gaps are checked at 16 px, 100 %.
 
 ## Decisions
 
 - **Line weight 1, not 1.25 or 1.5.** All three were drawn and compared in a menu, the tool rail and a panel header in four themes (`evidence/w9-ds-1578`). 1 matched the labels and stayed crisp at 100 %.
-- **Open arrowheads.** Before #1578 the circular arrows had solid heads while every straight arrow had a chevron; the owner asked for one open head everywhere (2026-12-01), so a filled triangle only ever means play or a playhead.
+- **One notched head, two sizes** (owner, Q962). Before #1578 the set had 18 head sizes: chevrons with arms from 1.4 to 6.4 on straight arrows and solid triangles on circular ones. Plain solid heads, larger open chevrons and the notched head were compared on all 130 arrows (`evidence/w9-ds-1578`, `arrowheads/`); open chevrons read as hooks on the circular arrows, and the notch keeps the head apart from the play triangle.
 - **No filled selected state.** The product shows selection on the button, never by filling the icon, so bodies aren't drawn as one fillable outline.
 - **Corners come from the pipeline, not from each icon.** One pass keeps the radius the same on every icon and makes a radius change one constant.
 - **`rect` with `rx="1"` means "a frame".** The pass rounds those to the frame rule; other radii are kept as drawn.

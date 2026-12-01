@@ -1738,6 +1738,85 @@ def quiet_corners(body):
     return _fills_follow_frames(body)
 
 
+HEAD = (2.75, 2.5, 1)
+HEAD_BADGE = (1.75, 1.5, 0.75)
+BADGE_ARM = 1.8
+SHORT_SHAFT = 6
+
+
+def _chevron(seg):
+    """A drawn head: two equal arms at about a right angle. Returns tip, pointing direction and arm length."""
+    if len(seg) != 3 or any(c not in "MLHV" for c, _, _ in seg):
+        return None
+    a, t, b = (p for _, p, _ in seg)
+    la, lb = math.dist(a, t), math.dist(b, t)
+    if not 0.9 < la < 6.6 or abs(la - lb) > 0.3:
+        return None
+    va = ((a[0] - t[0]) / la, (a[1] - t[1]) / la)
+    vb = ((b[0] - t[0]) / lb, (b[1] - t[1]) / lb)
+    if abs(va[0] * vb[0] + va[1] * vb[1]) > 0.5:
+        return None
+    n = math.hypot(va[0] + vb[0], va[1] + vb[1])
+    return t, (-(va[0] + vb[0]) / n, -(va[1] + vb[1]) / n), (la + lb) / 2
+
+
+def _ends(seg):
+    return [(seg[0][1], len(seg) > 1 and seg[1][0] == "A"), (seg[-1][1], seg[-1][0] == "A")]
+
+
+def _length(seg):
+    return sum(math.dist(a[1], b[1]) for a, b in zip(seg, seg[1:]))
+
+
+def _notched_head(tip, u, size):
+    depth, half, notch = size
+
+    def at(back, side):
+        return "%s %s" % (q(tip[0] - u[0] * back - u[1] * side), q(tip[1] - u[1] * back + u[0] * side))
+
+    return '<path d="M%s L%s L%s L%sz" fill="currentColor"/>' % (
+        at(0, 0), at(depth, half), at(depth - notch, 0), at(depth, -half))
+
+
+def arrowheads(body):
+    """Every chevron at a line's end becomes the notched solid head, in one of two sizes."""
+    tags = list(re.finditer(r"<path [^>]*/>", body))
+    stroked = [(m, _segments(re.search(r' d="([^"]*)"', m.group(0)).group(1)))
+               for m in tags if "fill=" not in m.group(0)]
+    tips = [c[0] for _, subs in stroked for c in map(_chevron, subs) if c]
+    line_ends = []
+    for k, (_, subs) in enumerate(stroked):
+        for i, sp in enumerate(subs):
+            if _chevron(sp):
+                continue
+            ends = _ends(sp)
+            heads = sum(1 for p, _ in ends for t in tips if math.dist(p, t) < 0.3) or 1
+            line_ends += [(p, arc, _length(sp) / heads, k, i) for p, arc in ends]
+    out, pos = [], 0
+    for k, (m, subs) in enumerate(stroked):
+        heads, rest = [], []
+        for i, sp in enumerate(subs):
+            c = _chevron(sp)
+            touching = [(arc, n) for p, arc, n, kk, ii in line_ends
+                        if (kk, ii) != (k, i) and c and math.dist(p, c[0]) < 0.3]
+            if not touching:
+                rest.append(sp)
+                continue
+            tip, u, arm = c
+            short = arm <= BADGE_ARM or max(n for _, n in touching) < SHORT_SHAFT
+            size = HEAD_BADGE if short else HEAD
+            if any(arc for arc, _ in touching):
+                tip = (tip[0] + u[0] * size[0], tip[1] + u[1] * size[0])
+            heads.append(_notched_head(tip, u, size))
+        if not heads:
+            continue
+        kept = '<path d="%s"/>' % _write(rest) if rest else ""
+        out.append(body[pos:m.start()] + kept + "".join(heads))
+        pos = m.end()
+    out.append(body[pos:])
+    return "".join(out)
+
+
 def _rect_box(tag):
     get = lambda k, d=0.0: float(re.search(r' %s="([^"]*)"' % k, tag).group(1)) if (' %s="' % k) in tag else d
     return get("x"), get("y"), get("width"), get("height"), get("rx")
@@ -1795,7 +1874,7 @@ def main(out):
         name = item["role"] + ".svg"
         keep.add(name)
         with open(os.path.join(out, name), "w", encoding="utf-8", newline="\n") as f:
-            f.write(svg(item["body"] if item["role"] in SHARP_ROLES else quiet_corners(item["body"])))
+            f.write(svg(arrowheads(item["body"] if item["role"] in SHARP_ROLES else quiet_corners(item["body"]))))
         manifest.append({
             "role": item["role"],
             "file": name,
