@@ -11906,9 +11906,24 @@ ApplicationWindow {
 
     property bool framed: false
     property var waitingForFrame: []
+    property var idleTasks: []
+    Timer {
+        id: idleRunner
+        interval: 0
+        onTriggered: {
+            const task = root.idleTasks.shift()
+            if (root.idleTasks.length > 0)
+                start()
+            task()
+        }
+    }
+    function whenIdle(task) {
+        root.idleTasks.push(task)
+        idleRunner.start()
+    }
     function afterFirstFrame(task) {
         if (root.framed)
-            Qt.callLater(task)
+            root.whenIdle(task)
         else
             root.waitingForFrame.push(task)
     }
@@ -11918,7 +11933,7 @@ ApplicationWindow {
         function onFrameSwapped() {
             root.framed = true
             for (const task of root.waitingForFrame.splice(0))
-                Qt.callLater(task)
+                root.whenIdle(task)
         }
     }
 
@@ -12279,7 +12294,7 @@ ApplicationWindow {
         if (index >= appMenus.count)
             return
         appMenus.menuAt(index).prepare(unplacedMenuRows)
-        Qt.callLater(() => root.prepareMenusFrom(index + 1))
+        root.whenIdle(() => root.prepareMenusFrom(index + 1))
     }
     function commandMenus() {
         for (let i = 0; i < appMenus.count; ++i)
