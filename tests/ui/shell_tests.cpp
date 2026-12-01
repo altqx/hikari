@@ -9633,6 +9633,59 @@ ApplicationWindow {
         QVERIFY2(least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height()), qPrintable(places()));
     }
 
+    void sideBarsSqueezedByOpenedPanelsGrowBackWithTheWindowButNotWithTheArrangement()
+    {
+        QObject *root = engine->rootObjects().first();
+        auto *left = item("leftSideBar");
+        auto *right = item("rightSideBar");
+        auto *area = item("dockingArea");
+        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
+        const auto saved = [&](const char *state) { return root->property(state).toMap().value(QStringLiteral("width")).toReal(); };
+        const auto fits = [&] {
+            return docking->layoutMinimumSize(area->property("uniqueName").toString()).width() <= qCeil(area->width());
+        };
+        window->resize(1280, 800);
+        QTRY_COMPARE(window->size(), QSize(1280, 800));
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(episode));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QVariant bothFit;
+        QVERIFY(QMetaObject::invokeMethod(root, "bothSideBarsFit", Q_RETURN_ARG(QVariant, bothFit)));
+        if (!bothFit.toBool())
+            QSKIP("Needs a screen wide enough for both side bars");
+        QTRY_VERIFY(left->isVisible() && right->isVisible());
+        QTRY_VERIFY(fits());
+        const qreal editing = left->width();
+        QVERIFY2(editing < saved("leftSideBarState"), qPrintable(QString::number(editing)));
+
+        QVERIFY(QMetaObject::invokeMethod(root, "setNodeEffects", Q_ARG(QVariant, true)));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::qWait(300);
+        QCOMPARE(left->width(), editing);
+        QCOMPARE(right->width(), editing);
+
+        window->resize(1366, 768);
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+        QVERIFY(application->openReference(original));
+        for (const char *name : {"referenceDock", "spellDock", "logDock"}) {
+            auto *dock = item<QObject>(name);
+            QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
+            QTRY_VERIFY2(dock->property("isOpen").toBool(), name);
+        }
+        QTRY_VERIFY(fits());
+        QVERIFY2(left->width() < saved("leftSideBarState"), qPrintable(QString::number(left->width())));
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+
+        window->resize(1920, 1080);
+        QTRY_COMPARE(window->size(), QSize(1920, 1080));
+        QTRY_COMPARE(left->width(), saved("leftSideBarState"));
+        QTRY_COMPARE(right->width(), saved("rightSideBarState"));
+        QVERIFY(fits());
+        QVERIFY(QMetaObject::invokeMethod(root, "setNodeEffects", Q_ARG(QVariant, false)));
+    }
+
     void panelMenusReadInTheOrderTheyShow()
     {
         window->resize(1280, 1000);
@@ -19360,6 +19413,90 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(options, "openFor", Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphDock"))),
                                               Q_ARG(QVariant, QVariant::fromValue(item<QObject>("nodeGraphHeader")))));
             shown("panelOptionsMenu", QStringLiteral("graph-options-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
+    void nodeGraphQuietCardsAndTrustScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_QUIET_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_QUIET_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] {
+            settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+            window->resize(1400, 820);
+        });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1d-") + name + QStringLiteral(".png")));
+        };
+        const auto setTheme = [&](const QString &code) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        };
+        window->resize(1366, 768);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1d.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        QVariantMap at;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("palette"))
+                at = n.toMap();
+        const QString lua = effects.addNode(QStringLiteral("lua.code"), at.value(QStringLiteral("x")).toDouble(),
+                                            at.value(QStringLiteral("y")).toDouble() + 200);
+        effects.commit();
+        QVERIFY(!lua.isEmpty());
+        auto *bar = item("nodeTrustBar");
+        QTRY_VERIFY(bar->isVisible());
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        const QStringList themes{QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastBlack")};
+
+        for (const QString &code : themes) {
+            setTheme(code);
+            effects.setSelection({QStringLiteral("palette")});
+            save(QStringLiteral("trust-") + code);
+        }
+        setTheme(QStringLiteral("light"));
+        QVERIFY(QMetaObject::invokeMethod(item<QObject>("luaTrustDetails"), "clicked"));
+        auto *details = item<QObject>("luaTrustDetailsPopover");
+        QTRY_VERIFY(details->property("visible").toBool());
+        save(QStringLiteral("trust-details-light"));
+        QVERIFY(QMetaObject::invokeMethod(details, "close"));
+        QTRY_VERIFY(!details->property("visible").toBool());
+        window->resize(1024, 640);
+        save(QStringLiteral("trust-narrow-light"));
+        window->resize(1366, 768);
+
+        effects.trustDocument();
+        QTRY_VERIFY(!bar->isVisible());
+        QTRY_VERIFY(!effects.problems().isEmpty());
+        for (const QString &code : themes) {
+            setTheme(code);
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+            save(QStringLiteral("cards-") + code);
         }
         QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
