@@ -129,7 +129,7 @@ The one typed, versioned set of operations over the running application that plu
 _Avoid_: Automation API or Lua API, which name Aegisub automation's interface.
 
 **Node effect**:
-A graph of typed nodes, stored in its Document as a `graph <name>` Comment Line, that turns karaoke Lines into generated Lines marked `fx <name>`.
+A graph of typed nodes that turns karaoke Lines into Generated Lines marked `fx <name>`. An `.ass` stores it as a `graph <name>` Comment Line; a HikariSub Source File stores it as a `[graph]` Block.
 _Avoid_: Template or effector, which name the stock karaoke templater's Lines and Kara Effector.
 
 **Node effects mode**:
@@ -203,6 +203,34 @@ _Avoid_: Session file.
 **Project tier**:
 Where a shared thing (a Style catalogue, a layout, dictionary words, a preset or a setting) is kept in the Project's `.hikari/` folder rather than the User folder. The UI marks the two tiers **Project** and **Yours**.
 _Avoid_: Workspace settings; Mine or User as the UI's name for the user's tier.
+
+**HikariSub Source File**:
+HikariSub's own text file format, `.hss`: one subtitle track with everything about how it is made, in Blocks that diff and merge in Git. It stores the sources of Generated Lines, never the Lines themselves ([ADR 0036](docs/adr/0036-hss-is-the-native-source-format.md), [spec](docs/formats/hss.md)).
+_Avoid_: Project file (`.hikari/project.toml`), HSS file, source file without "HikariSub".
+
+**Block**:
+One record of a HikariSub Source File: a head text line and its fields, ended by an empty text line. A Line, a style, a Karaoke block, a note, a group, a template, a graph, an Effect block and motion data are each a Block.
+_Avoid_: Section (an ASS `[Section]`), entry, record or event.
+
+**Karaoke block**:
+A sung line in a HikariSub Source File: its syllables with their timing, furigana, highlights and inline-fx, its kanji pairing and translation. The Grid shows it as a row, and templates select it as a karaoke Line.
+_Avoid_: Karaoke Line, which is the `\k` Line an `.ass` stores and a Karaoke block compiles to.
+
+**Effect block**:
+A Line-making tool's settings and its source Line (a gradient, glow layers or a frame split), kept in a HikariSub Source File and generated at Compile.
+_Avoid_: Node effect (a graph), the Effect field of a Line, effector.
+
+**Generated Line**:
+A Line that a template, a Node effect, an Effect block or motion data makes from its source. It is previewed, read-only, folded under its source, and written only by Compile.
+_Avoid_: fx Line or output Line as the general name.
+
+**Bake**:
+Turning a source's Generated Lines into ordinary Lines in its place, cut loose from the source, which stops generating.
+_Avoid_: Apply (the `.ass` templater run), flatten or freeze.
+
+**Compile**:
+Making a file in ASS or another format from a HikariSub Source File and its includes, with the Generated Lines, without changing the source. Export, `hikarisub compile` and Also write ASS on save compile.
+_Avoid_: Build, render (what libass does) or save.
 
 ### Source control
 
