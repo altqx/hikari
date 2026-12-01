@@ -404,10 +404,11 @@ DialogWindow {
                                         color: srv3Row.changed ? Theme.accent : "transparent"
                                     }
                                     Label {
+                                        objectName: "srv3PresetName"
                                         text: srv3Row.row.name
                                         elide: Text.ElideRight
                                         Layout.fillWidth: srv3Row.row.builtIn !== true
-                                        Layout.maximumWidth: implicitWidth
+                                        Layout.maximumWidth: Math.ceil(implicitWidth)
                                     }
                                     Label {
                                         visible: srv3Row.row.builtIn === true

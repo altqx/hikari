@@ -1300,6 +1300,61 @@ Window {
                                         .arg(label->width())
                                         .arg(label->implicitWidth())));
     }
+
+    void labelsCappedAtTheirOwnWidthKeepTheirLastLetter()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Hikari.Ui
+Window {
+    width: 700; height: 900
+    ColumnLayout {
+        width: 600
+        Repeater {
+            model: ["Enter applies · Esc reverts", "Also to review", "Copy to catalogue", "Copy to this file", "0:00:01.00 – 0:00:04.50",
+                    "Default preset", "Karaoke templater", "video.mkv", "Translation matching", "Typesetting signs"]
+            RowLayout {
+                required property string modelData
+                Layout.fillWidth: true
+                Label {
+                    objectName: "capped"
+                    text: parent.modelData
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                }
+                Item { Layout.fillWidth: true }
+            }
+        }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/capped-labels.qml")));
+        std::unique_ptr<QObject> created(component.create());
+        QVERIFY2(created, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(created.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QList<QQuickItem *> labels;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->objectName() == QLatin1String("capped"))
+                labels.append(item);
+            for (QQuickItem *child : item->childItems())
+                collect(child);
+        };
+        collect(window->contentItem());
+        QCOMPARE(labels.size(), 10);
+        for (QQuickItem *label : labels)
+            QTRY_VERIFY2(!label->property("truncated").toBool(),
+                         qPrintable(QStringLiteral("\"%1\" loses its end at %2 px of %3")
+                                        .arg(label->property("text").toString())
+                                        .arg(label->width())
+                                        .arg(label->implicitWidth())));
+    }
 };
 
 QTEST_MAIN(ThemeTests)
