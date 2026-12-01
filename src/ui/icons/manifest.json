@@ -5843,6 +5843,306 @@
    "surfaces": [
     "menu:video"
    ]
+  },
+  {
+   "role": "source-control",
+   "file": "source-control.svg",
+   "label": "Source control",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "side-bar",
+    "settings-dialog"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "branch",
+   "file": "branch.svg",
+   "label": "Branch",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "status-bar",
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "git-commit",
+   "file": "git-commit.svg",
+   "label": "Commit",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "push",
+   "file": "push.svg",
+   "label": "Push",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "pull",
+   "file": "pull.svg",
+   "label": "Pull",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "sync",
+   "file": "sync.svg",
+   "label": "Syncing",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "status-bar"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "stash",
+   "file": "stash.svg",
+   "label": "Stash",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "merge",
+   "file": "merge.svg",
+   "label": "Merge",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel",
+    "pull-request-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "merge-conflict",
+   "file": "merge-conflict.svg",
+   "label": "Merge conflict",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel",
+    "merge-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "pull-request",
+   "file": "pull-request.svg",
+   "label": "Pull request",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "side-bar",
+    "pull-request-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "review-comment",
+   "file": "review-comment.svg",
+   "label": "Review comment",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "grid-row-marks",
+    "pull-request-tab"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "check-passed",
+   "file": "check-passed.svg",
+   "label": "Check passed",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel",
+    "status-bar"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "check-failed",
+   "file": "check-failed.svg",
+   "label": "Check failed",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel",
+    "status-bar"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "check-running",
+   "file": "check-running.svg",
+   "label": "Check running",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "pull-request-panel",
+    "status-bar"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "verified",
+   "file": "verified.svg",
+   "label": "Verified",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "source-control-panel",
+    "pull-request-panel"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "account",
+   "file": "account.svg",
+   "label": "Account",
+   "accent": false,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "settings-dialog"
+   ],
+   "pending": "#1562"
+  },
+  {
+   "role": "mux",
+   "file": "mux.svg",
+   "label": "Mux to MKV",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "menu:file"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "mux-queue",
+   "file": "mux-queue.svg",
+   "label": "Mux queue",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "side-bar"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "chapter-add",
+   "file": "chapter-add.svg",
+   "label": "Add chapter here",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "menu:video",
+    "chapters-panel"
+   ],
+   "pending": "#1572"
+  },
+  {
+   "role": "bake",
+   "file": "bake.svg",
+   "label": "Bake",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "grid-menu",
+    "bake-bar"
+   ],
+   "pending": "#859"
+  },
+  {
+   "role": "convert-to-hss",
+   "file": "convert-to-hss.svg",
+   "label": "Convert to .hss",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "convert-bar"
+   ],
+   "pending": "#859"
+  },
+  {
+   "role": "node-frame",
+   "file": "node-frame.svg",
+   "label": "Frame",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ],
+   "pending": "#1436"
+  },
+  {
+   "role": "node-reroute",
+   "file": "node-reroute.svg",
+   "label": "Reroute point",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ],
+   "pending": "#1436"
+  },
+  {
+   "role": "node-group",
+   "file": "node-group.svg",
+   "label": "Group",
+   "accent": true,
+   "mirror": false,
+   "legacy": [],
+   "surfaces": [
+    "node-editor"
+   ],
+   "pending": "#1436"
   }
  ],
  "notReplaced": {

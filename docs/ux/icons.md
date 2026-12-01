@@ -56,21 +56,15 @@ KE1 ([#283](https://github.com/altqx/hikari/issues/283)) drew render-cost for "S
 
 The node editor's part 1c ([#1436](https://github.com/altqx/hikari/issues/1436)) drew zoom-in and zoom-out for the Graph header's zoom buttons, either side of its "100 %" button: zoom-reset's magnifier with an accent plus or minus, so that the header's only plus is Add node's.
 
+The Quiet redraw ([#1578](https://github.com/altqx/hikari/issues/1578)) redrew the set to the rules in [ICONS.md](../../ICONS.md) and drew 24 roles ahead of the specs that need them, each `pending` for its card. Source control ([#1562](https://github.com/altqx/hikari/issues/1562), [source-control.md](source-control.md)): source-control, branch, git-commit, push, pull, sync, stash, merge, merge-conflict, pull-request, review-comment, check-passed, check-failed, check-running, verified and account. The forge marks stay the hosts' own logos, not redrawn. Muxing ([#1572](https://github.com/altqx/hikari/issues/1572), [mkv-mux.md](mkv-mux.md)): mux, mux-queue and chapter-add. The .hss format ([#859](https://github.com/altqx/hikari/issues/859)): bake and convert-to-hss. The node editor ([#1436](https://github.com/altqx/hikari/issues/1436)): node-frame, node-reroute and node-group, so that layers keeps its one meaning. A ring with an arrow is a remote move (push, pull); two opposite arrows are sync, so refresh keeps the circular arrow. A `pending` value may name the card alone (`#1562`).
+
 ## Geometry
 
-- **Grid.** A 16 × 16 `viewBox` (`0 0 16 16`). Every coordinate, length and radius is a multiple of 0.25 unit.
-- **Optical size.** Drawn for 16 px at 100% scale, the size of menu items, panel buttons and tool rails. At 32 px (large buttons) and at 150% and 200% scale the vectors are drawn again at the device's pixels, never scaled up from a bitmap.
-- **Live area.** A main shape's ink stays within 1 to 15 (stroke centres from 1.5 to 14.5). Badges, corner handles, an action's arrow and the pixel-letter format labels may reach the box's edge; nothing crosses it.
-- **Stroke.** One weight for the whole set: 1 unit (1 px at 100%). Straight strokes run on half-unit coordinates so they cover whole pixels at 100% and 200%.
-- **Caps and joins.** Round caps and round joins, set once on the root element.
-- **Corner radius.** 1 unit on frames and panels (documents, windows, film frames, buttons drawn as rectangles); 0.5 on small filled marks (pause bars, colour swatches); 0 where a corner is the meaning (the folded page corner, selection handles).
-- **Fills.** Outline icons by default; solid shapes where mass carries the symbol (play, pause, stop, the next/previous triangles, the bold B). A solid shape is also stroked so its corners keep the round join.
-- **Optical balance.** A circle that stands alone has radius 6.5 (it touches the live area); a square stands at 13 × 11 or smaller, so circles and squares read the same size.
-- **Badges.** Modifiers (add, recent, close, the format letters) sit in the lower right quadrant, from 9 to 15, after the base shape is cut back to leave them room.
+The drawing rules are in [ICONS.md](../../ICONS.md) at the repository root: the canvas, live area, weight, caps, the Quiet frame radius, fills inside frames, modifiers and sizes. The Quiet redraw ([#1578](https://github.com/altqx/hikari/issues/1578)) settled them from the Quiet UI's own text stems, control radii and density.
 
 ## Colour
 
-Each SVG paints only with `currentColor` or `none`: no colours of its own, opacity, style sheets, text, gradients or raster images. The icon is tinted at run time.
+Each SVG paints only with `currentColor` or `none`, as [ICONS.md](../../ICONS.md#rules) sets out: no colours of its own, opacity, style sheets, text, gradients or raster images. The icon is tinted at run time.
 
 **Accent layer.** An icon may have one accent layer, the group `<g id="accent">`, drawn in the accent colour: the modifier (a badge's plus, cross or clock), the direction of a move, the part a tool acts on, a colour swatch. The accent never carries meaning alone: the icon reads in one colour, and the disabled state paints the whole icon, accent included, in one colour.
 

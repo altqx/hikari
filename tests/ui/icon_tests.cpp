@@ -239,7 +239,7 @@ private slots:
                                  "window-minimize", "window-maximize", "window-restore", "window-close",
                                  "settings-grid", "notices", "language", "restore-default"})
             QVERIFY2(referenced.contains(QLatin1String(role)), role);
-        static const QRegularExpression card(QStringLiteral(R"(^[A-Z]+\d+[a-z]? #\d+(, [A-Z]+\d+[a-z]? #\d+)*$)"));
+        static const QRegularExpression card(QStringLiteral(R"(^(?:[A-Z]+\d+[a-z]? )?#\d+(, (?:[A-Z]+\d+[a-z]? )?#\d+)*$)"));
         int pending = 0;
         for (const auto &value : manifest.value(QLatin1String("icons")).toArray()) {
             const auto icon = value.toObject();
@@ -252,7 +252,7 @@ private slots:
                 QVERIFY2(referenced.contains(role), qPrintable(role + QStringLiteral(" has no surface and is not pending")));
             }
         }
-        QCOMPARE(pending, 5);
+        QCOMPARE(pending, 29);
     }
 
     static bool isStandInGlyph(const QString &literal)
