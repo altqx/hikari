@@ -84,6 +84,9 @@ public:
     // The syllable and the grapheme of its stripped text before which x falls.
     std::optional<std::pair<int, int>> letterAt(int x, const AudioView &view, int curStartMs,
                                                 const KaraokeMeasure &measure) const;
+    // letterAt, only over the current syllable's letters.
+    std::optional<std::pair<int, int>> splitPointAt(int x, const AudioView &view, int curStartMs,
+                                                    const KaraokeMeasure &measure) const;
 
     int count() const { return static_cast<int>(m_syls.size()); }
     const std::vector<std::u16string> &syllables() const { return m_syls; }
@@ -135,10 +138,12 @@ struct AudioKaraokeMarks {
     std::vector<std::u16string> stripped;
     int current = 0, hover = -1, character = -1;
     int curStartMs = 0;
+    int played = 0;
 };
+inline constexpr int kKaraokeRowHeight = 26;
 void karaokeShapes(std::vector<AudioShape> &out, const AudioView &view, std::int64_t lineStart,
-                   const AudioKaraokeMarks &marks, const KaraokeMeasure &measure, int textHeight,
-                   std::uint32_t boundaryColour, std::uint32_t textColour);
+                   const AudioKaraokeMarks &marks, const KaraokeMeasure &measure, const AudioDisplayOptions &options);
+int karaokeSyllablesPlayed(const std::vector<int> &endTimes, std::optional<double> playingMs);
 
 KaraokeMeasure karaokeLabelMeasure(const AudioTextWidth &textWidth);
 

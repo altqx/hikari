@@ -1435,6 +1435,10 @@
         <translation>ஒவ்வொரு அசையும்</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>இங்கே பிரிக்கச் சொடுக்கவும்</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>விசையைப் பிடித்திருக்கவும்: விடுவித்தால் இடைவெளி விடப்படும்</translation>
     </message>

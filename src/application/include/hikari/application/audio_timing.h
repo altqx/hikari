@@ -79,6 +79,7 @@ struct AudioMouseResult {
     bool hideCursor = false;
     // The commit does not scroll the current syllable into view.
     bool keepView = false;
+    bool splitTarget = false;
 };
 
 struct AudioKaraokeMouse {

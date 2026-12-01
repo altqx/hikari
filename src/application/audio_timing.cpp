@@ -257,7 +257,7 @@ AudioMouseResult AudioTiming::mouse(const AudioMouse &event, AudioView &view, Se
                     m_startOrigin = selection.startMs;
                     m_startCarries = rightDown;
                 }
-            } else if (hasKara && y > 20) {
+            } else if (hasKara && y > kKaraokeRowHeight) {
                 m_grabbed = karaoke->boundaryAt(static_cast<int>(x), view);
                 if (m_grabbed < 0) {
                     const int tmpsyl = karaoke->syllableAt(static_cast<int>(x), view, selection.startMs);
@@ -301,8 +301,9 @@ AudioMouseResult AudioTiming::mouse(const AudioMouse &event, AudioView &view, Se
                 }
             } else if (hasKara) {
                 if (const auto letter =
-                        karaoke->letterAt(static_cast<int>(x), view, selection.startMs, kara.measure)) {
+                        karaoke->splitPointAt(static_cast<int>(x), view, selection.startMs, kara.measure)) {
                     std::tie(karaoke->hover, karaoke->character) = *letter;
+                    result.splitTarget = true;
                     if (leftDown &&
                         karaoke->splitSyllable(karaoke->hover, karaoke->character, fieldTime(selection.startMs))) {
                         karaoke->current = karaoke->hover;
@@ -321,6 +322,11 @@ AudioMouseResult AudioTiming::mouse(const AudioMouse &event, AudioView &view, Se
                         m_hold = 2;
                 } else {
                     karaoke->hover = -1;
+                    if (const int box = karaoke->syllableAt(static_cast<int>(x), view, selection.startMs);
+                        leftDown && box >= 0) {
+                        karaoke->current = box;
+                        updated = true;
+                    }
                     if (!m_defCursor) {
                         result.sizeCursor = false;
                         m_defCursor = true;
