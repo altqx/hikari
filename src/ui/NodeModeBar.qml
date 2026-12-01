@@ -11,7 +11,9 @@ Rectangle {
     required property NodeEffectsController controller
     property AppQuickInput quickInput: null
     required property MessageHost messages
+    property VideoController video: null
     signal leave()
+    signal sourcesRequested()
     signal manageLibrary()
     signal problemChosen(string node)
     implicitHeight: column.implicitHeight
@@ -121,11 +123,6 @@ Rectangle {
                 color: Theme.line
             }
             Label {
-                objectName: "nodeTarget"
-                visible: root.controller.hasGraph && root.controller.typesetting
-                text: qsTr("Target: selected lines")
-            }
-            Label {
                 visible: root.controller.hasGraph && !root.controller.typesetting
                 text: qsTr("Style")
             }
@@ -179,6 +176,14 @@ Rectangle {
                     root.controller.commit()
                 }
             }
+            Button {
+                objectName: "nodeSources"
+                visible: root.controller.hasGraph
+                flat: true
+                //: Opens Source lines; %n is how many Lines the graph runs on
+                text: qsTr("Sources: %n chosen line(s)", "", root.controller.chosenCount)
+                onClicked: root.sourcesRequested()
+            }
 
             Item {
                 Layout.fillWidth: true
@@ -221,10 +226,9 @@ Rectangle {
                     objectName: "nodeApply"
                     joinedEdges: Qt.RightEdge
                     text: qsTr("Apply")
-                    enabled: root.controller.typesetting ? root.controller.canApplySelected : root.controller.canApply
-                    onClicked: root.controller.apply(root.controller.typesetting)
-                    Accessible.description: root.controller.typesetting ? qsTr("Apply to the selected lines")
-                                                                        : qsTr("Apply to every karaoke line")
+                    enabled: root.controller.canApply
+                    onClicked: root.controller.apply(false)
+                    Accessible.description: qsTr("Apply to the chosen lines")
                 }
                 PrimaryButton {
                     id: applyArrow
@@ -234,7 +238,7 @@ Rectangle {
                     leftPadding: 4
                     rightPadding: 4
                     text: "⌄"
-                    enabled: root.controller.canApply
+                    enabled: root.controller.hasGraph && root.editable
                     onClicked: applyMenu.popup(applyArrow, applyArrow.width - applyMenu.width, applyArrow.height)
                     Accessible.name: qsTr("Apply options")
                     Accessible.role: Accessible.ButtonMenu
@@ -402,7 +406,8 @@ Rectangle {
             visible: !root.controller.typesetting
             height: visible ? implicitHeight : 0
             text: qsTr("Apply to every karaoke line")
-            onTriggered: root.controller.apply(false)
+            help: qsTr("Runs on every karaoke line of the graph’s style, ticked or not.")
+            onTriggered: root.controller.applyToEvery()
         }
         ShellMenuItem {
             objectName: "nodeApplySelected"
@@ -414,6 +419,13 @@ Rectangle {
                   : qsTr("Select karaoke lines in “Source lines” first.")
             enabled: root.controller.canApplySelected
             onTriggered: root.controller.apply(true)
+        }
+        ShellMenuItem {
+            objectName: "nodeApplyPlayhead"
+            iconRole: "play-line"
+            text: qsTr("Apply to the line at the playhead")
+            enabled: root.video !== null && root.video.timeMs >= 0
+            onTriggered: root.controller.applyAt(root.video.timeMs)
         }
     }
 

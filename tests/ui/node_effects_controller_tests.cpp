@@ -618,12 +618,13 @@ private slots:
         controller().setTargetLines({dialogue[0], dialogue[2]});
         QVERIFY(controller().addTypesettingGraph(1));
         QVERIFY(controller().typesetting());
-        QCOMPARE(controller().sources().size(), 2);
-        QCOMPARE(controller().sourceSelection().size(), 2);
+        QCOMPARE(controller().sources().size(), qsizetype(dialogue.size()));
+        QCOMPARE(controller().chosenCount(), 2);
         QVERIFY(controller().problems().isEmpty());
         QTRY_VERIFY(!controller().previewLines().isEmpty());
+        controller().commit();
         const std::size_t before = m_session->historySize();
-        QVERIFY(controller().apply(true));
+        QVERIFY(controller().apply(false));
         QCOMPARE(m_session->historySize(), before + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Apply node effect"));
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 2);
@@ -631,6 +632,108 @@ private slots:
         const auto at = std::ranges::find_if(lines, [&](const core::LineRecord *l) { return l->id == dialogue[2]; });
         QVERIFY(at != lines.end() && (*at)->comment);
         QVERIFY(application::isGeneratedBy(**(at + 1), u8"Typewriter"));
+    }
+
+    void theChoiceIsPartOfTheGraphAndFollowsItsLines()
+    {
+        const auto dialogue = lineIds(*m_session);
+        controller().setTargetLines({dialogue[0]});
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        const std::size_t before = m_session->historySize();
+        controller().setChosen({qulonglong(dialogue[2].value)}, true);
+        QCOMPARE(controller().chosenCount(), 2);
+        controller().commit();
+        QCOMPARE(m_session->historySize(), before + 1);
+        QCOMPARE(historyNames(*m_session).back(), std::string("Edit graph"));
+        const core::LineId graphLine{controller().current()};
+        const std::u8string &text = lineOf(m_session->document(), graphLine)->text;
+        const auto graph = application::parseGraph(std::string(text.begin(), text.end()));
+        QVERIFY(graph);
+        QCOMPARE(graph->sources.size(), std::size_t(2));
+        QVERIFY(graph->sources[1] == application::lineRef(*lineOf(m_session->document(), dialogue[2])));
+
+        QVERIFY(setLineText(*m_session, dialogue[2], u8"{\\k20}edited"));
+        controller().refresh();
+        QCOMPARE(controller().chosenCount(), 2);
+        NodeEffectsController reopened;
+        reopened.setSessionSource([this] { return &*m_session; });
+        reopened.setShown(true);
+        QCOMPARE(reopened.chosenCount(), 2);
+        QCOMPARE(reopened.chosenNotFound(), 0);
+
+        QVERIFY(m_session->undo());
+        QVERIFY(m_session->undo());
+        controller().refresh();
+        QCOMPARE(controller().chosenCount(), 1);
+    }
+
+    void referencesThatMatchNoLineAreCountedUntilTheChoiceChanges()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        const core::LineId graphLine{controller().current()};
+        const std::u8string &text = lineOf(m_session->document(), graphLine)->text;
+        auto graph = application::parseGraph(std::string(text.begin(), text.end()));
+        QVERIFY(graph);
+        graph->skip = {application::GraphLineRef{"0:09:00.00", "0:09:01.00", "Romaji", "0123456789abcdef"},
+                       application::lineRef(*lineOf(m_session->document(), dialogue[1]))};
+        QVERIFY(application::editGraph(*m_session, graphLine, *graph).has_value());
+        controller().refresh();
+        QCOMPARE(controller().sources().size(), 3);
+        QCOMPARE(controller().chosenCount(), 2);
+        QCOMPARE(controller().chosenNotFound(), 1);
+        controller().chooseStyle(QString());
+        QCOMPARE(controller().chosenCount(), 3);
+        QCOMPARE(controller().chosenNotFound(), 0);
+        controller().clearChosen();
+        QCOMPARE(controller().chosenCount(), 0);
+        QVERIFY(!controller().canApply());
+    }
+
+    void aKaraokeGraphAppliesOnlyToItsTickedLines()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QVERIFY(controller().apply(false));
+        controller().setChosen({qulonglong(dialogue[1].value)}, false);
+        QCOMPARE(controller().chosenCount(), 2);
+        controller().commit();
+        const auto outputOf = [&](core::LineId source) {
+            return std::ranges::count_if(m_session->document().lines(),
+                                         [&](const core::LineRecord *l) { return l->generatedFrom == source; });
+        };
+        const auto keptBefore = outputOf(dialogue[1]);
+        QVERIFY(setLineText(*m_session, dialogue[0], u8"{\\k40}ki{\\k35}ra"));
+        controller().refresh();
+        QVERIFY(controller().apply(false));
+        QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 2);
+        QCOMPARE(outputOf(dialogue[1]), keptBefore);
+    }
+
+    void useTheGridsSelectionTicksTheLinesSelectedBeforeTheModeOpened()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        controller().setShown(false);
+        m_session->setSelection({dialogue[1], {dialogue[1], dialogue[3]}, {}, {}});
+        controller().setShown(true);
+        m_session->setSelection({dialogue[0], {dialogue[0]}, {}, {}});
+        controller().refresh();
+        QVERIFY(controller().canUseGridSelection());
+        controller().useGridSelection();
+        QCOMPARE(controller().chosenCount(), 2);
+        QVERIFY(!controller().canUseGridSelection());
+    }
+
+    void applyAtThePlayheadRunsOnTheLineUnderIt()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QVERIFY(!controller().applyAt(7800));
+        QVERIFY(controller().applyAt(5500));
+        QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 1);
+        QVERIFY(lineOf(m_session->document(), dialogue[1])->comment);
+        QVERIFY(!lineOf(m_session->document(), dialogue[0])->comment);
     }
 
     void anUndoUnderAPendingEditIsNotOverwritten()
@@ -731,7 +834,7 @@ private slots:
         const auto dialogue = lineIds(*m_session);
         m_session->setSelection({dialogue[2], {dialogue[2]}, {}, {}});
         QVERIFY(controller().addTypesettingGraph(shakeIndex()));
-        QVERIFY(controller().sources().isEmpty());
+        QCOMPARE(controller().chosenCount(), 0);
         QCOMPARE(controller().source(), qulonglong(dialogue[2].value));
         QTRY_VERIFY(controller().videoPreview());
         QCOMPARE(controller().previewBlocked(), QStringLiteral("noSource"));

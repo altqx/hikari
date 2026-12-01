@@ -9866,7 +9866,12 @@ ApplicationWindow {
             controller: root.nodeEffects
             quickInput: appQuickInput
             messages: root.messages
+            video: root.video
             onLeave: root.setNodeEffects(false)
+            onSourcesRequested: {
+                root.showPanel(nodeSourcesDock)
+                root.focusPanel(nodeSourcesPanel, Qt.OtherFocusReason)
+            }
             onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
             onProblemChosen: node => {
                 root.nodeEffects.selection = [node]

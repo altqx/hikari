@@ -72,7 +72,12 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(QVariantList snippets READ snippets NOTIFY libraryChanged)
     // [{name: the plugin's, graphs: [{title, file}]}], one per plugin with graphs, in plugin order.
     Q_PROPERTY(QVariantList pluginLibrary READ pluginLibrary NOTIFY libraryChanged)
+    // Every Line the graph can run on, in Document order, each with `chosen`.
     Q_PROPERTY(QVariantList sources READ sources NOTIFY changed)
+    Q_PROPERTY(int chosenCount READ chosenCount NOTIFY changed)
+    // The file's references to chosen Lines that matched no Line, until the choice changes.
+    Q_PROPERTY(int chosenNotFound READ chosenNotFound NOTIFY changed)
+    Q_PROPERTY(bool canUseGridSelection READ canUseGridSelection NOTIFY changed)
     Q_PROPERTY(qulonglong source READ source WRITE setSource NOTIFY changed)
     Q_PROPERTY(QVariantList sourceSelection READ sourceSelection WRITE setSourceSelection NOTIFY changed)
     Q_PROPERTY(int sourceNumber READ sourceNumber NOTIFY changed)
@@ -188,6 +193,19 @@ public:
     bool trusted() const;
     bool canApply() const;
     bool canApplySelected() const;
+    int chosenCount() const { return int(m_sources.size()); }
+    int chosenNotFound() const;
+    bool canUseGridSelection() const;
+    // Ticks or unticks Lines in Source lines, as part of the next "Edit graph" step.
+    Q_INVOKABLE void setChosen(const QVariantList &lines, bool chosen);
+    // Ticks every Line of the Style; every Line when it is empty.
+    Q_INVOKABLE void chooseStyle(const QString &style);
+    Q_INVOKABLE void clearChosen();
+    // Ticks the Lines that were selected in the Grid when the mode opened.
+    Q_INVOKABLE void useGridSelection();
+    // A Karaoke graph on every karaoke Line, ticked or not.
+    Q_INVOKABLE bool applyToEvery();
+    Q_INVOKABLE bool applyAt(int ms);
     QVariantMap lastApply() const { return m_lastApply; }
 
     // Canvas edits, each merged into one "Edit graph" step with those that follow within the commit delay.
@@ -329,7 +347,18 @@ private:
     std::optional<core::LineId> activeSource() const;
     bool followActiveLine();
     void updateSources();
-    void selectEveryTarget();
+    struct Choice {
+        // A Lines graph's chosen Lines; a Karaoke graph's left-out Lines.
+        std::set<core::LineId> lines;
+        std::optional<std::u8string> graphText;
+        std::size_t missing = 0;
+    };
+    std::vector<const core::LineRecord *> candidateLines() const;
+    const Choice &resolvedChoice();
+    void changeChoice(const std::function<void(std::set<core::LineId> &)> &change);
+    application::NodeGraph withChoice(application::NodeGraph graph) const;
+    bool canRun() const;
+    bool applyOn(const std::set<core::LineId> &lines);
     void schedulePreview();
     void runPreview();
     application::NodeEffectOptions options() const;
@@ -370,7 +399,9 @@ private:
     std::optional<core::LineId> m_source;
     std::set<core::LineId> m_sourceSelection;
     std::set<core::LineId> m_targets;
-    bool m_selectEveryTarget = false;
+    std::vector<core::LineId> m_candidates;
+    std::map<core::LineId, Choice> m_choices;
+    std::set<core::LineId> m_gridSelection;
     std::optional<core::LineId> m_seenActive;
 
     QTimer m_previewTimer, m_commitTimer;

@@ -243,7 +243,7 @@ ne-11. The format stays 1. Every key below is optional and add-only, and is writ
 | `sources` | the graph, `target` `lines` | Line references `{"start": "0:01:02.34", "end": "0:01:04.10", "style": "Sign", "text": "<hash>"}` |
 | `skip` | the graph, `target` `karaoke` | Line references in the same shape, for Lines left out |
 
-node-effects.md gets these rows when the code lands.
+node-effects.md has the `sources` and `skip` rows (part 4); the other rows land with part 5.
 
 ## Quiet restyle
 
