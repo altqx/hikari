@@ -209,7 +209,7 @@ HikariSub's own text file format, `.hss`: one subtitle track with everything abo
 _Avoid_: Project file (`.hikari/project.toml`), HSS file, source file without "HikariSub".
 
 **Block**:
-One record of a HikariSub Source File: a head text line and its fields, ended by an empty text line. A Line, a style, a Karaoke block, a note, a group, a template, a graph, an Effect block and motion data are each a Block.
+One record of a HikariSub Source File: a head text line and its fields, ended by an empty text line. A Line, a style, a Karaoke block, a note, a group, a template, a graph, an Effect block, motion data, a Chapter and a Mux recipe's blocks are each a Block.
 _Avoid_: Section (an ASS `[Section]`), entry, record or event.
 
 **Karaoke block**:
@@ -231,6 +231,18 @@ _Avoid_: Apply (the `.ass` templater run), flatten or freeze.
 **Compile**:
 Making a file in ASS or another format from a HikariSub Source File and its includes, with the Generated Lines, without changing the source. Export, `hikarisub compile` and Also write ASS on save compile.
 _Avoid_: Build, render (what libass does) or save.
+
+**Mux**:
+Writing a video, its kept tracks, the subtitle tracks, their fonts and the chosen chapters into one MKV, run by mkvmerge ([ADR 0037](docs/adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md), [spec](docs/ux/mkv-mux.md)).
+_Avoid_: Export (a subtitle file), merge (Git's), remux as the general name.
+
+**Mux recipe**:
+The concrete picks for one Mux: the source video, each track kept, added or dropped with its properties, attachments, the chapter source and the output name. A HikariSub Source File keeps it in `[mux]` blocks, and a plain `.ass` in the Project file.
+_Avoid_: Preset, which holds rules for new sources; job (a recipe run in the Mux queue).
+
+**Chapter**:
+A named point in a video, with optional end, nesting and names per language, grouped in editions. A HikariSub Source File keeps its own as `[chapter]` Blocks, and each Mux picks `.hss` chapters, the video's, or none.
+_Avoid_: Bookmark (a Line mark), marker or section.
 
 ### Source control
 

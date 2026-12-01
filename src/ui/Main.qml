@@ -88,6 +88,7 @@ ApplicationWindow {
     required property var review
     required property var agent
     required property var inlineAi
+    required property var skills
     required property var hotkeys
     required property var settingsImport
     required property VisualToolsController visualTools
@@ -11460,6 +11461,7 @@ ApplicationWindow {
                 crashReports: root.crashReports
                 ai: root.aiSettings
                 inlineAi: root.inlineAi
+                skills: root.skills
                 colourPicker: root.colourPicker
                 tagButtons: root.tagButtons
                 importer: root.settingsImport
