@@ -21,7 +21,7 @@ The owner decided the scope and the behaviour in five grilling rounds on 2026-12
 | Home and the File menu | [Clone repository…](#clone-start-and-publish) |
 | [Settings › Source control and › Accounts](#settings) | Git, fetching, notifications, and the sign-ins to each Host instance |
 
-The Changes, Merge and Pull request tabs open in the Document tab row, after the current tab (see [Questions](#questions)). Each has its glyph and a name: "ep01.hss · Changes", "ep01.hss · Merge", "#42 Typeset the signs". They have no Workspace of their own. While one is the current tab, the middle shows only that view, and the side bars stay.
+The Changes, Merge and Pull request tabs open in the Document tab row, after the current tab (Q874). Each has its glyph and a name: "ep01.hss · Changes", "ep01.hss · Merge", "#42 Typeset the signs". They have no Workspace of their own. While one is the current tab, the middle shows only that view, and the side bars stay.
 
 ## Repositories
 
@@ -91,7 +91,12 @@ One file's diff between two sides. **Open changes** compares the working tree wi
 
 - **Unchanged Lines** fold into a row, "18 unchanged Lines", which opens on click. Three Lines of context show around each change.
 - **The header sections** (`[Script Info]` and its keys, Styles, and every other section) diff by key, in folding blocks above the Lines. A changed Style shows only its changed fields.
-- **Matching Lines across the two sides.** For `.hss` it follows the file's stable ids (per #859, TBD). For `.ass`, which has no ids, the rule is TBD (see [Questions](#questions)). `LineId` is per session and isn't saved, so it can't be used.
+- **Matching Lines across the two sides.** For `.hss` it follows the file's stable ids (per #859, TBD). For `.ass`, which has no ids (Q875):
+  1. Identical Lines are matched first, in order.
+  2. Between the same two matched neighbours, a removed Line and an added Line become one changed Line when at least two of start, end, style and text are equal.
+  3. Any other removed or added Line stays removed or added.
+
+  `LineId` is per session and isn't saved, so it can't be used.
 - **Raw text** (a `seg` at the trailing end of the tab's toolbar, **Lines | Raw text**) shows the plain text diff of the file instead, with the line numbers.
 - **Toolbar.** The two sides ("Working tree ↔ Index"), **Previous change** and **Next change**, **Lines | Raw text**, and **Side by side | Inline** for Raw text only. For a working tree file it adds **Stage**, or **Unstage**, and **Discard…**.
 - **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`.
@@ -106,7 +111,7 @@ It opens from a conflicted subtitle file in Source control, or when a pull, merg
 - **Conflicts** are the Lines both sides changed differently, a Line changed on one side and removed on the other, and a header key both changed. Each is a card with three columns, **Base**, **Yours** (the current branch) and **Theirs** (the incoming branch's name). Changed fields are marked as in the Changes tab. The card's buttons are **Take yours**, **Take theirs**, **Take both** (only for Lines: keeps both, Yours first) and **Edit…**, which opens the result Line in a Line editor inside the card.
 - **Toolbar**: "3 conflicts left", **Previous conflict** and **Next conflict** (the Previous change and Next change keys), **Conflicts | All changes**, **Open as text**, and **Abort merge…**.
 - **Finish** (primary, enabled when no conflict is left) writes the file and stages it. If the file is open in a tab, that tab reloads. The tab then closes and Source control moves the file to Staged.
-- **Matching Lines** across the three sides follows the same rule as the Changes tab: per #859 for `.hss`, TBD for `.ass`.
+- **Matching Lines** across the three sides follows the same rule as the Changes tab: per #859 for `.hss`, and Q875's rule for `.ass`.
 
 ## Line history
 
@@ -114,7 +119,7 @@ The last commit that changed a Line, tracked by Line (Q841):
 
 - **Hover.** Resting on a Grid row's number for 600 ms shows a tooltip: the author, the age, the commit's subject, and its short hash. "Not committed yet" means the Line has changed since HEAD.
 - **Line history…** (Grid context menu, Grid key 4561) opens a popup at the row listing every commit that changed this Line, newest first. Each entry has the commit, its author and age, and what changed in this Line, as in the Changes tab. A click opens the commit's file in the Changes tab, scrolled to the Line.
-- **Following a Line** through commits uses the same matching rule as the diff: per #859 for `.hss`, TBD for `.ass`. History stops at the commit where the Line can no longer be matched, and says so.
+- **Following a Line** through commits uses the same matching rule as the diff: per #859 for `.hss`, and Q875's rule for `.ass`. History stops at the commit where the Line can no longer be matched, and says so.
 
 ## Row marks
 
@@ -134,7 +139,7 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 
 ## Clone, start and publish
 
-- **Clone repository…** (Global 5378). It is in the File menu after Open folder…, and on Home in More's menu, first (Q838). The dialog has a URL field, or **From github.com ▸** for each Host instance with an Account, which lists that Account's repositories with a filter. It also has the parent folder and the new folder's name, plus **Clone** (primary). The clone runs as a job card with progress and Cancel, then opens the folder as a Project in a new window, or in this one if it is empty. Whether the clone is trusted is in [Questions](#questions).
+- **Clone repository…** (Global 5378). It is in the File menu after Open folder…, and on Home in More's menu, first (Q838). The dialog has a URL field, or **From github.com ▸** for each Host instance with an Account, which lists that Account's repositories with a filter. It also has the parent folder and the new folder's name, plus **Clone** (primary). The clone runs as a job card with progress and Cancel, then opens the folder as a Project in a new window, or in this one if it is empty. Its **Trust this folder** box is off by default, so a clone opens untrusted, as any folder does, and commit waits for Trust folder (Q877).
 - **Start a repository** (Global 5379, Q856) runs `git init` in the Project folder with the default branch the user's Git gives. It offers a `.gitignore` in a dialog that shows its lines: video and audio files, the media index files (`*.lwi`, `*.ffindex`), and the private files in `.hikari/` (`project.local.toml`, `credentials.toml`), which `.hikari/.gitignore` already lists ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)). **Start** writes both. **Start without .gitignore** writes only the repository.
 - **Publish to…** (Global 5380) is offered in Source control while the Repository has no remote. It asks which signed-in Host instance, the owner (you or one of your organisations or groups), the name (the folder's), **Private** or **Public**, and an optional description. It creates the repository on the Host, adds it as `origin`, and pushes the current branch with its upstream set.
 
@@ -202,7 +207,7 @@ The pull request's whole view (Q836):
 ## AI
 
 - **Write message (Q835)** writes the commit message from the staged changes, summarised per Line for subtitle files. It uses the provider the user has set up and is hidden when there is none, or when AI is off. Files on the `ai.exclude` list are left out of what is sent, and the message says so. The text lands in the box for the user to edit. It never commits.
-- **AI Git tools (Q842).** Threads read Git freely: the Repositories, status, diffs per Line, history, Line history, branches, pull requests and Checks. Commit, creating a branch, push and opening a pull request are on the [always-ask list](../ai-agent.md#modes), so they ask every time in every mode. Which other Git writes ask is in [Questions](#questions).
+- **AI Git tools (Q842).** Threads read Git freely: the Repositories, status, diffs per Line, history, Line history, branches, pull requests and Checks. Commit, creating a branch, push and opening a pull request are on the [always-ask list](../ai-agent.md#modes), so they ask every time in every mode. So do discard, reset, stash, switch, pull, merge and Publish to… (Q876). Staging and unstaging ask as other writes do.
 - **Review with AI** (the Pull request tab's ⋯, or "Review this pull request" in a thread) writes a draft review: comments placed on Lines, each marked "Draft · AI", plus a summary. They sit in the review bar as pending, and nothing is posted until the user presses Submit review. The user can edit or remove each comment first.
 
 ## Guards
@@ -275,7 +280,7 @@ A new node after AI (glyph `account`). It lists one row per Host instance with a
 - **Add account ▸** lists GitHub, GitLab, Codeberg and Another host…, which opens [Connect this host](#connect-this-host);
 - **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**.
 
-Whether AI provider sign-ins are listed here too is in [Questions](#questions). The Accounts node can't be set by a Project.
+It lists Git Host instances only. AI sign-ins stay in Settings › AI › Providers (Q878). The Accounts node can't be set by a Project.
 
 ## Keys
 
@@ -334,16 +339,6 @@ Eleven PR-sized parts. Parts 1, 1w and 6 start at once. After part 1, parts 2, 3
 
 Part 1 keeps the name `GitReader` or renames it as its PR sees fit. `src/backends/git_reader.cpp`, `src/api/vcs_operations.cpp` and [plugins.md](../plugins.md#git) change in part 1 first, and every later part merges them before adding to them.
 
-## Questions
-
-These are the open choices for the owner, sent to the coordinator to number:
-
-1. **Where the Changes, Merge and Pull request views open.** In the Document tab row (recommended), or as windows of their own.
-2. **Matching `.ass` Lines across commits.** `.ass` has no ids. The rule for pairing a Line on one side with one on the other is TBD (the coordinator asks).
-3. **Which other Git writes the AI always asks for.** Q842 names commit, branch, push and opening a pull request. Recommended: discard, reset, stash, switch, pull, merge and Publish to… also always ask, while staging and unstaging ask as other writes do.
-4. **Trusting a clone.** Clone repository… has a **Trust this folder** box. Recommended: off by default, so a clone opens untrusted as any folder does and commit waits for Trust folder. The alternative is on by default.
-5. **Settings › Accounts and AI sign-ins.** Recommended: Accounts lists Host instances only, and AI sign-ins stay in Settings › AI › Providers. The alternative is that Accounts lists both, with each AI row linking to its provider.
-
 ## Decisions
 
 The owner decided [#1562](https://github.com/altqx/hikari/issues/1562) in five rounds on 2026-12-01:
@@ -381,3 +376,13 @@ The owner decided [#1562](https://github.com/altqx/hikari/issues/1562) in five r
 | Q856 | Start a repository with a suggested `.gitignore`; Publish to… creates the repository on a Host, public or private, and pushes |
 | Q857 | Checks listed with status, each opening its log in the browser; Re-run failed when the token allows |
 | Q858 | No host issue trackers in beta.7; `#123` still links |
+
+The owner answered the spec's questions on 2026-12-01:
+
+| Q | Decision |
+| --- | --- |
+| Q874 | The Changes, Merge and Pull request views open as tabs in the Document tab row |
+| Q875 | `.ass` Lines match identical Lines in order; between the same matched neighbours, a removed and an added Line are one changed Line when at least two of start, end, style and text are equal |
+| Q876 | Discard, reset, stash, switch, pull, merge and Publish to… also always ask the AI; staging asks as other writes do |
+| Q877 | Clone's Trust this folder is off by default |
+| Q878 | Settings › Accounts lists Git Host instances only; AI sign-ins stay in Settings › AI › Providers |

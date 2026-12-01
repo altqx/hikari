@@ -5,7 +5,7 @@ amends: 0022, 0030, 0034
 
 # Source control is built in and runs the git CLI
 
-On 2026-12-01 altqx decided, in five grilling rounds on [#1562](https://github.com/altqx/hikari/issues/1562) (Q828–Q858), that HikariSub gets first-class source control in 0.1.0-beta.7. That means local Git, plus GitHub, GitLab and Forgejo as Hosts, with reviewing pull requests in the app (Q829 C). The prior art is the [source control research](../research/source-control.md), and the surfaces are in [source-control.md](../ux/source-control.md). Where this record and those pages differ, the pages win on detail and this record on intent.
+On 2026-12-01 altqx decided, in five grilling rounds on [#1562](https://github.com/altqx/hikari/issues/1562) (Q828–Q858), with the spec's follow-ups Q874–Q878, that HikariSub gets first-class source control in 0.1.0-beta.7. That means local Git, plus GitHub, GitLab and Forgejo as Hosts, with reviewing pull requests in the app (Q829 C). The prior art is the [source control research](../research/source-control.md), and the surfaces are in [source-control.md](../ux/source-control.md). Where this record and those pages differ, the pages win on detail and this record on intent.
 
 ## Built in, not a plugin
 
@@ -56,7 +56,7 @@ These are additions to API v1. The exact names and schemas land in [api.md](../a
 
 - **The same terms as the views.** A write in an untrusted folder is refused with `untrusted`. Discard asks the user, as it does in the app. A force push runs only with lease, and never to the default branch.
 - **No tokens are handed out.** Plugins act through the user's Account but never see its token. `hosts.instances` lists instances and user names only.
-- **AI threads (Q842)** read Git freely. Commit, branch creation, push and `hosts.pull_request_create` are on the always-ask list. This changes [plugins.md](../plugins.md#git)'s "AI and MCP callers never do" for threads. MCP callers get the reads, and their writes are refused like every write except `document.apply`.
+- **AI threads (Q842, Q876)** read Git freely. Commit, branch creation, push, `hosts.pull_request_create`, discard, reset, stash, switch, pull, merge and Publish to… are on the always-ask list. Staging asks as other writes do. This changes [plugins.md](../plugins.md#git)'s "AI and MCP callers never do" for threads. MCP callers get the reads, and their writes are refused like every write except `document.apply`.
 - **`vcs.refs` and `vcs.show`** keep their untrusted environment and their answers.
 
 ## What changes
