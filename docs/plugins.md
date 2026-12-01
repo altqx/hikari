@@ -764,6 +764,7 @@ The palette itself is #1236's, in the command palette spec (`docs/ux/command-pal
   - `hikari.timer.after(ms, fn)` calls `fn` once after `ms` milliseconds, and `hikari.timer.every(ms, fn)` every `ms` milliseconds, at least 100. Both return an id.
   - `hikari.timer.cancel(id)` stops one.
   - A timer callback runs in turn with the plugin's other work. An `every` timer that comes due while its last callback still runs is skipped once, not queued.
+  - A timer that comes due while the plugin still loads runs once the load ends.
   - A timer callback may begin a [job](#long-jobs).
   - Without the permission, the timer calls answer `nil` and the error `not_granted`.
 - **Showing what runs.** While a background plugin works (a timer callback, a job, or an event or command past 10 seconds), the status bar's leading part shows a busy icon with the count. Its popover lists each working plugin with what it does and Stop. Like the other status bar fields, the icon isn't in the Tab order; from the keyboard, turn the plugin off in the plugin manager. Stop ends that helper. A background plugin stopped this way starts again at the next HikariSub start or with Start again in its details.

@@ -4,6 +4,7 @@
 #include "hikari/app/plugin_manager.h"
 #include "hikari/app/plugin_runtime.h"
 #include "hikari/app/plugin_ui.h"
+#include "hikari/app/skills_settings.h"
 #include "hikari/backends/ai_requests.h"
 #include "hikari/backends/ai_sidecar_host.h"
 #include "hikari/backends/ai_sidecar_updater.h"
@@ -804,6 +805,25 @@ class ShellTest : public QObject {
         }}));
         application->shell().refresh(&session->document(), nullptr);
         application->editor().reloadFromSession();
+    }
+    void openTwoLinesWithAClip()
+    {
+        restartWithoutSound();
+        QTemporaryDir &folder = testFolder();
+        QVERIFY(folder.isValid());
+        QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"), folder.filePath(QStringLiteral("clip.mkv"))));
+        QFile f(folder.filePath(QStringLiteral("two.ass")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n"
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                "Dialogue: 0,0:00:00.25,0:00:00.75,Default,,0,0,0,,one\n"
+                "Dialogue: 0,0:00:01.00,0:00:01.50,Default,,0,0,0,,two\n");
+        f.close();
+        QVERIFY(application->openFile(f.fileName()));
+        auto &video = application->video();
+        video.openVideo(folder.filePath(QStringLiteral("clip.mkv")));
+        QTRY_VERIFY_WITH_TIMEOUT(video.loaded() && !video.timecode().isEmpty(), 20000);
+        QTRY_COMPARE(application->shell().activeLineNumber(), 1);
     }
     bool runGlobal(const char *symbol) const
     {
@@ -6786,6 +6806,7 @@ private slots:
         }
         QSignalSpy changed(&catalogs, &app::FontCatalogsController::fontsChanged);
         const int before = catalogs.generation();
+        const int refreshesBefore = service->refreshes;
         application->settingsStore()->set("fonts.externalDirectory", fonts.path() + QStringLiteral("/"));
         QCOMPARE(catalogs.environment().externalFonts.size(), std::size_t(1));
         QCOMPARE(QString::fromStdString(catalogs.environment().externalFonts[0].name), fonts.path() + QStringLiteral("/extra.ttf"));
@@ -6793,10 +6814,12 @@ private slots:
         QCOMPARE(catalogs.generation(), before + 1);
         QVERIFY(!changed.isEmpty());
         QCOMPARE(catalogs.externalFontLeases().size(), std::size_t(1));
-        const int refreshes = service->refreshes;
+        QVERIFY(catalogs.waitScanned());
+        QCOMPARE(service->refreshes.load(), refreshesBefore + 1);
         catalogs.refreshFonts();
         QCOMPARE(catalogs.generation(), before + 2);
-        QTRY_COMPARE(service->refreshes.load(), refreshes + 1);
+        QVERIFY(catalogs.waitScanned());
+        QCOMPARE(service->refreshes.load(), refreshesBefore + 2);
         {
             QFile c(fonts.filePath(QStringLiteral("more.otf")));
             c.open(QIODevice::WriteOnly);
@@ -22363,6 +22386,12 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(off, "click"));
         QTRY_VERIFY(application->ai()->on());
         QTRY_VERIFY(dialogItem("settingsDialog", "aiProviders")->isVisible());
+        QVERIFY(dialogItem("settingsDialog", "aiSkills")->isVisible());
+        QVERIFY(!app::builtinSkills().empty());
+        for (const app::BuiltinSkill &skill : app::builtinSkills()) {
+            const QByteArray row = "aiSkill_builtin_" + QByteArray::fromStdString(skill.name);
+            QVERIFY2(dialogItem("settingsDialog", row.constData()), row.constData());
+        }
         QVERIFY(dialogItem("settingsDialog", "aiSandboxNote")->isVisible());
         QCOMPARE(dialogItem("settingsDialog", "aiSandboxNote")->property("text").toString().contains(QStringLiteral("isn’t sandboxed")),
                  !application->ai()->sandboxed());
@@ -32814,6 +32843,7 @@ private slots:
             }
         };
         shoot(QStringLiteral("one"), {random});
+        shoot(QStringLiteral("code"), {fades[1]});
         shoot(QStringLiteral("three"), {fades[0], fades[1], fades[2]});
         shoot(QStringLiteral("mixed"), {number, random, fades[0]});
         effects.setSelection({random});
@@ -41976,22 +42006,10 @@ private slots:
     }
     void subtitleBoundariesStepThroughTheLines()
     {
-        restartWithoutSound();
-        QTemporaryDir &folder = testFolder();
-        QVERIFY(folder.isValid());
-        QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"), folder.filePath(QStringLiteral("clip.mkv"))));
-        QFile f(folder.filePath(QStringLiteral("two.ass")));
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n"
-                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-                "Dialogue: 0,0:00:00.25,0:00:00.75,Default,,0,0,0,,one\n"
-                "Dialogue: 0,0:00:01.00,0:00:01.50,Default,,0,0,0,,two\n");
-        f.close();
-        QVERIFY(application->openFile(f.fileName()));
+        openTwoLinesWithAClip();
+        if (QTest::currentTestFailed())
+            return;
         auto &video = application->video();
-        video.openVideo(folder.filePath(QStringLiteral("clip.mkv")));
-        QTRY_VERIFY_WITH_TIMEOUT(video.loaded() && !video.timecode().isEmpty(), 20000);
-        QTRY_COMPARE(application->shell().activeLineNumber(), 1);
         const auto &session = video.session();
         const auto firstAt = [&](std::int64_t ms) { return session.frameAtOrAfter(core::DocumentTime(ms * 1000)).value_or(-1); };
         const auto lastBefore = [&](std::int64_t ms) { return session.lastFrameBefore(core::DocumentTime(ms * 1000)).value_or(-1); };
@@ -42017,6 +42035,27 @@ private slots:
         QTRY_VERIFY(!text->property("selectedText").toString().isEmpty());
         QTest::qWait(100);
         QCOMPARE(video.frame(), shown);
+    }
+    void quickBoundaryPressesStepFromThePendingFrame()
+    {
+        openTwoLinesWithAClip();
+        if (QTest::currentTestFailed())
+            return;
+        auto &video = application->video();
+        const auto &session = video.session();
+        const auto firstAt = [&](std::int64_t ms) { return session.frameAtOrAfter(core::DocumentTime(ms * 1000)).value_or(-1); };
+        const auto lastBefore = [&](std::int64_t ms) { return session.lastFrameBefore(core::DocumentTime(ms * 1000)).value_or(-1); };
+        const auto settled = [&](int frame) { return video.frame() == frame && session.shownFrame() == frame; };
+        QVERIFY(runGlobal("GLOBAL_NEXT_SUBTITLE_BOUNDARY"));
+        QVERIFY(runGlobal("GLOBAL_NEXT_SUBTITLE_BOUNDARY"));
+        QTRY_VERIFY(settled(lastBefore(750)));
+        QCOMPARE(application->shell().activeLineNumber(), 1);
+        QVERIFY(runGlobal("GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY"));
+        QTRY_VERIFY(settled(firstAt(250)));
+        QVERIFY(runGlobal("GLOBAL_NEXT_SUBTITLE_BOUNDARY"));
+        QVERIFY(runGlobal("GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY"));
+        QTRY_VERIFY(settled(firstAt(250)));
+        QCOMPARE(application->shell().activeLineNumber(), 1);
     }
     void fullScreenStripJumpsToAndShowsTheZoom()
     {
