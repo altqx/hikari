@@ -2,6 +2,8 @@
 
 #include "hikari/core/ass_save.h"
 
+#include <boost/dynamic_bitset.hpp>
+
 #include <algorithm>
 #include <map>
 #include <set>
@@ -290,7 +292,7 @@ ResolvedLineRefs resolveLineRefs(const std::vector<const core::LineRecord *> &ca
     own.reserve(candidates.size());
     for (const core::LineRecord *l : candidates)
         own.push_back(lineRef(*l));
-    std::vector<bool> taken(candidates.size());
+    boost::dynamic_bitset<> taken(candidates.size());
     std::vector<std::optional<core::LineId>> found(refs.size());
     const auto pass = [&](auto matches) {
         for (std::size_t r = 0; r < refs.size(); ++r)
