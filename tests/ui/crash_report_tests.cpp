@@ -390,6 +390,15 @@ private slots:
         const auto later = freeze();
         QVERIFY(later && !later->startup);
         QCOMPARE(later->type, QStringLiteral("APP_HANG"));
+        QVERIFY(later->cpuMs);
+        QVERIFY(!later->diagnosis.isEmpty());
+#ifdef _WIN32
+        QVERIFY(later->memoryLoad && *later->memoryLoad > 0 && *later->memoryLoad <= 100);
+        QVERIFY(!later->load && !later->memoryStallMs);
+#else
+        QVERIFY(later->load);
+        QVERIFY(!later->memoryLoad);
+#endif
     }
 
     void theWatchedWindowsFirstFrameEndsTheStart()
