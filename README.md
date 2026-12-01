@@ -4,3 +4,5 @@
 - `inproduct/menu-{100,200}.png`: the File menu, tool rail and an Audio panel header, today (top row) beside #1578 (bottom row), in four themes. The bottom row adds a header strip with the new source control roles.
 - `inproduct/{home,tym}-<theme>-{old,new}.png`: the Home page and the typesetting screen, old beside new.
 - `candidates/cand-{100,200}.png`: the three style candidates (A weight 1 radius 2, B weight 1.25, C weight 1.5 radius 2.5), in a menu, the tool rail, a panel header and 32 px tiles.
+- `details/arrowheads-200.png`: the circular arrows with open chevron heads (right) beside the solid heads they replace (left), next to undo and redo.
+- `details/busy-indicator-{100,200}.png`: Fusion's busy indicator beside the Quiet one at 20, 32 and 34 px in four themes. In high contrast the ring is left out and only the accent arc turns.
