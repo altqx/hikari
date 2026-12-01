@@ -16,7 +16,7 @@ Rectangle {
             const p = canvas.position(n)
             left = Math.min(left, p.x)
             top = Math.min(top, p.y)
-            right = Math.max(right, p.x + canvas.nodeWidth)
+            right = Math.max(right, p.x + canvas.widthOf(n))
             bottom = Math.max(bottom, p.y + canvas.nodeHeight(n))
         }
         return Qt.rect(left, top, right - left, bottom - top)
@@ -61,7 +61,7 @@ Rectangle {
             for (const n of minimap.canvas.controller.nodes) {
                 const p = minimap.canvas.position(n)
                 ctx.fillStyle = chosen.indexOf(n.id) >= 0 ? Theme.accent : minimap.nodeColor
-                ctx.fillRect(o.x + p.x * s, o.y + p.y * s, Math.max(2, minimap.canvas.nodeWidth * s),
+                ctx.fillRect(o.x + p.x * s, o.y + p.y * s, Math.max(2, minimap.canvas.widthOf(n) * s),
                              Math.max(2, minimap.canvas.nodeHeight(n) * s))
             }
             const v = minimap.seen

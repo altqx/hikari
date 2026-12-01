@@ -7758,8 +7758,8 @@ Failed to copy %2 fonts.</source>
         <translation>스타일</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>선택 줄 숨김 (필터)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>필터에서 선택한 줄 숨김</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9104,8 +9104,8 @@ Failed to copy %2 fonts.</source>
         <translation>필터링 해제</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>선택 줄 숨김</translation>
+        <source>Hide selected lines now</source>
+        <translation>선택한 줄 바로 숨김</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9484,8 +9484,8 @@ Failed to copy %2 fonts.</source>
         <translation>이전 줄과 시간을 연속으로 설정</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>필터: 선택 줄 숨김</translation>
+        <source>Filter hides selected lines</source>
+        <translation>필터에서 선택한 줄 숨김</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -11793,6 +11793,33 @@ Failed to copy %2 fonts.</source>
     </message>
 </context>
 <context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>이 파일은 사용자 권한으로 Lua 코드를 실행합니다.</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>미리 보기</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>세부 정보</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>Lua 신뢰</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>파일을 신뢰하면 미리 보기와 적용 시 파일의 Lua 코드가 실행됩니다. 코드는 사용자 권한으로 실행되므로 파일을 읽고, 바꾸고, 삭제할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>가이드의 Lua 신뢰</translation>
+    </message>
+</context>
+<context>
     <name>HikariSub.MainWindow</name>
     <message>
         <source>%1 - HikariSub</source>
@@ -14079,6 +14106,14 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” 우회됨: 아무것도 전달하지 않음</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” 우회됨: %2 값을 그대로 전달</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14165,6 +14200,16 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Zoom in</source>
         <translation>확대</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>이 그래프에서는 노드 “%1”에서 Lua 코드가 실행됩니다.</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>이 그래프에서는 노드 “%1”에서 Lua 코드가 실행됩니다.</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14840,10 +14885,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -26186,6 +26227,15 @@ Styles deleted:
         <translation>템플릿 적용</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>이 파일에서는 템플릿 1개가 Lua 코드를 실행합니다.</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>이 파일에서는 템플릿 %1개가 Lua 코드를 실행합니다.</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>템플릿을 적용하는 중 · %1%</translation>
@@ -26272,7 +26322,7 @@ Styles deleted:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>이 파일의 템플릿은 사용자 권한으로 Lua 코드를 실행합니다. 파일을 신뢰하는 경우에만 미리 보십시오.</translation>
+        <translation type="vanished">이 파일의 템플릿은 사용자 권한으로 Lua 코드를 실행합니다. 파일을 신뢰하는 경우에만 미리 보십시오.</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26475,6 +26525,10 @@ Styles deleted:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>파일의 Lua를 신뢰하기 전에는 아무것도 실행되지 않습니다. 위 막대에서 미리 보기를 선택하십시오.</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>

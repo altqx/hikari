@@ -151,6 +151,11 @@ struct Level {
                 add(id, {}, "has an id another node has");
                 continue;
             }
+            if (node.bypass) {
+                if (auto resolved = nodePorts(node))
+                    ports.emplace(node.id, std::move(*resolved));
+                continue;
+            }
             const NodeSpec *spec = nodeSpec(node.type);
             if (!spec) {
                 add(id, {}, pluginNodeProblem(node.type).value_or("has the unknown type \"" + node.type + "\""));
@@ -247,6 +252,8 @@ struct Level {
                     "takes " + std::string(portTypeName(in->type)) + ", not " + std::string(portTypeName(out->type)));
         }
         for (const GraphNode &node : graph.nodes) {
+            if (node.bypass)
+                continue;
             if (needsUnits(node.type) && ports.contains(node.id) && !fed.contains({node.id, "units"}))
                 add(prefix + node.id, "units", "needs units wired in");
             if (node.type == "units.array" && ports.contains(node.id) && nodeField(node, "shape") == Json("path") &&
@@ -363,6 +370,12 @@ std::vector<GraphProblem> validateGraph(const NodeGraph &graph)
     if (flow.cycles())
         return problems;
     flow.scopes();
+    for (const GraphNode &node : flat->nodes) {
+        if (needsUnits(node.type) && !flow.feeding(node.id, "units"))
+            problems.push_back({node.id, "units", "needs units wired in"});
+        if (node.type == "units.array" && nodeField(node, "shape") == Json("path") && !flow.feeding(node.id, "path"))
+            problems.push_back({node.id, "path", "needs a drawing wired in for a path"});
+    }
     if (std::ranges::none_of(flat->nodes, [](const GraphNode &n) { return n.type == "output.emit"; }))
         problems.push_back({{}, {}, "the graph has no Emit node, so it writes no Line"});
     return problems;

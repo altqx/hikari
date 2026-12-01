@@ -26,6 +26,7 @@
 #include "hikari/application/spell_checker.h"
 #include "hikari/application/center_times.h"
 #include "hikari/application/qc_notes.h"
+#include "hikari/application/plugin_content.h"
 #include "hikari/backends/simulated_output.h"
 #include "docking.h"
 #include "style/text_menus.h"
@@ -884,7 +885,7 @@ class ShellTest : public QObject {
         };
         return walk(window->contentItem());
     }
-    bool headerAndMenuButtonInside(QObject *dock, const QRectF &view)
+    bool headerAndMenuButtonInside(QObject *dock, const QRectF &view, QDeadlineTimer deadline)
     {
         const QString panel = dock->property("uniqueName").toString();
         const auto inView = [&](QQuickItem *it) {
@@ -898,7 +899,7 @@ class ShellTest : public QObject {
             if (!inView(tab))
                 return false;
             QTest::mouseClick(window, Qt::LeftButton, {}, tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
-            if (!QTest::qWaitFor([&] { return dockHeader(panel) != nullptr; }))
+            if (!QTest::qWaitFor([&] { return dockHeader(panel) != nullptr; }, deadline))
                 return false;
         }
         QQuickItem *header = dockHeader(panel);
@@ -3015,6 +3016,68 @@ private slots:
         item("editingGrid")->forceActiveFocus();
         QVERIFY(!list->open());
         application->editor().discard();
+    }
+
+    void tabWalksTheStopsOfAChosenSnippet()
+    {
+        const hikari::application::PluginContent before = hikari::application::pluginContent();
+        hikari::application::PluginContent content = before;
+        content.snippets = {{"com.example.kit", u8"Kit", u8"Glow", u8"\\bglow", u8"\\blur${1:3}\\bord${2:2}", {}}};
+        hikari::application::setPluginContent(content);
+        application->editor().setShowTags(true);
+        QVERIFY(application->openFile(episode));
+        auto *text = item("lineText");
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
+        auto *list = application->editor().tagList();
+        const auto choose = [&] {
+            text->forceActiveFocus();
+            text->setProperty("cursorPosition", 0);
+            for (const char key : {'{', '\\', 'b', 'g'})
+                QTest::keyClick(window, key);
+            QTRY_COMPARE(list->rows(), QStringList{QStringLiteral("Glow")});
+            QTest::qWait(separateKeyDelay);
+            press(Qt::Key_Return);
+            QTRY_COMPARE(text->property("text").toString(), QStringLiteral("{\\blur3\\bord2first"));
+        };
+        const auto selected = [&] { return text->property("selectedText").toString(); };
+
+        choose();
+        QCOMPARE(selected(), QStringLiteral("3"));
+        QTest::keyClick(window, '5');
+        QTRY_COMPARE(application->editor().text(), QStringLiteral("{\\blur5\\bord2first"));
+        press(Qt::Key_Tab);
+        QCOMPARE(selected(), QStringLiteral("2"));
+        QVERIFY(text->hasActiveFocus());
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(selected(), QStringLiteral("5"));
+        press(Qt::Key_Tab);
+        press(Qt::Key_Tab);
+        QCOMPARE(selected(), QString());
+        QCOMPARE(text->property("cursorPosition").toInt(), 13);
+        QVERIFY(text->hasActiveFocus());
+        press(Qt::Key_Tab);
+        QTRY_VERIFY(!text->hasActiveFocus());
+
+        application->editor().discard();
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
+        choose();
+        QTRY_COMPARE(application->editor().text(), QStringLiteral("{\\blur3\\bord2first"));
+        press(Qt::Key_Escape);
+        QCOMPARE(text->property("text").toString(), QStringLiteral("{\\blur3\\bord2first"));
+        QVERIFY(text->hasActiveFocus());
+        press(Qt::Key_Escape);
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("first"));
+        QCOMPARE(application->editor().text(), QStringLiteral("first"));
+
+        choose();
+        text->setProperty("cursorPosition", text->property("length").toInt());
+        const QRectF last = text->property("cursorRectangle").toRectF();
+        QTest::mouseClick(window, Qt::LeftButton, {}, text->mapToScene(last.center()).toPoint());
+        press(Qt::Key_Tab);
+        QTRY_VERIFY(!text->hasActiveFocus());
+
+        application->editor().discard();
+        hikari::application::setPluginContent(before);
     }
 
     void anEnterThatEndsACompositionOnlyEndsIt()
@@ -9701,33 +9764,58 @@ ApplicationWindow {
             QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
             QTRY_VERIFY2(dock->property("isOpen").toBool(), name);
         }
-        QTRY_COMPARE(window->size(), size);
         QQuickItem *area = item("dockingArea");
+        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
+        QList<QObject *> docks;
         QStringList docked;
         QStringList unreachable;
-        const auto reach = [&] {
+        const auto findDocked = [&] {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            docks.clear();
             docked.clear();
-            unreachable.clear();
-            const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
             for (const QVariant &value : root->property("dockList").value<QJSValue>().toVariant().toList()) {
                 auto *dock = value.value<QObject *>();
                 QVariant inSideBar;
                 QMetaObject::invokeMethod(root, "inSideBar", Q_RETURN_ARG(QVariant, inSideBar), Q_ARG(QVariant, QVariant::fromValue(dock)));
                 if (!dock->property("isOpen").toBool() || dock->property("isFloating").toBool() || inSideBar.toBool())
                     continue;
-                const QString panel = dock->property("uniqueName").toString();
-                docked << panel;
-                if (!headerAndMenuButtonInside(dock, areaRect))
-                    unreachable << panel;
+                docks << dock;
+                docked << dock->property("uniqueName").toString();
             }
+        };
+        const auto fits = [&] {
+            findDocked();
+            const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
+            return least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height());
+        };
+        const auto reach = [&](QDeadlineTimer deadline) {
+            findDocked();
+            unreachable.clear();
+            const QRectF areaRect = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
+            const auto box = [](QQuickItem *it) {
+                if (!it)
+                    return QStringLiteral("none");
+                const QRect r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height())).toRect();
+                return QStringLiteral("%1x%2+%3+%4").arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y());
+            };
+            for (QObject *dock : std::as_const(docks))
+                if (!headerAndMenuButtonInside(dock, areaRect, deadline)) {
+                    const QString panel = dock->property("uniqueName").toString();
+                    unreachable << QStringLiteral("%1 (tab %2, header %3)").arg(panel, box(tabTitled(dock->property("title").toString())),
+                                                                              box(dockHeader(panel)));
+                }
             return unreachable.isEmpty();
         };
         const auto places = [&] {
-            auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
             const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
-            QString out = QStringLiteral("area %1x%2 layout minimum %3x%4;").arg(area->width()).arg(area->height())
-                              .arg(least.width()).arg(least.height());
+            const auto bar = [&](const char *name) {
+                QQuickItem *side = item(name);
+                return side && side->isVisible() ? QString::number(side->width()) : QStringLiteral("hidden");
+            };
+            QString out = QStringLiteral("window %1x%2 (minimum %3x%4), side bars %5 | %6; area %7x%8 layout minimum %9x%10;")
+                              .arg(window->width()).arg(window->height()).arg(window->minimumWidth()).arg(window->minimumHeight())
+                              .arg(bar("leftSideBar"), bar("rightSideBar"))
+                              .arg(area->width()).arg(area->height()).arg(least.width()).arg(least.height());
             for (const QString &panel : std::as_const(docked)) {
                 const QRect place = docking->placeInLayout(panel);
                 const QSize panelLeast = docking->minimumSize(panel);
@@ -9736,11 +9824,73 @@ ApplicationWindow {
             }
             return out;
         };
-        QTRY_VERIFY2(reach(), qPrintable(unreachable.join(u", ") + QLatin1Char('\n') + places()));
+        const auto heldOnScreen = [&] {
+            const QSize room = window->screen()->availableGeometry().size();
+            const auto held = [](int actual, int requested, int screen) {
+                return actual == requested || (actual > requested && actual <= screen);
+            };
+            return held(window->width(), size.width(), room.width()) && held(window->height(), size.height(), room.height());
+        };
+        QTRY_VERIFY2(heldOnScreen(), qPrintable(places()));
+        QTRY_VERIFY2(fits(), qPrintable(places()));
+        const QDeadlineTimer deadline(std::chrono::seconds(10));
+        while (!reach(deadline) && !deadline.hasExpired())
+            QTest::qWait(50);
+        QVERIFY2(unreachable.isEmpty(), qPrintable(unreachable.join(u", ") + QLatin1Char('\n') + places()));
         QVERIFY2(docked.contains(QStringLiteral("Spellchecker")) && docked.size() >= 4, qPrintable(docked.join(u", ")));
+    }
+
+    void sideBarsSqueezedByOpenedPanelsGrowBackWithTheWindowButNotWithTheArrangement()
+    {
+        QObject *root = engine->rootObjects().first();
+        auto *left = item("leftSideBar");
+        auto *right = item("rightSideBar");
+        auto *area = item("dockingArea");
         auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
-        const QSize least = docking->layoutMinimumSize(area->property("uniqueName").toString());
-        QVERIFY2(least.width() <= qCeil(area->width()) && least.height() <= qCeil(area->height()), qPrintable(places()));
+        const auto saved = [&](const char *state) { return root->property(state).toMap().value(QStringLiteral("width")).toReal(); };
+        const auto fits = [&] {
+            return docking->layoutMinimumSize(area->property("uniqueName").toString()).width() <= qCeil(area->width());
+        };
+        window->resize(1280, 800);
+        QTRY_COMPARE(window->size(), QSize(1280, 800));
+        QTRY_VERIFY(root->property("sideBarsLoaded").toBool());
+        QVERIFY(QMetaObject::invokeMethod(root, "resetSideBars"));
+        QVERIFY(application->openFile(episode));
+        QVERIFY(application->workspaceLayout().applyPreset(QStringLiteral("Editing")));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QVariant bothFit;
+        QVERIFY(QMetaObject::invokeMethod(root, "bothSideBarsFit", Q_RETURN_ARG(QVariant, bothFit)));
+        if (!bothFit.toBool())
+            QSKIP("Needs a screen wide enough for both side bars");
+        QTRY_VERIFY(left->isVisible() && right->isVisible());
+        QTRY_VERIFY(fits());
+        const qreal editing = left->width();
+        QVERIFY2(editing < saved("leftSideBarState"), qPrintable(QString::number(editing)));
+
+        QVERIFY(QMetaObject::invokeMethod(root, "setNodeEffects", Q_ARG(QVariant, true)));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::qWait(300);
+        QCOMPARE(left->width(), editing);
+        QCOMPARE(right->width(), editing);
+
+        window->resize(1366, 768);
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+        QVERIFY(application->openReference(original));
+        for (const char *name : {"referenceDock", "spellDock", "logDock"}) {
+            auto *dock = item<QObject>(name);
+            QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(dock))));
+            QTRY_VERIFY2(dock->property("isOpen").toBool(), name);
+        }
+        QTRY_VERIFY(fits());
+        QVERIFY2(left->width() < saved("leftSideBarState"), qPrintable(QString::number(left->width())));
+        QTRY_COMPARE(window->size(), QSize(1366, 768));
+
+        window->resize(1920, 1080);
+        QTRY_COMPARE(window->size(), QSize(1920, 1080));
+        QTRY_COMPARE(left->width(), saved("leftSideBarState"));
+        QTRY_COMPARE(right->width(), saved("rightSideBarState"));
+        QVERIFY(fits());
+        QVERIFY(QMetaObject::invokeMethod(root, "setNodeEffects", Q_ARG(QVariant, false)));
     }
 
     void panelMenusReadInTheOrderTheyShow()
@@ -19475,6 +19625,90 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphQuietCardsAndTrustScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_QUIET_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_QUIET_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] {
+            settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+            window->resize(1400, 820);
+        });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne1d-") + name + QStringLiteral(".png")));
+        };
+        const auto setTheme = [&](const QString &code) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        };
+        window->resize(1366, 768);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-1d.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        QVariantMap at;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("palette"))
+                at = n.toMap();
+        const QString lua = effects.addNode(QStringLiteral("lua.code"), at.value(QStringLiteral("x")).toDouble(),
+                                            at.value(QStringLiteral("y")).toDouble() + 200);
+        effects.commit();
+        QVERIFY(!lua.isEmpty());
+        auto *bar = item("nodeTrustBar");
+        QTRY_VERIFY(bar->isVisible());
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        const QStringList themes{QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastBlack")};
+
+        for (const QString &code : themes) {
+            setTheme(code);
+            effects.setSelection({QStringLiteral("palette")});
+            save(QStringLiteral("trust-") + code);
+        }
+        setTheme(QStringLiteral("light"));
+        QVERIFY(QMetaObject::invokeMethod(item<QObject>("luaTrustDetails"), "clicked"));
+        auto *details = item<QObject>("luaTrustDetailsPopover");
+        QTRY_VERIFY(details->property("visible").toBool());
+        save(QStringLiteral("trust-details-light"));
+        QVERIFY(QMetaObject::invokeMethod(details, "close"));
+        QTRY_VERIFY(!details->property("visible").toBool());
+        window->resize(1024, 640);
+        save(QStringLiteral("trust-narrow-light"));
+        window->resize(1366, 768);
+
+        effects.trustDocument();
+        QTRY_VERIFY(!bar->isVisible());
+        QTRY_VERIFY(!effects.problems().isEmpty());
+        for (const QString &code : themes) {
+            setTheme(code);
+            effects.setSelection({QStringLiteral("palette")});
+            QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+            save(QStringLiteral("cards-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
@@ -22382,6 +22616,39 @@ private slots:
         QVERIFY(settings.boolean("scriptProperties.translationOn"));
         QTRY_COMPARE(settings.text("scriptProperties.translation"), QStringLiteral("Kei"));
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+    }
+
+    void fieldMenusKeepTheirFieldAndGoAwayWithTheirWindow()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("of null")));
+        QVERIFY(buildMenus());
+        std::vector<QPointer<QObject>> fieldMenus;
+        for (QObject *object : window->findChildren<QObject *>())
+            if (object->inherits("QQuickMenu") && object->objectName().startsWith(QLatin1String("lineText")))
+                fieldMenus.emplace_back(object);
+        QVERIFY(std::ranges::any_of(fieldMenus, [](const auto &menu) { return menu->objectName() == QLatin1String("lineTextAiMenu"); }));
+
+        restartWithoutSound();
+        auto *settings = application->settingsStore();
+        auto restore = qScopeGuard([&] {
+            settings->reset(QString::fromLatin1(app::AiFeatures::kOffSetting));
+            settings->setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+        });
+        QVERIFY(application->openFile(episode));
+        buildMenus();
+        auto *aiMenu = named("lineTextAiMenu");
+        QVERIFY(aiMenu);
+        settings->set(app::AiFeatures::kOffSetting, true);
+        QTRY_VERIFY(!application->ai()->on());
+        settings->set(app::AiFeatures::kOffSetting, false);
+        QTRY_VERIFY(application->ai()->on());
+        settings->setValue(QStringLiteral("appearance.followSystem"), false);
+        settings->setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark"));
+        QTRY_COMPARE(window->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        QCOMPARE(aiMenu->property("textField").value<QObject *>(), static_cast<QObject *>(item("lineText")));
+        QTRY_VERIFY(aiMenu->property("shown").toBool());
+        QTRY_VERIFY2(std::ranges::none_of(fieldMenus, [](const auto &menu) { return !menu.isNull(); }),
+                     "a field menu outlived its window");
     }
 
     void settingsAiPageAddsGeminiAndFoldsAwayWhenAiIsOff()

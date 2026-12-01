@@ -460,17 +460,6 @@ DialogWindow {
         visible: dialog.working
         spacing: 4
         Layout.fillWidth: true
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 2
-            color: Theme.line
-            Rectangle {
-                objectName: "fontCollectorProgress"
-                height: parent.height
-                width: parent.width * Math.max(0, dialog.runProgress)
-                color: Theme.accent
-            }
-        }
         RowLayout {
             spacing: 8
             Layout.fillWidth: true
@@ -492,6 +481,11 @@ DialogWindow {
                 text: qsTr("Stop")
                 onClicked: dialog.collector.cancel()
             }
+        }
+        RunLine {
+            fillName: "fontCollectorProgress"
+            Layout.fillWidth: true
+            progress: Math.max(0, dialog.runProgress)
         }
     }
     ColumnLayout {

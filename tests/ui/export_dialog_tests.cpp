@@ -436,6 +436,9 @@ private slots:
         choose("srv3", out);
         QVERIFY(part("exportSrv3Hint")->isVisible());
         QVERIFY(!part("exportMerge")->isVisible());
+        QQuickItem *presetName = nullptr;
+        QTRY_VERIFY((presetName = findVisual(part("exportSrv3Hint")->window()->contentItem(), QStringLiteral("srv3PresetName"))));
+        QTRY_VERIFY(!presetName->property("truncated").toBool());
         run();
         QTRY_VERIFY(dialog()->property("reported").toBool());
         const auto expected = core::exportDocument(session()->document(), core::ExportFormat::Srv3, {}).bytes;

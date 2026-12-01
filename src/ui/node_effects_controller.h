@@ -88,6 +88,7 @@ class NodeEffectsController : public QObject {
     // The PlayRes Apply writes into a file that has none; empty when the file has one.
     Q_PROPERTY(QSize previewResolution READ previewResolution NOTIFY previewChanged)
     Q_PROPERTY(bool hasLua READ hasLua NOTIFY graphChanged)
+    Q_PROPERTY(QStringList luaNodes READ luaNodes NOTIFY graphChanged)
     Q_PROPERTY(bool trusted READ trusted NOTIFY changed)
     Q_PROPERTY(bool canApply READ canApply NOTIFY changed)
     Q_PROPERTY(bool canApplySelected READ canApplySelected NOTIFY changed)
@@ -219,6 +220,8 @@ public:
     Q_INVOKABLE void resetField(const QString &node, const QString &field);
     Q_INVOKABLE QString nodeGuideUrl(const QString &type) const;
     Q_INVOKABLE bool openNodeGuide(const QString &type) const;
+    Q_INVOKABLE bool openTrustGuide() const;
+    QStringList luaNodes() const;
     Q_INVOKABLE void disconnectOutput(const QString &node, const QString &port);
     // The clipboard holds the selection and the wires between its nodes as graph JSON.
     Q_INVOKABLE bool copySelection();
