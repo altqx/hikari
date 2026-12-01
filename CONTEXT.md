@@ -203,3 +203,29 @@ _Avoid_: Session file.
 **Project tier**:
 Where a shared thing (a Style catalogue, a layout, dictionary words, a preset or a setting) is kept in the Project's `.hikari/` folder rather than the User folder. The UI marks the two tiers **Project** and **Yours**.
 _Avoid_: Workspace settings; Mine or User as the UI's name for the user's tier.
+
+### Source control
+
+**Repository**:
+A Git working tree with its `.git`, found in a Project's folder (nested ones and submodules too) or holding an open Document's file. A Project can hold several; each is shown on its own ([ADR 0035](docs/adr/0035-source-control-is-built-in-and-runs-the-git-cli.md)).
+_Avoid_: Project (the folder a window opened), Workspace or repo as its name in the UI.
+
+**Host**:
+The service that keeps a Repository's remote with its Pull requests and Checks: GitHub, GitLab or Forgejo.
+_Avoid_: Provider (an AI provider), remote (Git's name for the URL), forge.
+
+**Host instance**:
+One Host's site: github.com, gitlab.com, codeberg.org, or a self-hosted URL. Each has at most one Account, and is chosen by a remote URL's host name.
+_Avoid_: Server or Host when one site is meant.
+
+**Account**:
+A user's sign-in on one Host instance. Its token stays in the system keychain, and plugins act through it without seeing the token.
+_Avoid_: Login, profile; Account for an AI provider sign-in.
+
+**Pull request**:
+A request on a Host to merge one branch into another, with its review, Checks and merge. It also means GitLab's merge request; on a GitLab Repository the UI says "merge request".
+_Avoid_: PR or MR in UI text; Review (the AI's Review panel).
+
+**Check**:
+One result a Host reports for a commit: a GitHub check run or commit status, a GitLab pipeline job, or a Forgejo commit status or Actions run.
+_Avoid_: CI, build or test as the general name; Problem (the problems list).

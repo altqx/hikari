@@ -526,6 +526,7 @@ application::AudioMarks AudioController::marks() const
         karaoke->hover = m_karaoke.hover;
         karaoke->character = m_karaoke.character;
         karaoke->curStartMs = m_startMs;
+        karaoke->played = syllablesPlayed();
         marks.karaoke = std::move(karaoke);
     }
     return marks;
@@ -625,6 +626,13 @@ void AudioController::setSettingsStore(SettingsStore *store)
 void AudioController::loadThemeColours()
 {
     theme::applyAudioColours(m_options, theme::current().content.audio);
+    const auto &roles = theme::current().roles;
+    m_options.syllableBox = roles.raised.rgba();
+    m_options.syllableBoxEdge = roles.raised == roles.background ? roles.line.rgba() : 0;
+    m_options.syllableLabel = roles.text.rgba();
+    m_options.syllableDone = roles.muted.rgba();
+    m_options.currentSyllable = roles.select.rgba();
+    m_options.currentSyllableEdge = roles.accent.rgba();
     if (m_spectrum)
         m_spectrum->setColours(m_options.spectrumBackground, m_options.spectrumEcho, m_options.spectrumInner);
     m_spectrumImage.reset();
@@ -1027,10 +1035,20 @@ void AudioController::tick()
     playbackStateChanged();
 }
 
+int AudioController::syllablesPlayed() const
+{
+    if (!m_hasKara)
+        return 0;
+    return application::karaokeSyllablesPlayed(m_karaoke.times(),
+                                               playing() ? std::optional(positionMs()) : std::nullopt);
+}
+
 void AudioController::playbackStateChanged()
 {
     if (cursorIsPlayback() != std::exchange(m_wasCursorPlayback, cursorIsPlayback()))
         emit cursorIsPlaybackChanged();
+    if (const int played = syllablesPlayed(); std::exchange(m_syllablesPlayed, played) != played)
+        redraw();
     if (playing() == m_wasPlaying)
         return;
     m_wasPlaying = playing();

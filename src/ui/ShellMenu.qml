@@ -15,10 +15,20 @@ Menu {
     property Component lazyContent
     property MenuContent lazyItems
     signal built()
-    function build() {
+    // Qt Quick buttons outside a hidden parent take their Alt+mnemonic keys from the window.
+    function prepare(holder) {
         if (!lazyContent || lazyItems)
             return
         lazyItems = lazyContent.createObject(menu)
+        for (const item of lazyItems.items)
+            if (item instanceof Item)
+                item.parent = holder
+    }
+    function build() {
+        if (!lazyContent || lazyItems?.placed)
+            return
+        if (!lazyItems)
+            lazyItems = lazyContent.createObject(menu)
         for (const item of lazyItems.items) {
             if (item instanceof Menu)
                 addMenu(item)

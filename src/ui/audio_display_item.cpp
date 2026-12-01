@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <variant>
 
 namespace hikari::ui {
@@ -286,12 +287,15 @@ AudioDisplayItem::AudioDisplayItem(QQuickItem *parent) : QQuickItem(parent)
     setAcceptedMouseButtons(Qt::AllButtons);
     const QFont base = QGuiApplication::font();
     const qreal size = base.pointSizeF() > 0 ? base.pointSizeF() : 9;
-    m_scale = m_cursor = m_label = base;
+    m_scale = m_cursor = m_label = m_syllable = base;
     m_scale.setPointSizeF(size - 1);
     m_cursor.setPointSizeF(size + 3);
     m_label.setPointSizeF(size + 1);
     m_cursor.setBold(true);
     m_label.setBold(true);
+    m_syllable.setPixelSize(12);
+    m_currentSyllable = m_syllable;
+    m_currentSyllable.setWeight(QFont::DemiBold);
 }
 
 QObject *AudioDisplayItem::controller() const
@@ -312,8 +316,8 @@ void AudioDisplayItem::setController(QObject *object)
         connect(m_controller, &AudioController::cursorChanged, this, &QQuickItem::update);
         m_controller->setMarkTextHeight(QFontMetrics(m_label).height());
         m_controller->setKaraokeMeasure(application::karaokeLabelMeasure(
-            [label = m_label](AudioShape::Font, std::string_view text) {
-                return QFontMetrics(label).horizontalAdvance(
+            [syllable = m_currentSyllable](AudioShape::Font, std::string_view text) {
+                return QFontMetrics(syllable).horizontalAdvance(
                     QString::fromUtf8(text.data(), qsizetype(text.size())));
             }));
         m_controller->setKaraokeClasses(karaokeCharClass());
@@ -329,6 +333,8 @@ QFont AudioDisplayItem::font(int role) const
     case AudioShape::Font::Scale: return m_scale;
     case AudioShape::Font::Cursor: return m_cursor;
     case AudioShape::Font::Label: return m_label;
+    case AudioShape::Font::Syllable: return m_syllable;
+    case AudioShape::Font::CurrentSyllable: return m_currentSyllable;
     }
     return m_scale;
 }
@@ -372,6 +378,7 @@ void AudioDisplayItem::hoverMoveEvent(QHoverEvent *event)
 
 void AudioDisplayItem::hoverLeaveEvent(QHoverEvent *)
 {
+    setSplitHover(false);
     if (m_controller) {
         m_controller->setPointerOver(false);
         m_controller->setCursor(std::nullopt);
@@ -439,13 +446,26 @@ application::AudioMouseResult AudioDisplayItem::timingEvent(const QSinglePointEv
     const auto result = m_controller->mouse(mouse);
     if (result.focus && !hasActiveFocus())
         forceActiveFocus(Qt::MouseFocusReason);
-    if (result.sizeCursor) {
-        if (*result.sizeCursor)
-            setCursor(Qt::SizeHorCursor);
-        else
-            unsetCursor();
-    }
+    const bool wasSplit = std::exchange(m_splitHover, result.splitTarget);
+    if (result.splitTarget)
+        setCursor(Qt::IBeamCursor);
+    else if (result.sizeCursor && *result.sizeCursor)
+        setCursor(Qt::SizeHorCursor);
+    else if (result.sizeCursor || wasSplit)
+        unsetCursor();
+    if (wasSplit != m_splitHover)
+        emit splitHoverChanged();
     return result;
+}
+
+void AudioDisplayItem::setSplitHover(bool on)
+{
+    if (on == m_splitHover)
+        return;
+    m_splitHover = on;
+    if (!on)
+        unsetCursor();
+    emit splitHoverChanged();
 }
 
 // A horizontal wheel acts as the vertical one; Qt reports a right tilt as a negative x.
