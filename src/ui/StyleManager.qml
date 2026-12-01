@@ -1399,7 +1399,7 @@ DialogWindow {
                         tip: qsTr("Copy the selected file styles into the catalogue")
                         font: manager.fontAt(12)
                         Layout.fillWidth: true
-                        Layout.maximumWidth: implicitWidth
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         Layout.minimumWidth: leftPadding + icon.width + rightPadding
                         enabled: manager.assSelected.length > 0 && !manager.styles.catalogReadOnly
                         onClicked: manager.copyToCatalog()
@@ -1412,7 +1412,7 @@ DialogWindow {
                         tip: qsTr("Copy the selected catalogue styles into this file")
                         font: manager.fontAt(12)
                         Layout.fillWidth: true
-                        Layout.maximumWidth: implicitWidth
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         Layout.minimumWidth: leftPadding + icon.width + rightPadding
                         enabled: manager.storeSelected.length > 0 && manager.styles.available
                         onClicked: manager.copyToFile(false)

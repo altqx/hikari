@@ -7758,8 +7758,8 @@ Failed to copy %2 fonts.</source>
         <translation>สไตล์</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>ซ่อนบรรทัดที่เลือก (ตัวกรอง)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>ตัวกรองซ่อนบรรทัดที่เลือก</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9104,8 +9104,8 @@ Failed to copy %2 fonts.</source>
         <translation>ปิดใช้งานการกรอง</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>ซ่อนบรรทัดที่เลือก</translation>
+        <source>Hide selected lines now</source>
+        <translation>ซ่อนบรรทัดที่เลือกทันที</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9484,8 +9484,8 @@ Failed to copy %2 fonts.</source>
         <translation>กำหนดค่าเวลาให้ต่อเนื่องกับบรรทัดก่อนหน้า</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>การกรอง: ซ่อนบรรทัดที่เลือก</translation>
+        <source>Filter hides selected lines</source>
+        <translation>ตัวกรองซ่อนบรรทัดที่เลือก</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -14104,6 +14104,14 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Edits this file’s node effects on a canvas, with a preview on the video</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” ถูกข้าม: ไม่ส่งต่ออะไร</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” ถูกข้าม: ส่งต่อ %2</translation>
     </message>
     <message>
         <source>Node effects</source>

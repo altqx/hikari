@@ -2829,7 +2829,7 @@ void Application::refreshViews()
     }
     m_rowMarks.keepOnly(m_workspace.documents());
     m_problems.keepOnly(m_workspace.documents());
-    syncReadingProblems();
+    syncBuiltInProblems();
     m_languageServers->sync();
     shell().setRowMarks(rowMarksOf(target));
     refreshFrameMarks();
@@ -5860,7 +5860,7 @@ int spellingRoleOf(const application::EditSession *session)
 
 }
 
-void Application::syncReadingProblems()
+void Application::syncBuiltInProblems()
 {
     m_readingProblems.setSettings(ReadingProblems::Settings{
         .shown = m_settings->boolean("problems.reading"),
@@ -5872,6 +5872,7 @@ void Application::syncReadingProblems()
     for (const application::DocumentId id : m_workspace.documents())
         open.emplace_back(id, m_files->session(id));
     m_readingProblems.sync(open);
+    m_effectsProblems.sync(open);
 }
 
 std::optional<std::u16string> Application::editorRaw(int role) const
@@ -7969,7 +7970,7 @@ void Application::settingChanged(const QString &id)
         for (auto *views : allViews())
             views->editor->optionsChanged();
         refreshVideo();
-        syncReadingProblems();
+        syncBuiltInProblems();
     }
     else if (id == QLatin1String("grid.cpsWarning") || id == QLatin1String("grid.cpsError") ||
              id == QLatin1String("grid.lineLength") || id == QLatin1String("grid.maxLines")) {
@@ -7977,10 +7978,10 @@ void Application::settingChanged(const QString &id)
             views->shell->setReadingLimits(application::profileReadingLimits(m_settings->settings()));
             views->editor->optionsChanged();
         }
-        syncReadingProblems();
+        syncBuiltInProblems();
     }
     else if (id == QLatin1String("problems.reading"))
-        syncReadingProblems();
+        syncBuiltInProblems();
     else if (id == QLatin1String("editor.hideTags") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowTags(!m_settings->boolean("editor.hideTags"));
