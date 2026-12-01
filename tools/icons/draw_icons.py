@@ -2018,6 +2018,9 @@ def _fills_follow_frames(body):
 
 
 def svg(body):
+    body = body.replace('</g><g id="accent">', "")
+    if body.count('<g id="accent">') > 1:
+        raise ValueError("an icon has one accent layer: " + body)
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" '
             'fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" '
             'stroke-linejoin="round">' + body + "</svg>\n")
