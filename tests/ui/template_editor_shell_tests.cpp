@@ -692,7 +692,7 @@ private slots:
                                   QStringLiteral(".png")));
             }
         };
-        QTRY_VERIFY(item(QStringLiteral("templatePreviewTrust"))->isVisible());
+        QTRY_VERIFY(item(QStringLiteral("templateTrustBar"))->isVisible());
         QTest::qWait(500);
         shoot(QStringLiteral("trust"));
         editor().trustDocument();

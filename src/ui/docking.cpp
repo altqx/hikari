@@ -936,10 +936,12 @@ KDDockWidgets::Core::MainWindow *mainWindowByName(const QString &uniqueName)
 // KDDW sizes only a main window that is its window's root item (no layout propagation in QtQuick).
 class LayoutMinimumKeeper final : public QObject {
 public:
-    explicit LayoutMinimumKeeper(KDDockWidgets::Core::MainWindow *main, KDDockWidgets::QtQuick::View *view)
+    explicit LayoutMinimumKeeper(KDDockWidgets::Core::MainWindow *main, KDDockWidgets::QtQuick::View *view,
+                                 std::function<void()> layoutMinimumChanged)
         : QObject(view)
         , m_main(main)
         , m_view(view)
+        , m_layoutMinimumChanged(std::move(layoutMinimumChanged))
     {
         setObjectName(QStringLiteral("hikariLayoutMinimumKeeper"));
         // KDDW reports intermediate minimums while a restore re-adds panels one by one.
@@ -982,6 +984,10 @@ public:
         const QSize least = wanted();
         if (!window || least.isEmpty())
             return;
+        if (const QSize layoutLeast = m_main->layout()->layoutMinimumSize(); layoutLeast != m_layoutLeast) {
+            m_layoutLeast = layoutLeast;
+            m_layoutMinimumChanged();
+        }
         QScreen *screen = window->screen();
         const QMargins margins = window->frameMargins();
         const bool whole = screen && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
@@ -1019,6 +1025,8 @@ private:
     KDDockWidgets::QtQuick::View *m_view;
     QTimer m_settle;
     int m_shrinkableWidth = 0;
+    QSize m_layoutLeast;
+    std::function<void()> m_layoutMinimumChanged;
 };
 
 KDDockWidgets::QtQuick::View *mainWindowView(KDDockWidgets::Core::MainWindow *main)
@@ -1036,7 +1044,10 @@ bool Docking::followLayoutMinimum(const QString &mainName)
     if (LayoutMinimumKeeper *keeper = LayoutMinimumKeeper::of(view))
         keeper->apply();
     else
-        new LayoutMinimumKeeper(main, view);
+        new LayoutMinimumKeeper(main, view, [docking = QPointer<Docking>(this)] {
+            if (docking)
+                emit docking->layoutMinimumChanged();
+        });
     return true;
 }
 
