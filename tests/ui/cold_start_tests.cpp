@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
+#include <private/qqmlmetatype_p.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -242,6 +243,24 @@ private slots:
                      qPrintable(it.key() + QStringLiteral(": ") + it.value().toStringList().join(QStringLiteral(" | ")) +
                                 QStringLiteral(" vs ") + unbuilt.value(it.key()).toStringList().join(QStringLiteral(" | "))));
         QCOMPARE(unbuilt.keys(), built.keys());
+    }
+
+    void kddwViewsAreCompiledAtBuildTime()
+    {
+        const QStringList views{QStringLiteral("ClassicIndicator"), QStringLiteral("ClassicIndicatorsOverlay"),
+                                QStringLiteral("DockWidget"), QStringLiteral("DropArea"),
+                                QStringLiteral("FloatingWindow"), QStringLiteral("Group"),
+                                QStringLiteral("MDIResizeHandlerHelper"), QStringLiteral("RubberBand"),
+                                QStringLiteral("Separator"), QStringLiteral("TabBar"), QStringLiteral("TabBarBase"),
+                                QStringLiteral("TitleBar"), QStringLiteral("TitleBarBase"),
+                                QStringLiteral("TitleBarButton")};
+        for (const QString &view : views) {
+            const QUrl url(QStringLiteral("qrc:/kddockwidgets/qtquick/views/qml/%1.qml").arg(view));
+            QVERIFY2(QFile::exists(QStringLiteral(":") + url.path()), qPrintable(url.toString()));
+            auto status = QQmlMetaType::CachedUnitLookupError::NoError;
+            QVERIFY2(QQmlMetaType::findCachedCompilationUnit(url, QQmlMetaType::AcceptUntyped, &status),
+                     qPrintable(url.toString()));
+        }
     }
 
     void theLongestStartBlockIsReported()

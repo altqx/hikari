@@ -1,4 +1,5 @@
 #include "node_effects_controller.h"
+#include "template_editor_controller.h"
 
 #include "hikari/application/edit_session.h"
 #include "hikari/application/hotkeys.h"
@@ -13,6 +14,7 @@
 #include <QQuickView>
 #include <QtTest>
 
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <optional>
@@ -21,6 +23,7 @@ Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
 
 using namespace hikari;
 using ui::NodeEffectsController;
+using ui::TemplateEditorController;
 
 namespace {
 
@@ -438,7 +441,7 @@ private slots:
         const QString b = controller().addNode(QStringLiteral("math.random"), 5300, 5000);
         const QString c = controller().addNode(QStringLiteral("math.random"), 5000, 5200);
         controller().commit();
-        showAtFullSize(b);
+        showAtFullSize(a);
         const QPointF panBefore(canvas()->property("panX").toDouble(), canvas()->property("panY").toDouble());
 
         drag(onScreen({4980, 4980}), onScreen({5310, 5010}), Qt::LeftButton, {}, [&] {
@@ -588,6 +591,85 @@ private slots:
         const QPointF world((150 - offset.x()) / factor, (90 - offset.y()) / factor);
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, inside.toPoint());
         QTRY_VERIFY(QLineF(onScreen(world), QPointF(keyTarget()->width() / 2, keyTarget()->height() / 2)).length() < 2);
+    }
+
+    void cardsGrowInGridStepsToFitTheirLongestRow()
+    {
+        const QString n = controller().addNode(QStringLiteral("values.text"), 5000, 5000);
+        controller().commit();
+        showCanvas();
+        const auto width = [&] {
+            QQuickItem *card = named(m_view->contentItem(), QStringLiteral("node_") + n);
+            return card ? card->width() : -1.0;
+        };
+        QCOMPARE(width(), 180.0);
+        controller().setField(n, QStringLiteral("value"), QStringLiteral("a long enough value to need more room"));
+        controller().commit();
+        QTRY_VERIFY(width() > 180.0);
+        QVERIFY(width() <= 260.0);
+        QCOMPARE(std::fmod(width(), 20.0), 0.0);
+        controller().setField(n, QStringLiteral("value"), QString(400, QLatin1Char('w')));
+        controller().commit();
+        QTRY_COMPARE(width(), 260.0);
+        QVariant node, port;
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "nodeById", Q_RETURN_ARG(QVariant, node), Q_ARG(QVariant, n)));
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "outputPoint", Q_RETURN_ARG(QVariant, port), Q_ARG(QVariant, node),
+                                          Q_ARG(QVariant, QStringLiteral("value"))));
+        QCOMPARE(port.toPointF().x(), 5000.0 + 260.0);
+    }
+
+    void noPresetsCardsOverlapOnceLaidOut()
+    {
+        showCanvas();
+        for (int preset = 0; controller().addPreset(preset); ++preset) {
+            QList<QRectF> cards;
+            for (const QVariant &node : controller().nodes()) {
+                const QString id = node.toMap().value(QStringLiteral("id")).toString();
+                QQuickItem *card = nullptr;
+                QTRY_VERIFY((card = named(m_view->contentItem(), QStringLiteral("node_") + id)));
+                cards << QRectF(card->x(), card->y(), card->width(), card->height());
+            }
+            for (qsizetype a = 0; a < cards.size(); ++a)
+                for (qsizetype b = a + 1; b < cards.size(); ++b)
+                    QVERIFY2(!cards[a].intersects(cards[b]), qPrintable(QStringLiteral("preset %1, cards %2 and %3").arg(preset).arg(a).arg(b)));
+        }
+    }
+
+    void theTrustBarDimsTheCanvasAndItsDetailsNameTheLuaNodes()
+    {
+        TemplateEditorController templates;
+        templates.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&templates);
+        QString opened;
+        controller().setUrlOpener([&](const QUrl &url) {
+            opened = url.fragment();
+            return true;
+        });
+        const QString lua = controller().addNode(QStringLiteral("lua.code"), 5000, 5000);
+        controller().commit();
+        showCanvas();
+        auto *bar = qobject_cast<QQuickItem *>(popup(QStringLiteral("nodeTrustBar")));
+        auto *dim = qobject_cast<QQuickItem *>(popup(QStringLiteral("nodeCanvasDim")));
+        QVERIFY(bar && dim);
+        QTRY_VERIFY(bar->isVisible());
+        QCOMPARE(bar->height(), 34.0);
+        QVERIFY(dim->isVisible());
+        QCOMPARE(keyTarget()->y(), 34.0);
+
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("luaTrustDetails")), "clicked"));
+        auto *details = popup(QStringLiteral("luaTrustDetailsPopover"));
+        QTRY_VERIFY(details->property("visible").toBool());
+        QCOMPARE(popup(QStringLiteral("luaTrustAsking"))->property("text").toString(),
+                 QStringLiteral("In this graph, Lua code runs in the node “%1”.").arg(lua));
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("luaTrustGuide")), "clicked"));
+        QCOMPARE(opened, QStringLiteral("lua-trust"));
+        QTRY_VERIFY(!details->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("luaTrustPreview")), "clicked"));
+        QVERIFY(templates.trusted());
+        QTRY_VERIFY(!bar->isVisible());
+        QVERIFY(!dim->isVisible());
+        QCOMPARE(keyTarget()->y(), 0.0);
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

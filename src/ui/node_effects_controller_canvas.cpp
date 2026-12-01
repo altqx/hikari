@@ -3,6 +3,7 @@
 
 #include "hikari/application/guide_links.h"
 #include "hikari/application/node_catalogue.h"
+#include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 
 #include <QClipboard>
@@ -149,6 +150,24 @@ QString NodeEffectsController::nodeGuideUrl(const QString &type) const
 bool NodeEffectsController::openNodeGuide(const QString &type) const
 {
     return m_openUrl && m_openUrl(QUrl(nodeGuideUrl(type)));
+}
+
+bool NodeEffectsController::openTrustGuide() const
+{
+    return m_openUrl && m_openUrl(QUrl(QString::fromStdString(application::guideUrl(application::GuideSurface::Panel, "NodeGraph")) +
+                                       QStringLiteral("#lua-trust")));
+}
+
+QStringList NodeEffectsController::luaNodes() const
+{
+    QStringList ids;
+    if (!m_graph)
+        return ids;
+    if (const auto flat = application::flattenGraph(*m_graph))
+        for (const GraphNode &n : flat->nodes)
+            if (n.type == "lua.code")
+                ids.append(QString::fromStdString(n.id));
+    return ids;
 }
 
 void NodeEffectsController::disconnectOutput(const QString &node, const QString &port)
