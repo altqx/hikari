@@ -804,6 +804,25 @@ class ShellTest : public QObject {
         application->shell().refresh(&session->document(), nullptr);
         application->editor().reloadFromSession();
     }
+    void openTwoLinesWithAClip()
+    {
+        restartWithoutSound();
+        QTemporaryDir &folder = testFolder();
+        QVERIFY(folder.isValid());
+        QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"), folder.filePath(QStringLiteral("clip.mkv"))));
+        QFile f(folder.filePath(QStringLiteral("two.ass")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n"
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                "Dialogue: 0,0:00:00.25,0:00:00.75,Default,,0,0,0,,one\n"
+                "Dialogue: 0,0:00:01.00,0:00:01.50,Default,,0,0,0,,two\n");
+        f.close();
+        QVERIFY(application->openFile(f.fileName()));
+        auto &video = application->video();
+        video.openVideo(folder.filePath(QStringLiteral("clip.mkv")));
+        QTRY_VERIFY_WITH_TIMEOUT(video.loaded() && !video.timecode().isEmpty(), 20000);
+        QTRY_COMPARE(application->shell().activeLineNumber(), 1);
+    }
     bool runGlobal(const char *symbol) const
     {
         return QMetaObject::invokeMethod(window, "runGlobalHotkey", Q_ARG(QVariant, QString::fromLatin1(symbol)));
@@ -41913,22 +41932,10 @@ private slots:
     }
     void subtitleBoundariesStepThroughTheLines()
     {
-        restartWithoutSound();
-        QTemporaryDir &folder = testFolder();
-        QVERIFY(folder.isValid());
-        QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"), folder.filePath(QStringLiteral("clip.mkv"))));
-        QFile f(folder.filePath(QStringLiteral("two.ass")));
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n"
-                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-                "Dialogue: 0,0:00:00.25,0:00:00.75,Default,,0,0,0,,one\n"
-                "Dialogue: 0,0:00:01.00,0:00:01.50,Default,,0,0,0,,two\n");
-        f.close();
-        QVERIFY(application->openFile(f.fileName()));
+        openTwoLinesWithAClip();
+        if (QTest::currentTestFailed())
+            return;
         auto &video = application->video();
-        video.openVideo(folder.filePath(QStringLiteral("clip.mkv")));
-        QTRY_VERIFY_WITH_TIMEOUT(video.loaded() && !video.timecode().isEmpty(), 20000);
-        QTRY_COMPARE(application->shell().activeLineNumber(), 1);
         const auto &session = video.session();
         const auto firstAt = [&](std::int64_t ms) { return session.frameAtOrAfter(core::DocumentTime(ms * 1000)).value_or(-1); };
         const auto lastBefore = [&](std::int64_t ms) { return session.lastFrameBefore(core::DocumentTime(ms * 1000)).value_or(-1); };
@@ -41954,6 +41961,27 @@ private slots:
         QTRY_VERIFY(!text->property("selectedText").toString().isEmpty());
         QTest::qWait(100);
         QCOMPARE(video.frame(), shown);
+    }
+    void quickBoundaryPressesStepFromThePendingFrame()
+    {
+        openTwoLinesWithAClip();
+        if (QTest::currentTestFailed())
+            return;
+        auto &video = application->video();
+        const auto &session = video.session();
+        const auto firstAt = [&](std::int64_t ms) { return session.frameAtOrAfter(core::DocumentTime(ms * 1000)).value_or(-1); };
+        const auto lastBefore = [&](std::int64_t ms) { return session.lastFrameBefore(core::DocumentTime(ms * 1000)).value_or(-1); };
+        const auto settled = [&](int frame) { return video.frame() == frame && session.shownFrame() == frame; };
+        QVERIFY(runGlobal("GLOBAL_NEXT_SUBTITLE_BOUNDARY"));
+        QVERIFY(runGlobal("GLOBAL_NEXT_SUBTITLE_BOUNDARY"));
+        QTRY_VERIFY(settled(lastBefore(750)));
+        QCOMPARE(application->shell().activeLineNumber(), 1);
+        QVERIFY(runGlobal("GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY"));
+        QTRY_VERIFY(settled(firstAt(250)));
+        QVERIFY(runGlobal("GLOBAL_NEXT_SUBTITLE_BOUNDARY"));
+        QVERIFY(runGlobal("GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY"));
+        QTRY_VERIFY(settled(firstAt(250)));
+        QCOMPARE(application->shell().activeLineNumber(), 1);
     }
     void fullScreenStripJumpsToAndShowsTheZoom()
     {
