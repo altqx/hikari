@@ -91,6 +91,9 @@ struct Report {
     QList<Window> windows;              // in the order they were opened
     QStringList log;                    // scrubbed, oldest first
     bool exceptionSent = false;         // usage data sent its $exception already
+    bool exceptionHeld = false;         // a freeze the session's send limit keeps from sending its $exception
+    int freezesSkipped = 0;             // freezes held back since the last $exception sent
+    int longestSkippedSeconds = 0;
     bool recovered = false;             // a freeze the window came back from
 
     QString kind() const; // crash, freeze or issue

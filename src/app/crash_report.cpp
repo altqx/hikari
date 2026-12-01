@@ -418,6 +418,10 @@ QJsonObject Report::exceptionProperties() const
             out.insert(QStringLiteral("freeze_diagnosis"), record->diagnosis);
             out.insert(QStringLiteral("$exception_fingerprint"), freezeFingerprint(*record));
         }
+        if (freezesSkipped > 0) {
+            out.insert(QStringLiteral("freezes_skipped"), freezesSkipped);
+            out.insert(QStringLiteral("longest_skipped_seconds"), longestSkippedSeconds);
+        }
     }
     if (!images.isEmpty())
         out.insert(QStringLiteral("$debug_images"), images);
@@ -454,6 +458,9 @@ QJsonObject Report::toJson() const
     QJsonObject out{{QStringLiteral("id"), id},
                     {QStringLiteral("when"), when.toUTC().toString(Qt::ISODate)},
                     {QStringLiteral("exceptionSent"), exceptionSent},
+                    {QStringLiteral("exceptionHeld"), exceptionHeld},
+                    {QStringLiteral("freezesSkipped"), freezesSkipped},
+                    {QStringLiteral("longestSkippedSeconds"), longestSkippedSeconds},
                     {QStringLiteral("recovered"), recovered},
                     {QStringLiteral("log"), QJsonArray::fromStringList(log)},
                     {QStringLiteral("windows"), windowsJson(windows)}};
@@ -500,6 +507,9 @@ std::optional<Report> Report::fromJson(const QJsonObject &json)
         return std::nullopt;
     r.when = QDateTime::fromString(json.value(QStringLiteral("when")).toString(), Qt::ISODate);
     r.exceptionSent = json.value(QStringLiteral("exceptionSent")).toBool();
+    r.exceptionHeld = json.value(QStringLiteral("exceptionHeld")).toBool();
+    r.freezesSkipped = std::max(0, json.value(QStringLiteral("freezesSkipped")).toInt());
+    r.longestSkippedSeconds = std::max(0, json.value(QStringLiteral("longestSkippedSeconds")).toInt());
     r.recovered = json.value(QStringLiteral("recovered")).toBool();
     for (const QJsonValue &l : json.value(QStringLiteral("log")).toArray())
         r.log << l.toString();

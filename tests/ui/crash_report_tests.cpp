@@ -1409,6 +1409,14 @@ private slots:
         const auto stored = report::Report::fromJson(r.toJson());
         QVERIFY(stored && stored->record);
         QCOMPARE(stored->exceptionProperties(), properties);
+        report::Report held = r;
+        held.exceptionHeld = true;
+        held.freezesSkipped = 4;
+        held.longestSkippedSeconds = 61;
+        const auto heldBack = report::Report::fromJson(held.toJson());
+        QVERIFY(heldBack && heldBack->exceptionHeld);
+        QCOMPARE(heldBack->exceptionProperties().value(QStringLiteral("freezes_skipped")).toInt(), 4);
+        QCOMPARE(heldBack->exceptionProperties().value(QStringLiteral("longest_skipped_seconds")).toInt(), 61);
 
         const auto with = [&](const char *key, const QJsonValue &value) {
             QJsonObject p = properties;
@@ -1545,6 +1553,65 @@ private slots:
         QCOMPARE(sent.last().value(QStringLiteral("longest_skipped_seconds")).toInt(), 30);
         QString why;
         QVERIFY2(AnalyticsEndpoint::closedOnly(analytics.queued(), &why), qPrintable(why));
+    }
+
+    void aHeldFreezeSendsOnlyItsReport()
+    {
+        AnalyticsEndpoint endpoint;
+        hikari::ui::SettingsStore settings;
+        settings.set("privacy.usageData", false);
+        settings.set(CrashReports::kAlwaysSend, true);
+        Analytics analytics(settings, analyticsConfig(endpoint.url()));
+        hikari::ui::LogController log;
+        std::chrono::milliseconds now{0};
+        CrashReports::Config c = config();
+        c.now = [&now] { return now; };
+        CrashReports reports(settings, analytics, log, c);
+        reports.started(QStringLiteral("appimage"), 1, 1, QStringLiteral("editing"));
+        QSignalSpy autoSent(&reports, &CrashReports::autoSent);
+        QSignalSpy sent(&reports, &CrashReports::sent);
+        const auto freeze = [&](int seconds) {
+            reports.freezeRecovered({QStringLiteral("APP_HANG"), QStringLiteral("watchdog"),
+                                     QStringLiteral("0.1.0-beta.1"), {{QStringLiteral("hikarisub"), 0x31c0a8}}, seconds});
+        };
+        const auto count = [&](const QString &event) {
+            const QJsonArray events = endpoint.events();
+            return std::count_if(events.begin(), events.end(),
+                                 [&](const QJsonValue &e) { return e.toObject().value(QStringLiteral("event")) == QJsonValue(event); });
+        };
+        freeze(12);
+        QVERIFY(autoSent.wait(5000));
+        now = std::chrono::minutes(5);
+        freeze(30);
+        QVERIFY(autoSent.wait(5000));
+        QCOMPARE(count(QStringLiteral("$exception")), 1);
+        QCOMPARE(count(QStringLiteral("crash_report")), 2);
+
+        settings.set(CrashReports::kAlwaysSend, false);
+        freeze(9);
+        QVERIFY(reports.freezeOffered());
+        QVERIFY(reports.send(QStringLiteral("freeze"), {}));
+        QVERIFY(sent.wait(5000));
+        QCOMPARE(count(QStringLiteral("$exception")), 1);
+        QCOMPARE(count(QStringLiteral("crash_report")), 3);
+
+        now = std::chrono::minutes(30);
+        freeze(15);
+        sent.clear();
+        QVERIFY(reports.send(QStringLiteral("freeze"), {}));
+        QVERIFY(sent.wait(5000));
+        QCOMPARE(count(QStringLiteral("$exception")), 2);
+        QCOMPARE(count(QStringLiteral("crash_report")), 4);
+        QJsonObject last;
+        for (const QJsonValue &e : endpoint.events())
+            if (e.toObject().value(QStringLiteral("event")) == QJsonValue(QStringLiteral("$exception")))
+                last = e.toObject().value(QStringLiteral("properties")).toObject();
+        QCOMPARE(last.value(QStringLiteral("freeze_seconds")).toInt(), 15);
+        QCOMPARE(last.value(QStringLiteral("freezes_skipped")).toInt(), 2);
+        QCOMPARE(last.value(QStringLiteral("longest_skipped_seconds")).toInt(), 30);
+        for (const char *common : {"distinct_id", "$process_person_profile", "$geoip_disable", "$lib", "$lib_version"})
+            last.remove(QString::fromLatin1(common));
+        QVERIFY(Analytics::conforms(QStringLiteral("$exception"), last));
     }
 };
 

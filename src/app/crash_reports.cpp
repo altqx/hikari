@@ -291,20 +291,20 @@ void CrashReports::freezeRecovered(const crash::Record &record)
     m_freeze->when = QDateTime::currentDateTime().addSecs(-record.seconds);
     m_freeze->log = m_tail;
     m_freeze->recovered = true;
-    if (m_analytics.active()) {
+    if (!record.slowStart()) {
         const auto now = m_config.now ? m_config.now()
                                       : std::chrono::duration_cast<std::chrono::milliseconds>(
                                             std::chrono::steady_clock::now().time_since_epoch());
-        const auto send = record.slowStart() ? std::optional(FreezeSendLimit::Skipped{})
-                                             : m_freezeSends.offer(now, record.seconds);
-        QJsonObject properties = m_freeze->exceptionProperties();
-        if (send && send->count > 0) {
-            properties.insert(QStringLiteral("freezes_skipped"), send->count);
-            properties.insert(QStringLiteral("longest_skipped_seconds"), send->longestSeconds);
+        if (const auto skipped = m_freezeSends.offer(now, record.seconds)) {
+            m_freeze->freezesSkipped = skipped->count;
+            m_freeze->longestSkippedSeconds = skipped->longestSeconds;
+        } else {
+            m_freeze->exceptionHeld = true;
         }
-        if (send && m_analytics.capture(QStringLiteral("$exception"), properties))
-            m_freeze->exceptionSent = true;
     }
+    if (!m_freeze->exceptionHeld && m_analytics.active() &&
+        m_analytics.capture(QStringLiteral("$exception"), m_freeze->exceptionProperties()))
+        m_freeze->exceptionSent = true;
     emit changed();
     if (record.slowStart())
         return;
@@ -387,7 +387,7 @@ bool CrashReports::send(const QString &source, const QString &note)
     if (!*r || m_sending || !canSend())
         return false;
     QList<std::pair<QString, QJsonObject>> events;
-    if (!(*r)->exceptionSent)
+    if (!(*r)->exceptionSent && !(*r)->exceptionHeld)
         events.append({QStringLiteral("$exception"), (*r)->exceptionProperties()});
     events.append({QStringLiteral("crash_report"), (*r)->reportProperties(note)});
     if (!m_analytics.sendReport(events))
