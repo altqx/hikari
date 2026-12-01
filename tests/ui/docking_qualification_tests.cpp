@@ -1698,6 +1698,8 @@ private slots:
         QVERIFY(docking()->resizeInLayout(QStringLiteral("Grid"), int(group->width() - natural * 0.75), 0, 0, 0));
         QTRY_VERIFY2(bar->width() < natural, qPrintable(QStringLiteral("%1 %2").arg(bar->width()).arg(natural)));
         const int selected = bar->property("currentTabIndex").toInt();
+        const bool roomForLeastWidths = bar->width() - bar->property("slotWidth").toReal() >= childNamed(bar, QStringLiteral("dockTab%1").arg(selected))->property("naturalWidth").toReal()
+            + bar->property("othersLeastWidth").toReal();
         qreal used = 0;
         for (int i = 0; i < 3; ++i) {
             QQuickItem *tab = childNamed(bar, QStringLiteral("dockTab%1").arg(i));
@@ -1709,7 +1711,10 @@ private slots:
             } else {
                 QVERIFY(tab->property("cutOff").toBool());
                 QVERIFY(tab->width() < tab->property("naturalWidth").toReal());
-                QVERIFY(tab->width() >= std::min(tab->property("naturalWidth").toReal(), bar->property("cutOffTabWidth").toReal()));
+                if (roomForLeastWidths)
+                    QVERIFY(tab->width() >= tab->property("leastWidth").toReal());
+                else
+                    QVERIFY(tab->width() > 0);
                 QVERIFY(tab->clip());
                 QVERIFY(fade->isVisible());
                 QCOMPARE(fade->width(), qMin(20.0, tab->width() - 1));

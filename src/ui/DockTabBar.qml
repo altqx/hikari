@@ -158,7 +158,9 @@ KDDWViews.TabBarBase {
                         return naturalWidth
                     const others = root.naturalTabsWidth - root.selectedNaturalWidth
                     const left = Math.max(0, root.width - root.slotWidth - root.selectedNaturalWidth)
-                    const spare = Math.max(0, left - root.othersLeastWidth)
+                    if (left < root.othersLeastWidth)
+                        return Math.floor(leastWidth * left / root.othersLeastWidth)
+                    const spare = left - root.othersLeastWidth
                     return leastWidth + Math.floor((naturalWidth - leastWidth) * spare / Math.max(1, others - root.othersLeastWidth))
                 }
                 activeFocusOnTab: (selected && !root.titleMode) || activeFocus

@@ -9652,8 +9652,11 @@ ApplicationWindow {
             return out;
         };
         const auto heldOnScreen = [&] {
-            return window->width() >= size.width() && window->height() >= size.height()
-                && window->screen()->availableGeometry().contains(window->geometry());
+            const QSize room = window->screen()->availableGeometry().size();
+            const auto held = [](int actual, int requested, int screen) {
+                return actual == requested || (actual > requested && actual <= screen);
+            };
+            return held(window->width(), size.width(), room.width()) && held(window->height(), size.height(), room.height());
         };
         QTRY_VERIFY2(heldOnScreen(), qPrintable(places()));
         QTRY_VERIFY2(fits(), qPrintable(places()));
