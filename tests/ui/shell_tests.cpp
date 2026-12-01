@@ -22314,13 +22314,19 @@ private slots:
             auto restoreTheme = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
             auto *settingsView = qobject_cast<QQuickWindow *>(settingsWindow());
             QVERIFY(settingsView);
-            QVERIFY(QMetaObject::invokeMethod(settingsView, "scrollTo",
-                                              Q_ARG(QVariant, QVariant::fromValue<QObject *>(dialogItem("settingsDialog", "aiSkills"))),
-                                              Q_ARG(QVariant, 8)));
+            QQuickItem *skills = dialogItem("settingsDialog", "aiSkills");
+            const auto skillsAtTheTop = [&] {
+                QMetaObject::invokeMethod(settingsView, "scrollTo", Q_ARG(QVariant, QVariant::fromValue<QObject *>(skills)),
+                                          Q_ARG(QVariant, 8));
+                const qreal y = skills->mapToScene(QPointF()).y();
+                return y > 0 && y < settingsView->height() / 3.0;
+            };
             for (const QString theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
                 settings.setValue(QStringLiteral("appearance.theme"), theme);
                 auto *controls = engine->rootObjects().first()->property("palette").value<QObject *>();
                 QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QTest::qWait(300);
+                QTRY_VERIFY(skillsAtTheTop());
                 QTest::qWait(300);
                 QVERIFY(settingsView->grabWindow().save(out + QStringLiteral("/settings-ai-skills-") + theme + QStringLiteral(".png")));
             }
