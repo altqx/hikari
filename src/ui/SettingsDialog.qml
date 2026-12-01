@@ -40,6 +40,7 @@ DialogWindow {
     property ToastStack notices: null
     property var tagButtonList: []
     property int shellWindow: 0
+    property var menuCommands: () => []
     property bool hasProject: false
     property bool projectTab: false
     property var projectWaiting: []
@@ -77,6 +78,8 @@ DialogWindow {
     readonly property VideoFollowChoices follow: VideoFollowChoices { settings: dialog.app.settings }
 
     function openDialog(page, filter, projectPage) {
+        if (hotkeys)
+            hotkeys.setMenuOrder(menuCommands())
         const r = app.openSettingsDialog()
         languages = r.languages
         dictionaries = r.dictionaries

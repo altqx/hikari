@@ -22,6 +22,7 @@
 #include "hikari/core/tag_cleanup.h"
 #include "hikari/application/options_dialog.h"
 #include "hikari/application/hotkeys.h"
+#include "hikari/application/hotkey_order.h"
 #include "hikari/application/spell_checker.h"
 #include "hikari/application/center_times.h"
 #include "hikari/application/qc_notes.h"
@@ -26927,6 +26928,16 @@ private slots:
         return application->hotkeys().keys().value(QLatin1String(window)).toMap();
     }
     QVariantList hotkeyRows() const { return application->hotkeys().rows(); }
+    std::vector<int> appMenuCommands() const
+    {
+        QVariant symbols;
+        if (!QMetaObject::invokeMethod(engine->rootObjects().first(), "appMenuCommands", Q_RETURN_ARG(QVariant, symbols)))
+            return {};
+        std::vector<int> ids;
+        for (const QVariant &symbol : symbols.toList())
+            ids.push_back(application::hotkeyIdOf(symbol.toString().toStdString()));
+        return ids;
+    }
     QStringList listedHotkeyTexts() const
     {
         const auto hidden = [this](int id) { return !application->ai()->on() && application::aiCommand(id); };
@@ -26934,7 +26945,7 @@ private slots:
         std::erase_if(bound, [&](const auto &binding) { return hidden(binding.first.id); });
         application::HotkeyMap copy;
         application::HotkeyList list(copy);
-        list.build(bound, hidden);
+        list.build(bound, hidden, {appMenuCommands(), {}});
         QStringList texts;
         for (std::size_t i = 0; i < list.rowCount(); ++i)
             texts << QString::fromStdString(list.row(int(i)).text);
@@ -27032,6 +27043,16 @@ private slots:
         const QStringList listed = listedHotkeyTexts();
         QCOMPARE(hotkeyRows().size(), listed.size());
         QCOMPARE(hotkeyRows().first().toMap().value(QStringLiteral("text")).toString(), listed.first());
+        const std::vector<int> menu = appMenuCommands();
+        QVERIFY(!menu.empty());
+        QCOMPARE(listed.first(), QStringLiteral("Global ") + QString::fromStdString(application::hotkeyNames().at(menu.front())));
+        const auto &offTheMenu = application::hotkeyOrder(application::GlobalHotkey);
+        for (const int id : offTheMenu)
+            QVERIFY2(std::ranges::find(menu, id) == menu.end(), application::hotkeyNames().at(id).c_str());
+        for (const auto &[id, name] : application::hotkeyNames())
+            if (application::hotkeyType(id) == application::GlobalHotkey)
+                QVERIFY2(std::ranges::find(menu, id) != menu.end() || std::ranges::find(offTheMenu, id) != offTheMenu.end(),
+                         name.c_str());
         QCOMPARE(application->hotkeys().selected(), 0);
         QVERIFY(QMetaObject::invokeMethod(dialogItem("settingsDialog", "hotkeyFilter"), "activated", Q_ARG(int, 4)));
         QCOMPARE(hotkeyRows().size(), int(std::ranges::count_if(application::hotkeyNames(), [](const auto &n) {
