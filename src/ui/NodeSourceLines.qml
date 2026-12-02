@@ -173,9 +173,13 @@ Pane {
                       : qsTr("The graph writes no lines for line %1.").arg(root.controller.sourceNumber)
             }
             Rectangle {
+                readonly property real rowHeight: previewList.count > 0 ? previewList.contentHeight / previewList.count : 0
                 visible: root.controller.previewLines.length > 0
                 Layout.fillWidth: true
-                implicitHeight: Math.min(previewList.contentHeight, 120) + 2
+                Layout.fillHeight: true
+                Layout.minimumHeight: Math.min(previewList.contentHeight, 2 * rowHeight) + 2
+                Layout.preferredHeight: Math.min(previewList.contentHeight, 120) + 2
+                Layout.maximumHeight: Layout.preferredHeight
                 color: Theme.field
                 border.width: 1
                 border.color: Theme.line
@@ -341,6 +345,7 @@ Pane {
             visible: root.controller.hasGraph
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: count > 0 ? Math.min(count, 3) * contentHeight / count : 0
             clip: true
             model: root.rows
             boundsBehavior: Flickable.StopAtBounds

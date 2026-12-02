@@ -433,7 +433,7 @@ ApplicationWindow {
         dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnBottom, nodeGraphDock,
                                   Qt.size(0, Math.round(dockingArea.height * 0.4)))
         dockingArea.addDockWidget(nodeSourcesDock, KDDW.KDDockWidgets.Location_OnBottom, videoDock,
-                                  Qt.size(0, Math.round(dockingArea.height * 0.42)))
+                                  Qt.size(0, Math.round(dockingArea.height * 0.54)))
     }
     function setNodeEffects(on) {
         if (on === root.workspaceLayout.nodeEffects)

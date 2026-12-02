@@ -1,6 +1,7 @@
 #include "node_effects_controller.h"
 
 #include "hikari/application/edit_session.h"
+#include "hikari/application/node_effects.h"
 #include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/application/typesetting_graphs.h"
@@ -21,6 +22,8 @@ using namespace hikari;
 using ui::NodeEffectsController;
 
 namespace {
+
+constexpr QSize kSourceLinesAt1280x800{640, 356};
 
 core::Document fixture()
 {
@@ -187,6 +190,38 @@ private slots:
         QTRY_VERIFY(item(QStringLiteral("nodeSourcesNotFound"))->isVisible());
         click(QStringLiteral("nodeSourceTick_0"));
         QTRY_VERIFY(!item(QStringLiteral("nodeSourcesNotFound"))->isVisible());
+    }
+
+    void atTheSourceLinesSizeOf1280x800TheListKeepsThreeRowsUnderTheFiltersAndTheWarning()
+    {
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        const core::LineId graphLine{controller().current()};
+        const core::LineRecord *line = nullptr, *first = nullptr;
+        for (const core::LineRecord *l : m_session->document().lines()) {
+            if (l->id == graphLine)
+                line = l;
+            if (!first && application::isTypesettingSource(*l))
+                first = l;
+        }
+        auto graph = application::parseGraph(std::string(line->text.begin(), line->text.end()));
+        QVERIFY(graph);
+        graph->sources = {application::lineRef(*first), application::GraphLineRef{"0:09:00.00", "0:09:01.00", "Romaji", "0123456789abcdef"}};
+        QVERIFY(application::editGraph(*m_session, graphLine, *graph).has_value());
+        controller().refresh();
+        showPanel();
+        m_view->resize(kSourceLinesAt1280x800);
+        QTRY_VERIFY(item(QStringLiteral("nodeSourcesNotFound"))->isVisible());
+        QTRY_VERIFY(item(QStringLiteral("nodePreviewLines"))->property("count").toInt() > 2);
+        QQuickItem *root = m_view->rootObject();
+        QQuickItem *list = item(QStringLiteral("nodeSourceList"));
+        QQuickItem *row = item(QStringLiteral("nodeSource_0"));
+        QQuickItem *actions = item(QStringLiteral("nodeSourceChooseAll"));
+        QVERIFY(list && row && actions);
+        QTRY_VERIFY2(list->height() >= 3 * row->height(), qPrintable(QString::number(list->height())));
+        QVERIFY(actions->mapToItem(root, QPointF(0, actions->height())).y() + 4 <= list->mapToItem(root, QPointF(0, 0)).y());
+        QVERIFY(list->mapToItem(root, QPointF(0, list->height())).y() <= root->height());
+        QQuickItem *preview = item(QStringLiteral("nodePreviewLines"));
+        QVERIFY(preview->height() >= 2 * preview->property("contentHeight").toReal() / preview->property("count").toInt() - 1);
     }
 };
 
