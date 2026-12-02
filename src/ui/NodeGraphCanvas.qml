@@ -18,9 +18,16 @@ Pane {
     readonly property size minimumSize: Qt.size(320, 240)
     readonly property Item toolbar: headerBar
 
-    readonly property int nodeWidth: 156
-    readonly property int headerHeight: 30
-    readonly property int rowHeight: 20
+    readonly property int nodeWidth: 180
+    readonly property int widestNode: 260
+    readonly property int headerHeight: 26
+    readonly property int rowHeight: 22
+    readonly property var widths: {
+        const out = {}
+        for (const n of controller.nodes)
+            out[n.id] = fittedWidth(n)
+        return out
+    }
     readonly property int gridStep: 20
     property real zoom: 1
     property real panX: 40
@@ -58,10 +65,29 @@ Pane {
         return n.folds && !unfolded[n.id] ? n.outputs.filter(o => o.wired) : n.outputs
     }
     function rowCount(n) {
+        if (n.collapsed)
+            return 0
         return n.fields.length + luaRows(n) + n.inputs.length + shownOutputs(n).length + (foldable(n) ? 1 : 0)
     }
+    function fieldName(name) {
+        return name.charAt(0).toUpperCase() + name.slice(1)
+    }
+    function fittedWidth(n) {
+        let need = 16 + (n.problem ? 20 : 0) + titleMetrics.advanceWidth(n.title !== "" ? n.title : n.type) + 12 + idMetrics.advanceWidth(n.id)
+                   + (n.bypass ? bypassedMetrics.advanceWidth(bypassedText) + 20 : 0)
+        for (const f of n.fields)
+            need = Math.max(need, 16 + textMetrics.advanceWidth(fieldName(f.name)) + 12 + monoMetrics.advanceWidth(f.text))
+        for (const i of n.inputs)
+            need = Math.max(need, 18 + textMetrics.advanceWidth(i.name) + (i.constant !== "" ? 12 + monoMetrics.advanceWidth(i.constant) : 0))
+        for (const o of n.outputs)
+            need = Math.max(need, 18 + textMetrics.advanceWidth(o.name))
+        return Math.min(widestNode, Math.max(nodeWidth, Math.ceil(need / gridStep) * gridStep))
+    }
+    function widthOf(n) {
+        return widths[n.id] ?? nodeWidth
+    }
     function nodeHeight(n) {
-        return headerHeight + rowCount(n) * rowHeight + 6
+        return n.collapsed ? headerHeight : headerHeight + rowCount(n) * rowHeight + 6
     }
     function position(n) {
         const at = positions[n.id] ?? Qt.point(n.x, n.y)
@@ -74,7 +100,7 @@ Pane {
         const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x), top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y)
         return controller.nodes.filter(n => {
             const p = position(n)
-            return p.x <= right && p.x + nodeWidth >= left && p.y <= bottom && p.y + nodeHeight(n) >= top
+            return p.x <= right && p.x + widthOf(n) >= left && p.y <= bottom && p.y + nodeHeight(n) >= top
         }).map(n => n.id)
     }
     function selectBox(ids, modifiers) {
@@ -103,16 +129,20 @@ Pane {
     }
     function inputPoint(n, name) {
         const p = position(n)
+        if (n.collapsed)
+            return Qt.point(p.x, p.y + headerHeight / 2)
         const i = Math.max(0, n.inputs.findIndex(x => x.name === name))
         return Qt.point(p.x, p.y + headerHeight + (n.fields.length + luaRows(n) + i + 0.5) * rowHeight)
     }
     function outputPoint(n, name) {
         const p = position(n)
+        if (n.collapsed)
+            return Qt.point(p.x + widthOf(n), p.y + headerHeight / 2)
         const outs = shownOutputs(n)
         let i = outs.findIndex(x => x.name === name)
         if (i < 0)
             i = outs.length
-        return Qt.point(p.x + nodeWidth, p.y + headerHeight + (n.fields.length + luaRows(n) + n.inputs.length + i + 0.5) * rowHeight)
+        return Qt.point(p.x + widthOf(n), p.y + headerHeight + (n.fields.length + luaRows(n) + n.inputs.length + i + 0.5) * rowHeight)
     }
     function toWorld(point) {
         return Qt.point((point.x - panX) / zoom, (point.y - panY) / zoom)
@@ -120,7 +150,7 @@ Pane {
     function inputAt(world) {
         for (const n of controller.nodes) {
             const p = position(n)
-            if (world.x < p.x - 10 || world.x > p.x + nodeWidth || world.y < p.y || world.y > p.y + nodeHeight(n))
+            if (world.x < p.x - 10 || world.x > p.x + widthOf(n) || world.y < p.y || world.y > p.y + nodeHeight(n))
                 continue
             const row = Math.floor((world.y - p.y - headerHeight) / rowHeight) - n.fields.length - luaRows(n)
             return { node: n.id, port: row >= 0 && row < n.inputs.length ? n.inputs[row].name : "" }
@@ -230,7 +260,7 @@ Pane {
         viewport.forceActiveFocus()
     }
     function landing(card) {
-        const middle = Qt.point(card.x + nodeWidth / 2, card.y + headerHeight / 2)
+        const middle = Qt.point(card.x + card.width / 2, card.y + headerHeight / 2)
         const w = wireAt(middle, card.node.id)
         return w && controller.fitsOnWire(card.node.id, w.fromNode, w.fromPort, w.toNode, w.toPort) ? w : null
     }
@@ -253,6 +283,9 @@ Pane {
     function portColour(type) {
         return Theme.ports[type] ?? Theme.muted
     }
+    function wireColour(type) {
+        return Theme.highContrast ? Theme.text : portColour(type)
+    }
     function announcement(n) {
         const wired = n.inputs.filter(p => p.wired).length
         //: A node on the canvas for a screen reader: "Choose, palette: 1 of 1 inputs wired"
@@ -274,7 +307,7 @@ Pane {
     }
     function centre(n) {
         const p = position(n)
-        return Qt.point(p.x + nodeWidth / 2, p.y + nodeHeight(n) / 2)
+        return Qt.point(p.x + widthOf(n) / 2, p.y + nodeHeight(n) / 2)
     }
     function centreOn(id) {
         const n = nodeById(id)
@@ -287,7 +320,7 @@ Pane {
     function ensureVisible(n) {
         const p = position(n)
         const left = p.x * zoom + panX, top = p.y * zoom + panY
-        const right = left + nodeWidth * zoom, bottom = top + nodeHeight(n) * zoom
+        const right = left + widthOf(n) * zoom, bottom = top + nodeHeight(n) * zoom
         if (left < 0 || top < 0 || right > viewport.width || bottom > viewport.height)
             centreOn(n.id)
     }
@@ -354,9 +387,20 @@ Pane {
         const n = controller.selection.length === 1 ? nodeById(controller.selected) : null
         return n && n.known && !n.type.startsWith("plugin:") ? n : null
     }
+    function everyChosen(flag) {
+        return controller.selection.length > 0 && controller.selection.every(id => nodeById(id)?.[flag] === true)
+    }
+    function toggleBypass() {
+        controller.setBypassed(controller.selection, !everyChosen("bypass"))
+    }
+    function toggleCollapse() {
+        controller.setCollapsed(controller.selection, !everyChosen("collapsed"))
+    }
     function claims(symbol) {
         switch (symbol) {
         case "": return false
+        case "NODE_GRAPH_BYPASS":
+        case "NODE_GRAPH_COLLAPSE": return editable && controller.selection.length > 0
         case "NODE_GRAPH_ABOUT": return describedNode() !== null
         case "NODE_GRAPH_RENAME": return editable && controller.selection.length === 1
         case "NODE_GRAPH_COPY": return controller.selection.length > 0
@@ -370,6 +414,7 @@ Pane {
         if (!controller.hasGraph)
             return false
         const edits = ["NODE_GRAPH_ADD_NODE", "NODE_GRAPH_DELETE", "NODE_GRAPH_GROUP", "NODE_GRAPH_RENAME", "NODE_GRAPH_CUT",
+                       "NODE_GRAPH_BYPASS", "NODE_GRAPH_COLLAPSE",
                        "NODE_GRAPH_PASTE", "NODE_GRAPH_DUPLICATE", "NODE_GRAPH_MOVE_LEFT",
                        "NODE_GRAPH_MOVE_RIGHT", "NODE_GRAPH_MOVE_UP", "NODE_GRAPH_MOVE_DOWN"]
         if (edits.indexOf(symbol) >= 0 && !editable)
@@ -400,6 +445,16 @@ Pane {
             break
         }
         case "NODE_GRAPH_GROUP": controller.groupSelection(); break
+        case "NODE_GRAPH_BYPASS":
+            if (controller.selection.length === 0)
+                return false
+            toggleBypass()
+            break
+        case "NODE_GRAPH_COLLAPSE":
+            if (controller.selection.length === 0)
+                return false
+            toggleCollapse()
+            break
         case "NODE_GRAPH_ENTER_GROUP": {
             const n = nodeById(controller.selected)
             if (!n || !n.group)
@@ -437,7 +492,7 @@ Pane {
             const p = position(n)
             left = Math.min(left, p.x)
             top = Math.min(top, p.y)
-            right = Math.max(right, p.x + nodeWidth)
+            right = Math.max(right, p.x + widthOf(n))
             bottom = Math.max(bottom, p.y + nodeHeight(n))
         }
         const z = Math.min(1, Math.max(0.25, Math.min((viewport.width - 60) / (right - left),
@@ -562,6 +617,40 @@ Pane {
         function onChanged() { grid.requestPaint(); wires.requestPaint() }
     }
 
+    Label {
+        id: fontSource
+        visible: false
+    }
+    FontMetrics {
+        id: textMetrics
+        font: fontSource.font
+    }
+    readonly property string bypassedText: qsTr("Bypassed")
+    FontMetrics {
+        id: bypassedMetrics
+        font: TypeRoles.sized(fontSource.font, 10, Font.Normal)
+    }
+    FontMetrics {
+        id: titleMetrics
+        font: TypeRoles.sized(fontSource.font, TypeRoles.bodySize, Font.DemiBold)
+    }
+    FontMetrics {
+        id: monoMetrics
+        font: {
+            const f = TypeRoles.sized(fontSource.font, TypeRoles.bodySize, Font.Normal)
+            f.family = "monospace"
+            return f
+        }
+    }
+    FontMetrics {
+        id: idMetrics
+        font: {
+            const f = TypeRoles.sized(fontSource.font, 11, Font.Normal)
+            f.family = "monospace"
+            return f
+        }
+    }
+
     RowLayout {
         id: headerBar
         objectName: "nodeGraphHeader"
@@ -649,10 +738,30 @@ Pane {
         }
     }
 
+    LuaTrustBar {
+        id: trustBar
+        objectName: "nodeTrustBar"
+        visible: root.controller.hasGraph && root.controller.hasLua && !root.controller.trusted
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: implicitHeight
+        asking: root.controller.luaNodes.length === 1
+                //: Details of the Lua trust bar: the id of the graph's Lua node, e.g. "In this graph, Lua code runs in the node “sweep”."
+                ? qsTr("In this graph, Lua code runs in the node “%1”.").arg(root.controller.luaNodes[0])
+                //: Details of the Lua trust bar: the ids of the graph's Lua nodes, joined by ”, “ as in "the nodes “sweep”, “glow”."
+                : qsTr("In this graph, Lua code runs in the nodes “%1”.").arg(root.controller.luaNodes.join("”, “"))
+        onTrustRequested: root.controller.trustDocument()
+        onGuideRequested: root.controller.openTrustGuide()
+    }
+
     Item {
         id: viewport
         objectName: "nodeCanvas"
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: trustBar.bottom
+        anchors.bottom: parent.bottom
         clip: true
         visible: root.controller.hasGraph
         focus: true
@@ -664,7 +773,7 @@ Pane {
 
         Rectangle {
             anchors.fill: parent
-            color: Theme.field
+            color: Theme.background
         }
         Canvas {
             id: grid
@@ -675,8 +784,8 @@ Pane {
                 const step = root.gridStep * root.zoom
                 if (step < 6)
                     return
-                ctx.fillStyle = Theme.line
-                const size = Math.max(1, Math.round(root.zoom * 1.5))
+                ctx.fillStyle = Theme.highContrast ? Theme.line : Qt.alpha(Theme.muted, 0.35)
+                const size = Math.max(1, Math.round(root.zoom))
                 for (let x = ((root.panX % step) + step) % step; x < width; x += step)
                     for (let y = ((root.panY % step) + step) % step; y < height; y += step)
                         ctx.fillRect(Math.round(x), Math.round(y), size, size)
@@ -797,14 +906,14 @@ Pane {
                         continue
                     const thick = chosen.indexOf(w.fromNode) >= 0 || chosen.indexOf(w.toNode) >= 0
                     const marked = root.sameWire(w, root.selectedWire) || root.sameWire(w, root.landingWire)
-                    const width = thick ? 3 : marked || root.sameWire(w, root.hoveredWire) ? 2.4 : 1.5
+                    const width = thick || marked || root.sameWire(w, root.hoveredWire) ? 2.4 : 1.6
                     draw(ctx, root.outputPoint(a, w.fromPort), root.inputPoint(b, w.toPort),
-                         marked ? Theme.accent : root.portColour(w.type), width)
+                         marked || thick ? Theme.accent : root.wireColour(w.type), width)
                 }
                 if (p && nodes[p.fromNode]) {
                     const refused = root.target && root.target.problem !== ""
                     draw(ctx, root.outputPoint(nodes[p.fromNode], p.fromPort), Qt.point(p.x, p.y),
-                         refused ? Theme.danger : root.portColour(p.type), 2)
+                         refused ? Theme.danger : root.wireColour(p.type), 2)
                 }
             }
         }
@@ -830,8 +939,10 @@ Pane {
                         x: root.follows(card.node.id) ? root.dragBy.dx : 0
                         y: root.follows(card.node.id) ? root.dragBy.dy : 0
                     }
-                    width: root.nodeWidth
+                    width: root.widthOf(node)
                     height: root.nodeHeight(node)
+                    z: chosen ? 1 : 0
+                    readonly property real faded: node.bypass ? 0.5 : 1
                     onXChanged: moved()
                     onYChanged: moved()
                     function moved() {
@@ -853,11 +964,37 @@ Pane {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 4
-                        color: Theme.raised
+                        radius: 6
+                        color: Theme.panel
+                        opacity: card.faded
+                    }
+                    Rectangle {
+                        objectName: "nodeEdge_" + card.node.id
+                        anchors.fill: parent
+                        radius: 6
+                        color: "transparent"
                         border.width: card.chosen || card.node.problem ? 2 : 1
-                        border.color: !card.node.known ? "transparent"
+                        border.color: !card.node.known || (card.node.bypass && !card.chosen && !card.node.problem) ? "transparent"
                                       : card.node.problem ? Theme.danger : card.chosen ? Theme.accent : Theme.line
+                    }
+                    Canvas {
+                        objectName: "nodeBypassEdge_" + card.node.id
+                        readonly property color edge: Theme.muted
+                        visible: card.node.bypass && card.node.known && !card.chosen && !card.node.problem
+                        anchors.fill: parent
+                        onEdgeChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.setLineDash([4, 3])
+                            ctx.lineWidth = 1
+                            ctx.strokeStyle = edge
+                            ctx.beginPath()
+                            ctx.roundedRect(0.5, 0.5, width - 1, height - 1, 6, 6)
+                            ctx.stroke()
+                        }
                     }
                     Canvas {
                         objectName: "nodeUnknown_" + card.node.id
@@ -918,22 +1055,63 @@ Pane {
                             }
                         }
                     }
-                    Column {
+                    Item {
+                        objectName: "nodeTitleRow_" + card.node.id
                         x: 8
-                        y: 4
                         width: parent.width - 16
+                        height: root.headerHeight
+                        Icon {
+                            id: problemMark
+                            objectName: "nodeProblemMark_" + card.node.id
+                            visible: card.node.problem
+                            anchors.verticalCenter: parent.verticalCenter
+                            iconRole: "notice-warning"
+                            size: 14
+                            color: Theme.danger
+                            accentColor: Theme.danger
+                        }
                         Label {
-                            width: parent.width
+                            objectName: "nodeTitle_" + card.node.id
+                            opacity: card.faded
+                            x: problemMark.visible ? problemMark.width + 6 : 0
+                            width: (bypassChip.visible ? bypassChip.x : idLabel.x) - x - 8
+                            anchors.verticalCenter: parent.verticalCenter
                             text: card.node.title !== "" ? card.node.title : card.node.type
-                            font.bold: true
+                            font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                         }
+                        Rectangle {
+                            id: bypassChip
+                            objectName: "nodeBypassed_" + card.node.id
+                            visible: card.node.bypass
+                            x: idLabel.x - width - 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: bypassLabel.implicitWidth + 10
+                            height: bypassLabel.implicitHeight + 2
+                            radius: 3
+                            color: Theme.raised
+                            border.width: 1
+                            border.color: Theme.line
+                            Label {
+                                id: bypassLabel
+                                anchors.centerIn: parent
+                                text: root.bypassedText
+                                font: bypassedMetrics.font
+                                color: Theme.muted
+                                textFormat: Text.PlainText
+                            }
+                        }
                         Label {
+                            id: idLabel
+                            objectName: "nodeId_" + card.node.id
                             visible: root.renaming !== card.node.id
-                            width: parent.width
+                            opacity: card.faded
+                            x: parent.width - width
+                            width: Math.min(implicitWidth, parent.width / 2)
+                            anchors.verticalCenter: parent.verticalCenter
                             text: card.node.id
-                            font.pixelSize: 11
+                            font: idMetrics.font
                             color: Theme.muted
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
@@ -942,7 +1120,7 @@ Pane {
                     Loader {
                         active: root.renaming === card.node.id
                         x: 4
-                        y: 16
+                        y: 2
                         z: 2
                         width: parent.width - 8
                         sourceComponent: Column {
@@ -1003,36 +1181,61 @@ Pane {
                             }
                         }
                     }
-                    Icon {
-                        visible: card.node.problem
-                        x: parent.width - width - 6
-                        y: 6
-                        iconRole: "problem"
-                        size: 14
-                        color: Theme.danger
-                        accentColor: Theme.danger
+                    NodePort {
+                        objectName: "nodeCollapsedInput_" + card.node.id
+                        visible: card.node.collapsed && card.node.inputs.length > 0
+                        opacity: card.faded
+                        x: -width / 2
+                        y: (root.headerHeight - height) / 2
+                        type: card.node.inputs.length > 0 ? card.node.inputs[0].type : "Any"
+                    }
+                    NodePort {
+                        objectName: "nodeCollapsedOutput_" + card.node.id
+                        visible: card.node.collapsed && card.node.outputs.length > 0
+                        opacity: card.faded
+                        x: parent.width - width / 2
+                        y: (root.headerHeight - height) / 2
+                        type: card.node.outputs.length > 0 ? card.node.outputs[0].type : "Any"
                     }
                     Column {
+                        objectName: "nodeRows_" + card.node.id
+                        visible: !card.node.collapsed
+                        opacity: card.faded
                         y: root.headerHeight
                         width: parent.width
                         Repeater {
                             model: card.node.fields
-                            delegate: Label {
+                            delegate: Item {
+                                id: fieldRow
                                 required property var modelData
-                                x: 8
-                                width: root.nodeWidth - 16
+                                width: card.width
                                 height: root.rowHeight
-                                verticalAlignment: Text.AlignVCenter
-                                elide: Text.ElideRight
-                                textFormat: Text.StyledText
-                                text: Qt.escapeHtml(modelData.name.charAt(0).toUpperCase() + modelData.name.slice(1))
-                                      + " <font color=\"" + Theme.muted + "\">" + Qt.escapeHtml(modelData.text) + "</font>"
+                                Label {
+                                    id: fieldName
+                                    x: 8
+                                    width: Math.min(implicitWidth, parent.width - 16)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    text: root.fieldName(fieldRow.modelData.name)
+                                }
+                                Label {
+                                    x: fieldName.x + fieldName.width + 12
+                                    width: parent.width - x - 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    horizontalAlignment: Text.AlignRight
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    font: monoMetrics.font
+                                    color: Theme.muted
+                                    text: fieldRow.modelData.text
+                                }
                             }
                         }
                         Label {
                             visible: card.node.lua
                             x: 8
-                            width: root.nodeWidth - 16
+                            width: card.width - 16
                             height: visible ? root.rowHeight : 0
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
@@ -1050,7 +1253,7 @@ Pane {
                                     && !(root.pending.detachNode === card.node.id && root.pending.detachPort === modelData.name)
                                     && root.controller.wireProblem(root.pending.fromNode, root.pending.fromPort, card.node.id, modelData.name) !== ""
                                 objectName: "nodeInput_" + card.node.id + "_" + modelData.name
-                                width: root.nodeWidth
+                                width: card.width
                                 height: root.rowHeight
                                 opacity: refused ? 0.35 : 1
                                 NodePort {
@@ -1060,14 +1263,26 @@ Pane {
                                     hollow: !inputRow.modelData.wired && inputRow.modelData.constant !== ""
                                 }
                                 Label {
+                                    id: inputName
                                     x: 10
-                                    width: parent.width - 18
+                                    width: Math.min(implicitWidth, parent.width - 18)
                                     anchors.verticalCenter: parent.verticalCenter
                                     elide: Text.ElideRight
-                                    textFormat: Text.StyledText
-                                    text: Qt.escapeHtml(inputRow.modelData.name)
-                                          + (inputRow.modelData.constant !== ""
-                                             ? " <font color=\"" + Theme.muted + "\">" + Qt.escapeHtml(inputRow.modelData.constant) + "</font>" : "")
+                                    textFormat: Text.PlainText
+                                    text: inputRow.modelData.name
+                                }
+                                Label {
+                                    objectName: "nodeConstant_" + card.node.id + "_" + inputRow.modelData.name
+                                    visible: inputRow.modelData.constant !== ""
+                                    x: inputName.x + inputName.width + 12
+                                    width: parent.width - x - 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    horizontalAlignment: Text.AlignRight
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    font: monoMetrics.font
+                                    color: Theme.muted
+                                    text: inputRow.modelData.constant
                                 }
                                 TapHandler {
                                     acceptedButtons: Qt.RightButton
@@ -1095,7 +1310,7 @@ Pane {
                                 id: outputRow
                                 required property var modelData
                                 objectName: "nodeOutput_" + card.node.id + "_" + modelData.name
-                                width: root.nodeWidth
+                                width: card.width
                                 height: root.rowHeight
                                 Label {
                                     x: 8
@@ -1135,7 +1350,7 @@ Pane {
                             objectName: "nodeFold_" + card.node.id
                             visible: root.foldable(card.node)
                             x: 8
-                            width: root.nodeWidth - 16
+                            width: card.width - 16
                             height: visible ? root.rowHeight : 0
                             horizontalAlignment: Text.AlignRight
                             verticalAlignment: Text.AlignVCenter
@@ -1238,6 +1453,15 @@ Pane {
                 event.accepted = true
             }
         }
+    }
+
+    Rectangle {
+        objectName: "nodeCanvasDim"
+        parent: viewport
+        anchors.fill: parent
+        z: 3.5
+        visible: trustBar.visible
+        color: Qt.alpha(Theme.background, 0.5)
     }
 
     NodeMinimap {

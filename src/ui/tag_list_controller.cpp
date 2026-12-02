@@ -1,6 +1,7 @@
 #include "tag_list_controller.h"
 
 #include "hikari/application/plugin_content.h"
+#include "hikari/core/snippet.h"
 
 #include <QCoreApplication>
 #include <QFontMetricsF>
@@ -97,66 +98,6 @@ constexpr std::array<const char *, core::taglist::kEntryCount> kDescriptions{{
 std::u16string u16(const QString &s)
 {
     return s.toStdU16String();
-}
-
-struct Expanded {
-    QString text;
-    int caret = 0;
-};
-
-Expanded withDefaultsAndCaretAtFirstStop(const QString &insert)
-{
-    Expanded out;
-    int first = -1, last = -1;
-    for (qsizetype i = 0; i < insert.size(); ++i) {
-        const QChar c = insert.at(i);
-        if (c == u'\\' && i + 1 < insert.size() && (insert.at(i + 1) == u'$' || insert.at(i + 1) == u'}')) {
-            out.text += insert.at(++i);
-            continue;
-        }
-        if (c != u'$' || i + 1 >= insert.size()) {
-            out.text += c;
-            continue;
-        }
-        qsizetype j = i + 1;
-        const bool braced = insert.at(j) == u'{';
-        if (braced)
-            ++j;
-        const qsizetype digits = j;
-        while (j < insert.size() && insert.at(j).isDigit())
-            ++j;
-        if (j == digits) {
-            out.text += c;
-            continue;
-        }
-        const int stop = insert.mid(digits, j - digits).toInt();
-        QString fallback;
-        if (braced) {
-            if (j < insert.size() && insert.at(j) == u':') {
-                const qsizetype close = insert.indexOf(u'}', j);
-                if (close < 0) {
-                    out.text += c;
-                    continue;
-                }
-                fallback = insert.mid(j + 1, close - j - 1);
-                j = close;
-            }
-            if (j >= insert.size() || insert.at(j) != u'}') {
-                out.text += c;
-                continue;
-            }
-            ++j;
-        }
-        const int at = static_cast<int>(out.text.size());
-        if (stop == 1 && first < 0)
-            first = at;
-        if (stop == 0 && last < 0)
-            last = at;
-        out.text += fallback;
-        i = j - 1;
-    }
-    out.caret = first >= 0 ? first : last >= 0 ? last : static_cast<int>(out.text.size());
-    return out;
 }
 
 QString qs(const std::u8string &s)
@@ -427,9 +368,14 @@ QVariantMap TagListController::put(const QString &text, int caret)
         close();
         if (row.to > text.size())
             return {};
-        const Expanded inserted = row.snippet ? withDefaultsAndCaretAtFirstStop(row.insert) : Expanded{row.insert, static_cast<int>(row.insert.size())};
-        return {{QStringLiteral("text"), text.left(row.from) + inserted.text + text.mid(row.to)},
-                {QStringLiteral("caret"), row.from + inserted.caret}};
+        if (!row.snippet)
+            return {{QStringLiteral("text"), text.left(row.from) + row.insert + text.mid(row.to)},
+                    {QStringLiteral("caret"), row.from + static_cast<int>(row.insert.size())}};
+        const core::snippet::Expansion inserted = core::snippet::expand(u16(row.insert));
+        return {{QStringLiteral("text"), text.left(row.from) + QString::fromStdU16String(inserted.text) + text.mid(row.to)},
+                {QStringLiteral("caret"), row.from + static_cast<int>(inserted.stops.front().places.front().from)},
+                {QStringLiteral("snippet"), row.insert},
+                {QStringLiteral("snippetAt"), row.from}};
     }
     const auto put = m_completion.put(u16(text), static_cast<std::size_t>(std::max(0, caret)));
     if (!put)
@@ -523,8 +469,6 @@ double TagListController::popupWidth(const QFont &font) const
         width = std::max(width, metrics.horizontalAdvance(rowText(entry)));
     width += 18;
     const auto *list = m_completion.list();
-    if (list && list->count() > static_cast<std::size_t>(core::taglist::kMaxVisible))
-        width += 20;
     for (const ProviderRow &row : m_provided)
         width = std::max(width, metrics.horizontalAdvance(row.label) + 24 +
                                     metrics.horizontalAdvance(row.detail.isEmpty() ? row.source : row.detail + QStringLiteral(" · ") + row.source));

@@ -433,10 +433,11 @@ TEST(PluginManifest, SnippetsRead)
     json["contributes"] = *Json::parse(R"j({"snippets": [
         {"id": "fade", "title": "Fade in and out", "prefix": "\\fad", "insert": "\\fad(${1:200},${2:200})$0",
          "description": "Milliseconds in, then out"},
-        {"id": "move", "title": "Move", "prefix": "\\move", "insert": "\\move($1,$2,$3,$4)"}]})j");
+        {"id": "move", "title": "Move", "prefix": "\\move", "insert": "\\move($1,$2,$3,$4)"},
+        {"id": "transform", "title": "Transform", "prefix": "\\t", "insert": "\\t(${1:${2:0},${3:500},}${4:\\blur2})"}]})j");
     const auto m = parse(json);
     ASSERT_TRUE(m) << m.error().at << ": " << m.error().detail;
-    ASSERT_EQ(m->snippets.size(), 2u);
+    ASSERT_EQ(m->snippets.size(), 3u);
     EXPECT_EQ(m->snippets[0].id, "fade");
     EXPECT_EQ(m->snippets[0].title, "Fade in and out");
     EXPECT_EQ(m->snippets[0].prefix, "\\fad");
@@ -471,6 +472,7 @@ TEST(PluginManifest, SnippetsWithBadPrefixesOrStopsAreRefused)
     }
     for (const auto &[insert, detail] : std::initializer_list<std::pair<const char *, const char *>>{
              {R"j(\\fad(${1:200)j", "\"${\" has no closing \"}\""},
+             {R"j(\\t(${1:${2:0},500))j", "\"${\" has no closing \"}\""},
              {R"j(\\pos(${x}))j", "\"${\" needs a stop number from 0 to 9"},
              {R"j(\\pos($10))j", "stops run from $0 to $9"},
              {R"j(\\pos(${12:3}))j", "stops run from $0 to $9"}}) {

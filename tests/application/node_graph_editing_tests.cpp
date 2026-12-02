@@ -208,6 +208,27 @@ TEST(NodeGraphEditing, MovingSeveralNodesLeavesTheOthers)
     EXPECT_EQ(moved.nodes[2].at, graph.nodes[2].at);
 }
 
+TEST(NodeGraphEditing, BypassAndCollapseAreSetOnTheChosenNodesOnly)
+{
+    NodeGraph graph;
+    graph.nodes.push_back({"fade", "tags.fade"});
+    graph.nodes.push_back({"fade2", "tags.fade"});
+    graph.nodes.push_back({"fade3", "tags.fade"});
+    const std::vector<std::string> two{"fade", "fade3"};
+    const NodeGraph bypassed = withNodesBypassed(graph, two, true);
+    EXPECT_TRUE(bypassed.nodes[0].bypass);
+    EXPECT_FALSE(bypassed.nodes[1].bypass);
+    EXPECT_TRUE(bypassed.nodes[2].bypass);
+    EXPECT_FALSE(bypassed.nodes[0].collapsed);
+    EXPECT_FALSE(withNodesBypassed(bypassed, two, false).nodes[2].bypass);
+
+    const NodeGraph collapsed = withNodesCollapsed(graph, std::vector<std::string>{"fade2"}, true);
+    EXPECT_FALSE(collapsed.nodes[0].collapsed);
+    EXPECT_TRUE(collapsed.nodes[1].collapsed);
+    EXPECT_FALSE(collapsed.nodes[1].bypass);
+    EXPECT_FALSE(withNodesCollapsed(collapsed, std::vector<std::string>{"fade2"}, false).nodes[1].collapsed);
+}
+
 TEST(NodeGraphEditing, AFieldIsSetOnSeveralNodesOrTakenOffThem)
 {
     NodeGraph graph;

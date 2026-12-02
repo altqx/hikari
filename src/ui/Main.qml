@@ -88,6 +88,7 @@ ApplicationWindow {
     required property var review
     required property var agent
     required property var inlineAi
+    required property var skills
     required property var hotkeys
     required property var settingsImport
     required property VisualToolsController visualTools
@@ -840,6 +841,7 @@ ApplicationWindow {
         root.sendShrinkableWidth()
     }
     readonly property int sideBarsWidth: (root.leftSideBarShown ? leftSideBar.width : 0) + (root.rightSideBarShown ? rightSideBar.width : 0)
+    property int sideBarRefits: 0
     readonly property int sideBarsLeast: ((root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)) * SideBarModel.minimumWidth
     onSideBarsWidthChanged: if (root.arrangementSettled) root.sendShrinkableWidth()
     property int sentShrinkableWidth: -1
@@ -850,7 +852,8 @@ ApplicationWindow {
     }
     function sideBarRoom() {
         const shown = (root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)
-        const middleLeast = root.arrangementSettled ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
+        const middleLeast = root.arrangementSettled && root.sideBarRefits >= 0
+                            ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
         return Math.floor(Math.max(SideBarModel.minimumWidth, (root.width - middleLeast) / Math.max(1, shown)))
     }
     function sideBarWidth(width) {
@@ -1203,6 +1206,10 @@ ApplicationWindow {
     }
     Connections {
         target: Docking
+        function onLayoutMinimumChanged() {
+            if (root.arrangementSettled && Docking.layoutMinimumSize(dockingArea.uniqueName).width > dockingArea.width)
+                ++root.sideBarRefits
+        }
         function onLayoutChangeRefused() {
             if (root.lockRefusalShown)
                 return
@@ -2043,7 +2050,7 @@ ApplicationWindow {
         MenuSeparator {}
         FilterCheck {
             objectName: "filterBySelection"; command: "GRID_FILTER_BY_SELECTIONS"; bit: 2
-            text: qsTranslate("HikariSub.Grid", "Hide selected lines (filter)")
+            text: qsTranslate("HikariSub.Grid", "Filter hides selected lines")
         }
         FilterCheck {
             objectName: "filterByComments"; command: "GRID_FILTER_BY_DIALOGUES"; bit: 4; assOnly: true
@@ -5259,8 +5266,16 @@ ApplicationWindow {
         onCommitsTypingChanged: if (typingCommit.running) field.commitTyping()
         Component.onCompleted: sync()
         onTextChanged: {
-            if (syncing)
+            if (syncing) {
+                snippetWalk.end()
                 return
+            }
+            const mirrored = snippetWalk.edited(text, cursorPosition)
+            if (mirrored.text !== undefined) {
+                text = mirrored.text
+                cursorPosition = mirrored.caret
+                return
+            }
             Qt.callLater(field.report)
             if (commitsTyping)
                 typingCommit.restart()
@@ -5910,11 +5925,10 @@ ApplicationWindow {
                 MenuSeparator { visible: fieldAiMenu.shown; height: visible ? implicitHeight : 0 }
                 InlineAiMenu {
                     id: fieldAiMenu
-                    // MUST KILL: `field` here is InlineAiMenu's own property, which goes null when the field is destroyed first
-                    objectName: editMenu.objectName.replace(/Menu$/, "AiMenu")
+                    objectName: field.objectName + "AiMenu"
                     controller: root.inlineAi
                     editor: true
-                    field: field
+                    textField: field
                     shown: root.inlineAi.on && field.role === 0 && root.editor.hasLine
                     onChosen: ask => inlineAiBox.begin(ask, true, field)
                     onRepeatRequested: root.repeatInlineAi(true, field)
@@ -5955,13 +5969,17 @@ ApplicationWindow {
         onInputMethodComposingChanged: compositionEndedAt = inputMethodComposing ? -1 : Date.now()
         onActiveFocusChanged: {
             if (!activeFocus) {
+                snippetWalk.end()
                 compositionEndedAt = -1
                 if (typingCommit.running)
                     field.commitTyping()
             } else if (focusReason !== Qt.ActiveWindowFocusReason && focusReason !== Qt.PopupFocusReason)
                 root.lastTextField = field
         }
-        onPressed: compositionEndedAt = -1
+        onPressed: event => {
+            compositionEndedAt = -1
+            snippetWalk.pressedAt(positionAt(event.x, event.y))
+        }
         function compositionKey(event) {
             const mods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
             if (mods !== 0 || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter
@@ -6007,13 +6025,37 @@ ApplicationWindow {
             if (next && next !== field)
                 next.forceActiveFocus(reason)
         }
+        SnippetWalk {
+            id: snippetWalk
+        }
+        function walkTakes(event) {
+            if (!snippetWalk.active || field.inputMethodComposing)
+                return false
+            const mods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+            const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+            return (mods === 0 && (tab || event.key === Qt.Key_Escape)) || (mods === Qt.ShiftModifier && tab)
+        }
+        function walkKey(event) {
+            if (!field.walkTakes(event))
+                return false
+            tagListPopup.controller.close()
+            if (event.key === Qt.Key_Escape) {
+                snippetWalk.end()
+                return true
+            }
+            const forward = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier)
+            const stop = forward ? snippetWalk.next() : snippetWalk.previous()
+            field.select(stop.from, stop.to)
+            return true
+        }
         // Claimed whatever the platform's undo keys are, or on xcb Ctrl+Y reaches GLOBAL_REDO.
         function undoRedoKey(event) {
             return (event.modifiers & ~Qt.ShiftModifier) === Qt.ControlModifier
                    && (event.key === Qt.Key_Z || (event.key === Qt.Key_Y && !(event.modifiers & Qt.ShiftModifier)))
         }
         Keys.onShortcutOverride: event => event.accepted = field.compositionKey(event) || hotkeyAction(event) !== ""
-                                                           || tagListPopup.takesKey(event) || field.undoRedoKey(event)
+                                                           || tagListPopup.takesKey(event) || field.walkTakes(event)
+                                                           || field.undoRedoKey(event)
                                                            || root.timingKey(event, true) !== ""
         Keys.onPressed: event => {
             if (field.compositionKey(event)) {
@@ -6022,7 +6064,7 @@ ApplicationWindow {
                 return
             }
             field.compositionEndedAt = -1
-            if (tagListPopup.key(event)) {
+            if (tagListPopup.key(event) || field.walkKey(event)) {
                 event.accepted = true
                 return
             }
@@ -6030,6 +6072,7 @@ ApplicationWindow {
             const action = hotkeyAction(event)
             const plain = (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
             if (action !== "") {
+                snippetWalk.end()
                 root.runEditorHotkey(action, field)
                 event.accepted = true
             } else if (root.runTimingKey(event, true)) {
@@ -6056,6 +6099,7 @@ ApplicationWindow {
             id: tagListPopup
             field: field
             controller: root.editor.tagList
+            walk: snippetWalk
             enabled: root.editor.showTags && !field.readOnly
         }
     }
@@ -6701,6 +6745,9 @@ ApplicationWindow {
                     Accessible.role: Accessible.Graphic
                     Accessible.name: qsTranslate("HikariSub.Audio", "Audio display")
                     Accessible.description: root.audio.status
+                    onSplitHoverChanged: splitHover
+                                         ? StatusHelp.show(audioDisplay, qsTranslate("HikariSub.Audio", "Click to split here"))
+                                         : StatusHelp.hide(audioDisplay)
                 }
                 Item {
                     id: audioTapLane
@@ -8269,7 +8316,7 @@ ApplicationWindow {
                         objectName: "editorAiMenu"
                         controller: root.inlineAi
                         editor: true
-                        field: lineText
+                        textField: lineText
                         onChosen: ask => inlineAiBox.begin(ask, true, lineText)
                         onRepeatRequested: root.repeatInlineAi(true, lineText)
                         onSettingsRequested: root.openSettings("ai")
@@ -8981,7 +9028,10 @@ ApplicationWindow {
                     id: gridHeaderTools
                     objectName: "gridHeaderTools"
                     spacing: 8
+                    readonly property real leastWidth: gridFilterField.Layout.minimumWidth
+                        + (root.translationMode && root.shell.hasEditingTarget ? spacing + gridTranslationProgress.implicitWidth : 0)
                     GridFilterField {
+                        id: gridFilterField
                         shell: root.shell
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
@@ -8994,6 +9044,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
+                        id: gridTranslationProgress
                         objectName: "gridTranslationProgress"
                         visible: root.translationMode && root.shell.hasEditingTarget
                         //: %1 is the translated lines; %n all the lines that aren't comments.
@@ -9402,6 +9453,7 @@ ApplicationWindow {
                     automation: root.automation
                     onShowLineRequested: id => root.shell.activateLine(id)
                     onDetailsRequested: runId => root.openAutomationRun(runId)
+                    onTrustGuideRequested: root.nodeEffects.openTrustGuide()
                 }
             }
         }
@@ -11459,6 +11511,7 @@ ApplicationWindow {
                 crashReports: root.crashReports
                 ai: root.aiSettings
                 inlineAi: root.inlineAi
+                skills: root.skills
                 colourPicker: root.colourPicker
                 tagButtons: root.tagButtons
                 importer: root.settingsImport
@@ -11896,9 +11949,24 @@ ApplicationWindow {
 
     property bool framed: false
     property var waitingForFrame: []
+    property var idleTasks: []
+    Timer {
+        id: idleRunner
+        interval: 0
+        onTriggered: {
+            const task = root.idleTasks.shift()
+            if (root.idleTasks.length > 0)
+                start()
+            task()
+        }
+    }
+    function whenIdle(task) {
+        root.idleTasks.push(task)
+        idleRunner.start()
+    }
     function afterFirstFrame(task) {
         if (root.framed)
-            Qt.callLater(task)
+            root.whenIdle(task)
         else
             root.waitingForFrame.push(task)
     }
@@ -11908,7 +11976,7 @@ ApplicationWindow {
         function onFrameSwapped() {
             root.framed = true
             for (const task of root.waitingForFrame.splice(0))
-                Qt.callLater(task)
+                root.whenIdle(task)
         }
     }
 
@@ -11923,7 +11991,10 @@ ApplicationWindow {
             root.workspaceLayout.resumeMode("Karaoke")
         if (root.app.gettingStartedDue())
             root.afterFirstFrame(() => root.lazy(gettingStartedDialogLoader).openSetup())
-        root.afterFirstFrame(() => gridMenu.build())
+        root.afterFirstFrame(() => {
+            gridMenu.build()
+            root.prepareMenusFrom(0)
+        })
         if (root.shellWindow === 0 && root.automationReset?.due)
             Qt.callLater(() => root.lazy(automationResetDialogLoader).open())
         if (root.shellWindow === 0 && root.crashReports.pending.length > 0
@@ -12249,7 +12320,7 @@ ApplicationWindow {
         let built = false
         for (let i = 0; i < appMenus.count; ++i) {
             const menu = appMenus.menuAt(i)
-            built = built || !menu.lazyItems
+            built = built || !menu.lazyItems?.placed
             menu.build()
         }
         return built
@@ -12278,8 +12349,19 @@ ApplicationWindow {
             walk(appMenus.menuAt(i))
         return out
     }
+    Item {
+        id: unplacedMenuRows
+        visible: false
+    }
+    function prepareMenusFrom(index) {
+        if (index >= appMenus.count)
+            return
+        appMenus.menuAt(index).prepare(unplacedMenuRows)
+        root.whenIdle(() => root.prepareMenusFrom(index + 1))
+    }
     function commandMenus() {
-        root.buildAppMenus()
+        for (let i = 0; i < appMenus.count; ++i)
+            appMenus.menuAt(i).prepare(unplacedMenuRows)
         gridMenu.build()
         const symbolOf = new Map()
         const actions = root.globalActions()
@@ -12287,13 +12369,21 @@ ApplicationWindow {
             symbolOf.set(actions[s], s)
         const plain = text => text.replace(/&(&?)/g, "$1")
         const out = {}
+        const rowsOf = menu => {
+            if (menu.lazyItems && !menu.lazyItems.placed)
+                return menu.lazyItems.items
+            const rows = []
+            for (let i = 0; i < menu.count; ++i)
+                rows.push(menu.itemAt(i))
+            return rows
+        }
         const walk = (menu, path) => {
-            for (let i = 0; i < menu.count; ++i) {
-                const item = menu.itemAt(i)
+            for (const item of rowsOf(menu)) {
                 if (!item)
                     continue
-                if (item.subMenu) {
-                    walk(item.subMenu, path.concat(plain(item.subMenu.title)))
+                const subMenu = item instanceof Menu ? item : item.subMenu
+                if (subMenu) {
+                    walk(subMenu, path.concat(plain(subMenu.title)))
                     continue
                 }
                 const symbol = item.command || symbolOf.get(item.action)

@@ -100,7 +100,8 @@ ColumnLayout {
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
                 ToolTip.visible: labelHover.hovered && (editor.field.summary ?? "") !== ""
-                ToolTip.text: editor.field.summary ?? ""
+                // Qt's ToolTip guesses rich text from the first tag, so a summary without code goes in as plain text
+                ToolTip.text: (editor.field.summary ?? "").includes("`") ? CodeSpans.richText(editor.field.summary, Theme.raised) : editor.field.summary ?? ""
                 HoverHandler {
                     id: labelHover
                 }
@@ -240,7 +241,7 @@ ColumnLayout {
             IconToolButton {
                 objectName: "nodeDisconnect_" + editor.name
                 visible: editor.wired
-                iconRole: "remove"
+                iconRole: "node-disconnect"
                 text: qsTr("Disconnect")
                 enabled: editor.editable
                 onClicked: editor.controller.disconnectInput(editor.node, editor.name)

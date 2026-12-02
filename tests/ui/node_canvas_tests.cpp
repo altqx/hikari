@@ -1,4 +1,6 @@
 #include "node_effects_controller.h"
+#include "template_editor_controller.h"
+#include "theme.h"
 
 #include "hikari/application/edit_session.h"
 #include "hikari/application/hotkeys.h"
@@ -13,6 +15,7 @@
 #include <QQuickView>
 #include <QtTest>
 
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <optional>
@@ -21,6 +24,7 @@ Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
 
 using namespace hikari;
 using ui::NodeEffectsController;
+using ui::TemplateEditorController;
 
 namespace {
 
@@ -129,6 +133,7 @@ class NodeCanvasTests : public QObject {
         return onScreen(point.toPointF());
     }
 
+    QQuickItem *item(const QString &name) const { return named(m_view->contentItem(), name); }
     QObject *popup(const QString &name) const { return m_view->rootObject()->findChild<QObject *>(name); }
 
     void wireTwoNodes(QString &from, QString &to)
@@ -184,6 +189,21 @@ class NodeCanvasTests : public QObject {
         QVariant point;
         QMetaObject::invokeMethod(canvas(), "pastePoint", Q_RETURN_ARG(QVariant, point));
         return point.toPointF();
+    }
+
+    bool flagOf(const QString &id, const QString &flag) const
+    {
+        for (const QVariant &n : m_controller->nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == id)
+                return n.toMap().value(flag).toBool();
+        return false;
+    }
+
+    QVariantMap endsOf(const QVariantMap &wire) const
+    {
+        QVariant ends;
+        QMetaObject::invokeMethod(canvas(), "wireEnds", Q_RETURN_ARG(QVariant, ends), Q_ARG(QVariant, wire));
+        return ends.toMap();
     }
 
     QPointF positionOf(const QString &id) const
@@ -438,7 +458,7 @@ private slots:
         const QString b = controller().addNode(QStringLiteral("math.random"), 5300, 5000);
         const QString c = controller().addNode(QStringLiteral("math.random"), 5000, 5200);
         controller().commit();
-        showAtFullSize(b);
+        showAtFullSize(a);
         const QPointF panBefore(canvas()->property("panX").toDouble(), canvas()->property("panY").toDouble());
 
         drag(onScreen({4980, 4980}), onScreen({5310, 5010}), Qt::LeftButton, {}, [&] {
@@ -588,6 +608,176 @@ private slots:
         const QPointF world((150 - offset.x()) / factor, (90 - offset.y()) / factor);
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, inside.toPoint());
         QTRY_VERIFY(QLineF(onScreen(world), QPointF(keyTarget()->width() / 2, keyTarget()->height() / 2)).length() < 2);
+    }
+
+    void cardsGrowInGridStepsToFitTheirLongestRow()
+    {
+        const QString n = controller().addNode(QStringLiteral("values.text"), 5000, 5000);
+        controller().commit();
+        showCanvas();
+        const auto width = [&] {
+            QQuickItem *card = named(m_view->contentItem(), QStringLiteral("node_") + n);
+            return card ? card->width() : -1.0;
+        };
+        QCOMPARE(width(), 180.0);
+        controller().setField(n, QStringLiteral("value"), QStringLiteral("a long enough value to need more room"));
+        controller().commit();
+        QTRY_VERIFY(width() > 180.0);
+        QVERIFY(width() <= 260.0);
+        QCOMPARE(std::fmod(width(), 20.0), 0.0);
+        controller().setField(n, QStringLiteral("value"), QString(400, QLatin1Char('w')));
+        controller().commit();
+        QTRY_COMPARE(width(), 260.0);
+        QVariant node, port;
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "nodeById", Q_RETURN_ARG(QVariant, node), Q_ARG(QVariant, n)));
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "outputPoint", Q_RETURN_ARG(QVariant, port), Q_ARG(QVariant, node),
+                                          Q_ARG(QVariant, QStringLiteral("value"))));
+        QCOMPARE(port.toPointF().x(), 5000.0 + 260.0);
+    }
+
+    void noPresetsCardsOverlapOnceLaidOut()
+    {
+        showCanvas();
+        for (int preset = 0; controller().addPreset(preset); ++preset) {
+            QList<QRectF> cards;
+            for (const QVariant &node : controller().nodes()) {
+                const QString id = node.toMap().value(QStringLiteral("id")).toString();
+                QQuickItem *card = nullptr;
+                QTRY_VERIFY((card = named(m_view->contentItem(), QStringLiteral("node_") + id)));
+                cards << QRectF(card->x(), card->y(), card->width(), card->height());
+            }
+            for (qsizetype a = 0; a < cards.size(); ++a)
+                for (qsizetype b = a + 1; b < cards.size(); ++b)
+                    QVERIFY2(!cards[a].intersects(cards[b]), qPrintable(QStringLiteral("preset %1, cards %2 and %3").arg(preset).arg(a).arg(b)));
+        }
+    }
+
+    void theTrustBarDimsTheCanvasAndItsDetailsNameTheLuaNodes()
+    {
+        TemplateEditorController templates;
+        templates.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&templates);
+        QString opened;
+        controller().setUrlOpener([&](const QUrl &url) {
+            opened = url.fragment();
+            return true;
+        });
+        const QString lua = controller().addNode(QStringLiteral("lua.code"), 5000, 5000);
+        controller().commit();
+        showCanvas();
+        auto *bar = qobject_cast<QQuickItem *>(popup(QStringLiteral("nodeTrustBar")));
+        auto *dim = qobject_cast<QQuickItem *>(popup(QStringLiteral("nodeCanvasDim")));
+        QVERIFY(bar && dim);
+        QTRY_VERIFY(bar->isVisible());
+        QCOMPARE(bar->height(), 34.0);
+        QVERIFY(dim->isVisible());
+        QCOMPARE(keyTarget()->y(), 34.0);
+
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("luaTrustDetails")), "clicked"));
+        auto *details = popup(QStringLiteral("luaTrustDetailsPopover"));
+        QTRY_VERIFY(details->property("visible").toBool());
+        QCOMPARE(popup(QStringLiteral("luaTrustAsking"))->property("text").toString(),
+                 QStringLiteral("In this graph, Lua code runs in the node “%1”.").arg(lua));
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("luaTrustGuide")), "clicked"));
+        QCOMPARE(opened, QStringLiteral("lua-trust"));
+        QTRY_VERIFY(!details->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("luaTrustPreview")), "clicked"));
+        QVERIFY(templates.trusted());
+        QTRY_VERIFY(!bar->isVisible());
+        QVERIFY(!dim->isVisible());
+        QCOMPARE(keyTarget()->y(), 0.0);
+    }
+
+    void bBypassesTheSelectionAndTheCardShowsIt()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({});
+        QVERIFY(!claims(Qt::Key_B, Qt::NoModifier));
+        controller().setSelection({to});
+        QVERIFY(claims(Qt::Key_B, Qt::NoModifier));
+        const QString card = QStringLiteral("node_") + to, chip = QStringLiteral("nodeBypassed_") + to,
+                      edge = QStringLiteral("nodeBypassEdge_") + to;
+        QVERIFY(item(card) && item(chip) && item(edge));
+        QVERIFY(!item(chip)->isVisible());
+        const double plainWidth = item(card)->width();
+
+        press(Qt::Key_B);
+        QTRY_VERIFY(flagOf(to, QStringLiteral("bypass")));
+        QVERIFY(!flagOf(from, QStringLiteral("bypass")));
+        const QString rows = QStringLiteral("nodeRows_") + to;
+        QTRY_COMPARE(item(rows)->opacity(), 0.5);
+        QCOMPARE(item(card)->opacity(), 1.0);
+        QCOMPARE(item(chip)->opacity(), 1.0);
+        QVERIFY(item(chip)->isVisible());
+        QCOMPARE(item(chip)->childItems().front()->property("text").toString(), QStringLiteral("Bypassed"));
+        QVERIFY(item(card)->width() >= plainWidth);
+        QVERIFY(!item(edge)->isVisible());
+        QCOMPARE(item(QStringLiteral("nodeEdge_") + to)->opacity(), 1.0);
+        QCOMPARE(item(QStringLiteral("nodeEdge_") + to)->property("border").value<QObject *>()->property("width").toInt(), 2);
+        controller().setSelection({});
+        QTRY_VERIFY(item(edge)->isVisible());
+        QCOMPARE(item(edge)->property("edge").value<QColor>(), ui::theme::current().roles.muted);
+
+        controller().setSelection({from, to});
+        press(Qt::Key_B);
+        QTRY_VERIFY(flagOf(from, QStringLiteral("bypass")));
+        QVERIFY(flagOf(to, QStringLiteral("bypass")));
+        press(Qt::Key_B);
+        QTRY_VERIFY(!flagOf(from, QStringLiteral("bypass")));
+        QVERIFY(!flagOf(to, QStringLiteral("bypass")));
+        QTRY_COMPARE(item(rows)->opacity(), 1.0);
+
+        controller().setEditable(false);
+        QVERIFY(!claims(Qt::Key_B, Qt::NoModifier));
+        QVERIFY(!claims(Qt::Key_H, Qt::NoModifier));
+    }
+
+    void hCollapsesACardToItsTitleRowWithOnePortEachSide()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        const QString card = QStringLiteral("node_") + to;
+        const double open = item(card)->height();
+        controller().setSelection({to});
+        press(Qt::Key_H);
+        QTRY_VERIFY(flagOf(to, QStringLiteral("collapsed")));
+        QTRY_COMPARE(item(card)->height(), 26.0);
+        QVERIFY(open > 26.0);
+        QVERIFY(item(QStringLiteral("nodeCollapsedInput_") + to)->isVisible());
+        QVERIFY(item(QStringLiteral("nodeCollapsedOutput_") + to)->isVisible());
+        QVERIFY(!item(QStringLiteral("nodeCollapsedInput_") + from)->isVisible());
+        QCOMPARE(endsOf(wireInto(to, QStringLiteral("a"))).value(QStringLiteral("b")).toPointF(), positionOf(to) + QPointF(0, 13));
+
+        press(Qt::Key_H);
+        QTRY_VERIFY(!flagOf(to, QStringLiteral("collapsed")));
+        QTRY_COMPARE(item(card)->height(), open);
+        QVERIFY(!item(QStringLiteral("nodeCollapsedInput_") + to)->isVisible());
+    }
+
+    void theNodeMenuBypassAndCollapseRowsAreChecked()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({to});
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, onScreen(positionOf(to) + QPointF(78, 15)).toPoint());
+        QObject *menu = popup(QStringLiteral("nodeMenu"));
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QObject *bypass = popup(QStringLiteral("nodeMenuBypass"));
+        QObject *collapse = popup(QStringLiteral("nodeMenuCollapse"));
+        QVERIFY(bypass && collapse);
+        QVERIFY(bypass->property("checkable").toBool());
+        QVERIFY(!bypass->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(bypass, "triggered"));
+        QTRY_VERIFY(flagOf(to, QStringLiteral("bypass")));
+        QTRY_VERIFY(bypass->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(collapse, "triggered"));
+        QTRY_VERIFY(flagOf(to, QStringLiteral("collapsed")));
+        QTRY_VERIFY(collapse->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(bypass, "triggered"));
+        QTRY_VERIFY(!flagOf(to, QStringLiteral("bypass")));
+        QTRY_VERIFY(!bypass->property("checked").toBool());
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

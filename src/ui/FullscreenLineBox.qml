@@ -71,7 +71,7 @@ Rectangle {
                 objectName: "fullscreenLineBoxTimes"
                 Layout.leftMargin: 8
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 elide: Text.ElideRight
                 text: box.editor.videoTimes
                 textFormat: Text.PlainText
@@ -102,7 +102,7 @@ Rectangle {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.maximumWidth: implicitWidth
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 horizontalAlignment: Text.AlignRight
             }
             IconToolButton {

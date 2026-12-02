@@ -4,6 +4,8 @@ import Hikari.Ui
 Item {
     id: slot
     property Item toolbar: null
+    // A toolbar that folds or shrinks declares `leastWidth`, the width of its most compact form.
+    readonly property real leastWidth: !toolbar ? 0 : toolbar.leastWidth !== undefined ? toolbar.leastWidth : toolbar.implicitWidth
     objectName: "dockToolbarSlot"
     visible: toolbar !== null
     function release(keep: Item) {

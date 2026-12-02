@@ -15,6 +15,7 @@ Item {
     visible: parent !== null && parent.objectName === "dockToolbarSlot"
     implicitWidth: buttons.implicitWidth
     implicitHeight: buttons.implicitHeight
+    readonly property real leastWidth: more.implicitWidth
     readonly property bool folded: width + 0.5 < buttons.implicitWidth
 
     function pasteAll() {

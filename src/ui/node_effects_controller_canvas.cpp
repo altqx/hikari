@@ -3,6 +3,7 @@
 
 #include "hikari/application/guide_links.h"
 #include "hikari/application/node_catalogue.h"
+#include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 
 #include <QClipboard>
@@ -151,6 +152,24 @@ bool NodeEffectsController::openNodeGuide(const QString &type) const
     return m_openUrl && m_openUrl(QUrl(nodeGuideUrl(type)));
 }
 
+bool NodeEffectsController::openTrustGuide() const
+{
+    return m_openUrl && m_openUrl(QUrl(QString::fromStdString(application::guideUrl(application::GuideSurface::Panel, "NodeGraph")) +
+                                       QStringLiteral("#lua-trust")));
+}
+
+QStringList NodeEffectsController::luaNodes() const
+{
+    QStringList ids;
+    if (!m_graph)
+        return ids;
+    if (const auto flat = application::flattenGraph(*m_graph))
+        for (const GraphNode &n : flat->nodes)
+            if (n.type == "lua.code")
+                ids.append(QString::fromStdString(n.id));
+    return ids;
+}
+
 void NodeEffectsController::disconnectOutput(const QString &node, const QString &port)
 {
     std::optional<NodeGraph> v = view();
@@ -232,6 +251,26 @@ void NodeEffectsController::moveNodes(const QStringList &nodes, double dx, doubl
     if (!v || nodes.isEmpty() || (dx == 0 && dy == 0))
         return;
     editView(application::withNodesMoved(std::move(*v), idsOf(nodes), dx, dy));
+}
+
+void NodeEffectsController::setBypassed(const QStringList &nodes, bool bypass)
+{
+    std::optional<NodeGraph> v = view();
+    if (!v || nodes.isEmpty())
+        return;
+    const NodeGraph next = application::withNodesBypassed(*v, idsOf(nodes), bypass);
+    if (application::graphText(next) != application::graphText(*v))
+        editView(next);
+}
+
+void NodeEffectsController::setCollapsed(const QStringList &nodes, bool collapsed)
+{
+    std::optional<NodeGraph> v = view();
+    if (!v || nodes.isEmpty())
+        return;
+    const NodeGraph next = application::withNodesCollapsed(*v, idsOf(nodes), collapsed);
+    if (application::graphText(next) != application::graphText(*v))
+        editView(next);
 }
 
 }

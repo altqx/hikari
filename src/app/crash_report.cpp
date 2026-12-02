@@ -205,6 +205,27 @@ QList<Setting> settingsSummary(const ui::SettingsStore &settings)
     return out;
 }
 
+namespace {
+
+bool inApp(const crash::Frame &frame)
+{
+    static const QRegularExpression ours(QStringLiteral("^(lib)?hikari"), QRegularExpression::CaseInsensitiveOption);
+    return ours.match(frame.module).hasMatch();
+}
+
+}
+
+QString freezeFingerprint(const crash::Record &record)
+{
+    if (!record.freeze() || record.diagnosis.isEmpty())
+        return {};
+    QStringList parts{record.type, record.startup ? QStringLiteral("startup") : QStringLiteral("running"), record.diagnosis};
+    const auto top = std::ranges::find_if(record.frames, inApp);
+    if (record.diagnosis != QLatin1String(crash::kStarved) && top != record.frames.end())
+        parts << top->module + u'+' + hexAddress(top->offset);
+    return parts.join(u' ');
+}
+
 QString Report::kind() const
 {
     if (!record)
@@ -217,13 +238,26 @@ QString Report::recordText() const
     if (!record)
         return {};
     QStringList lines;
-    if (record->freeze())
-        lines << QStringLiteral("Freeze") << QStringLiteral("  The window did not respond for %1 s, %2")
-                                                 .arg(record->seconds)
-                                                 .arg(record->version)
-              << QStringLiteral("  Main thread:");
+    if (record->slowStart())
+        lines << QStringLiteral("Slow start")
+              << QStringLiteral("  The window took %1 s to show, %2").arg(record->seconds).arg(record->version);
+    else if (record->freeze())
+        lines << QStringLiteral("Freeze")
+              << QStringLiteral("  The window did not respond for %1 s, %2").arg(record->seconds).arg(record->version);
     else
         lines << QStringLiteral("Crash") << QStringLiteral("  %1 (%2) in %3").arg(record->type, record->mechanism, record->version);
+    if (record->cpuMs && !record->diagnosis.isEmpty()) {
+        QStringList measured{QStringLiteral("its thread ran %1 s").arg(double(*record->cpuMs) / 1000, 0, 'f', 1)};
+        if (record->load)
+            measured << QStringLiteral("load %1 per CPU").arg(*record->load, 0, 'f', 2);
+        if (record->memoryStallMs)
+            measured << QStringLiteral("memory stalls %1 s").arg(double(*record->memoryStallMs) / 1000, 0, 'f', 1);
+        if (record->memoryLoad)
+            measured << QStringLiteral("memory %1% in use").arg(*record->memoryLoad);
+        lines << QStringLiteral("  %1: %2").arg(record->diagnosis, measured.join(QStringLiteral(", ")));
+    }
+    if (record->freeze())
+        lines << QStringLiteral("  Main thread:");
     const auto add = [&lines](const QList<crash::Frame> &frames) {
         for (qsizetype i = 0; i < frames.size(); ++i)
             lines << QStringLiteral("  #%1 %2 +0x%3")
@@ -372,6 +406,22 @@ QJsonObject Report::exceptionProperties() const
     if (record->freeze()) {
         out.insert(QStringLiteral("freeze_seconds"), record->seconds);
         out.insert(QStringLiteral("freeze_phase"), record->startup ? QStringLiteral("startup") : QStringLiteral("running"));
+        if (record->cpuMs)
+            out.insert(QStringLiteral("freeze_cpu_ms"), *record->cpuMs);
+        if (record->load)
+            out.insert(QStringLiteral("freeze_load"), *record->load);
+        if (record->memoryStallMs)
+            out.insert(QStringLiteral("freeze_memory_stall_ms"), *record->memoryStallMs);
+        if (record->memoryLoad)
+            out.insert(QStringLiteral("freeze_memory_load"), *record->memoryLoad);
+        if (!record->diagnosis.isEmpty()) {
+            out.insert(QStringLiteral("freeze_diagnosis"), record->diagnosis);
+            out.insert(QStringLiteral("$exception_fingerprint"), freezeFingerprint(*record));
+        }
+        if (freezesSkipped > 0) {
+            out.insert(QStringLiteral("freezes_skipped"), freezesSkipped);
+            out.insert(QStringLiteral("longest_skipped_seconds"), longestSkippedSeconds);
+        }
     }
     if (!images.isEmpty())
         out.insert(QStringLiteral("$debug_images"), images);
@@ -408,6 +458,9 @@ QJsonObject Report::toJson() const
     QJsonObject out{{QStringLiteral("id"), id},
                     {QStringLiteral("when"), when.toUTC().toString(Qt::ISODate)},
                     {QStringLiteral("exceptionSent"), exceptionSent},
+                    {QStringLiteral("exceptionHeld"), exceptionHeld},
+                    {QStringLiteral("freezesSkipped"), freezesSkipped},
+                    {QStringLiteral("longestSkippedSeconds"), longestSkippedSeconds},
                     {QStringLiteral("recovered"), recovered},
                     {QStringLiteral("log"), QJsonArray::fromStringList(log)},
                     {QStringLiteral("windows"), windowsJson(windows)}};
@@ -429,6 +482,18 @@ QJsonObject Report::toJson() const
                         {QStringLiteral("frames"), json(record->frames)}};
         if (!record->renderFrames.isEmpty())
             rec.insert(QStringLiteral("renderFrames"), json(record->renderFrames));
+        if (record->startup)
+            rec.insert(QStringLiteral("startup"), true);
+        if (record->cpuMs)
+            rec.insert(QStringLiteral("cpuMs"), *record->cpuMs);
+        if (record->load)
+            rec.insert(QStringLiteral("load"), *record->load);
+        if (record->memoryStallMs)
+            rec.insert(QStringLiteral("memoryStallMs"), *record->memoryStallMs);
+        if (record->memoryLoad)
+            rec.insert(QStringLiteral("memoryLoad"), *record->memoryLoad);
+        if (!record->diagnosis.isEmpty())
+            rec.insert(QStringLiteral("diagnosis"), record->diagnosis);
         out.insert(QStringLiteral("record"), rec);
     }
     return out;
@@ -442,6 +507,9 @@ std::optional<Report> Report::fromJson(const QJsonObject &json)
         return std::nullopt;
     r.when = QDateTime::fromString(json.value(QStringLiteral("when")).toString(), Qt::ISODate);
     r.exceptionSent = json.value(QStringLiteral("exceptionSent")).toBool();
+    r.exceptionHeld = json.value(QStringLiteral("exceptionHeld")).toBool();
+    r.freezesSkipped = qMax(0, json.value(QStringLiteral("freezesSkipped")).toInt());
+    r.longestSkippedSeconds = qMax(0, json.value(QStringLiteral("longestSkippedSeconds")).toInt());
     r.recovered = json.value(QStringLiteral("recovered")).toBool();
     for (const QJsonValue &l : json.value(QStringLiteral("log")).toArray())
         r.log << l.toString();
@@ -484,6 +552,23 @@ std::optional<Report> Report::fromJson(const QJsonObject &json)
             return std::nullopt;
         record.frames = *frames;
         record.renderFrames = *renderFrames;
+        if (record.freeze()) {
+            record.startup = rec.value(QStringLiteral("startup")).toBool();
+            const auto count = [&rec](const char *key) -> std::optional<qint64> {
+                const QJsonValue v = rec.value(QLatin1String(key));
+                return v.isDouble() && v.toDouble() >= 0 && v.toDouble() <= 1e9 ? std::optional(qint64(v.toDouble())) : std::nullopt;
+            };
+            record.cpuMs = count("cpuMs");
+            record.memoryStallMs = count("memoryStallMs");
+            if (const auto load = rec.value(QStringLiteral("load")); load.isDouble() && load.toDouble() >= 0 && load.toDouble() < 1e4)
+                record.load = load.toDouble();
+            if (const auto memory = count("memoryLoad"); memory && *memory <= 100)
+                record.memoryLoad = int(*memory);
+            const QString diagnosis = rec.value(QStringLiteral("diagnosis")).toString();
+            if (diagnosis == QLatin1String(crash::kBusy) || diagnosis == QLatin1String(crash::kStarved) ||
+                diagnosis == QLatin1String(crash::kBlocked))
+                record.diagnosis = diagnosis;
+        }
         r.record = record;
     }
     return r;
@@ -551,7 +636,11 @@ Issue Issue::fromReport(const Report &report, const QString &note)
     Issue issue;
     issue.kind = Bug;
     if (report.record)
-        issue.title = report.record->freeze()
+        issue.title = report.record->slowStart()
+                          ? QStringLiteral("Slow start: the window took %1 s to show in %2")
+                                .arg(report.record->seconds)
+                                .arg(report.system.version)
+                      : report.record->freeze()
                           ? QStringLiteral("Freeze: the window did not respond for %1 s in %2")
                                 .arg(report.record->seconds)
                                 .arg(report.system.version)

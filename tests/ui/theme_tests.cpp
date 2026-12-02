@@ -24,6 +24,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <set>
 #include <utility>
@@ -928,24 +929,37 @@ import QtQuick.Controls
 import Hikari.Ui
 Window {
     width: 400; height: 400
-    property var heights: [check.height, bare.height, radio.height, field.height]
+    property var heights: ({"check box": check.height, "bare check box": bare.height, "radio button": radio.height, "combo box": field.height,
+                            "check box with 16 px text": tallCheck.height, "combo box with 16 px text": tallField.height})
     property int controlHeight: Theme.controlHeight
     property real markOffset: check.indicator.y + check.indicator.height / 2 - check.height / 2
     property real labelOffset: check.contentItem.y + check.contentItem.height / 2 - check.height / 2
+    property real fieldTextOffset: tallField.contentItem.y + tallField.contentItem.height / 2 - tallField.height / 2
+    property var outgrown: [hugeCheck.height - hugeCheck.contentItem.implicitHeight, hugeField.height - hugeField.contentItem.contentHeight]
     Column {
         CheckBox { id: check; text: "Show this again" }
         CheckBox { id: bare }
         RadioButton { id: radio; text: "Yours" }
         ComboBox { id: field; model: ["One"] }
+        CheckBox { id: tallCheck; text: "Show this again"; font.pixelSize: 16 }
+        ComboBox { id: tallField; model: ["One"]; font.pixelSize: 16 }
+        CheckBox { id: hugeCheck; text: "Show this again"; font.pixelSize: 40 }
+        ComboBox { id: hugeField; model: ["One"]; font.pixelSize: 40 }
     }
 }
 )", QUrl(QStringLiteral("qrc:/check-heights.qml")));
         std::unique_ptr<QObject> window(component.create());
         QVERIFY2(window, qPrintable(component.errorString()));
-        for (const QVariant &height : window->property("heights").toList())
-            QCOMPARE(height.toInt(), window->property("controlHeight").toInt());
+        const int controlHeight = window->property("controlHeight").toInt();
+        const QVariantMap heights = window->property("heights").toMap();
+        for (const auto &[control, height] : heights.asKeyValueRange())
+            QVERIFY2(height.toInt() == controlHeight,
+                     qPrintable(QStringLiteral("%1 is %2 px, not %3").arg(control).arg(height.toInt()).arg(controlHeight)));
         QCOMPARE(window->property("markOffset").toReal(), 0.0);
         QCOMPARE(window->property("labelOffset").toReal(), 0.0);
+        QCOMPARE(window->property("fieldTextOffset").toReal(), 0.0);
+        for (const QVariant &room : window->property("outgrown").toList())
+            QVERIFY2(room.toReal() >= 0, "text taller than the control height is clipped");
     }
 
     void aJoinedPrimaryButtonPairHasNoNotchAtTheSeam()
@@ -1325,6 +1339,108 @@ Window {
         QFile text(dir + QStringLiteral("/k2-contrast.txt"));
         QVERIFY(text.open(QIODevice::WriteOnly | QIODevice::Text));
         text.write(report.toUtf8());
+    }
+
+    void settingLabelsThatFitStayOnOneLine()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Hikari.Ui
+Window {
+    width: 700; height: 900
+    property alias rows: rows
+    ColumnLayout {
+        id: rows
+        width: 600
+        Repeater {
+            model: ["Translate to", "Lines of context", "Program font", "Preview text", "Search service", "Thread cap",
+                    "Daily cap", "Mode", "Time per character", "Resolution width", "Frame rate", "Trace level",
+                    "Kf threshold", "Idle minutes", "Link label", "Cache files limit", "Style catalogue", "New end times"]
+            SettingsRow { required property string modelData; text: modelData; TextField {} }
+        }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/setting-labels.qml")));
+        std::unique_ptr<QObject> created(component.create());
+        QVERIFY2(created, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(created.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QList<QQuickItem *> labels;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->objectName() == QLatin1String("settingLabel"))
+                labels.append(item);
+            for (QQuickItem *child : item->childItems())
+                collect(child);
+        };
+        collect(window->contentItem());
+        QCOMPARE(labels.size(), 18);
+        for (QQuickItem *label : labels)
+            QTRY_VERIFY2(label->property("lineCount").toInt() == 1,
+                         qPrintable(QStringLiteral("\"%1\" wraps at %2 px of %3")
+                                        .arg(label->property("text").toString())
+                                        .arg(label->width())
+                                        .arg(label->implicitWidth())));
+    }
+
+    void labelsCappedAtTheirOwnWidthKeepTheirLastLetter()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Hikari.Ui
+Window {
+    width: 700; height: 900
+    ColumnLayout {
+        width: 600
+        Repeater {
+            model: ["Enter applies · Esc reverts", "Also to review", "Copy to catalogue", "Copy to this file", "0:00:01.00 – 0:00:04.50",
+                    "Default preset", "Karaoke templater", "video.mkv", "Translation matching", "Typesetting signs"]
+            RowLayout {
+                required property string modelData
+                Layout.fillWidth: true
+                Label {
+                    objectName: "capped"
+                    text: parent.modelData
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                }
+                Item { Layout.fillWidth: true }
+            }
+        }
+    }
+}
+)", QUrl(QStringLiteral("qrc:/capped-labels.qml")));
+        std::unique_ptr<QObject> created(component.create());
+        QVERIFY2(created, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(created.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QList<QQuickItem *> labels;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->objectName() == QLatin1String("capped"))
+                labels.append(item);
+            for (QQuickItem *child : item->childItems())
+                collect(child);
+        };
+        collect(window->contentItem());
+        QCOMPARE(labels.size(), 10);
+        for (QQuickItem *label : labels)
+            QTRY_VERIFY2(!label->property("truncated").toBool(),
+                         qPrintable(QStringLiteral("\"%1\" loses its end at %2 px of %3")
+                                        .arg(label->property("text").toString())
+                                        .arg(label->width())
+                                        .arg(label->implicitWidth())));
     }
 };
 

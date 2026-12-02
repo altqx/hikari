@@ -1448,6 +1448,10 @@
         <translation>Każda sylaba</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>Kliknij, aby podzielić tutaj</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>Przytrzymaj klawisz: puszczenie zostawia przerwę</translation>
     </message>
@@ -7904,8 +7908,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Styl</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>Ukryj zaznaczone linijki (filtr)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>Filtr ukrywa zaznaczone linijki</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9292,8 +9296,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Wyłącz filtrowanie</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>Ukryj zaznaczone linijki</translation>
+        <source>Hide selected lines now</source>
+        <translation>Ukryj zaznaczone linijki teraz</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9672,8 +9676,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Ustaw czasy jako ciągłe z poprzednią linijką</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>Filtrowanie: ukryj zaznaczone linijki</translation>
+        <source>Filter hides selected lines</source>
+        <translation>Filtr ukrywa zaznaczone linijki</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -10542,6 +10546,14 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Delete</source>
         <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Pomiń</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Zwiń</translation>
     </message>
     <message>
         <source>Group</source>
@@ -12042,6 +12054,33 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Cancel</source>
         <translation>Anuluj</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>Ten plik uruchamia kod Lua z Twoimi uprawnieniami.</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Podgląd</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Szczegóły</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>Zaufanie do Lua</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>Zaufanie do pliku pozwala uruchamiać jego kod Lua podczas podglądu i stosowania. Kod działa z Twoimi uprawnieniami, więc może czytać, zmieniać i usuwać Twoje pliki.</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>Zaufanie do Lua w przewodniku</translation>
     </message>
 </context>
 <context>
@@ -14345,6 +14384,14 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>„%1” pominięty: nic nie przekazuje dalej</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>„%1” pominięty: przekazuje dalej %2</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14425,6 +14472,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>Pominięty</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>Pomniejsz</translation>
     </message>
@@ -14435,6 +14486,16 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Zoom in</source>
         <translation>Powiększ</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>W tym grafie kod Lua działa w węźle „%1”.</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>W tym grafie kod Lua działa w węzłach „%1”.</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14731,6 +14792,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>Rozłącz wszystko</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Pomiń</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Zwiń</translation>
     </message>
     <message>
         <source>Group</source>
@@ -15128,10 +15197,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -26664,6 +26729,15 @@ Usunięte style:
         <translation>Zastosuj szablony</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>W tym pliku 1 szablon uruchamia kod Lua.</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>W tym pliku szablony (%1) uruchamiają kod Lua.</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>Stosowanie szablonów · %1 %</translation>
@@ -26750,7 +26824,7 @@ Usunięte style:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>Szablony tego pliku uruchamiają kod Lua z Twoimi uprawnieniami. Włącz podgląd, jeśli ufasz temu plikowi.</translation>
+        <translation type="vanished">Szablony tego pliku uruchamiają kod Lua z Twoimi uprawnieniami. Włącz podgląd, jeśli ufasz temu plikowi.</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26967,6 +27041,10 @@ Usunięte style:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>Nic nie zostanie uruchomione, dopóki nie zaufasz kodowi Lua w pliku: wybierz Podgląd na pasku powyżej.</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>
