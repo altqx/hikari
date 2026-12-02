@@ -163,6 +163,8 @@ KDDWViews.TabBarBase {
                     const spare = left - root.othersLeastWidth
                     return leastWidth + Math.floor((naturalWidth - leastWidth) * spare / Math.max(1, others - root.othersLeastWidth))
                 }
+                // MUST KILL: tabRow can keep the places of wider tabs after the widths settle, so it lays out again
+                onWidthChanged: Qt.callLater(tabRow.forceLayout)
                 activeFocusOnTab: (selected && !root.titleMode) || activeFocus
                 Accessible.role: Accessible.PageTab
                 Accessible.name: title
