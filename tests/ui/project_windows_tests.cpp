@@ -1872,6 +1872,9 @@ private slots:
     void aClosedWindowRunsNoMoreIdleTasks()
     {
         start();
+        const QString loose = folder("loose");
+        application->openFolder(loose, 0);
+        QVERIFY(application->openFile(writeAss(loose + QStringLiteral("/mine.ass"), "a")));
         const int w = openProjectWindow(folder("closing", true));
         QVERIFY(w > 0);
         QPointer<QQuickWindow> closing = shell(w);
