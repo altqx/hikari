@@ -32,7 +32,7 @@ constexpr char kEnabled[] = "privacy.usageData";
 constexpr char kId[] = "privacy.usageDataId";
 
 struct Rule {
-    enum Kind { OneOf, Pattern, Bool, Count, ListOf, Exceptions, DebugImages, Text, Settings, Windows } kind;
+    enum Kind { OneOf, Pattern, Bool, Count, Decimal, ListOf, Exceptions, DebugImages, Text, Settings, Windows } kind;
     QStringList values;
     QString pattern;
     // MUST KILL: max is Text's length cap but Settings' and Windows' entry-count cap.
@@ -172,6 +172,18 @@ const Table &table()
                                           {QStringLiteral("freeze_seconds"), {Rule::Count, {}, {}}},
                                           {QStringLiteral("freeze_phase"),
                                            oneOf({QStringLiteral("startup"), QStringLiteral("running")})},
+                                          {QStringLiteral("freeze_cpu_ms"), {Rule::Count, {}, {}}},
+                                          {QStringLiteral("freeze_load"), {Rule::Decimal, {}, {}}},
+                                          {QStringLiteral("freeze_memory_stall_ms"), {Rule::Count, {}, {}}},
+                                          {QStringLiteral("freeze_memory_load"), {Rule::Count, {}, {}}},
+                                          {QStringLiteral("freeze_diagnosis"),
+                                           oneOf({QLatin1String(crash::kBusy), QLatin1String(crash::kStarved),
+                                                  QLatin1String(crash::kBlocked)})},
+                                          {QStringLiteral("$exception_fingerprint"),
+                                           pattern(QStringLiteral("^(APP_HANG|APP_SLOW_START) (startup|running) "
+                                                                  "(busy|starved|blocked)( [A-Za-z0-9_.+-]{1,80}\\+0x[0-9a-f]{1,16})?$"))},
+                                          {QStringLiteral("freezes_skipped"), {Rule::Count, {}, {}}},
+                                          {QStringLiteral("longest_skipped_seconds"), {Rule::Count, {}, {}}},
                                           {QStringLiteral("$debug_images"), {Rule::DebugImages, {}, {}}}});
         std::map<QString, Rule> report{
             {QStringLiteral("report_id"), pattern(kUuid)},
@@ -286,6 +298,8 @@ bool conformsTo(const Rule &rule, const QJsonValue &value)
     case Rule::Count:
         return value.isDouble() && value.toDouble() >= 0 && value.toDouble() <= 1e9 &&
                value.toDouble() == double(qint64(value.toDouble()));
+    case Rule::Decimal:
+        return value.isDouble() && value.toDouble() >= 0 && value.toDouble() < 1e4;
     case Rule::ListOf: {
         if (!value.isArray() || value.toArray().size() > rule.values.size())
             return false;

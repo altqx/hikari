@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QVariantMap>
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <utility>
@@ -19,6 +20,25 @@ class SettingsStore;
 namespace hikari::app {
 
 class Analytics;
+
+inline constexpr std::chrono::minutes kFreezeSendGap{30};
+
+// One session's freeze $exceptions: the first goes, then at most one per gap, carrying what was skipped.
+class FreezeSendLimit {
+public:
+    struct Skipped {
+        int count = 0;
+        int longestSeconds = 0;
+    };
+    explicit FreezeSendLimit(std::chrono::milliseconds gap = kFreezeSendGap) : m_gap(gap) {}
+    // nullopt: skip this freeze. Otherwise send it, with the freezes skipped since the last one sent.
+    std::optional<Skipped> offer(std::chrono::milliseconds now, int seconds);
+
+private:
+    std::chrono::milliseconds m_gap;
+    std::optional<std::chrono::milliseconds> m_lastSent;
+    Skipped m_skipped;
+};
 
 class CrashReports : public QObject {
     Q_OBJECT
@@ -43,6 +63,8 @@ public:
         QString version;
         std::function<bool(const QUrl &)> openUrl;
         std::function<void(const QString &)> copy;
+        // A monotonic clock for FreezeSendLimit; the steady clock when empty.
+        std::function<std::chrono::milliseconds()> now;
     };
     static constexpr char kAlwaysSend[] = "privacy.alwaysSendCrashReports";
 
@@ -145,6 +167,7 @@ private:
     QString m_sendingSource;
     std::optional<report::Report> m_inFlight;
     bool m_sendingAuto = false;
+    FreezeSendLimit m_freezeSends;
     ui::FileWriteQueue m_writes;
 };
 

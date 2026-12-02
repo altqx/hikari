@@ -26,6 +26,12 @@ struct Record {
     int seconds = 0;   // a freeze only: how long the window has not answered
     QList<Frame> renderFrames; // a freeze only: the window's render thread, when it has one
     bool startup = false;      // a freeze only: before the window's first frame
+    // A freeze only: what the machine did meanwhile, each left out where the platform can't tell.
+    std::optional<qint64> cpuMs;         // the watched thread's CPU time
+    std::optional<double> load;          // Linux: 1-minute load average per CPU at recovery
+    std::optional<qint64> memoryStallMs; // Linux: time tasks stalled on memory (PSI "some")
+    std::optional<int> memoryLoad;       // Windows: percent of physical memory in use at recovery
+    QString diagnosis;                   // kBusy, kStarved or kBlocked; empty without cpuMs
     bool freeze() const { return mechanism == QLatin1String("watchdog"); }
     bool slowStart() const;
 };
@@ -35,6 +41,15 @@ inline constexpr char kFreezeType[] = "APP_HANG";
 inline constexpr char kFreezeRenderThreadType[] = "APP_HANG_RENDER_THREAD";
 // A freeze before the window's first frame that ends within HangWatchdog::Config::startLimitMs.
 inline constexpr char kSlowStartType[] = "APP_SLOW_START";
+
+inline constexpr char kBusy[] = "busy";
+inline constexpr char kStarved[] = "starved";
+inline constexpr char kBlocked[] = "blocked";
+
+// Busy when the watched thread ran half the freeze; starved when it barely ran and the machine was
+// short of memory or CPU; else blocked (waiting on something of ours). Empty without cpuMs.
+QString diagnose(qint64 freezeMs, std::optional<qint64> cpuMs, std::optional<double> load,
+                 std::optional<qint64> memoryStallMs, std::optional<int> memoryLoad);
 
 // Writes recordPath when the process crashes; programFolder marks the program's own modules.
 // A second call does nothing.
