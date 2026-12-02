@@ -392,6 +392,18 @@ NodeGraph withNodesBypassed(NodeGraph graph, std::span<const std::string> nodes,
     return graph;
 }
 
+NodeGraph withInputShown(NodeGraph graph, const std::string &node, const std::string &input, bool shown)
+{
+    for (GraphNode &n : graph.nodes) {
+        if (n.id != node)
+            continue;
+        std::erase(n.shown, input);
+        if (shown)
+            n.shown.push_back(input);
+    }
+    return graph;
+}
+
 NodeGraph withNodesCollapsed(NodeGraph graph, std::span<const std::string> nodes, bool collapsed)
 {
     for (GraphNode &n : graph.nodes)

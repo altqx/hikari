@@ -24,6 +24,7 @@
 #include "hikari/core/tag_cleanup.h"
 #include "hikari/application/options_dialog.h"
 #include "hikari/application/hotkeys.h"
+#include "hikari/application/hotkey_order.h"
 #include "hikari/application/spell_checker.h"
 #include "hikari/application/center_times.h"
 #include "hikari/application/qc_notes.h"
@@ -19936,6 +19937,109 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphValuesOnTheNodeScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_VALUES_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_VALUES_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne5d-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-5d.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        effects.setShown(QStringLiteral("place"), QStringLiteral("b"), true);
+        effects.setShown(QStringLiteral("fill"), QStringLiteral("alpha"), true);
+        effects.setShown(QStringLiteral("kf"), QStringLiteral("colour"), true);
+        effects.setShown(QStringLiteral("fill"), QStringLiteral("point"), true);
+        QTRY_VERIFY(visualItem("nodeShown_fill_point") != nullptr);
+        const auto shownEditor = [&](const char *name) {
+            auto *loader = visualItem(name);
+            return loader ? loader->property("item").value<QQuickItem *>() : nullptr;
+        };
+        effects.setField(QStringLiteral("place"), QStringLiteral("b"), -1280.25);
+        QTRY_VERIFY(shownEditor("nodeShown_place_b") != nullptr);
+        auto *longValue = shownEditor("nodeShown_place_b")->findChild<QQuickItem *>(QStringLiteral("nodeFieldValue_bInput"));
+        QVERIFY(longValue);
+        QTRY_COMPARE(longValue->property("text").toString(), QStringLiteral("-1280.25"));
+        QVERIFY(longValue->property("contentWidth").toReal() <= longValue->width());
+        const auto inputOf = [&](const QString &node, const QString &name) {
+            for (const QVariant &n : effects.nodes())
+                if (n.toMap().value(QStringLiteral("id")).toString() == node)
+                    for (const QVariant &i : n.toMap().value(QStringLiteral("inputs")).toList())
+                        if (i.toMap().value(QStringLiteral("name")).toString() == name)
+                            return i.toMap();
+            return QVariantMap();
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({});
+            save(QStringLiteral("cards-") + code);
+            const QVariantMap b = inputOf(QStringLiteral("place"), QStringLiteral("b"));
+            auto *row = visualItem("nodeInput_place_b");
+            const QPointF at = row->mapToItem(visualItem("nodeCanvas"), QPointF(40, 11));
+            QVERIFY(QMetaObject::invokeMethod(menus, "openPort", Q_ARG(QVariant, QStringLiteral("place")), Q_ARG(QVariant, b),
+                                              Q_ARG(QVariant, true), Q_ARG(QVariant, at)));
+            auto *portMenu = item<QObject>("nodePortMenu");
+            QTRY_VERIFY(portMenu->property("visible").toBool());
+            save(QStringLiteral("port-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(portMenu, "close"));
+            QTRY_VERIFY(!portMenu->property("visible").toBool());
+        }
+        auto *alphaEditor = shownEditor("nodeShown_fill_alpha");
+        QVERIFY(alphaEditor);
+        auto *alpha = alphaEditor->findChild<QQuickItem *>(QStringLiteral("nodeFieldValue_alpha"));
+        QVERIFY(alpha);
+        alpha->forceActiveFocus();
+        for (const char digit : {'3', '0', '0'})
+            QTest::keyClick(window, digit);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(alphaEditor->property("refusal").toString().startsWith(QStringLiteral("Between")));
+        QTRY_VERIFY(alphaEditor->property("tipShown").toBool());
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QVERIFY(alphaEditor->property("tipShown").toBool());
+            save(QStringLiteral("refused-") + code);
+        }
+        QTest::mouseMove(window, QPoint(window->width() / 2, window->height() - 4));
+        item("nodeCanvas")->forceActiveFocus();
+        QTRY_VERIFY(!alphaEditor->property("tipShown").toBool());
+        QVERIFY(alpha->property("refused").toBool());
+        save(QStringLiteral("refused-highContrastBlack-unfocused"));
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
@@ -27560,6 +27664,16 @@ private slots:
         return application->hotkeys().keys().value(QLatin1String(window)).toMap();
     }
     QVariantList hotkeyRows() const { return application->hotkeys().rows(); }
+    std::vector<int> appMenuCommands() const
+    {
+        QVariant symbols;
+        if (!QMetaObject::invokeMethod(engine->rootObjects().first(), "appMenuCommands", Q_RETURN_ARG(QVariant, symbols)))
+            return {};
+        std::vector<int> ids;
+        for (const QVariant &symbol : symbols.toList())
+            ids.push_back(application::hotkeyIdOf(symbol.toString().toStdString()));
+        return ids;
+    }
     QStringList listedHotkeyTexts() const
     {
         const auto hidden = [this](int id) { return !application->ai()->on() && application::aiCommand(id); };
@@ -27567,7 +27681,7 @@ private slots:
         std::erase_if(bound, [&](const auto &binding) { return hidden(binding.first.id); });
         application::HotkeyMap copy;
         application::HotkeyList list(copy);
-        list.build(bound, hidden);
+        list.build(bound, hidden, {appMenuCommands(), {}});
         QStringList texts;
         for (std::size_t i = 0; i < list.rowCount(); ++i)
             texts << QString::fromStdString(list.row(int(i)).text);
@@ -27665,6 +27779,16 @@ private slots:
         const QStringList listed = listedHotkeyTexts();
         QCOMPARE(hotkeyRows().size(), listed.size());
         QCOMPARE(hotkeyRows().first().toMap().value(QStringLiteral("text")).toString(), listed.first());
+        const std::vector<int> menu = appMenuCommands();
+        QVERIFY(!menu.empty());
+        QCOMPARE(listed.first(), QStringLiteral("Global ") + QString::fromStdString(application::hotkeyNames().at(menu.front())));
+        const auto &offTheMenu = application::hotkeyOrder(application::GlobalHotkey);
+        for (const int id : offTheMenu)
+            QVERIFY2(std::ranges::find(menu, id) == menu.end(), application::hotkeyNames().at(id).c_str());
+        for (const auto &[id, name] : application::hotkeyNames())
+            if (application::hotkeyType(id) == application::GlobalHotkey)
+                QVERIFY2(std::ranges::find(menu, id) != menu.end() || std::ranges::find(offTheMenu, id) != offTheMenu.end(),
+                         name.c_str());
         QCOMPARE(application->hotkeys().selected(), 0);
         QVERIFY(QMetaObject::invokeMethod(dialogItem("settingsDialog", "hotkeyFilter"), "activated", Q_ARG(int, 4)));
         QCOMPARE(hotkeyRows().size(), int(std::ranges::count_if(application::hotkeyNames(), [](const auto &n) {

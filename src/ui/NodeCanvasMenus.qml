@@ -44,7 +44,8 @@ Item {
     }
     function openPort(node, entry, input, point) {
         port = { node: node, name: entry.name, type: entry.type, typeTitle: entry.typeTitle, input: input,
-                 wired: entry.wired, changed: input && entry.changed, fallback: input ? entry.fallback : "" }
+                 wired: entry.wired, changed: input && entry.changed, fallback: input ? entry.fallback : "",
+                 hasField: input && entry.hasField === true, shown: input && entry.shown === true }
         at = point
         portMenu.popup(canvas.keyTarget, point.x, point.y)
     }
@@ -298,6 +299,17 @@ Item {
             text: menus.port ? (menus.port.fallback !== "" ? qsTr("Reset to %1").arg(menus.port.fallback) : qsTr("Reset to the default")) : ""
             enabled: menus.editable
             onTriggered: menus.controller.resetField(menus.port.node, menus.port.name)
+        }
+        ShellMenuItem {
+            objectName: "nodePortMenuShow"
+            visible: menus.port !== null && menus.port.hasField
+            height: visible ? implicitHeight : 0
+            //: A check row in an input's menu: edit the input's value on the node's card
+            text: qsTr("Show on the node")
+            checkable: true
+            checked: menus.port !== null && menus.port.shown
+            enabled: menus.editable
+            onTriggered: menus.controller.setShown(menus.port.node, menus.port.name, !menus.port.shown)
         }
     }
 

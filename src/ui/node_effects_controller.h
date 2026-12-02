@@ -262,6 +262,7 @@ public:
     Q_INVOKABLE void moveNodes(const QStringList &nodes, double dx, double dy);
     Q_INVOKABLE void setBypassed(const QStringList &nodes, bool bypass);
     Q_INVOKABLE void setCollapsed(const QStringList &nodes, bool collapsed);
+    Q_INVOKABLE void setShown(const QString &node, const QString &input, bool shown);
     Q_INVOKABLE void addFrame(double x, double y, double width, double height, const QString &title);
     Q_INVOKABLE void moveFrame(int frame, double dx, double dy);
     Q_INVOKABLE void reshapeFrame(int frame, double x, double y, double width, double height);
@@ -320,6 +321,7 @@ public:
     QVariantMap form() const;
     // Why the selected nodes refuse `value` for `field`, such as "Between 10 and 400", or empty.
     Q_INVOKABLE QString fieldRefusal(const QString &field, const QVariant &value) const;
+    Q_INVOKABLE QString nodeFieldRefusal(const QString &node, const QString &field, const QVariant &value) const;
     // Sets the field on every selected node as one edit, unless fieldRefusal refuses it.
     Q_INVOKABLE bool setSelectedField(const QString &field, const QVariant &value);
     // Takes the field off every selected node, so each node's default applies.
@@ -357,6 +359,8 @@ private:
     void edit(const application::NodeGraph &root);
     void editView(const application::NodeGraph &view);
     void editViewIfChanged(const application::NodeGraph &from, const application::NodeGraph &to);
+    static QVariantMap shownFieldRow(const application::NodeGraph &graph, const application::GraphNode &node,
+                                     const application::FieldSpec &field);
     void watchClipboard();
     QStringList placed(application::NodeGraph view, const application::NodeGraph &clip, double x, double y);
     bool runGraphCommand(const std::function<bool(application::EditSession &)> &command);

@@ -339,6 +339,7 @@ ApplicationWindow {
     }
     onClosing: close => {
         if (root.shellWindow !== 0) {
+            root.stopIdleTasks()
             if (!root.app.quitApproved)
                 root.app.shellWindowClosed(root.shellWindow)
             return
@@ -355,6 +356,7 @@ ApplicationWindow {
                 return
             }
         }
+        root.stopIdleTasks()
         searchTool.save()
         root.app.endSession()
     }
@@ -11530,6 +11532,7 @@ ApplicationWindow {
                 shellWindow: root.shellWindow
                 notices: root.notices
                 hotkeys: root.hotkeys
+                menuCommands: root.appMenuCommands
                 updates: root.updates
                 crashReports: root.crashReports
                 ai: root.aiSettings
@@ -11973,8 +11976,15 @@ ApplicationWindow {
     property bool framed: false
     property var waitingForFrame: []
     property var idleTasks: []
+    property bool isClosing: false
+    function stopIdleTasks() {
+        root.isClosing = true
+        idleRunner.stop()
+        root.idleTasks = []
+    }
     Timer {
         id: idleRunner
+        objectName: "idleRunner"
         interval: 0
         onTriggered: {
             const task = root.idleTasks.shift()
@@ -11984,6 +11994,8 @@ ApplicationWindow {
         }
     }
     function whenIdle(task) {
+        if (root.isClosing)
+            return
         root.idleTasks.push(task)
         idleRunner.start()
     }
@@ -12351,6 +12363,26 @@ ApplicationWindow {
     function buildMenus() {
         const built = root.buildAppMenus()
         return ShellMenus.buildAll(root) || built
+    }
+    function appMenuCommands() {
+        root.buildAppMenus()
+        const symbolOf = new Map()
+        const actions = root.globalActions()
+        for (const s in actions)
+            symbolOf.set(actions[s], s)
+        const out = []
+        const walk = menu => {
+            for (let i = 0; i < menu.count; ++i) {
+                const item = menu.itemAt(i)
+                if (item?.subMenu)
+                    walk(item.subMenu)
+                else if (item && (item.command || symbolOf.has(item.action)))
+                    out.push(item.command || symbolOf.get(item.action))
+            }
+        }
+        for (let i = 0; i < appMenus.count; ++i)
+            walk(appMenus.menuAt(i))
+        return out
     }
     Item {
         id: unplacedMenuRows

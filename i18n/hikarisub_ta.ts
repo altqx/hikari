@@ -14767,6 +14767,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 க்கு மீட்டமை</translation>
     </message>
     <message>
+        <source>Show on the node</source>
+        <extracomment>A check row in an input&apos;s menu: edit the input&apos;s value on the node&apos;s card</extracomment>
+        <translation>கணுவில் காட்டு</translation>
+    </message>
+    <message>
         <source>Search inputs</source>
         <translation>உள்ளீடுகளைத் தேடு</translation>
     </message>

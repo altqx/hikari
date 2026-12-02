@@ -585,7 +585,9 @@ QVariantList NodeEffectsController::nodes() const
         if (ports) {
             for (const application::PortSpec &p : ports->inputs) {
                 const bool wired = feeding(*v, n.id, p.name).has_value();
-                const bool hasField = spec && application::fieldSpec(*spec, p.name);
+                const application::FieldSpec *field = spec ? application::fieldSpec(*spec, p.name) : nullptr;
+                const bool hasField = field != nullptr;
+                const bool shown = hasField && std::ranges::contains(n.shown, p.name);
                 inputs << QVariantMap{{QStringLiteral("name"), qstr(p.name)},
                                       {QStringLiteral("type"), qstr(application::portTypeName(p.type))},
                                       {QStringLiteral("typeTitle"), portTypeTitle(p.type)},
@@ -595,7 +597,10 @@ QVariantList NodeEffectsController::nodes() const
                                       {QStringLiteral("changed"), hasField && n.fields.find(p.name) != nullptr},
                                       {QStringLiteral("fallback"),
                                        hasField ? constantText(application::nodeField(GraphNode{n.id, n.type}, p.name))
-                                                : QString()}};
+                                                : QString()},
+                                      {QStringLiteral("hasField"), hasField},
+                                      {QStringLiteral("shown"), shown},
+                                      {QStringLiteral("field"), shown && !wired ? shownFieldRow(*v, n, *field) : QVariantMap()}};
             }
             for (const application::PortSpec &p : ports->outputs)
                 outputs << QVariantMap{{QStringLiteral("name"), qstr(p.name)},

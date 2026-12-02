@@ -6,6 +6,7 @@
 #include "hikari/application/hotkeys.h"
 #include "hikari/core/ass_load.h"
 
+#include <QAccessible>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -15,6 +16,7 @@
 #include <QQuickView>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -214,6 +216,26 @@ class NodeCanvasTests : public QObject {
             if (n.toMap().value(QStringLiteral("id")).toString() == id)
                 return n.toMap().value(flag).toBool();
         return false;
+    }
+
+    QVariantMap inputOf(const QString &id, const QString &name) const
+    {
+        for (const QVariant &n : m_controller->nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == id)
+                for (const QVariant &i : n.toMap().value(QStringLiteral("inputs")).toList())
+                    if (i.toMap().value(QStringLiteral("name")).toString() == name)
+                        return i.toMap();
+        return {};
+    }
+
+    bool showsText(const QString &text) const
+    {
+        const std::function<bool(QQuickItem *)> shows = [&](QQuickItem *at) {
+            if (at->isVisible() && at->inherits("QQuickText") && at->property("text").toString() == text)
+                return true;
+            return std::ranges::any_of(at->childItems(), shows);
+        };
+        return shows(m_view->contentItem());
     }
 
     QVariantMap endsOf(const QVariantMap &wire) const
@@ -954,6 +976,90 @@ private slots:
         press(Qt::Key_Delete);
         QTRY_COMPARE(viaOf(to, QStringLiteral("a")).size(), qsizetype(1));
         QVERIFY(!wireInto(to, QStringLiteral("a")).isEmpty());
+    }
+
+    void showOnTheNodeEditsAnInputOnTheCard()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        const QString row = QStringLiteral("nodeInput_%1_b").arg(to);
+        const QString shownName = QStringLiteral("nodeShown_%1_b").arg(to);
+        const qreal height = item(QStringLiteral("node_") + to)->height();
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, sceneOf(row, {40, 11}).toPoint());
+        QObject *portMenu = popup(QStringLiteral("nodePortMenu"));
+        QTRY_VERIFY(portMenu->property("visible").toBool());
+        QVERIFY(!popup(QStringLiteral("nodeCanvasMenu"))->property("visible").toBool());
+        QObject *show = popup(QStringLiteral("nodePortMenuShow"));
+        QVERIFY(show->property("visible").toBool());
+        QVERIFY(show->property("checkable").toBool());
+        QVERIFY(!show->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(show, "triggered"));
+        QTRY_VERIFY(inputOf(to, QStringLiteral("b")).value(QStringLiteral("shown")).toBool());
+        QMetaObject::invokeMethod(portMenu, "close");
+        QTRY_VERIFY(!portMenu->property("visible").toBool());
+
+        QTRY_VERIFY(item(shownName) && item(shownName)->property("item").value<QQuickItem *>());
+        QVERIFY(!item(QStringLiteral("nodeConstant_%1_b").arg(to))->isVisible());
+        QCOMPARE(item(QStringLiteral("node_") + to)->height(), height);
+        const auto shownEditor = [&] { return item(shownName)->property("item").value<QQuickItem *>(); };
+        QVERIFY(shownEditor()->height() <= 22);
+        QQuickItem *value = named(shownEditor(), QStringLiteral("nodeFieldValue_b"));
+        QVERIFY(value && value->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(value, "typed", Q_ARG(QString, QStringLiteral("5"))));
+        QTRY_COMPARE(inputOf(to, QStringLiteral("b")).value(QStringLiteral("constant")).toString(), QStringLiteral("5"));
+        controller().commit();
+        QTRY_VERIFY(shownEditor());
+        auto *editor = shownEditor();
+        value = named(editor, QStringLiteral("nodeFieldValue_b"));
+        QVERIFY(value);
+        QVERIFY(QMetaObject::invokeMethod(value, "typed", Q_ARG(QString, QStringLiteral("many"))));
+        QTRY_VERIFY(!editor->property("refusal").toString().isEmpty());
+        QVERIFY(value->property("refused").toBool());
+        QCOMPARE(value->property("refusedEdgeWidth").toInt(), 2);
+        QCOMPARE(inputOf(to, QStringLiteral("b")).value(QStringLiteral("constant")).toString(), QStringLiteral("5"));
+        const QString refusal = editor->property("refusal").toString();
+        QTest::mouseMove(m_view.get(), sceneOf(QStringLiteral("node_") + to, {10, 5}).toPoint());
+        QTRY_VERIFY(!editor->property("tipShown").toBool());
+        value->forceActiveFocus();
+        QTRY_VERIFY(editor->property("tipShown").toBool());
+        QTRY_VERIFY(showsText(refusal));
+        QAccessibleInterface *spoken = QAccessible::queryAccessibleInterface(value);
+        QVERIFY(spoken);
+        QVERIFY(spoken->text(QAccessible::Description).contains(refusal));
+        item(QStringLiteral("nodeCanvas"))->forceActiveFocus();
+        QTRY_VERIFY(!shownEditor()->property("tipShown").toBool());
+        QVERIFY(value->property("refused").toBool());
+        value->forceActiveFocus();
+        QTest::keyClick(m_view.get(), Qt::Key_Escape);
+        QVERIFY(!value->property("refused").toBool());
+        QVERIFY(QMetaObject::invokeMethod(value, "typed", Q_ARG(QString, QStringLiteral("many"))));
+        QVERIFY(value->property("refused").toBool());
+        QVERIFY(QMetaObject::invokeMethod(value, "typed", Q_ARG(QString, QStringLiteral("7"))));
+        QVERIFY(!value->property("refused").toBool());
+        QTRY_COMPARE(inputOf(to, QStringLiteral("b")).value(QStringLiteral("constant")).toString(), QStringLiteral("7"));
+        controller().commit();
+        item(QStringLiteral("nodeCanvas"))->forceActiveFocus();
+
+        controller().setShown(to, QStringLiteral("a"), true);
+        QTRY_VERIFY(inputOf(to, QStringLiteral("a")).value(QStringLiteral("shown")).toBool());
+        QVERIFY(!item(QStringLiteral("nodeShown_%1_a").arg(to))->property("item").value<QQuickItem *>());
+
+        controller().setEditable(false);
+        QTRY_VERIFY(!named(item(shownName)->property("item").value<QQuickItem *>(), QStringLiteral("nodeFieldValue_b"))->isEnabled());
+        controller().setEditable(true);
+
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, sceneOf(QStringLiteral("nodeInput_%1_b").arg(to), {10, 11}).toPoint());
+        QTRY_VERIFY(portMenu->property("visible").toBool());
+        QVERIFY(popup(QStringLiteral("nodePortMenuShow"))->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodePortMenuShow")), "triggered"));
+        QTRY_VERIFY(!inputOf(to, QStringLiteral("b")).value(QStringLiteral("shown")).toBool());
+        QTRY_VERIFY(!item(shownName)->property("item").value<QQuickItem *>());
+        QVERIFY(item(QStringLiteral("nodeConstant_%1_b").arg(to))->isVisible());
+        QMetaObject::invokeMethod(portMenu, "close");
+
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, sceneOf(QStringLiteral("nodeOutput_%1_result").arg(to), {60, 11}).toPoint());
+        QTRY_VERIFY(portMenu->property("visible").toBool());
+        QVERIFY(!popup(QStringLiteral("nodePortMenuShow"))->property("visible").toBool());
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

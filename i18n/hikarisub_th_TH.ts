@@ -14625,6 +14625,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>รีเซ็ตเป็น %1</translation>
     </message>
     <message>
+        <source>Show on the node</source>
+        <extracomment>A check row in an input&apos;s menu: edit the input&apos;s value on the node&apos;s card</extracomment>
+        <translation>แสดงบนโหนด</translation>
+    </message>
+    <message>
         <source>Search inputs</source>
         <translation>ค้นหาอินพุต</translation>
     </message>
