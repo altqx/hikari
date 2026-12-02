@@ -160,6 +160,12 @@ struct AudioDisplayOptions {
     std::uint32_t lineBoundaryMark = 0xFFFFFFFF;
     std::uint32_t syllableBoundaries = 0xFF202225;
     std::uint32_t syllableText = 0xFF8791FD;
+    std::uint32_t syllableBox = 0xFF2F3136;
+    std::uint32_t syllableBoxEdge = 0;
+    std::uint32_t syllableLabel = 0xFFF4F4F4;
+    std::uint32_t syllableDone = 0xFFAEAFB2;
+    std::uint32_t currentSyllable = 0xFF4F545C;
+    std::uint32_t currentSyllableEdge = 0xFF8791FD;
 };
 
 // Cubic; 50 is 100%.
@@ -235,7 +241,7 @@ struct AudioImage {
 
 struct AudioShape {
     enum class Kind { Fill, Line, Triangle, Text, Image };
-    enum class Font { Scale, Cursor, Label };
+    enum class Font { Scale, Cursor, Label, Syllable, CurrentSyllable };
     enum class Align { TopLeft, TopCenter, Center };
 
     Kind kind = Kind::Fill;

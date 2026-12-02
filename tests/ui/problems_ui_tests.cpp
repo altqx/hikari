@@ -31,9 +31,14 @@ QString writeAss(const QString &path, const QStringList &texts)
     QFile f(path);
     if (f.open(QIODevice::WriteOnly)) {
         f.write("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
-        for (qsizetype i = 0; i < texts.size(); ++i)
+        for (qsizetype i = 0; i < texts.size(); ++i) {
+            if (texts[i].startsWith(QLatin1String("Comment: "))) {
+                f.write(texts[i].toUtf8() + "\n");
+                continue;
+            }
             f.write("Dialogue: 0,0:00:0" + QByteArray::number(2 * i + 1) + ".00,0:00:0" + QByteArray::number(2 * i + 2) +
                     ".00,Default,,0,0,0,," + texts[i].toUtf8() + "\n");
+        }
     }
     return path;
 }
@@ -405,6 +410,62 @@ private slots:
         QTRY_VERIFY(reading().isEmpty());
         application->settingsStore()->setValue(QStringLiteral("problems.reading"), true);
         QTRY_COMPARE(reading().size(), 4);
+    }
+
+    void eachBypassedNodeIsAnInformationOnItsGraphLine()
+    {
+        const QString graph = QStringLiteral(
+            R"({"format":1,"nodes":[{"id":"line","type":"units.for_each","fields":{"unit":"line"}},)"
+            R"({"id":"k","type":"tags.tag","fields":{"tag":"k","value":30},"bypass":true},)"
+            R"({"id":"n","type":"values.number","bypass":true},{"id":"emit","type":"output.emit"}],)"
+            R"("wires":[{"from":"line.units","to":"emit.units"},{"from":"k.tags","to":"emit.tags"}]})");
+        start({QStringLiteral("first"), QStringLiteral("Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,graph fx,") + graph});
+        const auto effects = [&] {
+            std::vector<application::Problem> out;
+            for (const application::HeldProblem &held : application->problems().of(document()))
+                if (held.source == app::EffectsProblems::kSource)
+                    out.push_back(held.problem);
+            return out;
+        };
+        QTRY_COMPARE(effects().size(), std::size_t(2));
+        const core::LineRecord &line = *target()->document().lines()[1];
+        for (const application::Problem &p : effects()) {
+            QCOMPARE(p.line, line.id);
+            QCOMPARE(p.severity, ProblemSeverity::Info);
+            QCOMPARE(QString::fromStdString(p.code), QStringLiteral("bypassed"));
+        }
+        QCOMPARE(QString::fromStdString(effects()[0].message), QStringLiteral("“k” bypassed: passes before through"));
+        QCOMPARE(QString::fromStdString(effects()[1].message), QStringLiteral("“n” bypassed: passes nothing through"));
+        QVERIFY(effects()[0].from && effects()[0].to);
+        QCOMPARE(qt(line.text).mid(qsizetype(*effects()[0].from), qsizetype(*effects()[0].to - *effects()[0].from)),
+                 QStringLiteral("k"));
+        QCOMPARE(application->problems().name(std::string(app::EffectsProblems::kSource)), "Node effects");
+        auto *grid = application->shell().lines();
+        QTRY_COMPARE(grid->index(1, 0).data(ui::LineTableModel::RowMarkColoursRole).toList(),
+                     QVariantList{int(application::MarkColour::Accent)});
+
+        application::Problems held;
+        app::EffectsProblems source(held);
+        const auto synced = [&] {
+            source.sync({{document(), target()}});
+            std::vector<std::string> out;
+            for (const application::HeldProblem &h : held.of(document()))
+                out.push_back(h.problem.message);
+            return out;
+        };
+        const std::vector<std::string> both{effects()[0].message, effects()[1].message};
+        QCOMPARE(synced(), both);
+        QVERIFY(target()->editDraftText(target()->document().lines()[0]->id, u8"second"));
+        QVERIFY(target()->commitDraft());
+        QCOMPARE(synced(), both);
+
+        QString kept = graph;
+        kept.replace(QStringLiteral(R"("type":"values.number","bypass":true)"), QStringLiteral(R"("type":"values.number")"));
+        const QByteArray text = kept.toUtf8();
+        QVERIFY(target()->editDraftText(target()->document().lines()[1]->id,
+                                        std::u8string(reinterpret_cast<const char8_t *>(text.constData()), std::size_t(text.size()))));
+        QVERIFY(target()->commitDraft());
+        QCOMPARE(synced(), std::vector<std::string>{both[0]});
     }
 };
 

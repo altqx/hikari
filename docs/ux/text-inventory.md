@@ -52,7 +52,7 @@ The naming list below comes from that reading, and from the menu inventory ([con
 | Line editor | "Edit box hotkey", "Editor shortcuts", "Line editor" (panel) | Line editor |
 | Colour picker | "color picker", "color selection window" (the colour popover's option) | colour picker; colour window |
 | Catalogue | "catalog" in 59 strings | catalogue (rec. 2) |
-| Hide selected lines | Two Grid menu items with that name: GRID_HIDE_SELECTED (an action) and GRID_FILTER_BY_SELECTIONS (a filter check item) | Two names, chosen by CX2 [#578](https://github.com/altqx/hikari/issues/578) with the context menus |
+| Hide selected lines | Two Grid menu items with that name: GRID_HIDE_SELECTED (an action) and GRID_FILTER_BY_SELECTIONS (a filter check item) | Two names, chosen by CX2 [#578](https://github.com/altqx/hikari/issues/578) with the context menus: “Hide selected lines now” and “Filter hides selected lines” ([#1575](https://github.com/altqx/hikari/issues/1575)) |
 
 ## Counts
 

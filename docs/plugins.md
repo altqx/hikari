@@ -634,7 +634,7 @@ Other colours are refused, so the icons follow the theme and high contrast. A ro
 | `styles` | `{id, title, path}`, a `.sty` catalogue of `Style:` lines | The Style manager's catalogue list, as `<title> (<plugin>)`. Copy to my catalogues makes an editable copy. |
 | `karaokePresets` | `{id, path}`, one preset `.ass` in the [preset format](karaoke-presets.md), whose Title and Description show | The Template editor's presets, after the built-in ones. |
 | `graphs` | `{id, title, path}`, a graph `.json` in the [graph format](node-effects.md#the-graph-format) | The node-effect graph library, in a group per plugin. |
-| `snippets` | `{id, title, prefix, insert, description}`, written in the manifest itself. `prefix` is a tag such as `\fad`. `insert` is one line of ASS text with `$1` to `$9`, `${1:default}` and `$0` tab stops. `description` is optional. | The line editor's tag completion, inside an override block, after the built-in tags and before providers' completions. A snippet shows while its `prefix` starts with the tag typed so far, with `title`, then `description` and the plugin's name. Choosing it puts in `insert` with the defaults filled in and the caret on the first stop (`$1`, else `$0`, else the end). |
+| `snippets` | `{id, title, prefix, insert, description}`, written in the manifest itself. `prefix` is a tag such as `\fad`. `insert` is one line of ASS text with `$1` to `$9`, `${1:default}` and `$0` tab stops. A default may hold more stops, as in `${1:${2:0},${3:500}}`, and a number used twice shows the same text in both places. `description` is optional. | The line editor's tag completion, inside an override block, after the built-in tags and before providers' completions. A snippet shows while its `prefix` starts with the tag typed so far, with `title`, then `description` and the plugin's name. Choosing it puts in `insert` with the defaults filled in and the first stop's default selected. Tab moves between stops and Shift+Tab back, with `$0` (else the end) last. Esc, a click outside the snippet or removing it ends the stops, and Tab works as before; Esc then does what it did, such as discarding the draft. |
 | `dictionaries` | `{language, title, aff, dic}`, a Hunspell pair such as `en_US` | The spell checker's languages, after the user's and the bundled ones. A plugin dictionary never replaces a language the user already has. |
 | `layouts` | `{id, title, path}`, a `.json` holding one arrangement envelope as in [docking](docking.md) | View › Layout, the layout switcher and Manage layouts, as `<title> (<plugin>)`, after the user's own layouts and in a group per plugin. Applying it works like applying a saved layout, and Reset this layout returns to it. A saved layout of the same name wins. Save layout as… makes an editable copy. |
 
@@ -764,6 +764,7 @@ The palette itself is #1236's, in the command palette spec (`docs/ux/command-pal
   - `hikari.timer.after(ms, fn)` calls `fn` once after `ms` milliseconds, and `hikari.timer.every(ms, fn)` every `ms` milliseconds, at least 100. Both return an id.
   - `hikari.timer.cancel(id)` stops one.
   - A timer callback runs in turn with the plugin's other work. An `every` timer that comes due while its last callback still runs is skipped once, not queued.
+  - A timer that comes due while the plugin still loads runs once the load ends.
   - A timer callback may begin a [job](#long-jobs).
   - Without the permission, the timer calls answer `nil` and the error `not_granted`.
 - **Showing what runs.** While a background plugin works (a timer callback, a job, or an event or command past 10 seconds), the status bar's leading part shows a busy icon with the count. Its popover lists each working plugin with what it does and Stop. Like the other status bar fields, the icon isn't in the Tab order; from the keyboard, turn the plugin off in the plugin manager. Stop ends that helper. A background plugin stopped this way starts again at the next HikariSub start or with Start again in its details.
@@ -907,7 +908,7 @@ hikari.providers.hover(function(r)
 end)
 ```
 
-- **Completion.** It is asked when the user types a trigger character, or Ctrl+Space. An item is `{label, insert, detail, from, to, snippet}`, at most 200, where `snippet = true` reads `insert`'s tab stops.
+- **Completion.** It is asked when the user types a trigger character, or Ctrl+Space. An item is `{label, insert, detail, from, to, snippet}`, at most 200, where `snippet = true` reads `insert`'s tab stops, which Tab moves between as for [`snippets`](#content-packs).
 - **Hover.** It is asked when the pointer rests on text for 500 ms. A hover is `{text, from, to}` or `nil`.
 - **Late answers.** Each gets 1 second. A later answer is dropped, without stopping the plugin.
 - **Order.** Completions from every plugin and server, and from the built-in tag list and snippets, show in one list, built-ins first.

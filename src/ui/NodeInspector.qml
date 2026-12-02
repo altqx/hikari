@@ -257,10 +257,12 @@ Pane {
                 wrapMode: Text.Wrap
                 font: root.bodyFont
                 color: Theme.muted
-                textFormat: Text.PlainText
-                text: root.node.known === false
+                readonly property string source: root.node.known === false
                       ? qsTr("“%1” is not a node this HikariSub knows. It may come from a newer version. Update HikariSub, or delete the node; its fields and wires are kept until then.").arg(root.node.type)
                       : root.node.summary ?? ""
+                textFormat: Text.RichText
+                text: CodeSpans.richText(source, Theme.raised)
+                Accessible.name: CodeSpans.plain(source)
             }
 
             Section {

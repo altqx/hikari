@@ -229,8 +229,8 @@ Rectangle {
             visible: text.length > 0
             tip: truncated ? text : (bar.fieldsController.tooltips[8] ?? "")
             Layout.minimumWidth: Math.min(implicitWidth, 80)
-            Layout.preferredWidth: implicitWidth
-            Layout.maximumWidth: implicitWidth
+            Layout.preferredWidth: Math.ceil(implicitWidth)
+            Layout.maximumWidth: Math.ceil(implicitWidth)
             fills: true
         }
         Row {

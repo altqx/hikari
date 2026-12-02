@@ -1,3 +1,4 @@
+#include "snippet_walk.h"
 #include "tag_list_controller.h"
 
 #include "hikari/application/plugin_content.h"
@@ -5,6 +6,7 @@
 #include <QtTest>
 
 using hikari::ui::ProviderRow;
+using hikari::ui::SnippetWalk;
 using hikari::ui::TagListController;
 namespace taglist = hikari::core::taglist;
 
@@ -249,6 +251,95 @@ private slots:
             QVERIFY2(!c.rows().contains(QStringLiteral("Glow")), qPrintable(text));
             c.close();
         }
+    }
+
+    void everySnippetSourceStartsAWalkThroughItsStops()
+    {
+        const QString insert = QStringLiteral("\\blur${1:3}\\bord${2:2}");
+        const auto walk = [](const QVariantMap &put) {
+            const QString text = put.value(QStringLiteral("text")).toString();
+            SnippetWalk w;
+            const QVariantMap first =
+                w.begin(text, put.value(QStringLiteral("snippetAt")).toInt(), put.value(QStringLiteral("snippet")).toString());
+            QCOMPARE(put.value(QStringLiteral("caret")).toInt(), first.value(QStringLiteral("from")).toInt());
+            QVERIFY(w.active());
+            const auto shown = [&text](const QVariantMap &stop) {
+                const int from = stop.value(QStringLiteral("from")).toInt();
+                return text.mid(from, stop.value(QStringLiteral("to")).toInt() - from);
+            };
+            QCOMPARE(shown(first), QStringLiteral("3"));
+            QCOMPARE(shown(w.next()), QStringLiteral("2"));
+            QCOMPARE(shown(w.previous()), QStringLiteral("3"));
+            w.next();
+            const QVariantMap last = w.next();
+            QCOMPARE(last.value(QStringLiteral("from")).toInt(), int(text.indexOf(u'}')));
+            QVERIFY(!w.active());
+        };
+
+        giveSnippets({{"com.example.kit", u8"Kit", u8"Glow", u8"\\bglow", u8"\\blur${1:3}\\bord${2:2}", {}}});
+        TagListController pack;
+        pack.typed(QStringLiteral("{\\"), 2, QStringLiteral("\\"));
+        pack.typed(QStringLiteral("{\\b"), 3, QStringLiteral("b"));
+        QVERIFY(pack.typed(QStringLiteral("{\\bg"), 4, QStringLiteral("g")));
+        QCOMPARE(pack.rows(), QStringList{QStringLiteral("Glow")});
+        const QVariantMap packed = pack.put(QStringLiteral("{\\bg}"), 4);
+        QCOMPARE(packed.value(QStringLiteral("text")).toString(), QStringLiteral("{\\blur3\\bord2}"));
+        QCOMPARE(packed.value(QStringLiteral("snippetAt")).toInt(), 1);
+        walk(packed);
+        giveSnippets({});
+
+        for (const QString &source : {QStringLiteral("Kit"), QStringLiteral("ass-language-server")}) {
+            TagListController c;
+            Fake fake;
+            fake.triggers = {QStringLiteral(":")};
+            fake.wire(c);
+            c.typed(QStringLiteral("{:}"), 2, QStringLiteral(":"));
+            fake.asked[0].answer({{QStringLiteral("glow"), insert, {}, source, 1, 2, true}});
+            QVERIFY(c.pointerAt(0));
+            const QVariantMap served = c.put(QStringLiteral("{:}"), 2);
+            QCOMPARE(served.value(QStringLiteral("text")).toString(), QStringLiteral("{\\blur3\\bord2}"));
+            walk(served);
+        }
+
+        TagListController plain;
+        Fake fake;
+        fake.triggers = {QStringLiteral(":")};
+        fake.wire(plain);
+        plain.typed(QStringLiteral(":"), 1, QStringLiteral(":"));
+        fake.asked[0].answer({{QStringLiteral("glow"), insert, {}, QStringLiteral("Kit"), 0, 1, false}});
+        QVERIFY(plain.pointerAt(0));
+        const QVariantMap text = plain.put(QStringLiteral(":"), 1);
+        QCOMPARE(text.value(QStringLiteral("text")).toString(), insert);
+        QVERIFY(!text.contains(QStringLiteral("snippet")));
+    }
+
+    void aWalkEndsWhenItsSnippetIsGoneOrAPressLandsOutsideIt()
+    {
+        SnippetWalk w;
+        QSignalSpy active(&w, &SnippetWalk::activeChanged);
+        const QString text = QStringLiteral("ab \\pos(0,0) cd");
+        QVERIFY(!w.begin(text, 3, QStringLiteral("\\pos(${1:1},${2:0})")).contains(QStringLiteral("from")));
+        QVERIFY(!w.active());
+        QCOMPARE(w.begin(text, 3, QStringLiteral("\\pos(${1:0},${2:0})")).value(QStringLiteral("from")).toInt(), 8);
+        QCOMPARE(active.size(), 1);
+        w.pressedAt(5);
+        QVERIFY(w.active());
+        w.pressedAt(14);
+        QVERIFY(!w.active());
+
+        w.begin(text, 3, QStringLiteral("\\pos(${1:0},${2:0})"));
+        QVERIFY(w.edited(QStringLiteral("ab \\pos(15,0) cd"), 10).isEmpty());
+        QVERIFY(w.active());
+        QCOMPARE(w.next().value(QStringLiteral("from")).toInt(), 11);
+        QVERIFY(w.edited(QStringLiteral("ab  cd"), 3).isEmpty());
+        QVERIFY(!w.active());
+
+        w.begin(QStringLiteral("&H00& &H00&"), 0, QStringLiteral("&H${1:00}& &H$1&"));
+        const QVariantMap mirrored = w.edited(QStringLiteral("&HFF& &H00&"), 4);
+        QCOMPARE(mirrored.value(QStringLiteral("text")).toString(), QStringLiteral("&HFF& &HFF&"));
+        QCOMPARE(mirrored.value(QStringLiteral("caret")).toInt(), 4);
+        w.end();
+        QVERIFY(!w.active());
     }
 
     void triggerShowsTheSnippetsOfTheTagWordAfterItsTags()

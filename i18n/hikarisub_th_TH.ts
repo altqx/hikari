@@ -1422,6 +1422,10 @@
         <translation>แต่ละพยางค์</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>คลิกเพื่อแบ่งตรงนี้</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>กดปุ่มค้างไว้: ปล่อยปุ่มแล้วจะเว้นช่วง</translation>
     </message>
@@ -7754,8 +7758,8 @@ Failed to copy %2 fonts.</source>
         <translation>สไตล์</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>ซ่อนบรรทัดที่เลือก (ตัวกรอง)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>ตัวกรองซ่อนบรรทัดที่เลือก</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9100,8 +9104,8 @@ Failed to copy %2 fonts.</source>
         <translation>ปิดใช้งานการกรอง</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>ซ่อนบรรทัดที่เลือก</translation>
+        <source>Hide selected lines now</source>
+        <translation>ซ่อนบรรทัดที่เลือกทันที</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9480,8 +9484,8 @@ Failed to copy %2 fonts.</source>
         <translation>กำหนดค่าเวลาให้ต่อเนื่องกับบรรทัดก่อนหน้า</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>การกรอง: ซ่อนบรรทัดที่เลือก</translation>
+        <source>Filter hides selected lines</source>
+        <translation>ตัวกรองซ่อนบรรทัดที่เลือก</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -10350,6 +10354,14 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Delete</source>
         <translation>ลบ</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>ข้าม</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>ย่อ</translation>
     </message>
     <message>
         <source>Group</source>
@@ -11786,6 +11798,33 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Cancel</source>
         <translation>ยกเลิก</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>ไฟล์นี้เรียกใช้โค้ด Lua ด้วยสิทธิ์ของคุณ</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>ตัวอย่าง</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>รายละเอียด</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>ความเชื่อถือ Lua</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>การเชื่อถือไฟล์จะทำให้โค้ด Lua ของไฟล์ทำงานเมื่อคุณดูตัวอย่างและนำไปใช้ โค้ดทำงานด้วยสิทธิ์ของคุณ จึงอ่าน เปลี่ยน และลบไฟล์ของคุณได้</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>ความเชื่อถือ Lua ในคู่มือ</translation>
     </message>
 </context>
 <context>
@@ -14075,6 +14114,14 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” ถูกข้าม: ไม่ส่งต่ออะไร</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” ถูกข้าม: ส่งต่อ %2</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14151,6 +14198,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>ถูกข้าม</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>ซูมออก</translation>
     </message>
@@ -14161,6 +14212,16 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Zoom in</source>
         <translation>ซูมเข้า</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>ในกราฟนี้ โค้ด Lua ทำงานในโหนด “%1”</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>ในกราฟนี้ โค้ด Lua ทำงานในโหนด “%1”</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14451,6 +14512,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>ข้าม</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>ย่อ</translation>
     </message>
     <message>
         <source>Group</source>
@@ -14832,10 +14901,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave node effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -26178,6 +26243,15 @@ Styles deleted:
         <translation>นำเทมเพลตไปใช้</translation>
     </message>
     <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>ในไฟล์นี้ มีเทมเพลต 1 รายการที่เรียกใช้โค้ด Lua</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>ในไฟล์นี้ มีเทมเพลต %1 รายการที่เรียกใช้โค้ด Lua</translation>
+    </message>
+    <message>
         <source>Applying templates · %1 %</source>
         <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
         <translation>กำลังนำเทมเพลตไปใช้ · %1 %</translation>
@@ -26264,7 +26338,7 @@ Styles deleted:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>เทมเพลตของไฟล์นี้รันโค้ด Lua ด้วยสิทธิ์ของคุณ ดูตัวอย่างเทมเพลตเหล่านี้หากคุณเชื่อถือไฟล์นี้</translation>
+        <translation type="vanished">เทมเพลตของไฟล์นี้รันโค้ด Lua ด้วยสิทธิ์ของคุณ ดูตัวอย่างเทมเพลตเหล่านี้หากคุณเชื่อถือไฟล์นี้</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26467,6 +26541,10 @@ Styles deleted:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>จะไม่มีสิ่งใดทำงานจนกว่าคุณจะเชื่อถือ Lua ของไฟล์: เลือก “ตัวอย่าง” ในแถบด้านบน</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>

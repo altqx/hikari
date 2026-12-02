@@ -63,6 +63,10 @@ PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double,
 // The graph with each of `nodes` moved by `dx` and `dy` on the canvas.
 NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy);
 
+// The graph with each of `nodes` bypassed or not; collapsed or not.
+NodeGraph withNodesBypassed(NodeGraph graph, std::span<const std::string> nodes, bool bypass);
+NodeGraph withNodesCollapsed(NodeGraph graph, std::span<const std::string> nodes, bool collapsed);
+
 // A node id not yet in the graph, from the type's last part: "random", "random2", ...
 std::string freeNodeId(const NodeGraph &graph, std::string_view type);
 
@@ -83,6 +87,9 @@ std::optional<NodeGraph> withSnippet(NodeGraph graph, const NodeGraph &snippet, 
 
 // Whether the canvas hides the node's unwired outputs until asked.
 bool foldsUnwiredOutputs(const GraphNode &node);
+
+// The fields the node's card shows as rows of their own, in catalogue order.
+std::vector<const FieldSpec *> cardFields(const GraphNode &node);
 
 // Places every node without a canvas position: in columns by how far it is from the graph's
 // inputs, top to bottom in graph order. Nodes with a position keep it.
