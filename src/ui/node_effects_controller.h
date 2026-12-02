@@ -21,10 +21,12 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -99,6 +101,7 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(bool canApply READ canApply NOTIFY changed)
     Q_PROPERTY(bool canApplySelected READ canApplySelected NOTIFY changed)
     Q_PROPERTY(QVariantMap lastApply READ lastApply NOTIFY changed)
+    Q_PROPERTY(QVariantMap applying READ applying NOTIFY applyingChanged)
     Q_PROPERTY(bool exportKaraOK READ exportKaraOK NOTIFY exportFormatChanged)
     // The Node panel's form for the selection: one node, or several of one type.
     Q_PROPERTY(QVariantMap form READ form NOTIFY inspectorChanged)
@@ -210,6 +213,12 @@ public:
     Q_INVOKABLE bool applyToEvery();
     Q_INVOKABLE bool applyAt(int ms);
     QVariantMap lastApply() const { return m_lastApply; }
+    // While Apply runs: {done, total} source Lines, total 0 until the run has counted them. Empty otherwise.
+    QVariantMap applying() const;
+    // Ends the run; nothing is applied.
+    Q_INVOKABLE void stopApplying();
+    // Runs again on the Lines of an Apply the file changed under.
+    Q_INVOKABLE bool applyAgain();
 
     // Canvas edits, each merged into one "Edit graph" step with those that follow within the commit delay.
     Q_INVOKABLE QString addNode(const QString &type, double x, double y, const QString &fromNode = {},
@@ -336,6 +345,7 @@ signals:
     void videoChanged();
     void textsChanged();
     void pickingPointChanged();
+    void applyingChanged();
     // A toast's text after deleting or saving; `undoable` when the edit's own Undo step takes it back.
     void confirmed(const QString &text, bool undoable);
 
@@ -376,6 +386,13 @@ private:
     application::NodeGraph withChoice(application::NodeGraph graph) const;
     bool canRun() const;
     bool applyOn(const std::set<core::LineId> &lines);
+    struct ApplyJob {
+        application::NodeEffectProgress run, owners;
+        std::uint64_t session = 0, revision = 0;
+        std::set<core::LineId> lines;
+    };
+    void finishApply(const ApplyJob &job, application::NodeEffectRun run,
+                     std::optional<application::NodeEffectRun> owners);
     void schedulePreview();
     void runPreview();
     application::NodeEffectOptions options() const;
@@ -429,7 +446,11 @@ private:
     double m_previewSeconds = 0;
     application::NodeEffectCache m_cache;
     QVariantMap m_lastApply;
+    std::set<core::LineId> m_droppedApply;
     QString m_pickingPoint;
+    std::shared_ptr<ApplyJob> m_applying;
+    QTimer m_applyingTick;
+    std::jthread m_applyThread;
 };
 
 }

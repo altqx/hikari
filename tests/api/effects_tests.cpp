@@ -2,6 +2,7 @@
 #include "script_client.h"
 
 #include "hikari/application/node_graph_editing.h"
+#include "hikari/application/typesetting_graphs.h"
 #include "hikari/core/ass_save.h"
 
 #include <gtest/gtest.h>
@@ -97,6 +98,39 @@ TEST_F(Effects, ALuaNodeNeverRunsThroughTheApi)
     ASSERT_TRUE(result) << result.error().message;
     EXPECT_EQ(*result->find("ran"), Json(false));
     EXPECT_EQ(*result->find("generated"), Json(0));
+}
+
+const core::LineRecord &lineStartingAt(const core::Document &document, std::int64_t ms)
+{
+    for (const core::LineRecord *line : document.lines())
+        if (line->start.value == core::DocumentTime(ms * 1000))
+            return *line;
+    ADD_FAILURE() << "no Line at " << ms;
+    return *document.lines().front();
+}
+
+TEST_F(Effects, ApplyWithoutSourcesLeavesOutTheLinesAKaraokeGraphSkips)
+{
+    application::NodeGraph graph = classicFill();
+    graph.skip = {application::lineRef(lineStartingAt(host.target()->document(), 5000))};
+    const auto line = application::addGraph(*host.target(), u8"classic", u8"Romaji", graph);
+    ASSERT_TRUE(line);
+
+    const Result result = client.call(aiCaller(), "effects.apply", Json::object({{"line", Json(std::int64_t(line->value))}}));
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_EQ(*result->find("sources"), Json(2));
+}
+
+TEST_F(Effects, ApplyWithoutSourcesRunsATypesettingGraphOnItsChosenLines)
+{
+    application::NodeGraph graph = *application::parseGraph(application::typesettingGraphs().front().graph);
+    graph.sources = {application::lineRef(lineStartingAt(host.target()->document(), 8000))};
+    const auto line = application::addGraph(*host.target(), u8"sign", u8"Other", graph);
+    ASSERT_TRUE(line);
+
+    const Result result = client.call(aiCaller(), "effects.apply", Json::object({{"line", Json(std::int64_t(line->value))}}));
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_EQ(*result->find("sources"), Json(1));
 }
 
 TEST_F(Effects, WithoutTheEffectsPortPreviewAndApplyAreUnavailable)

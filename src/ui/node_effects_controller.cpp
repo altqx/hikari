@@ -245,10 +245,15 @@ NodeEffectsController::NodeEffectsController(QObject *parent) : QObject(parent)
     m_commitTimer.setSingleShot(true);
     m_commitTimer.setInterval(800);
     connect(&m_commitTimer, &QTimer::timeout, this, &NodeEffectsController::commit);
+    m_applyingTick.setInterval(100);
+    connect(&m_applyingTick, &QTimer::timeout, this, &NodeEffectsController::applyingChanged);
     watchClipboard();
 }
 
-NodeEffectsController::~NodeEffectsController() = default;
+NodeEffectsController::~NodeEffectsController()
+{
+    stopApplying();
+}
 
 void NodeEffectsController::setSessionSource(SessionSource source)
 {
@@ -1106,7 +1111,7 @@ bool NodeEffectsController::editKeepingTrust(const std::function<bool()> &edit)
 
 bool NodeEffectsController::canApply() const
 {
-    return !m_sources.empty() && canRun();
+    return !m_sources.empty() && canRun() && !m_applying;
 }
 
 bool NodeEffectsController::canApplySelected() const
@@ -1139,6 +1144,8 @@ void NodeEffectsController::schedulePreview()
 
 void NodeEffectsController::runPreview()
 {
+    if (m_applying)
+        return;
     const core::Document *doc = document();
     const application::DocumentGraph *g = currentGraph();
     if (!m_shown || !doc || !g || !m_graph || !m_source) {

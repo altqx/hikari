@@ -258,9 +258,34 @@ TEST(NodeEffects, TheSameGraphGivesTheSameLinesOnEveryRunAndThreadCount)
     EXPECT_EQ(a, linesOf(runGraph(doc, u8"sparkles", one)));
 }
 
+TEST(NodeEffects, ARunCountsTheLinesItFinished)
+{
+    const core::Document doc = presetDocument(kPresets[2]);
+    NodeEffectProgress progress;
+    NodeEffectOptions options;
+    options.progress = &progress;
+    const NodeEffectRun run = runGraph(doc, u8"sparkles", options);
+    EXPECT_TRUE(run.ran);
+    EXPECT_EQ(progress.total.load(), run.sources.size());
+    EXPECT_EQ(progress.done.load(), run.sources.size());
+}
+
+TEST(NodeEffects, AStoppedRunAppliesNothing)
+{
+    const core::Document doc = presetDocument(kPresets[2]);
+    NodeEffectProgress progress;
+    progress.stop = true;
+    NodeEffectOptions options;
+    options.progress = &progress;
+    const NodeEffectRun run = runGraph(doc, u8"sparkles", options);
+    EXPECT_FALSE(run.ran);
+    EXPECT_TRUE(run.lines.empty());
+    EXPECT_EQ(progress.done.load(), 0u);
+}
+
 namespace {
 
-constexpr std::string_view kRandom = R"({"format": 1, "seed": 7, "nodes": [
+constexpr std::string_view kRandom =R"({"format": 1, "seed": 7, "nodes": [
     {"id": "syl", "type": "units.for_each"},
     {"id": "three", "type": "units.repeat", "fields": {"count": 3}},
     {"id": "rise", "type": "math.random", "fields": {"min": -20, "max": 20, "step": 1}},

@@ -1488,6 +1488,53 @@ bool isTypesettingSource(const core::LineRecord &line)
     return !graphNameOf(line) && !templateKindOf(line) && !isGeneratedLine(line) && !line.effect.starts_with(u8"fx ");
 }
 
+std::vector<const core::LineRecord *> graphCandidates(const core::Document &document, std::u8string_view style,
+                                                      const NodeGraph &graph)
+{
+    std::vector<const core::LineRecord *> out;
+    for (const core::LineRecord *l : document.lines())
+        if (graph.target == GraphTarget::Lines ? isTypesettingSource(*l)
+                                               : isKaraokeLine(*l) && (graph.allStyles || l->style == style))
+            out.push_back(l);
+    return out;
+}
+
+GraphChoice storedChoice(const core::Document &document, std::u8string_view name, std::u8string_view style,
+                         const NodeGraph &graph)
+{
+    const bool typesetting = graph.target == GraphTarget::Lines;
+    const auto &refs = typesetting ? graph.sources : graph.skip;
+    const ResolvedLineRefs found = resolveLineRefs(graphCandidates(document, style, graph), refs);
+    GraphChoice choice{{found.lines.begin(), found.lines.end()}, found.missing};
+    if (!typesetting || !refs.empty())
+        return choice;
+    std::optional<core::LineId> last;
+    for (const core::LineRecord *l : document.lines()) {
+        if (isGeneratedBy(*l, name)) {
+            if (const auto owner = l->generatedFrom.value != 0 ? std::optional(l->generatedFrom) : last)
+                choice.lines.insert(*owner);
+            continue;
+        }
+        last = isTypesettingSource(*l) ? std::optional(l->id) : std::nullopt;
+    }
+    return choice;
+}
+
+std::optional<std::set<core::LineId>> chosenSources(const core::Document &document, std::u8string_view name,
+                                                    std::u8string_view style, const NodeGraph &graph)
+{
+    GraphChoice choice = storedChoice(document, name, style, graph);
+    if (graph.target == GraphTarget::Lines)
+        return std::move(choice.lines);
+    if (choice.lines.empty())
+        return std::nullopt;
+    std::set<core::LineId> kept;
+    for (const core::LineRecord *l : graphCandidates(document, style, graph))
+        if (!choice.lines.contains(l->id))
+            kept.insert(l->id);
+    return kept;
+}
+
 NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view name, std::u8string_view style,
                             const NodeGraph &graph, const NodeEffectOptions &options)
 {
@@ -1564,8 +1611,11 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     std::vector<std::atomic<std::size_t>> counts(compiled.emits.size());
     std::atomic<bool> luaStopped = false;
     const std::string audio = compiled.audio ? audioState(options.audio) : std::string();
+    const auto stopped = [&] { return luaStopped || (options.progress && options.progress->stop); };
+    if (options.progress)
+        options.progress->total = lines.size();
     const auto work = [&](std::size_t i) {
-        if (luaStopped)
+        if (stopped())
             return;
         LineResult &r = results[i];
         Problems problems{r.problems, core::LineId{lines[i].macro.id}};
@@ -1610,6 +1660,8 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
         }
         std::stable_sort(r.lines.begin(), r.lines.end(),
                          [](const Generated &a, const Generated &b) { return a.key < b.key; });
+        if (options.progress)
+            ++options.progress->done;
     };
 
     unsigned threads = options.threads ? options.threads : std::max(1u, std::thread::hardware_concurrency());
@@ -1645,7 +1697,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     for (std::size_t k = 0; k < compiled.emits.size(); ++k)
         run.emits.push_back({compiled.nodes[compiled.emits[k]].graph->id, counts[k].load(),
                              static_cast<double>(nanos[k].load()) / 1e9});
-    if (luaStopped) {
+    if (stopped()) {
         run.ran = false;
         run.applied.clear();
         run.lines.clear();
