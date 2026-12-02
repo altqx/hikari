@@ -115,7 +115,7 @@ private:
     std::vector<Row> m_rows;
     QSet<QString> m_expanded;
     QString m_currentPath;
-    QFileSystemWatcher m_watcher;
+    QFileSystemWatcher m_watcher{this};
     QSet<QString> m_pending;
     QTimer m_rescan;
     bool m_scanning = false;
