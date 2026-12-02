@@ -46,7 +46,8 @@ public:
     Q_INVOKABLE QString filePath(const QString &file) const;
     QString fileProblem() const { return m_fileProblem; }
     void reloadFile();
-    void sync();
+    // False when a file could not be written; its changes stay pending and are tried again shortly.
+    bool sync();
     std::vector<application::FileProblem> problems() const;
     bool converted() const;
     std::vector<std::string> ignored() const;
