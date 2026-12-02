@@ -4056,6 +4056,116 @@ private slots:
         restoreSideBars(bars);
     }
 
+    void segmentedButtonsInPanelsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QVERIFY(application->openFile(fiftyLines()));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QObject *root = engine->rootObjects().first();
+        const auto under = [](QQuickItem *top, const auto &pick) {
+            QList<QQuickItem *> found;
+            std::vector<QQuickItem *> pending{top};
+            while (!pending.empty()) {
+                QQuickItem *at = pending.back();
+                pending.pop_back();
+                if (!at->isVisible())
+                    continue;
+                if (pick(at))
+                    found << at;
+                for (QQuickItem *child : at->childItems())
+                    pending.push_back(child);
+            }
+            return found;
+        };
+        QStringList cut;
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800)}) {
+            window->resize(size);
+            QTRY_COMPARE(window->size(), size);
+            for (const char *dock : {"timingDock", "searchDock", "automationDock", "spellDock", "referenceDock", "videoDock"}) {
+                QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(item<QObject>(dock)))));
+                QTest::qWait(300);
+                const auto groups = under(window->contentItem(), [](QQuickItem *at) {
+                    return QLatin1String(at->metaObject()->className()).startsWith(QLatin1String("SegmentedButtons_QMLTYPE"));
+                });
+                for (QQuickItem *group : groups) {
+                    qreal widest = 0;
+                    int cells = 0;
+                    for (QQuickItem *row : group->childItems())
+                        for (QQuickItem *cell : row->childItems())
+                            if (cell->inherits("QQuickAbstractButton")) {
+                                widest = std::max(widest, cell->implicitWidth());
+                                ++cells;
+                            }
+                    qInfo().noquote() << QStringLiteral("SEGPROBE %1 %2x%3 | %4 | implicit %5 | uniform %6 | width %7")
+                                             .arg(QLatin1String(dock)).arg(size.width()).arg(size.height())
+                                             .arg(group->objectName()).arg(group->implicitWidth()).arg(widest * cells)
+                                             .arg(group->width());
+                    for (QQuickItem *label : under(group, [](QQuickItem *at) {
+                             return at->inherits("QQuickText") && at->property("truncated").toBool();
+                         }))
+                        cut << QStringLiteral("%1: %2 \"%3\"").arg(QLatin1String(dock), group->objectName(),
+                                                                     label->property("text").toString());
+                }
+                if (groups.isEmpty())
+                    continue;
+                for (const auto code : {ui::theme::Code::Light, ui::theme::Code::Dark}) {
+                    settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                    auto *controls = root->property("palette").value<QObject *>();
+                    QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                    QTest::qWait(200);
+                    QVERIFY(window->grabWindow().save(out + QStringLiteral("/segments-%1-%2x%3-%4.png")
+                                                      .arg(QLatin1String(dock)).arg(size.width()).arg(size.height())
+                                                      .arg(ui::theme::codeName(code))));
+                }
+            }
+        }
+        cut.removeDuplicates();
+        QVERIFY2(cut.isEmpty(), qPrintable(cut.join(u'\n')));
+    }
+
+    void selectLinesFieldScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        window->resize(1280, 800);
+        QVERIFY(application->openFile(fiftyLines()));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QObject *root = engine->rootObjects().first();
+        auto *dialog = qobject_cast<QQuickWindow *>(named("selectLinesDialog"));
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(named("selectLinesMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(dialog->isVisible());
+        auto *fields = dialogItem("selectLinesDialog", "selectField");
+        QVERIFY(fields);
+        fields->setProperty("currentIndex", fields->property("count").toInt() - 1);
+        qInfo().noquote() << QStringLiteral("SELECTLINES width %1 natural %2").arg(dialog->width()).arg(dialog->property("naturalWidth").toInt());
+        for (const auto code : {ui::theme::Code::Light, ui::theme::Code::Dark}) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QTest::qWait(200);
+            const QString theme = ui::theme::codeName(code);
+            QVERIFY(dialog->grabWindow().save(out + QStringLiteral("/select-lines-closed-1280x800-%1.png").arg(theme)));
+            auto *popup = fields->property("popup").value<QObject *>();
+            if (!popup)
+                continue;
+            QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+            QTRY_VERIFY(popup->property("opened").toBool());
+            QTest::qWait(200);
+            QVERIFY(dialog->grabWindow().save(out + QStringLiteral("/select-lines-open-1280x800-%1.png").arg(theme)));
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        }
+        dialog->close();
+    }
+
     void historyPanelScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");

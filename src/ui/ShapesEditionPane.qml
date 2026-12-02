@@ -310,7 +310,7 @@ FocusScope {
             Layout.fillHeight: !dialog.column
             Layout.leftMargin: dialog.column ? 0 : 20
             Layout.rightMargin: dialog.column ? 0 : 20
-            Layout.preferredWidth: dialog.column ? -1 : 360
+            Layout.preferredWidth: dialog.column ? -1 : Math.max(360, shapeMode.implicitWidth)
             spacing: 8
             enabled: !(dialog.editor && dialog.editor.readOnly)
             Label {
@@ -341,6 +341,7 @@ FocusScope {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line; Layout.topMargin: 6 }
             Label { text: qsTr("Scale from the cursor"); font.weight: Font.DemiBold; Layout.topMargin: 6 }
             SegmentedButtons {
+                id: shapeMode
                 objectName: "shapeMode"
                 Layout.fillWidth: true
                 Layout.minimumWidth: dialog.column ? 0 : implicitWidth
