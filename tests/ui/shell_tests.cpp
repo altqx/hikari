@@ -2907,8 +2907,24 @@ private slots:
         QVERIFY(popup);
         QTRY_VERIFY(popup->property("visible").toBool());
         QVERIFY(text->hasActiveFocus());
+        const auto noEmptyFirstRow = [&] {
+            auto *rows = item("lineTextTagListRows");
+            auto *button = item("lineTextTagListOptionsButton");
+            QVERIFY(rows && button && button->isVisible());
+            QCOMPARE(rows->y(), 0.0);
+            QCOMPARE(button->y(), 0.0);
+            QVERIFY(button->x() >= rows->x() + rows->width());
+            const qreal rowHeight = popup->property("rowHeight").toReal();
+            const int shown = popup->property("shownRows").toInt();
+            QCOMPARE(popup->property("height").toReal(), std::max(rowHeight * shown, button->height()) + 2);
+            auto *scrollBar = item("lineTextTagListScrollBar");
+            if (scrollBar && scrollBar->isVisible())
+                QVERIFY(scrollBar->y() >= button->y() + button->height());
+        };
+        noEmptyFirstRow();
         QTest::keyClick(window, 'b');
         QTRY_COMPARE(list->rows(), (QStringList{"be", "blur", "bord"}));
+        noEmptyFirstRow();
         QInputMethodEvent preedit(QStringLiteral("e"), {});
         QCoreApplication::sendEvent(text, &preedit);
         QVERIFY(text->property("inputMethodComposing").toBool());
@@ -2920,6 +2936,7 @@ private slots:
         commit.setCommitString(QStringLiteral("l"));
         QCoreApplication::sendEvent(text, &commit);
         QTRY_COMPARE(list->rows(), (QStringList{"blur"}));
+        noEmptyFirstRow();
         QVERIFY(text->hasActiveFocus());
         QTest::qWait(separateKeyDelay);
         press(Qt::Key_Return);
@@ -42173,6 +42190,9 @@ private slots:
         QTRY_COMPARE(item("videoStatus")->property("text").toString(),
                      QStringLiteral("frame %1 / %2").arg(video.frame()).arg(video.frameCount()));
         QVERIFY(item("videoTransport")->height() >= 34);
+        QQuickItem *timeButton = item("videoTime");
+        QTRY_VERIFY2(timeButton->width() >= timeButton->implicitWidth(),
+                     qPrintable(QStringLiteral("%1 of %2").arg(timeButton->width()).arg(timeButton->implicitWidth())));
 
         const int start = video.frame();
         auto *field = item("videoTimeField");

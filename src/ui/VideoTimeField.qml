@@ -54,7 +54,7 @@ Item {
         AbstractButton {
             id: timeButton
             objectName: field.itemPrefix + "Time"
-            Layout.preferredWidth: implicitWidth
+            Layout.preferredWidth: Math.ceil(implicitWidth)
             Layout.preferredHeight: implicitHeight
             enabled: field.video.hasVideo
             visible: !input.visible
