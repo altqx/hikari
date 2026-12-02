@@ -363,51 +363,13 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     attachMarketplaceImages(engine, *application.pluginMarketplace());
     if (!startup.healthFile.empty())
         application.updates().installer().expectHealthReport();
-    const auto onFirstFrame = [&](QQuickWindow &mainWindow) {
-        QQuickWindow *window = &mainWindow;
-        QObject::connect(
-            window, &QQuickWindow::frameSwapped, &application,
-            [&application, &started, window, portableCopy = folderEnvironment.portable,
-             kind = updateEnvironment.package.kind] {
-                const qint64 elapsed = started.elapsed();
-                QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
-                    Analytics::StartFacts facts;
-                    facts.package = usagePackage(kind, portableCopy);
-                    facts.screens = int(QGuiApplication::screens().size());
-                    facts.scale = window->devicePixelRatio();
-                    facts.startupMs = elapsed;
-                    facts.layout = application.workspaceLayout().layout().isEmpty()
-                                       ? application.workspaceLayout().preset()
-                                       : QStringLiteral("saved");
-                    application.analytics().appStarted(facts);
-                    application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
-                });
-            },
-            Qt::SingleShotConnection);
-        whenFirstShown(window, &application,
-                       [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
-                           if (windowShown)
-                               windowShown();
-                           keepStartupLook(&application, look);
-                           application.automation().autoload();
-                       });
-        if (!startup.healthFile.empty())
-            QObject::connect(
-                window, &QQuickWindow::frameSwapped, &application,
-                [&application, health = QString::fromLocal8Bit(startup.healthFile)] {
-                    application.updates().installer().reportHealthy(health);
-                },
-                Qt::SingleShotConnection);
-    };
     bool mainFailed = false;
     MainIncubation incubation(
         engine, application.qmlProperties(),
         {.created =
-             [&](QQuickWindow &window) {
+             [&watchdog](QQuickWindow &window) {
                  if (watchdog)
                      watchdog->watchWindow(&window);
-                 if (mode != StartupMode::ExitAfterWindowCreated)
-                     onFirstFrame(window);
              },
          .complete =
              [&](QQuickWindow &mainWindow) {
@@ -426,6 +388,39 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                      application.whatsNew().start();
                      application.pluginMarketplace()->start();
                  });
+                 QObject::connect(
+                     window, &QQuickWindow::frameSwapped, &application,
+                     [&application, &started, window, portableCopy = folderEnvironment.portable,
+                      kind = updateEnvironment.package.kind] {
+                         const qint64 elapsed = started.elapsed();
+                         QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
+                             Analytics::StartFacts facts;
+                             facts.package = usagePackage(kind, portableCopy);
+                             facts.screens = int(QGuiApplication::screens().size());
+                             facts.scale = window->devicePixelRatio();
+                             facts.startupMs = elapsed;
+                             facts.layout = application.workspaceLayout().layout().isEmpty()
+                                                ? application.workspaceLayout().preset()
+                                                : QStringLiteral("saved");
+                             application.analytics().appStarted(facts);
+                             application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
+                         });
+                     },
+                     Qt::SingleShotConnection);
+                 whenFirstShown(window, &application,
+                                [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
+                                    if (windowShown)
+                                        windowShown();
+                                    keepStartupLook(&application, look);
+                                    application.automation().autoload();
+                                });
+                 if (!startup.healthFile.empty())
+                     QObject::connect(
+                         window, &QQuickWindow::frameSwapped, &application,
+                         [&application, health = QString::fromLocal8Bit(startup.healthFile)] {
+                             application.updates().installer().reportHealthy(health);
+                         },
+                         Qt::SingleShotConnection);
              },
          .failed =
              [&mainFailed, &app](const QList<QQmlError> &) {

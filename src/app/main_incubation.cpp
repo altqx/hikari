@@ -70,6 +70,7 @@ MainIncubation::MainIncubation(QQmlEngine &engine, QVariantMap properties, Hooks
     , m_controller(std::make_unique<Controller>())
 {
     m_properties.insert(QStringLiteral("visible"), false);
+    m_properties.insert(QStringLiteral("building"), true);
 }
 
 MainIncubation::~MainIncubation() = default;
@@ -114,6 +115,7 @@ void MainIncubation::finish()
     m_engine.setIncubationController(window->incubationController());
     if (m_hooks.complete)
         m_hooks.complete(*window);
+    window->setProperty("building", false);
     window->setVisible(true);
 }
 
