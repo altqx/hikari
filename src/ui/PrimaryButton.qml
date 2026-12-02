@@ -6,6 +6,8 @@ import Hikari.Ui
 T.Button {
     id: button
     property int joinedEdges: 0
+    property bool quiet: false
+    readonly property bool filled: enabled && !quiet
     implicitWidth: Math.max(80, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(Theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
     topPadding: 3
@@ -14,11 +16,11 @@ T.Button {
     rightPadding: 12
     focusPolicy: Qt.StrongFocus
     background: Rectangle {
-        color: !button.enabled ? "transparent"
+        color: !button.filled ? (!button.enabled ? "transparent" : button.down ? Theme.pressed : button.hovered ? Theme.hover : "transparent")
              : button.down ? Color.darker(Theme.accent, Theme.dark ? 1.25 : 1.35)
              : button.hovered ? Color.darker(Theme.accent, Theme.dark ? 1.1 : 1.15)
              : Theme.accent
-        border.width: button.enabled ? 0 : 1
+        border.width: button.filled ? 0 : 1
         border.color: Theme.line
         radius: Theme.radius
         topLeftRadius: button.joinedEdges & Qt.LeftEdge ? 0 : radius
@@ -28,7 +30,7 @@ T.Button {
         Rectangle {
             objectName: "primaryButtonJoinedPatch"
             // Drawn over the rounded edge: GL antialiasing blends that edge with what lies behind, a line down the seam.
-            visible: button.joinedEdges !== 0
+            visible: button.joinedEdges !== 0 && button.filled
             antialiasing: false
             x: button.joinedEdges & Qt.LeftEdge ? 0 : parent.width - width
             width: Math.min(parent.radius, parent.width)
@@ -38,7 +40,7 @@ T.Button {
         FocusRing { control: button }
         Rectangle {
             objectName: "primaryButtonDivider"
-            visible: (button.joinedEdges & Qt.LeftEdge) !== 0 && button.enabled
+            visible: (button.joinedEdges & Qt.LeftEdge) !== 0 && button.filled
             width: 1
             height: parent.height - 10
             anchors.verticalCenter: parent.verticalCenter
@@ -48,7 +50,7 @@ T.Button {
     contentItem: Label {
         text: button.text
         font.weight: Font.DemiBold
-        color: button.enabled ? Theme.onAccent : Theme.disabled
+        color: button.filled ? Theme.onAccent : button.enabled ? Theme.text : Theme.disabled
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight

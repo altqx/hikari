@@ -219,7 +219,8 @@ Rectangle {
             T.Button {
                 id: problemsButton
                 objectName: "nodeProblems"
-                readonly property int count: root.controller.problems.length
+                readonly property var list: root.controller.problems
+                readonly property int count: list.length
                 visible: root.controller.hasGraph
                 enabled: count > 0
                 implicitWidth: implicitContentWidth + leftPadding + rightPadding
@@ -248,7 +249,7 @@ Rectangle {
                     spacing: 5
                     Icon {
                         visible: problemsButton.count > 0
-                        iconRole: "notice-warning"
+                        iconRole: "notice-error"
                         size: 14
                         color: Theme.danger
                         accentColor: Theme.danger
@@ -264,6 +265,7 @@ Rectangle {
             RowLayout {
                 spacing: 0
                 PrimaryButton {
+                    id: applyButton
                     objectName: "nodeApply"
                     joinedEdges: Qt.RightEdge
                     text: qsTr("Apply")
@@ -280,6 +282,7 @@ Rectangle {
                     rightPadding: 4
                     text: "⌄"
                     enabled: root.controller.hasGraph && root.editable && !root.applying
+                    quiet: !applyButton.enabled
                     onClicked: applyMenu.popup(applyArrow, applyArrow.width - applyMenu.width, applyArrow.height)
                     Accessible.name: qsTr("Apply options")
                     Accessible.role: Accessible.ButtonMenu
@@ -513,14 +516,11 @@ Rectangle {
                 text: qsTr("%n problem(s) · Apply waits until they’re fixed", "", problemsButton.count)
             }
             Repeater {
-                model: root.controller.problems
+                model: problemsButton.list
                 delegate: ItemDelegate {
                     id: problem
                     required property var modelData
                     required property int index
-                    readonly property string severity: modelData.severity ?? "warning"
-                    readonly property bool isError: severity === "error"
-                    readonly property bool isInfo: severity === "info"
                     readonly property string where: modelData.node + (modelData.port !== "" ? " · " + modelData.port : "")
                     objectName: "nodeProblem_" + index
                     Layout.fillWidth: true
@@ -528,11 +528,12 @@ Rectangle {
                     contentItem: RowLayout {
                         spacing: 8
                         Icon {
+                            objectName: "nodeProblemGlyph"
                             Layout.alignment: Qt.AlignTop
                             Layout.topMargin: 1
-                            iconRole: problem.isError ? "notice-error" : problem.isInfo ? "notice-info" : "notice-warning"
+                            iconRole: "notice-error"
                             size: 14
-                            color: problem.isError ? Theme.danger : problem.isInfo ? Theme.accent : Theme.warning
+                            color: Theme.danger
                             accentColor: color
                         }
                         ColumnLayout {
@@ -553,7 +554,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 color: Theme.muted
-                                text: problem.modelData.message
+                                text: problem.modelData.message.charAt(0).toUpperCase() + problem.modelData.message.slice(1)
                             }
                         }
                     }
