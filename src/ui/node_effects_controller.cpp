@@ -245,10 +245,15 @@ NodeEffectsController::NodeEffectsController(QObject *parent) : QObject(parent)
     m_commitTimer.setSingleShot(true);
     m_commitTimer.setInterval(800);
     connect(&m_commitTimer, &QTimer::timeout, this, &NodeEffectsController::commit);
+    m_applyingTick.setInterval(100);
+    connect(&m_applyingTick, &QTimer::timeout, this, &NodeEffectsController::applyingChanged);
     watchClipboard();
 }
 
-NodeEffectsController::~NodeEffectsController() = default;
+NodeEffectsController::~NodeEffectsController()
+{
+    stopApplying();
+}
 
 void NodeEffectsController::setSessionSource(SessionSource source)
 {
@@ -484,8 +489,8 @@ void NodeEffectsController::updateSources()
     if (!m_source || std::ranges::find(m_candidates, *m_source) == m_candidates.end())
         m_source = m_sources.empty() ? activeSource() : std::optional(m_sources.front());
     followActiveLine();
-    std::erase_if(m_sourceSelection,
-                  [&](core::LineId id) { return std::ranges::find(m_candidates, id) == m_candidates.end(); });
+    const std::set<core::LineId> candidates(m_candidates.begin(), m_candidates.end());
+    std::erase_if(m_sourceSelection, [&](core::LineId id) { return !candidates.contains(id); });
 }
 
 void NodeEffectsController::setTargetLines(std::set<core::LineId> lines)
@@ -898,13 +903,16 @@ QVariantList NodeEffectsController::sources() const
     const core::Document *doc = document();
     if (!doc)
         return out;
+    const std::set<core::LineId> candidates(m_candidates.begin(), m_candidates.end()),
+        chosen(m_sources.begin(), m_sources.end());
     const auto lines = doc->lines();
+    out.reserve(qsizetype(candidates.size()));
     for (std::size_t row = 0; row < lines.size(); ++row) {
         const core::LineRecord *l = lines[row];
-        if (std::ranges::find(m_candidates, l->id) == m_candidates.end())
+        if (!candidates.contains(l->id))
             continue;
         out << QVariantMap{{QStringLiteral("line"), qulonglong(l->id.value)},
-                           {QStringLiteral("chosen"), std::ranges::find(m_sources, l->id) != m_sources.end()},
+                           {QStringLiteral("chosen"), chosen.contains(l->id)},
                            {QStringLiteral("actor"), qstr(l->actor)},
                            {QStringLiteral("number"), int(row) + 1},
                            {QStringLiteral("text"), stripped(l->text)},
@@ -1111,7 +1119,7 @@ bool NodeEffectsController::editKeepingTrust(const std::function<bool()> &edit)
 
 bool NodeEffectsController::canApply() const
 {
-    return !m_sources.empty() && canRun();
+    return !m_sources.empty() && canRun() && !m_applying;
 }
 
 bool NodeEffectsController::canApplySelected() const
@@ -1144,6 +1152,8 @@ void NodeEffectsController::schedulePreview()
 
 void NodeEffectsController::runPreview()
 {
+    if (m_applying)
+        return;
     const core::Document *doc = document();
     const application::DocumentGraph *g = currentGraph();
     if (!m_shown || !doc || !g || !m_graph || !m_source) {

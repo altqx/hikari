@@ -18946,6 +18946,11 @@ private slots:
         const auto open = [&](const char *dock) { return item<QObject>(dock)->property("isOpen").toBool(); };
         QVERIFY(open("gridDock") && open("editorDock") && !open("nodeGraphDock"));
         QVERIFY(!item("nodeModeBar")->isVisible());
+        QTRY_VERIFY(window->property("sideBarsLoaded").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "resetSideBars"));
+        QTRY_VERIFY(window->property("leftSideBarShown").toBool() || window->property("rightSideBarShown").toBool());
+        const bool leftBar = window->property("leftSideBarShown").toBool(),
+                   rightBar = window->property("rightSideBarShown").toBool();
 
         QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
         QTRY_VERIFY(application->workspaceLayout().nodeEffects());
@@ -18954,6 +18959,19 @@ private slots:
         QVERIFY(!open("gridDock") && !open("editorDock") && !open("audioDock"));
         QTRY_VERIFY(item("nodeModeBar")->isVisible());
         QVERIFY(item("nodeGraphEmpty")->isVisible());
+        QCOMPARE(item("nodeModeBar")->height(), 37.0);
+        QVERIFY(!window->property("leftSideBarShown").toBool() && !window->property("rightSideBarShown").toBool());
+        const auto box = [&](const char *name) {
+            QQuickItem *panel = item(name);
+            return QRectF(panel->mapToScene(QPointF(0, 0)), panel->size());
+        };
+        QTRY_VERIFY2(qAbs(box("nodeInspectorPanel").width() - 340) <= 2, qPrintable(QString::number(box("nodeInspectorPanel").width())));
+        const QRectF node = box("nodeInspectorPanel"), graph = box("nodeGraphPanelHost"), video = box("videoPanel"),
+                     sources = box("nodeSourcesPanel");
+        QVERIFY(graph.right() < node.left() && video.right() < graph.left());
+        QCOMPARE(node.top(), video.top());
+        QCOMPARE(node.bottom(), sources.bottom());
+        QVERIFY(sources.top() > video.bottom());
 
         auto *effects = &application->nodeEffects();
         QVERIFY(effects->shown());
@@ -18972,6 +18990,53 @@ private slots:
         QVERIFY(!open("nodeGraphDock") && !open("nodeInspectorDock") && !open("nodeSourcesDock"));
         QVERIFY(!item("nodeModeBar")->isVisible());
         QCOMPARE(session->historySize(), steps + 1);
+        QCOMPARE(window->property("leftSideBarShown").toBool(), leftBar);
+        QCOMPARE(window->property("rightSideBarShown").toBool(), rightBar);
+    }
+
+    void nodeModeBarShowsProblemsAsAPillWithAList()
+    {
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(writeFile(dir, "node-problems.ass",
+                                                "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k40}ka{\\k60}ra\n")));
+        QTRY_VERIFY(action->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addPreset(0));
+        auto *pill = item("nodeProblems");
+        QTRY_COMPARE(item("nodeProblemsText")->property("text").toString(), QStringLiteral("No problems"));
+        QVERIFY(!pill->isEnabled());
+        QTRY_VERIFY(effects.canApply());
+        QVERIFY(effects.apply(false));
+        QVERIFY(item("nodeApplying")->isVisible());
+        QVERIFY(item("nodeApplyingText")->property("text").toString().startsWith(QStringLiteral("Applying node effect")));
+        QTRY_VERIFY(!item("nodeApplying")->isVisible());
+
+        effects.removeNode(QStringLiteral("emit"));
+        QTRY_VERIFY(!effects.problems().isEmpty());
+        QVERIFY(pill->isEnabled());
+        const QColor danger = engine->singletonInstance<ui::Theme *>("Hikari.Ui", "Theme")->danger();
+        QCOMPARE(item("nodeProblemsText")->property("color").value<QColor>(), danger);
+        QVERIFY(!item("nodeApply")->isEnabled());
+        auto *arrow = item("nodeApplyArrow");
+        QVERIFY(arrow->isEnabled() && arrow->property("quiet").toBool() && !arrow->property("filled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(pill, "clicked"));
+        QTRY_VERIFY(item("nodeProblemsHeading") && item("nodeProblemsHeading")->isVisible());
+        QVERIFY(item("nodeProblemsHeading")->property("text").toString().endsWith(QStringLiteral(" · Apply waits until they’re fixed")));
+        auto *list = item<QObject>("nodeProblemsPopup")->property("contentItem").value<QQuickItem *>();
+        QQuickItem *message = list ? findItem(list, QStringLiteral("nodeProblemMessage")) : nullptr;
+        QVERIFY(message);
+        QCOMPARE(message->property("text").toString(), QStringLiteral("The graph has no Emit node, so it writes no Line"));
+        QCOMPARE(message->property("color").value<QColor>(), engine->singletonInstance<ui::Theme *>("Hikari.Ui", "Theme")->muted());
+        QQuickItem *glyph = findItem(list, QStringLiteral("nodeProblemGlyph"));
+        QVERIFY(glyph);
+        QCOMPARE(glyph->property("iconRole").toString(), QStringLiteral("notice-error"));
+        QCOMPARE(glyph->property("color").value<QColor>(), danger);
+        press(Qt::Key_Escape);
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
     void nodeGraphMenuIsAnOptionsMenuWithPlainExportRows()
@@ -19214,6 +19279,7 @@ private slots:
             QStringLiteral(" · no script resolution · Apply sets 384×288")));
         QVERIFY(item("nodeSetScriptResolution")->isVisible());
         QVERIFY(effects.apply(false));
+        QTRY_VERIFY(effects.applying().isEmpty());
 
         auto *session = application->files().session(*application->workspace().editingTarget());
         QCOMPARE(application::writtenScriptResolution(session->document()), (application::Resolution{384, 288}));
@@ -33555,6 +33621,79 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, arrow->mapToScene(QPointF(arrow->width() / 2, arrow->height() / 2)).toPoint());
         QTRY_VERIFY(item("nodeApplyPlayhead") && item("nodeApplyPlayhead")->isVisible());
         shoot(QStringLiteral("menu"));
+        press(Qt::Key_Escape);
+    }
+
+    void nodeModeScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QByteArray many;
+        for (int i = 0; i < 6000; ++i)
+            many += "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n";
+        QVERIFY(application->openFile(styledDocument("mode.ass", many.constData())));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        application->video().session().seekTo(core::DocumentTime(1'500'000));
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addPreset(0));
+        effects.commit();
+        QTRY_VERIFY(effects.videoPreview());
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *root = engine->rootObjects().first();
+        const auto theme = [&](auto code) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QQuickTest::qWaitForPolish(window);
+        };
+        const auto save = [&](const QString &state, auto code) {
+            return window->grabWindow().save(out + QStringLiteral("/mode-%1-%2x%3-%4.png").arg(state, size.value(0), size.value(1),
+                                                                                              ui::theme::codeName(code)));
+        };
+        const auto shoot = [&](const QString &state) {
+            for (const auto code : ui::theme::kCodes) {
+                theme(code);
+                QTest::qWait(200);
+                QVERIFY(save(state, code));
+            }
+        };
+        QTRY_VERIFY(item("videoNodeBadge")->isVisible());
+        shoot(QStringLiteral("graph"));
+
+        for (const auto code : ui::theme::kCodes) {
+            theme(code);
+            QVERIFY(effects.apply(false));
+            for (int ms = 0; ms < 2000 && effects.applying().value(QStringLiteral("done")).toInt() < 100; ++ms)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            emit effects.applyingChanged();
+            QVERIFY(!effects.applying().isEmpty());
+            QVERIFY(save(QStringLiteral("applying"), code));
+            effects.stopApplying();
+            QTRY_VERIFY(effects.applying().isEmpty());
+        }
+
+        effects.removeNode(QStringLiteral("emit"));
+        effects.commit();
+        QTRY_VERIFY(!effects.problems().isEmpty());
+        QTRY_VERIFY(item("videoNodeDim")->isVisible());
+        shoot(QStringLiteral("problems"));
+        QVERIFY(QMetaObject::invokeMethod(item("nodeProblems"), "clicked"));
+        QTRY_VERIFY(item("nodeProblemsHeading") && item("nodeProblemsHeading")->isVisible());
+        shoot(QStringLiteral("list"));
         press(Qt::Key_Escape);
     }
 

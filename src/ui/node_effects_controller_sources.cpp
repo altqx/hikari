@@ -4,6 +4,7 @@
 #include "hikari/application/template_preview.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace hikari::ui {
 
@@ -11,16 +12,11 @@ using application::NodeGraph;
 
 std::vector<const core::LineRecord *> NodeEffectsController::candidateLines() const
 {
-    std::vector<const core::LineRecord *> out;
     const core::Document *doc = document();
     const application::DocumentGraph *g = currentGraph();
     if (!doc || !g)
-        return out;
-    for (const core::LineRecord *l : doc->lines())
-        if (typesetting() ? application::isTypesettingSource(*l)
-                          : application::isKaraokeLine(*l) && ((m_graph && m_graph->allStyles) || l->style == g->style))
-            out.push_back(l);
-    return out;
+        return {};
+    return application::graphCandidates(*doc, g->style, m_graph ? *m_graph : NodeGraph{});
 }
 
 const NodeEffectsController::Choice &NodeEffectsController::resolvedChoice()
@@ -33,25 +29,12 @@ const NodeEffectsController::Choice &NodeEffectsController::resolvedChoice()
     c = {.graphText = text};
     if (!m_graph)
         return c;
-    const std::vector<const core::LineRecord *> candidates = candidateLines();
-    const auto &refs = typesetting() ? m_graph->sources : m_graph->skip;
-    const application::ResolvedLineRefs found = application::resolveLineRefs(candidates, refs);
-    c.lines.insert(found.lines.begin(), found.lines.end());
-    c.missing = found.missing;
+    application::GraphChoice stored = application::storedChoice(*document(), g->name, g->style, *m_graph);
+    c.lines = std::move(stored.lines);
+    c.missing = stored.missing;
     if (!typesetting())
         return c;
-    if (refs.empty()) {
-        std::optional<core::LineId> last;
-        for (const core::LineRecord *l : document()->lines()) {
-            if (application::isGeneratedBy(*l, g->name)) {
-                if (const auto owner = l->generatedFrom.value != 0 ? std::optional(l->generatedFrom) : last)
-                    c.lines.insert(*owner);
-                continue;
-            }
-            last = application::isTypesettingSource(*l) ? std::optional(l->id) : std::nullopt;
-        }
-    }
-    for (const core::LineRecord *l : candidates)
+    for (const core::LineRecord *l : candidateLines())
         if (m_targets.contains(l->id))
             c.lines.insert(l->id);
     m_targets.clear();
@@ -167,30 +150,90 @@ bool NodeEffectsController::applyOn(const std::set<core::LineId> &lines)
 {
     const application::DocumentGraph *g = currentGraph();
     auto *s = session();
-    if (!s || !g || !m_graph || lines.empty())
+    if (!s || !g || !m_graph || lines.empty() || m_applying)
         return false;
-    application::NodeEffectOptions o = options();
-    std::optional<application::NodeEffectRun> owners;
-    const bool everyLine = !typesetting() && lines.size() == m_candidates.size();
-    if (!typesetting() && !everyLine)
-        owners = application::runNodeEffect(s->document(), g->name, g->style, *m_graph, o);
-    if (!everyLine)
-        o.sources = lines;
-    const application::NodeEffectRun run = application::runNodeEffect(s->document(), g->name, g->style, *m_graph, o);
-    if (!run.ran || !run.ok()) {
-        m_lastApply = {{QStringLiteral("failed"), true}};
-        emit changed();
-        return false;
-    }
-    if (!application::applyNodeEffect(*s, run, owners ? &*owners : nullptr))
-        return false;
-    m_lastApply = {{QStringLiteral("lines"), qulonglong(run.lines.size())},
-                   {QStringLiteral("sources"), qulonglong(run.applied.size())},
-                   {QStringLiteral("ms"), run.seconds * 1000}};
-    emit documentEdited();
-    m_seenRevision = 0;
-    refresh();
+    auto job = std::make_shared<ApplyJob>();
+    job->session = s->serial();
+    job->revision = s->revision();
+    job->lines = lines;
+    m_applying = job;
+    m_previewTimer.stop();
+    m_applyThread = std::jthread([this, job, document = s->document(), name = g->name, style = g->style,
+                                  graph = *m_graph, o = options(), lines, typesetting = typesetting(),
+                                  everyLine = !typesetting() && lines.size() == m_candidates.size()]() mutable {
+        std::optional<application::NodeEffectRun> owners;
+        if (!typesetting && !everyLine) {
+            o.progress = &job->owners;
+            owners = application::runNodeEffect(document, name, style, graph, o);
+        }
+        if (!everyLine)
+            o.sources = lines;
+        o.progress = &job->run;
+        application::NodeEffectRun run = application::runNodeEffect(document, name, style, graph, o);
+        QMetaObject::invokeMethod(
+            this, [this, job, run = std::move(run), owners = std::move(owners)]() mutable {
+                finishApply(*job, std::move(run), std::move(owners));
+            },
+            Qt::QueuedConnection);
+    });
+    m_applyingTick.start();
+    emit applyingChanged();
+    emit changed();
     return true;
+}
+
+void NodeEffectsController::finishApply(const ApplyJob &job, application::NodeEffectRun run,
+                                        std::optional<application::NodeEffectRun> owners)
+{
+    m_applying.reset();
+    m_applyingTick.stop();
+    auto *s = session();
+    bool edited = false;
+    if (job.run.stop || job.owners.stop) {
+        m_lastApply = {};
+    } else if (!s || s->serial() != job.session || s->revision() != job.revision) {
+        m_lastApply = {{QStringLiteral("failed"), true}, {QStringLiteral("changedMeanwhile"), true}};
+        m_droppedApply = job.lines;
+    } else if (!run.ran || !run.ok()) {
+        m_lastApply = {{QStringLiteral("failed"), true}};
+    } else if (application::applyNodeEffect(*s, run, owners ? &*owners : nullptr)) {
+        m_lastApply = {{QStringLiteral("lines"), qulonglong(run.lines.size())},
+                       {QStringLiteral("sources"), qulonglong(run.applied.size())},
+                       {QStringLiteral("ms"), run.seconds * 1000}};
+        edited = true;
+    }
+    emit applyingChanged();
+    if (edited) {
+        emit documentEdited();
+        m_seenRevision = 0;
+        refresh();
+    }
+    emit changed();
+    schedulePreview();
+}
+
+QVariantMap NodeEffectsController::applying() const
+{
+    if (!m_applying)
+        return {};
+    return {{QStringLiteral("done"), qulonglong(m_applying->run.done)},
+            {QStringLiteral("total"), qulonglong(m_applying->run.total)}};
+}
+
+bool NodeEffectsController::applyAgain()
+{
+    commit();
+    if (!m_lastApply.value(QStringLiteral("changedMeanwhile")).toBool() || !canRun())
+        return false;
+    return applyOn(std::exchange(m_droppedApply, {}));
+}
+
+void NodeEffectsController::stopApplying()
+{
+    if (!m_applying)
+        return;
+    m_applying->run.stop = true;
+    m_applying->owners.stop = true;
 }
 
 }

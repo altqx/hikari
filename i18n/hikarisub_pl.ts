@@ -14507,6 +14507,32 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>W tym grafie kod Lua działa w węzłach „%1”.</translation>
     </message>
     <message>
+        <source>Applying node effect…</source>
+        <translation>Stosowanie efektu węzłów…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>Stosowanie efektu węzłów · %1 z %n linijki</numerusform>
+            <numerusform>Stosowanie efektu węzłów · %1 z %n linijek</numerusform>
+            <numerusform>Stosowanie efektu węzłów · %1 z %n linijek</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>Stosowanie efektu węzłów · %1 z %n linijki karaoke</numerusform>
+            <numerusform>Stosowanie efektu węzłów · %1 z %n linijek karaoke</numerusform>
+            <numerusform>Stosowanie efektu węzłów · %1 z %n linijek karaoke</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Zatrzymaj</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15314,6 +15340,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         </translation>
     </message>
     <message>
+        <source>The file changed while applying; nothing changed.</source>
+        <translation>Plik zmienił się w trakcie stosowania; nic nie zmieniono.</translation>
+    </message>
+    <message>
+        <source>Apply again</source>
+        <translation>Zastosuj ponownie</translation>
+    </message>
+    <message>
         <source>Apply to the chosen lines</source>
         <translation>Zastosuj do wybranych linijek</translation>
     </message>
@@ -15348,6 +15382,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">Zastosuj do zaznaczonych linijek</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>%n problem · Zastosowanie czeka na ich poprawienie</numerusform>
+            <numerusform>%n problemy · Zastosowanie czeka na ich poprawienie</numerusform>
+            <numerusform>%n problemów · Zastosowanie czeka na ich poprawienie</numerusform>
+        </translation>
     </message>
     <message>
         <source>More options</source>

@@ -11,6 +11,7 @@
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/typesetting_graphs.h"
 #include "hikari/core/ass_load.h"
+#include "hikari/core/ass_save.h"
 
 #include <QClipboard>
 #include <QFile>
@@ -94,6 +95,16 @@ QVariantMap inputNamed(const QVariantMap &node, const QString &name)
     return {};
 }
 
+std::vector<std::string> linesText(const application::EditSession &s)
+{
+    std::vector<std::string> out;
+    for (const core::LineRecord *l : s.document().lines()) {
+        const std::u8string text = core::legacy::assLineText(*l);
+        out.emplace_back(text.begin(), text.end());
+    }
+    return out;
+}
+
 std::vector<core::LineId> lineIds(const application::EditSession &s)
 {
     std::vector<core::LineId> out;
@@ -139,6 +150,7 @@ class NodeEffectsControllerTests : public QObject {
     std::unique_ptr<NodeEffectsController> m_controller;
 
     NodeEffectsController &controller() { return *m_controller; }
+    void waitForApply() { QTRY_VERIFY(controller().applying().isEmpty()); }
 
 private slots:
     void init()
@@ -379,10 +391,55 @@ private slots:
         QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
         const std::size_t before = m_session->historySize();
         QVERIFY(controller().apply(false));
+        waitForApply();
         QCOMPARE(m_session->historySize(), before + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Apply node effect"));
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 3);
         QVERIFY(controller().lastApply().value(QStringLiteral("lines")).toInt() > 0);
+    }
+
+    void applyRunsOnAThreadAndShowsItsProgress()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QSignalSpy progress(&controller(), &NodeEffectsController::applyingChanged);
+        QVERIFY(controller().apply(false));
+        QVERIFY(controller().applying().contains(QStringLiteral("done")));
+        QVERIFY(!controller().canApply());
+        QVERIFY(!controller().apply(false));
+        waitForApply();
+        QVERIFY(progress.count() >= 2);
+        QVERIFY(controller().canApply());
+    }
+
+    void stopAppliesNothing()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        const std::size_t before = m_session->historySize();
+        QVERIFY(controller().apply(false));
+        controller().stopApplying();
+        waitForApply();
+        QCOMPARE(m_session->historySize(), before);
+        QVERIFY(controller().lastApply().isEmpty());
+    }
+
+    void aFileChangedWhileApplyingKeepsItsLines()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QVERIFY(controller().apply(false));
+        QVERIFY(setLineText(*m_session, dialogue[2], u8"{\\k20}edited"));
+        const std::size_t before = m_session->historySize();
+        const auto edited = linesText(*m_session);
+        waitForApply();
+        QCOMPARE(m_session->historySize(), before);
+        QCOMPARE(linesText(*m_session), edited);
+        QVERIFY(controller().lastApply().value(QStringLiteral("changedMeanwhile")).toBool());
+
+        QVERIFY(controller().applyAgain());
+        waitForApply();
+        QCOMPARE(m_session->historySize(), before + 1);
+        QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 3);
+        QVERIFY(!controller().applyAgain());
     }
 
     void exportAddsTemplateLinesOrNamesTheNodesThatBlockIt()
@@ -542,6 +599,7 @@ private slots:
         QCOMPARE(controller().nodes().size(), nodes);
 
         QVERIFY(controller().apply(false));
+        waitForApply();
         const int lines = controller().lastApply().value(QStringLiteral("lines")).toInt();
         QVERIFY(lines > 0);
         const QString name = controller().name();
@@ -625,6 +683,7 @@ private slots:
         controller().commit();
         const std::size_t before = m_session->historySize();
         QVERIFY(controller().apply(false));
+        waitForApply();
         QCOMPARE(m_session->historySize(), before + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Apply node effect"));
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 2);
@@ -715,6 +774,7 @@ private slots:
         const auto dialogue = lineIds(*m_session);
         QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
         QVERIFY(controller().apply(false));
+        waitForApply();
         controller().setChosen({qulonglong(dialogue[1].value)}, false);
         QCOMPARE(controller().chosenCount(), 2);
         controller().commit();
@@ -726,6 +786,7 @@ private slots:
         QVERIFY(setLineText(*m_session, dialogue[0], u8"{\\k40}ki{\\k35}ra"));
         controller().refresh();
         QVERIFY(controller().apply(false));
+        waitForApply();
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 2);
         QCOMPARE(outputOf(dialogue[1]), keptBefore);
     }
@@ -751,6 +812,7 @@ private slots:
         QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
         QVERIFY(!controller().applyAt(7800));
         QVERIFY(controller().applyAt(5500));
+        waitForApply();
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 1);
         QVERIFY(lineOf(m_session->document(), dialogue[1])->comment);
         QVERIFY(!lineOf(m_session->document(), dialogue[0])->comment);
@@ -820,6 +882,7 @@ private slots:
         controller().setTargetLines({dialogue[1]});
         QVERIFY(controller().addTypesettingGraph(shakeIndex()));
         QVERIFY(controller().apply(false));
+        waitForApply();
 
         NodeEffectsController reopened;
         reopened.setSessionSource([this] { return &*m_session; });

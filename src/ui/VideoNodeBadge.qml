@@ -9,25 +9,28 @@ Rectangle {
     required property NodeEffectsController controller
     readonly property bool warns: controller.previewKept || controller.previewBlocked.length > 0
                                   || controller.previewResolution.width > 0
-    implicitWidth: row.implicitWidth + 12
-    implicitHeight: row.implicitHeight + 6
-    radius: 3
-    color: Theme.panel
+    readonly property bool dims: controller.previewKept || controller.previewBlocked === "problems"
+    implicitWidth: row.implicitWidth + 20
+    implicitHeight: Math.max(24, row.implicitHeight + 8)
+    radius: 12
+    color: Theme.raised
     border.width: 1
-    border.color: warns ? Theme.warning : Theme.line
+    border.color: Theme.line
     Accessible.role: Accessible.StaticText
     Accessible.name: label.text.replace(/<[^>]*>/g, "")
 
     Row {
         id: row
-        x: 6
-        y: 3
+        x: 10
+        anchors.verticalCenter: parent.verticalCenter
         spacing: 6
-        Icon {
+        Rectangle {
+            objectName: "videoNodeBadgeDot"
             anchors.verticalCenter: parent.verticalCenter
-            iconRole: badge.warns ? "problem" : "node-editor"
-            color: badge.warns ? Theme.warning : IconTheme.normal
-            accentColor: badge.warns ? Theme.warning : IconTheme.accent
+            width: 8
+            height: 8
+            radius: 4
+            color: badge.warns ? Theme.warning : Theme.accent
         }
         Label {
             id: label

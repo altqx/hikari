@@ -913,12 +913,61 @@ Pane {
         onGuideRequested: root.controller.openTrustGuide()
     }
 
+    ColumnLayout {
+        id: applyingBar
+        objectName: "nodeApplying"
+        readonly property var progress: root.controller.applying
+        visible: progress.done !== undefined
+        height: visible ? implicitHeight : 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: trustBar.bottom
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 8
+            Layout.preferredHeight: Theme.headerHeight
+            spacing: 8
+            Label {
+                objectName: "nodeApplyingText"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                font.features: { "tnum": 1 }
+                color: Theme.muted
+                elide: Text.ElideRight
+                text: {
+                    const p = applyingBar.progress
+                    if (!p.total)
+                        return qsTr("Applying node effect…")
+                    return root.controller.typesetting
+                        //: While Apply runs: %1 the Lines done so far, %n all the Lines it runs on
+                        ? qsTr("Applying node effect · %1 of %n line(s)", "", p.total).arg(p.done)
+                        //: While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on
+                        : qsTr("Applying node effect · %1 of %n karaoke line(s)", "", p.total).arg(p.done)
+                }
+            }
+            Button {
+                objectName: "nodeApplyingStop"
+                text: qsTr("Stop")
+                flat: true
+                onClicked: root.controller.stopApplying()
+            }
+        }
+        RunLine {
+            objectName: "nodeApplyingTrack"
+            fillName: "nodeApplyingLine"
+            Layout.fillWidth: true
+            progress: applyingBar.progress.total ? applyingBar.progress.done / applyingBar.progress.total : 0
+        }
+    }
+
     Item {
         id: viewport
         objectName: "nodeCanvas"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: trustBar.bottom
+        anchors.top: applyingBar.bottom
         anchors.bottom: parent.bottom
         clip: true
         visible: root.controller.hasGraph

@@ -14233,6 +14233,28 @@ Failed to copy %2 fonts.</source>
         <translation>ในกราฟนี้ โค้ด Lua ทำงานในโหนด “%1”</translation>
     </message>
     <message>
+        <source>Applying node effect…</source>
+        <translation>กำลังนำเอฟเฟกต์โหนดไปใช้…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>กำลังนำเอฟเฟกต์โหนดไปใช้ · %1 จาก %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>กำลังนำเอฟเฟกต์โหนดไปใช้ · %1 จากบรรทัดคาราโอเกะ %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>หยุด</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15012,6 +15034,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         </translation>
     </message>
     <message>
+        <source>The file changed while applying; nothing changed.</source>
+        <translation>ไฟล์เปลี่ยนไประหว่างการนำไปใช้ จึงไม่มีอะไรเปลี่ยนแปลง</translation>
+    </message>
+    <message>
+        <source>Apply again</source>
+        <translation>นำไปใช้อีกครั้ง</translation>
+    </message>
+    <message>
         <source>Apply to the chosen lines</source>
         <translation>นำไปใช้กับบรรทัดที่เลือกไว้</translation>
     </message>
@@ -15046,6 +15076,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">นำไปใช้กับบรรทัดที่เลือก</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>%n ปัญหา · การนำไปใช้จะรอจนกว่าจะแก้ไข</numerusform>
+        </translation>
     </message>
     <message>
         <source>More options</source>

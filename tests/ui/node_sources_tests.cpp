@@ -23,7 +23,7 @@ using ui::NodeEffectsController;
 
 namespace {
 
-constexpr QSize kSourceLinesAt1280x800{640, 356};
+constexpr QSize kSourceLinesAt1280x800{468, 356};
 
 core::Document fixture()
 {

@@ -14370,6 +14370,30 @@ Failed to copy %2 fonts.</source>
         <translation>இந்த வரைபடத்தில், “%1” என்ற முனைகளில் Lua குறியீடு இயங்குகிறது.</translation>
     </message>
     <message>
+        <source>Applying node effect…</source>
+        <translation>நோட் விளைவைப் பயன்படுத்துகிறது…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n வரியில் %1</numerusform>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n வரிகளில் %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n கரோக்கி வரியில் %1</numerusform>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n கரோக்கி வரிகளில் %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>நிறுத்து</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15165,6 +15189,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         </translation>
     </message>
     <message>
+        <source>The file changed while applying; nothing changed.</source>
+        <translation>பயன்படுத்தும்போது கோப்பு மாறியது; எதுவும் மாற்றப்படவில்லை.</translation>
+    </message>
+    <message>
+        <source>Apply again</source>
+        <translation>மீண்டும் பயன்படுத்து</translation>
+    </message>
+    <message>
         <source>Apply to the chosen lines</source>
         <translation>தேர்வுசெய்த வரிகளுக்குப் பயன்படுத்து</translation>
     </message>
@@ -15199,6 +15231,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">தேர்ந்தெடுத்த வரிகளுக்குப் பயன்படுத்து</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>%n சிக்கல் · சரிசெய்யும் வரை பயன்படுத்துதல் காத்திருக்கும்</numerusform>
+            <numerusform>%n சிக்கல்கள் · சரிசெய்யும் வரை பயன்படுத்துதல் காத்திருக்கும்</numerusform>
+        </translation>
     </message>
     <message>
         <source>More options</source>

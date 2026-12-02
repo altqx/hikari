@@ -8,6 +8,7 @@
 #include "hikari/application/shape_kernel.h"
 #include "hikari/core/document.h"
 
+#include <atomic>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -83,6 +84,12 @@ struct NodeValueTrace {
     std::map<std::string, std::map<std::string, NodeValue>> values;
 };
 
+// Counts the source Lines a run has finished. Setting `stop` ends the run early, and it applies nothing.
+struct NodeEffectProgress {
+    std::atomic<std::size_t> done = 0, total = 0;
+    std::atomic<bool> stop = false;
+};
+
 struct NodeEffectOptions {
     TextMeasurePort *measure = nullptr;
     // The video's size: karaskel corrects widths when its aspect differs from the script's.
@@ -102,6 +109,7 @@ struct NodeEffectOptions {
     unsigned threads = 0; // 0: one per hardware thread
     // Filled by a run that evaluates; cached Lines are not evaluated, so pass no cache with it.
     NodeValueTrace *trace = nullptr;
+    NodeEffectProgress *progress = nullptr;
 };
 
 struct NodeEffectProblem {
@@ -139,6 +147,23 @@ struct NodeEffectRun {
 
 // A Line a typesetting graph may run on: not a graph, template, code or generated Line.
 bool isTypesettingSource(const core::LineRecord &line);
+
+// The Lines the graph can run on, in Document order.
+std::vector<const core::LineRecord *> graphCandidates(const core::Document &document, std::u8string_view style,
+                                                      const NodeGraph &graph);
+
+// What the graph Line keeps: a Lines graph's chosen Lines, or the karaoke Lines a Karaoke graph leaves out.
+// A Lines graph without `sources` chose the Lines it was applied to.
+struct GraphChoice {
+    std::set<core::LineId> lines;
+    std::size_t missing = 0;
+};
+GraphChoice storedChoice(const core::Document &document, std::u8string_view name, std::u8string_view style,
+                         const NodeGraph &graph);
+
+// The Lines a run on the stored choice takes; nullopt when that is every candidate.
+std::optional<std::set<core::LineId>> chosenSources(const core::Document &document, std::u8string_view name,
+                                                    std::u8string_view style, const NodeGraph &graph);
 
 // The karaoke Lines (the templater's: a Dialogue without Effect, or any Line whose Effect says
 // karaoke) of `style`, or of every Style with allStyles. A graph that fails validation, or holds
