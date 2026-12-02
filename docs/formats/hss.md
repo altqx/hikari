@@ -2,7 +2,7 @@
 
 A HikariSub Source File holds one subtitle track and everything about how it is made: script properties, styles, Lines, comment Lines, karaoke, notes, groups, templates, node graphs, effects, motion, chapters and the mux recipe. It is plain text, so it can be read and written by hand and diffed and merged in Git. HikariSub compiles it to ASS and the other formats. The Lines that templates, graphs, effects and motion generate are build output, and the file never stores them ([ADR 0036](../adr/0036-hss-is-the-native-source-format.md)).
 
-The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q918, and its chapters and mux recipe on [#1572](https://github.com/altqx/hikari/issues/1572), in Q919–Q949 ([Muxing to MKV](../ux/mkv-mux.md)). The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
+The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q918, what keeps version 1 working for later files in Q976–Q987, and its chapters and mux recipe on [#1572](https://github.com/altqx/hikari/issues/1572), in Q919–Q949 ([Muxing to MKV](../ux/mkv-mux.md)). The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
 
 This page is the public specification. A reader written from it should load every file HikariSub writes, and HikariSub loads every file that follows it.
 
@@ -53,6 +53,7 @@ kind: review
 - **Bytes.** UTF-8 with no byte order mark, LF line ends, and a newline after the last line (Q871). A reader also accepts CRLF and a leading byte order mark, and the next save writes LF with no mark.
 - **Lines of the file.** "Line" with a capital L always means a subtitle Line. A line of the file is called a *text line* here.
 - **Whitespace.** Values are taken exactly as written, so trailing spaces are part of a value. HikariSub never writes a trailing space, except where a Line's own text ends in one.
+- **No Unicode normalisation** (Q987). Values are compared and written as their exact code points. Two style names, actors or speakers that differ only in normal form (NFC and NFD) are different, and Problems warns that they look the same.
 
 ## Grammar
 
@@ -74,7 +75,8 @@ line-head     = "@" , id , SP , time , SP , time , LF ;
 karaoke-head  = "[karaoke " , id , "]" , SP , time , SP , time , LF ;
 named-head    = "[" , kind , [ SP , label ] , "]" , [ SP , title ] , LF ;
 kind          = lower , { lower | digit | "-" } ;
-label         = id | style-name ;
+label         = id | style-name | plugin-id ;
+plugin-id     = lower , { lower | digit | "-" } , "." , lower , { lower | digit | "-" | "." } ;  (* reverse-DNS, as in a plugin's manifest *)
 style-name    = char-no-bracket , { char-no-bracket } ;
 char-no-bracket = char - "]" ;
 title         = { char } ;
@@ -82,7 +84,7 @@ title         = { char } ;
 block-item    = field | flag | text-line | syllable | word-break | comment ;
 field         = key , ":" , ( SP , value | "" ) , LF , { body-line } ;
 flag          = key , LF ;
-key           = lower , { lower | digit | "-" } , [ "." , lang-tag ] ;
+key           = lower , { lower | digit | "-" } , [ "." , lang-tag ] ;  (* keys starting "x-" are for plugins and tools *)
 lang-tag      = alnum , { alnum | "-" } ;         (* a BCP 47 tag, as in name.pt-BR *)
 value         = { char } ;
 body-line     = ( "  " , { char } | "" ) , LF ;   (* an empty body line counts only when an indented line follows *)
@@ -94,7 +96,7 @@ syllable-text = { char } ;
 syllable-field = "  " , ( key , ":" , SP , value | "+ " , offset , [ SP , "|" , value ] ) , LF ;
 word-break    = "/" , LF ;
 
-id            = 8 * base32 ;
+id            = 8 * base32 , { base32 } ;        (* 8 to 16 characters *)
 base32        = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
               | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z"
               | "2" | "3" | "4" | "5" | "6" | "7" ;
@@ -102,7 +104,7 @@ time          = [ "-" ] , [ [ hours , ":" ] , minutes , ":" ] , seconds , [ "." 
 hours         = digit , { digit } ;
 minutes       = digit , [ digit ] ;
 seconds       = digit , [ digit ] ;
-fraction      = digit , [ digit , [ digit ] ] ;
+fraction      = digit , { digit } ;              (* 1 to 6 digits *)
 lower         = "a" | "b" | ... | "z" ;
 alnum         = lower | "A" | "B" | ... | "Z" | digit ;
 digit         = "0" | "1" | ... | "9" ;
@@ -114,14 +116,15 @@ Rules the grammar can't say:
 - **A block ends** at an empty text line that isn't followed by a body line, or at the end of the file. Blocks are separated by at least one empty text line.
 - **A body** is the indented text lines after a field with no value (`key:` then LF). Each body line loses its first two spaces. Empty text lines inside a body belong to it when an indented line follows them. A body can't end in an empty line.
 - **The text line** `> ` holds the rest of the text line verbatim. `>` alone is empty text. A Line has exactly one text line, and it is the block's last item.
-- **Times.** Hours have no limit. Minutes and seconds are below 60 when a larger unit is written. The fraction is up to milliseconds. Only include offsets can be negative.
-- **Repeated keys.** A key may appear more than once only where this page says so (for example `include:`, `source:` on motion, and `tag:` on a gradient). A key repeated anywhere else keeps its first value, and the reader reports it.
+- **Times.** Hours have no limit. Minutes and seconds are below 60 when a larger unit is written. A reader takes a fraction of up to six digits, a microsecond (Q979). The writer writes milliseconds, so a changed block rounds its times to the millisecond. Only include offsets can be negative.
+- **Repeated keys.** A key may appear more than once only where this page says so (for example `include:`, `requires:`, `source:` on motion, and `tag:` on a gradient). A key repeated anywhere else keeps its first value, and the reader reports it.
+- **Keys starting `x-`** are for plugins and tools, on any block (Q977). HikariSub never uses the prefix for its own keys. It keeps them on save, after the block's known fields, and plugins read and write them through the Hikari API, as in [Plugin and tool data](#plugin-and-tool-data).
 - **Comments** are whole text lines starting with `#` in the first column (Q908). There are no trailing comments, because values are verbatim and ASS text holds `#`. An indented `#` inside a body is body text.
 - **Unknown keys, flags and block kinds** follow [Versions and unknown data](#versions-and-unknown-data).
 
 ## Ids
 
-- **Shape.** Eight characters from the lowercase base32 alphabet `a`–`z` and `2`–`7` (RFC 4648 letters, written in lowercase), picked at random. They are never counters (Q881). This is the same alphabet as the app's `_hikari_kara_source` tokens.
+- **Shape.** Eight characters from the lowercase base32 alphabet `a`–`z` and `2`–`7` (RFC 4648 letters, written in lowercase), picked at random. They are never counters (Q881). This is the same alphabet as the app's `_hikari_kara_source` tokens. A reader accepts 8 to 16 characters, so a later writer can make longer ids (Q979). HikariSub writes 8.
 - **Who has one.** Lines, karaoke blocks, notes, groups, templates, graphs, effects, motion blocks, editions and chapters. Styles are known by their unique name, `[mux-track]` blocks by their track key and `[mux-attachment]` blocks by their name. The header, the `[mux]` block and the `[ass]` block have none.
 - **Scope.** An id is unique within its file. One namespace covers every block kind. References (`group:`, `line:`, `source:` and `parent:`) name an id in the same file.
 - **Duplicates.** A duplicate found on load keeps the first and gives the later block a new id, which marks the Document as changed (Q881). Copy and paste always makes new ids. Moving a Line keeps its id.
@@ -131,7 +134,7 @@ Rules the grammar can't say:
 ## Times and numbers
 
 - **Times** are written in the shortest form that keeps their value (Q888). Leading zero units are left out, minutes and seconds take two digits after a larger unit, and the fraction loses its trailing zeros: `5.2`, `1:02.35`, `1:00:00`. A reader accepts any form the grammar allows, such as `0:01:02.350`.
-- **Precision** is a millisecond. ASS import gives centiseconds. Compiling to ASS rounds as the app's ASS writer does.
+- **Precision** is a millisecond in what HikariSub writes, and a microsecond in what it reads (Q979). ASS import gives centiseconds. Compiling to ASS rounds as the app's ASS writer does.
 - **Numbers** are decimal, in the shortest form that reads back as the same double (`std::to_chars`), with no `+`, no exponent and no trailing `.0`. `-0` is written `0`.
 - **Colours** are ASS colours, `&HAABBGGRR`, in eight uppercase hex digits.
 
@@ -141,7 +144,9 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 
 | Field | Value | ASS form | Default |
 | --- | --- | --- | --- |
+| `requires:` | A feature the file can't be read correctly without. Repeated, one feature each ([Versions and unknown data](#versions-and-unknown-data), Q976) | — | none |
 | `seed:` | An id-shaped master seed, chosen when the file is made (Q906). Always written | — | — |
+| `engine:` | The level of the generation rules, set when the file is made ([Versions and unknown data](#versions-and-unknown-data), Q978) | — | `1` |
 | `title:` | Text | `Title` | none |
 | `original-script:`, `original-translation:`, `original-editing:`, `original-timing:`, `synch-point:`, `updated-by:`, `update-details:` | Text | the `Original Script` … `Update Details` keys | none |
 | `episode:` | The episode, as text. Filled from the file name when the file is made: `S01E04` gives `04`, or else the last run of digits not followed by `p` or `i` (Q927) | — | none |
@@ -158,6 +163,7 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 | `cps:` | The warning and error limits | `Hikari CPS Warning`, `Hikari CPS Error` | the app's |
 | `line-length:`, `max-lines:` | A number | `Hikari Line Length`, `Hikari Max Lines` | the app's |
 | `video:`, `audio:`, `keyframes:`, `timecodes:` | A path relative to this file, with `/` (Q873) | `Video File` … `Keyframes File` | none |
+| `video-check:` | The video the file was timed to: its frame count, frame rate (a number, or a ratio such as `24000/1001`) and duration (Q984). No hash | — | none |
 | `video-aspect:` | The shown aspect, width / height | `Video AR Mode` 4 and `Video AR Value` | the video's own |
 | `honya:` | The Honya project folder, relative | `Honya Project` | none |
 | `automation:` | A script path, relative. Repeated, in load order | `Automation Scripts` | none |
@@ -166,6 +172,7 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 | `include:` | A relative path to another `.hss`, and an optional time offset. Repeated, in order (Q870, Q872) | — | — |
 
 - **Paths** are never absolute (Q873). A file outside the Project folder is "link only on this machine": its absolute path is kept in the User folder, keyed by this file's path, and the field is left out.
+- **The video check** is written when a video is first opened with the file. When the opened video's frame count, frame rate or duration differs from it, a bar says which, so timing made for one encode isn't shifted onto another unnoticed. Accepting the new video rewrites the check.
 - **View state** never goes in the file: scroll, selection, zoom, video position, the active Line, panels and layout (Q860).
 - **Hikari srv3 options** are style fields (`srv3:`), and **QC notes** are `[note]` blocks.
 
@@ -197,7 +204,8 @@ After the header, the blocks come in this order. Within each kind, file order is
 9. `[effect]` blocks
 10. `[motion]` blocks
 11. the `[mux]` block, then `[mux-track]` blocks in track order, then `[mux-attachment]` blocks
-12. the `[ass]` block
+12. `[plugin]` blocks
+13. the `[ass]` block
 
 A reader accepts the kinds in any order. The writer puts a block it re-lays out back in its kind's place.
 
@@ -230,6 +238,10 @@ The name is case-sensitive, unique in the file, and can't hold `]`. Fields that 
 | `margins:` | Left, right and vertical | `10 10 10` |
 | `encoding:` | The ASS encoding number | `1` |
 | `srv3:` | Shadow types joined with `+` (or `none`), `karaoke` or `-`, then three colours (`#RRGGBB`, or `-` for none), as [srv3's options](../export.md#youtube-timed-text-srv3) | none |
+| `direction:` | `auto`, `ltr` or `rtl`: the text's base direction (Q983) | `auto` |
+| `vertical` | Flag: vertical text (Q983) | off |
+
+- **Direction and vertical text compile** to ASS as a direction mark at the start of each of the style's Lines and after each `\N` (U+200E for `ltr`, U+200F for `rtl`, none for `auto`), and as an `@` before the font name for `vertical`. TTML gets `tts:direction` and `tts:writingMode`, and WebVTT the cue's `vertical:rl` setting and the same direction marks.
 
 ### `[group id] Name`
 
@@ -264,22 +276,32 @@ The head holds the id, the start and the end (Q888). The fields follow in this o
 | --- | --- | --- |
 | `style:` | A style name. Always written | — |
 | `layer:` | A number | `0` |
-| `actor:` | Text | empty |
+| `actor:` | Text: the ASS Actor field | empty |
+| `speaker:` | Text: who speaks the Line, kept apart from `actor:`, which styling and templates use (Q982) | none |
 | `effect:` | The ASS Effect field, as text | empty |
 | `margins:` | Left, right and vertical | `0 0 0` |
 | `group:` | A group id | none |
 | `comment` | Flag: a comment Line (Q894) | off |
 | `bookmark` | Flag (Q890) | off |
 | `hidden` | Flag: hidden in the Grid (Q890) | off |
+| `forced` | Flag: a forced subtitle, shown even with subtitles off (Q982) | off |
+| `sound` | Flag: a sound description for deaf and hard-of-hearing viewers (SDH) (Q982) | off |
+| `status:` | `draft`, `translated`, `edited`, `checked` or `final` (Q981) | none |
+| `origin:` | `ai-transcribed`, `ai-translated` or `imported`: where the text came from (Q981) | none, for typed text |
 | `source:` | The source-language text this Line translates, verbatim (Q870, Q884) | none |
 | `run-order:` | TLMode's run order: the translation's hash and the runs, as `_hikari_tm_order` without its `1;` | none |
 | `plane:` | The perspective tool's outer quad, as `_aegi_perspective_ambient_plane` | none |
 | `motion-set:`, `motion-original:` | An imported Aegisub-Motion set's uuid and original text, so Revert works | none |
+| `text-format:` | How the text line is written. Version 1 has only `ass` (Q980) | `ass`, never written |
 | `>` | The text, with its ASS override tags verbatim (Q883). Always last | — |
 
 - **A comment Line** has the `comment` flag. It shows in the Grid in its place, isn't rendered, and compiles to an ASS `Comment:` (Q894).
 - **Text** keeps only tags that render as they are. Tags that drive generated Lines, such as `\k`, `|` furigana, `#` highlights and `\-` inline-fx, belong in a `[karaoke]` block (Q895's rule).
 - **ASS's comma rule** doesn't apply: style names, actors and effects may hold commas. Compiling to ASS writes a comma as `;`, as Aegisub does.
+- **Status and origin** (Q981). `status:` has no default: a Line without one has no status. `origin:` is left out for text someone typed. A hand edit of the text removes `origin:`, since the text is no longer what the AI or the import gave.
+- **Forced and SDH versions** (Q982). Export can write a forced-only version (only `forced` Lines) and a version without sound descriptions (no `sound` Lines), beside the full one.
+- **A `text-format:` this version doesn't know** opens the file read-only. A writer that uses a later text format also adds its `requires:`.
+- **Not in ASS.** `speaker:`, `forced`, `sound`, `status:` and `origin:` have no ASS form and aren't compiled, as `bookmark` and `hidden` aren't. So a trip from `.hss` to `.ass` and back loses them, and ASS import fills none of them.
 
 ### `[karaoke id] start end`
 
@@ -581,6 +603,16 @@ An attachment besides the collected fonts, by its name in the MKV. Collected fon
 | `description:` | Text | none |
 | `drop` | Flag: leave out the source's attachment of this name, or a collected font | off |
 
+### `[plugin plugin-id]`
+
+```
+[plugin com.example.line-tools]
+glossary: shows/hana.toml
+x-last-run: 2026-12-02
+```
+
+One plugin's data for the whole file, under the plugin's id from its manifest (Q977). Its fields are the plugin's own, with any keys the grammar allows, and HikariSub keeps the block as written. One block per plugin id; a second is listed in Problems. See [Plugin and tool data](#plugin-and-tool-data).
+
 ### `[ass]`
 
 ASS data with no `.hss` field, kept so a compile writes it back (Q887, Q893):
@@ -607,7 +639,10 @@ Whole-line `#` comments are kept on every save (Q908):
 
 ## Versions and unknown data
 
-- **The version is 1** until HikariSub 0.1.0 is stable (Q865). Fields and kinds are added to version 1 until then.
+- **The version is 1, and stays 1** (Q986, which widens Q865). New keys, flags, block kinds and values are added to version 1. Version 2 is only for a change to the grammar that a version 1 reader can't parse, and HikariSub always reads version 1.
+- **Stability** (Q986). A key or block kind is never renamed or given a new meaning. A retired key is still read, and the next save of its block writes what replaced it.
+- **Required features** (Q976). `requires:` names a feature that a reader must know to read the file correctly. A writer adds one only when the file uses that feature, and each feature that needs one names its `requires:` value on this page; version 1 has none yet. A file that requires a feature this version doesn't know opens read-only, with a bar naming the feature, and doesn't compile. Data a reader doesn't know and that no `requires:` names is optional: it is kept, and the file still compiles.
+- **The rules level** (Q978). `engine:` is the level of the rules that make Generated Lines (templates, graphs, effects, motion, seeds and the maths library) that the file was made under. A new file takes the app's level, which is 1 until a later HikariSub changes those rules. A newer HikariSub compiles a file under its level's rules, as `templater:` keeps the `aegisub` and `karaok` templaters apart, or, where it can't, warns before writing output that differs. **Update rules** raises the file's `engine:` to the app's level as one undo step, and the next compile may change Generated Lines. A level above the app's opens read-only, as a higher version does.
 - **Unknown fields and flags** are kept in their block, after the known ones, in the order read.
 - **Unknown block kinds** are kept verbatim, in their place among the blocks.
 - **A higher version** opens read-only, with a bar: "Made by a newer HikariSub".
@@ -637,7 +672,8 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   - every Line, with comment Lines as `Comment:`;
   - each karaoke block's `\k` Lines, or its templates' output;
   - the Lines that every graph, effect and motion block generates.
-- **What doesn't:** karaoke sources, templates, graphs, effects, motion, notes, groups, bookmarks, the hidden flag, chapters and mux blocks.
+- **What doesn't:** karaoke sources, templates, graphs, effects, motion, notes, groups, bookmarks, the hidden flag, speakers, the forced and sound flags, status and origin, chapters, mux blocks, the video check, `x-` keys and `[plugin]` blocks.
+- **A file that requires an unknown feature** doesn't compile ([Versions and unknown data](#versions-and-unknown-data)).
 - **Include sources for Aegisub** (Export, off by default) also writes:
   - karaoke blocks as karaoke Comment lines, with `\k`, `#`, `|` and `\-` built from them;
   - templates as `template …` and `code …` Comment lines, and the `Karaoke Templater` key for `karaok`;
@@ -658,7 +694,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   HikariSub Source: <input hash> <output hash>
   ```
 
-  - The input hash is the file-level cache key below, as 64 lowercase hex digits. It covers the app's version without writing it (Q886).
+  - The input hash is the file-level cache key below, as 64 lowercase hex digits. It covers the app's version, the `engine:` level and the `requires:` features without writing them (Q886).
   - The output hash is the SHA-256 of the generated Lines' event lines, in order, each ending in LF.
 
 ### To other formats
@@ -666,6 +702,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
 - SRT, WebVTT, TTML, srv3 and the other [Export as](../export.md) formats compile to the ASS Document in memory, then run the existing exporter on it (Q864).
 - **Comment Lines** are left out of SRT and TTML, and become `NOTE` blocks in WebVTT (Q909).
 - **srv3** takes its options from the styles' `srv3:` fields.
+- **Forced-only and no-SDH versions** leave out every Line without `forced`, or every `sound` Line (Q982). TTML and WebVTT take the styles' direction and vertical text as in [`[style Name]`](#style-name).
 
 ### `hikarisub compile`
 
@@ -694,6 +731,7 @@ It runs without a window or a display (Q864). It reads the cache and the read-ba
   - the video size and frame times;
   - each font it uses, by content;
   - the seed;
+  - the file's `engine:` level and `requires:` features;
   - the app version and LuaJIT's `jit.version`.
 - **The hash** is SHA-256 through `QCryptographicHash`.
 - **The cache lives in the user cache folder** (Q904), not the User folder: `~/.cache/hikarisub/generated` (`$XDG_CACHE_HOME`), or `%LOCALAPPDATA%\HikariSub\cache\generated`. It is capped at 2 GB, least recently used first, and has a `CACHEDIR.TAG`.
@@ -762,6 +800,13 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 - **A Line inserted through `subs`** gets a new id. Moving one keeps its id.
 - **`.hss`-only data** (ids, groups, notes, karaoke, templates, graphs, effects, motion) is reached through new Hikari API operations, open to every plugin at API version 1, with `since` 1 (Q868). They read and write blocks by id and kind, with fields as in this page, with the same access as the existing `document.*` and `lines.*` operations. The names land in [api.md](../api.md) with the part that implements each one.
 
+### Plugin and tool data
+
+- **Two places** (Q977): `x-` keys on any block, for data about that block (a Line, a style, a note), and a `[plugin plugin-id]` block for data about the whole file.
+- **Through the Hikari API, version 1.** Plugins read and write both with the same operations and access as other block fields. An `x-` key's name should start with something of the plugin's own (`x-line-tools-mark:`), since every plugin shares the prefix.
+- **Kept on save,** whether or not the plugin is installed: `x-` keys after the block's known fields, and `[plugin]` blocks in their place. They aren't compiled, and a merge treats them as any other field.
+- **External tools** that edit `.hss` by hand use `x-` keys the same way.
+
 ## Git
 
 - **`.gitattributes`.** HikariSub's suggested `.gitattributes` has:
@@ -810,14 +855,24 @@ Git needs one unchanged text line between two edits, and the empty text line bet
 - **Grammar.** `docs/formats/hss.tmLanguage.json` lands with [part 8](#parts). Its scopes are the head, keys, flags, the text line (with ASS override blocks inside it), syllables, bodies and comments (Q915). A Tree-sitter grammar comes later.
 - **File association.** The MIME type is `text/x-hikarisub-source`, with a glob of `*.hss`, a shared-mime-info entry, a `.desktop` association, and the Windows installer's ProgID.
 
+## Conformance
+
+- **The conformance set** is `tests/fixtures/hss/` (Q985), for HikariSub and any other reader or writer:
+  - valid files, one or more for each block kind and rule on this page;
+  - invalid files, each with its expected errors (line, column and message);
+  - round trips: files that must save back to the same bytes, and hand-written files with the canonical bytes they save as;
+  - exact compiles: `.hss` files with the ASS they compile to.
+- **Every change to this page** adds the fixtures that show it.
+- **The reader and writer are their own library,** depending on no other part of HikariSub, so other tools can use them and they can become a Rust crate later ([#1311](https://github.com/altqx/hikari/issues/1311)).
+
 ## Parts
 
 Eight parts in beta.7, after beta.6, in Q916's order. The `[edition]`, `[chapter]` and mux blocks land with [#1572's parts](../ux/mkv-mux.md#implementing) 2 and 3, after part 1. Each one interleaves with [#1562's parts](../ux/source-control.md#implementing) where they meet. Every part with operations adds them to the API reference with additions only, and new strings follow [the translations rule](../localisation.md).
 
 | Part | What | Needs | #1562 | Done when |
 | --- | --- | --- | --- | --- |
-| 1. Reader and writer | `core::hss` reader and writer, with the grammar, comments, unknown data, canonical layout and writing only the changed blocks. Persistent ids beside `LineId`. The Document gains groups by id, notes, karaoke, template, graph, effect, motion and `[ass]` data, kept and round-tripped, with no new editing UI. Open and Save as `.hss`; new documents save as `.hss`; the **New documents save as** setting in Settings › General › Saving (Q859). Includes, read-only included rows, and styles overriding by name. A libFuzzer target over the reader, run in Linux CI. `subs` over Lines. The Hikari API reads | none | Unblocks part 3's `.hss` half (matching by id) and part 9's comment mapping | Fixture files of every block kind round-trip byte for byte. Saving an unchanged Document writes the same bytes. Hand-written variants (fields out of order, defaults written, long times, CRLF, a BOM) load, and only the edited block is laid out again. Duplicate ids, dangling references, unknown keys and kinds, a version 2 file and conflict markers behave as this page says. The fuzzer runs 10 minutes in CI with no crash, hang or leak, and its corpus is checked in |
-| 2. ASS import, compile and the CLI | The [import table](#ass-import); Convert to .hss with its bar and one commit (Q867); compile to ASS with the layout, event order, links and stamp; **Include sources for Aegisub** and **Embed fonts**; the other formats through the compiled Document, with comment Lines per Q909; `hikarisub compile`; **Also write ASS on save**. Generators run live, with no cache yet | 1 | Part 4 stops Line history at the convert commit | Import goldens: each fixture `.ass` (Aegisub, arch1t3cht's, HikariSub legacy, TLMode, folds, a-mo, karaoke with templates, unknown sections) gives the expected `.hss`. Compiling it back renders the same frames as the original (libass frame hashes) for fixtures without Lua maths. Two compiles give the same bytes on Linux and on the Winix VM. The CLI runs with no display |
+| 1. Reader and writer | The `.hss` reader and writer as their own library ([Conformance](#conformance)), with the grammar, comments, unknown data, `requires:`, `engine:`, `x-` keys and `[plugin]` blocks, canonical layout and writing only the changed blocks. Persistent ids beside `LineId`. The Document gains groups by id, notes, karaoke, template, graph, effect, motion and `[ass]` data, kept and round-tripped, with no new editing UI. Open and Save as `.hss`; new documents save as `.hss`; the **New documents save as** setting in Settings › General › Saving (Q859). Includes, read-only included rows, and styles overriding by name. A libFuzzer target over the reader, run in Linux CI. `subs` over Lines. The Hikari API reads | none | Unblocks part 3's `.hss` half (matching by id) and part 9's comment mapping | The conformance set in `tests/fixtures/hss/` passes. Fixture files of every block kind round-trip byte for byte. Saving an unchanged Document writes the same bytes. Hand-written variants (fields out of order, defaults written, long times, CRLF, a BOM) load, and only the edited block is laid out again. Duplicate ids, dangling references, unknown keys and kinds, an unknown `requires:` feature, a higher `engine:`, a version 2 file and conflict markers behave as this page says. The fuzzer runs 10 minutes in CI with no crash, hang or leak, and its corpus is checked in |
+| 2. ASS import, compile and the CLI | The [import table](#ass-import); Convert to .hss with its bar and one commit (Q867); compile to ASS with the layout, event order, links and stamp; **Include sources for Aegisub** and **Embed fonts**; the other formats through the compiled Document, with comment Lines per Q909; direction and vertical styles; forced-only and no-SDH versions (Q982, Q983); `hikarisub compile`; **Also write ASS on save**. Generators run live, with no cache yet | 1 | Part 4 stops Line history at the convert commit | Import goldens: each fixture `.ass` (Aegisub, arch1t3cht's, HikariSub legacy, TLMode, folds, a-mo, karaoke with templates, unknown sections) gives the expected `.hss`. Compiling it back renders the same frames as the original (libass frame hashes) for fixtures without Lua maths. Two compiles give the same bytes on Linux and on the Winix VM. The CLI runs with no display. The exact-compile fixtures in the conformance set pass |
 | 3. Cache, seeds and the maths library | The cache and its keys, the read-back and its bar, the setting, seeds and Reroll, and per-Line reseeding of `math.random`. The maths library: CORE-MATH vendored, built with contraction off; LuaJIT's `math.*` and `^` routed to it (a vcpkg overlay patch of `lib_math.c` and the JIT's call table); the node engine's calls too | 2 | none | Tests: a hit, a miss after each key input changes, LRU pruning at the cap, `CACHEDIR.TAG`. A read-back with matching hashes, one with an edited Line (the bar, and Bake offered first), and Always regenerate. The same seed gives the same Lines, and Reroll changes them. A template using `math.sin` and `^` compiles to the same bytes on Linux and the Winix VM. CORE-MATH builds in the Windows package: with clang-cl if MSVC can't build its `__int128` and `__builtin_*` code, or else LLVM libc's maths (Apache-2.0 with LLVM exception) is used instead, and the PR says which |
 | 4. The `.hss` Grid | [The `.hss` Grid](../ux/hss-grid.md): row kinds with typed roles in place of the magic ints, karaoke rows with their syllable strip, group headers by id, note marks, generated output folded under its source, read-only and dimmed, typing offering Bake. The same Grid for `.ass`, with kinds inferred (Q902) | 1; 3 for generated rows | Part 3's row marks go on these rows | `hikari_ui` tests drive each row kind, fold and expand generated output, Bake from typing, and an `.ass` with inferred kinds. RF has shots in four themes against the gate board |
 | 5. Karaoke | The syllable bar edits the block; the Line editor's `hi\|ka\|ri\|no_` text, whose timings follow edits; the kanji timer writes `kanji:`; `subs` for karaoke blocks (Q901, Q913); templates and graphs selecting blocks; Bake | 4 | none | Tests: syllable edits in the bar and in text give the expected block, the kanji timer's pairing survives save and load, `subs` builds and parses a block back to the same block, and a compile without a template gives the expected `\k` Line |
