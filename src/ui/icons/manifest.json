@@ -6466,8 +6466,7 @@
    "legacy": [],
    "surfaces": [
     "node-editor"
-   ],
-   "pending": "#1436"
+   ]
   },
   {
    "role": "node-reroute",
@@ -6478,8 +6477,7 @@
    "legacy": [],
    "surfaces": [
     "node-editor"
-   ],
-   "pending": "#1436"
+   ]
   },
   {
    "role": "node-group",

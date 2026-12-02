@@ -48,7 +48,8 @@ std::optional<NodeGraph> withNodeRenamed(NodeGraph graph, std::string_view from,
 NodeGraph withFieldOnNodes(NodeGraph graph, std::span<const std::string> nodes, std::string_view field,
                            const std::optional<json::Json> &value);
 
-// The `nodes`, each with a canvas position, and the wires between them, as a graph of their own.
+// The `nodes`, each with a canvas position, the wires between them and the frames they sit in, as a
+// graph of their own.
 NodeGraph copiedNodes(const NodeGraph &graph, std::span<const std::string> nodes);
 
 struct PastedNodes {
@@ -56,12 +57,28 @@ struct PastedNodes {
     std::vector<std::string> ids; // the pasted nodes, in `clip`'s order
 };
 
-// `graph` with `clip`'s nodes and wires added, the top left of the nodes at `at`. A pasted id
+// `graph` with `clip`'s nodes, wires and frames added, the top left of the nodes at `at`. A pasted id
 // that is taken becomes "fade_2", "fade_3", ... and its wires follow.
 PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double, double> at);
 
-// The graph with each of `nodes` moved by `dx` and `dy` on the canvas.
+// The graph with each of `nodes` moved by `dx` and `dy` on the canvas, and the reroute points of
+// the wires between them.
 NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy);
+
+// The nodes whose canvas position falls in the frame: the nodes it holds.
+std::vector<std::string> nodesInFrame(const NodeGraph &graph, std::size_t frame);
+NodeGraph withFrame(NodeGraph graph, GraphFrame frame);
+// The frame and the nodes and reroute points in it, moved by `dx` and `dy`.
+NodeGraph withFrameMoved(NodeGraph graph, std::size_t frame, double dx, double dy);
+NodeGraph withFrameReshaped(NodeGraph graph, std::size_t frame, std::pair<double, double> at, std::pair<double, double> size);
+NodeGraph withFrameRenamed(NodeGraph graph, std::size_t frame, std::string title);
+// The graph without the frame; its nodes stay where they are.
+NodeGraph withoutFrame(NodeGraph graph, std::size_t frame);
+
+// The wire into `to`, with a reroute point put at `point` before its via[`index`], or last.
+NodeGraph withReroute(NodeGraph graph, const GraphEnd &to, std::size_t index, std::pair<double, double> point);
+NodeGraph withRerouteMoved(NodeGraph graph, const GraphEnd &to, std::size_t index, std::pair<double, double> point);
+NodeGraph withoutReroute(NodeGraph graph, const GraphEnd &to, std::size_t index);
 
 // The graph with each of `nodes` bypassed or not; collapsed or not.
 NodeGraph withNodesBypassed(NodeGraph graph, std::span<const std::string> nodes, bool bypass);
