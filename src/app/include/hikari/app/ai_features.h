@@ -125,7 +125,7 @@ public:
         std::function<bool(const QString &version, const QString &reason)> reportRollback;
         Timing timing;
     };
-    /// The keychain, providers.json and the sidecar under <userFolder>/ai.
+    /// The keychain, providers.json and the sidecar under <userFolder>/ai. An empty userFolder keeps no file there.
     static Ports defaultPorts(const QString &userFolder, api::Api *api, const QString &appVersion);
     /// Keeps AI on for a profile that never set `ai.off` but has the AI component or a provider. Reads no keychain.
     static void settleOffDefault(ui::SettingsStore &settings, const Ports &ports);
