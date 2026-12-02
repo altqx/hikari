@@ -11,6 +11,8 @@ ColumnLayout {
     required property var field
     property string node: ""
     property bool editable: true
+    property bool onCard: false
+    readonly property int controlHeight: onCard ? Theme.smallControlHeight : Theme.controlHeight
     property real labelWidth: 80
     property real trailWidth: 0
     readonly property real naturalTrailWidth: Math.max(rangeLabel.shows ? rangeLabel.implicitWidth : 0,
@@ -35,12 +37,14 @@ ColumnLayout {
     readonly property bool scrubbed: kind === "Number" || kind === "Integer" || kind === "Time" || kind === "Alpha"
     readonly property bool slid: kind === "Alpha" || (field.minimum === 0 && field.maximum === 1)
     readonly property bool segmented: kind === "Choice" && (field.choices ?? []).length <= 4 && !wired && !port
-    readonly property real choiceRoom: fieldRow.width - labelColumn.Layout.minimumWidth - resetSlot.implicitWidth - 2 * fieldRow.spacing
+    readonly property real choiceRoom: onCard ? fieldRow.width
+                                              : fieldRow.width - labelColumn.Layout.minimumWidth - resetSlot.implicitWidth - 2 * fieldRow.spacing
     readonly property bool segmentsFit: segmentProbe.implicitWidth <= choiceRoom
     readonly property bool segmentsFitBesideTrail: segmentProbe.implicitWidth <= choiceRoom - trailWidth - fieldRow.spacing
     readonly property string mixedText: qsTr("Mixed")
     //: Read out by screen readers for a Node panel field whose value isn't the node's default
     readonly property string changedText: editor.field.changed === true ? qsTr("Changed from the default") : ""
+    readonly property string spokenState: [changedText, refusal].filter(t => t !== "").join(", ")
 
     objectName: "nodeField_" + name
     spacing: 4
@@ -50,15 +54,26 @@ ColumnLayout {
         return text.charAt(0).toUpperCase() + text.slice(1).replace(/_/g, " ")
     }
     function apply(value) {
-        editor.refusal = editor.controller.fieldRefusal(editor.name, value)
-        if (editor.refusal === "")
-            editor.controller.setSelectedField(editor.name, value)
+        editor.refusal = editor.onCard ? editor.controller.nodeFieldRefusal(editor.node, editor.name, value)
+                                       : editor.controller.fieldRefusal(editor.name, value)
+        if (editor.refusal === "") {
+            if (editor.onCard)
+                editor.controller.setField(editor.node, editor.name, value)
+            else
+                editor.controller.setSelectedField(editor.name, value)
+        }
         return editor.refusal === ""
+    }
+    function reset() {
+        editor.refusal = ""
+        if (editor.onCard)
+            editor.controller.resetField(editor.node, editor.name)
+        else
+            editor.controller.resetSelectedField(editor.name)
     }
     function applyTyped(text) {
         if (text.trim() === "") {
-            editor.refusal = ""
-            editor.controller.resetSelectedField(editor.name)
+            editor.reset()
         } else {
             editor.apply(text)
         }
@@ -68,7 +83,7 @@ ColumnLayout {
     }
 
     component ValueField: TextField {
-        implicitHeight: Theme.controlHeight
+        implicitHeight: editor.controlHeight
         topPadding: 0
         bottomPadding: 0
         enabled: editor.editable
@@ -89,6 +104,7 @@ ColumnLayout {
 
         RowLayout {
             id: labelColumn
+            visible: !editor.onCard
             Layout.minimumWidth: editor.labelWidth
             Layout.preferredWidth: editor.labelWidth
             Layout.maximumWidth: editor.labelWidth
@@ -137,9 +153,9 @@ ColumnLayout {
         }
 
         Item {
-            visible: !editor.port && editor.trailWidth > 0 && !(editor.segmented && !editor.segmentsFitBesideTrail)
+            visible: !editor.port && !editor.onCard && editor.trailWidth > 0 && !(editor.segmented && !editor.segmentsFitBesideTrail)
             implicitWidth: editor.trailWidth
-            implicitHeight: Theme.controlHeight
+            implicitHeight: editor.controlHeight
             IconToolButton {
                 id: newSeed
                 objectName: "nodeNewSeed"
@@ -164,9 +180,9 @@ ColumnLayout {
 
         Item {
             id: resetSlot
-            visible: !editor.port
-            implicitWidth: Theme.controlHeight
-            implicitHeight: Theme.controlHeight
+            visible: !editor.port && !editor.onCard
+            implicitWidth: editor.controlHeight
+            implicitHeight: editor.controlHeight
             IconToolButton {
                 objectName: editor.objectName + "Reset"
                 anchors.fill: parent
@@ -174,17 +190,14 @@ ColumnLayout {
                 iconRole: "undo"
                 text: qsTr("Reset to the default")
                 enabled: editor.editable
-                onClicked: {
-                    editor.refusal = ""
-                    editor.controller.resetSelectedField(editor.name)
-                }
+                onClicked: editor.reset()
             }
         }
     }
 
     Label {
         objectName: editor.objectName + "Refusal"
-        visible: editor.refusal !== ""
+        visible: editor.refusal !== "" && !editor.onCard
         Layout.fillWidth: true
         Layout.leftMargin: editor.labelWidth + 8
         text: editor.refusal
@@ -193,7 +206,7 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
     Label {
-        visible: editor.random && editor.name === "seed"
+        visible: editor.random && editor.name === "seed" && !editor.onCard
         Layout.fillWidth: true
         Layout.leftMargin: editor.labelWidth + 8
         font: editor.labelFont
@@ -211,7 +224,7 @@ ColumnLayout {
                 visible: editor.wired
                 implicitHeight: Theme.smallControlHeight
                 implicitWidth: chipRow.implicitWidth + 16
-                Layout.maximumWidth: parent.width - 2 * Theme.controlHeight - 8
+                Layout.maximumWidth: parent.width - 2 * editor.controlHeight - 8
                 radius: Theme.radius
                 color: Theme.raised
                 border.width: 1
@@ -266,6 +279,7 @@ ColumnLayout {
     Component {
         id: scrubEditor
         ScrubField {
+            implicitHeight: editor.controlHeight
             objectName: "nodeFieldValue_" + editor.name
             enabled: editor.editable
             value: Number(editor.field.value ?? 0)
@@ -278,9 +292,11 @@ ColumnLayout {
             fineStep: editor.kind === "Number" ? 0.1 : 1
             decimals: editor.kind === "Integer" || editor.kind === "Alpha" ? 0 : 3
             refused: editor.refusal !== ""
+            refusedEdgeWidth: editor.onCard ? 2 : 1
+            onCancelled: editor.refusal = ""
             valueFont: editor.valueFont
             Accessible.name: editor.label(editor.name)
-            stateText: editor.changedText
+            stateText: editor.spokenState
             onEdited: value => editor.apply(value)
             onTyped: text => editor.applyTyped(text)
             onFinished: editor.commit()
@@ -293,18 +309,19 @@ ColumnLayout {
             Slider {
                 objectName: "nodeFieldSlider_" + editor.name
                 Layout.fillWidth: true
-                implicitHeight: Theme.controlHeight
+                implicitHeight: editor.controlHeight
                 from: editor.field.minimum ?? 0
                 to: editor.field.maximum ?? 1
                 stepSize: editor.kind === "Alpha" ? 1 : 0.01
                 value: Number(editor.field.value ?? 0)
                 enabled: editor.editable
                 Accessible.name: editor.label(editor.name)
-                Accessible.description: editor.changedText
+                Accessible.description: editor.spokenState
                 onMoved: editor.apply(Number(value.toFixed(editor.kind === "Alpha" ? 0 : 2)))
                 onPressedChanged: if (!pressed) editor.commit()
             }
             ScrubField {
+                implicitHeight: editor.controlHeight
                 objectName: "nodeFieldValue_" + editor.name
                 implicitWidth: 72
                 enabled: editor.editable
@@ -316,9 +333,11 @@ ColumnLayout {
                 fineStep: editor.kind === "Alpha" ? 1 : 0.001
                 decimals: editor.kind === "Alpha" ? 0 : 3
                 refused: editor.refusal !== ""
+                refusedEdgeWidth: editor.onCard ? 2 : 1
+                onCancelled: editor.refusal = ""
                 valueFont: editor.valueFont
                 Accessible.name: editor.label(editor.name)
-                stateText: editor.changedText
+                stateText: editor.spokenState
                 onEdited: value => editor.apply(value)
                 onTyped: text => editor.applyTyped(text)
                 onFinished: editor.commit()
@@ -333,19 +352,23 @@ ColumnLayout {
             checkState: editor.mixed ? Qt.PartiallyChecked : editor.field.value === true ? Qt.Checked : Qt.Unchecked
             enabled: editor.editable
             Accessible.name: editor.label(editor.name)
-            Accessible.description: editor.changedText
+            Accessible.description: editor.spokenState
             onToggled: editor.apply(checkState !== Qt.Unchecked)
         }
     }
     Component {
         id: segmentEditor
         SegmentedButtons {
+            Binding on implicitHeight {
+                when: editor.onCard
+                value: editor.controlHeight
+            }
             objectName: "nodeFieldChoice_" + editor.name
             enabled: editor.editable
             choices: (editor.field.choices ?? []).map(c => ({ text: editor.label(c), name: "nodeFieldChoice_" + editor.name + "_" + c }))
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
             Accessible.name: editor.label(editor.name)
-            Accessible.description: editor.changedText
+            Accessible.description: editor.spokenState
             onActivated: index => editor.apply(editor.field.choices[index])
         }
     }
@@ -353,7 +376,7 @@ ColumnLayout {
         id: choiceEditor
         ComboBox {
             objectName: "nodeFieldChoice_" + editor.name
-            implicitHeight: Theme.controlHeight
+            implicitHeight: editor.controlHeight
             topPadding: 0
             bottomPadding: 0
             font: editor.labelFont
@@ -362,7 +385,7 @@ ColumnLayout {
             displayText: editor.mixed ? editor.mixedText : currentText
             enabled: editor.editable
             Accessible.name: editor.label(editor.name)
-            Accessible.description: editor.changedText
+            Accessible.description: editor.spokenState
             onActivated: index => editor.apply(editor.field.choices[index])
         }
     }
@@ -380,7 +403,7 @@ ColumnLayout {
                 font: editor.monoFont
                 text: editor.mixed ? "" : String(editor.field.value ?? "")
                 Accessible.name: editor.label(editor.name)
-                Accessible.description: editor.changedText
+                Accessible.description: editor.spokenState
                 onEditingFinished: {
                     if (text !== String(editor.field.value ?? "") && editor.apply(text))
                         editor.commit()
@@ -392,8 +415,8 @@ ColumnLayout {
         id: swatch
         required property string value
         signal picked(string colour)
-        implicitWidth: Theme.controlHeight
-        implicitHeight: Theme.controlHeight
+        implicitWidth: editor.controlHeight
+        implicitHeight: editor.controlHeight
         enabled: editor.editable && editor.openColour !== null
         Accessible.name: qsTr("Choose a colour")
         background: Rectangle {
@@ -414,6 +437,7 @@ ColumnLayout {
             Repeater {
                 model: 2
                 delegate: ScrubField {
+                    implicitHeight: editor.controlHeight
                     required property int index
                     objectName: "nodeFieldValue_" + editor.name + (index === 0 ? "X" : "Y")
                     Layout.fillWidth: true
@@ -424,9 +448,11 @@ ColumnLayout {
                     unit: index === 0 ? qsTr("x") : qsTr("y")
                     decimals: 3
                     refused: editor.refusal !== ""
+                    refusedEdgeWidth: editor.onCard ? 2 : 1
+                    onCancelled: editor.refusal = ""
                     valueFont: editor.valueFont
                     Accessible.name: index === 0 ? qsTr("X position") : qsTr("Y position")
-                    stateText: editor.changedText
+                    stateText: editor.spokenState
                     function withAxis(v) {
                         const next = point.value.slice()
                         next[index] = v
@@ -439,6 +465,7 @@ ColumnLayout {
             }
             IconToolButton {
                 objectName: "nodePick_" + editor.name
+                visible: !editor.onCard
                 iconRole: "tool-crosshair"
                 text: qsTr("Pick on the video")
                 checkable: true
@@ -457,7 +484,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: editor.mixed || editor.field.value === undefined || editor.field.value === null ? "" : String(editor.field.value)
                 Accessible.name: editor.label(editor.name)
-                Accessible.description: editor.changedText
+                Accessible.description: editor.spokenState
                 onTextEdited: editor.apply(text)
                 onEditingFinished: editor.commit()
             }

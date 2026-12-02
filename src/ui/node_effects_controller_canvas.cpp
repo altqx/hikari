@@ -266,6 +266,12 @@ void NodeEffectsController::setBypassed(const QStringList &nodes, bool bypass)
         editViewIfChanged(*v, application::withNodesBypassed(*v, idsOf(nodes), bypass));
 }
 
+void NodeEffectsController::setShown(const QString &node, const QString &input, bool shown)
+{
+    if (const std::optional<NodeGraph> v = view())
+        editViewIfChanged(*v, application::withInputShown(*v, node.toStdString(), input.toStdString(), shown));
+}
+
 void NodeEffectsController::setCollapsed(const QStringList &nodes, bool collapsed)
 {
     if (const std::optional<NodeGraph> v = view(); v && !nodes.isEmpty())
