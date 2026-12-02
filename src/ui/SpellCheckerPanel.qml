@@ -257,6 +257,7 @@ FocusScope {
         readonly property real statusWidth: 8 + Math.ceil(statusMetrics.advanceWidth)
         readonly property bool showsLanguage: room >= smallWidth + languageWidth
         readonly property bool showsStatus: room >= smallWidth + languageWidth + statusWidth
+        readonly property real leastWidth: modeSwitch.implicitWidth + (panel.walking ? 8 + cancel.implicitWidth : 0)
         implicitWidth: smallWidth + (showsLanguage ? languageWidth : 0) + (showsStatus ? statusWidth : 0)
         implicitHeight: Theme.headerHeight
         RowLayout {
