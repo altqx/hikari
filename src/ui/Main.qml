@@ -428,21 +428,29 @@ ApplicationWindow {
             if (dock.isOpen)
                 dock.close()
         const width = dockingArea.width
+        dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnRight, null, Qt.size(340, 0))
         dockingArea.addDockWidget(nodeGraphDock, KDDW.KDDockWidgets.Location_OnRight, videoDock,
-                                  Qt.size(Math.round(width * 0.5), 0))
-        dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnBottom, nodeGraphDock,
-                                  Qt.size(0, Math.round(dockingArea.height * 0.4)))
+                                  Qt.size(Math.max(0, width - 340 - Math.round(width * 0.3)), 0))
         dockingArea.addDockWidget(nodeSourcesDock, KDDW.KDDockWidgets.Location_OnBottom, videoDock,
                                   Qt.size(0, Math.round(dockingArea.height * 0.54)))
     }
+    property string sideBarsBeforeNodeEffects: ""
     function setNodeEffects(on) {
         if (on === root.workspaceLayout.nodeEffects)
             return
         root.nodeEffects.commit()
-        if (on)
+        if (on) {
+            root.sideBarsBeforeNodeEffects = root.sideBarsJson
+            root.setSideBars(SideBarModel.setHidden(SideBarModel.setHidden(root.sideBarsJson, false, true), true, true))
+            root.placeSideBarPanels()
             root.workspaceLayout.enterNodeEffects()
-        else
+        } else {
             root.workspaceLayout.leaveNodeEffects()
+            const before = SideBarModel.read(root.sideBarsBeforeNodeEffects || root.sideBarsJson)
+            root.setSideBars(SideBarModel.setHidden(SideBarModel.setHidden(root.sideBarsJson, false, before.first.hidden),
+                                                    true, before.second.hidden))
+            root.placeSideBarPanels()
+        }
         if (on)
             root.focusPanel(nodeGraphPanel, Qt.OtherFocusReason)
     }
@@ -6498,10 +6506,19 @@ ApplicationWindow {
                     visible: root.templateEditor.videoPreview && !nodeBadge.visible && root.video.hasVideo
                     controller: root.templateEditor
                 }
+                Rectangle {
+                    objectName: "videoNodeDim"
+                    x: presenter.x
+                    y: presenter.y
+                    width: presenter.width
+                    height: presenter.height
+                    visible: nodeBadge.visible && nodeBadge.dims
+                    color: Qt.rgba(0, 0, 0, 0.4)
+                }
                 VideoNodeBadge {
                     id: nodeBadge
-                    x: presenter.x + 8
-                    y: presenter.y + 8
+                    x: presenter.x + 10
+                    y: presenter.y + 10
                     visible: (root.nodeEffects.videoPreview || root.nodeEffects.previewBlocked.length > 0) && root.video.hasVideo
                     controller: root.nodeEffects
                 }

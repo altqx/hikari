@@ -3,6 +3,7 @@ pragma Translator: "HikariSub.NodeEffects"
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Hikari.Ui
 
 Rectangle {
@@ -19,6 +20,7 @@ Rectangle {
     implicitHeight: column.implicitHeight
     color: Theme.panel
     readonly property bool editable: controller.editable && !controller.newerFormat
+    readonly property bool applying: controller.applying.done !== undefined
 
     function exportAs(karaOK) {
         const blockers = root.controller.exportAsTemplate(karaOK)
@@ -76,10 +78,9 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.preferredHeight: 36
             Layout.leftMargin: 8
             Layout.rightMargin: 8
-            Layout.topMargin: 4
-            Layout.bottomMargin: 4
             spacing: 6
 
             Icon {
@@ -189,21 +190,6 @@ Rectangle {
                 Layout.fillWidth: true
             }
 
-            Button {
-                id: problemsButton
-                objectName: "nodeProblems"
-                visible: root.controller.hasGraph
-                flat: true
-                enabled: root.controller.problems.length > 0
-                icon.source: root.controller.problems.length > 0 ? IconTheme.image("problem", Theme.danger, Theme.danger, false) : ""
-                icon.color: "transparent"
-                text: root.controller.problems.length === 0 ? qsTr("No problems")
-                      : root.controller.problems.length === 1 ? qsTr("1 problem")
-                      : qsTr("%n problems", "", root.controller.problems.length)
-                down: problemsPopup.visible
-                onClicked: problemsPopup.open()
-                Accessible.role: Accessible.ButtonDropDown
-            }
             Label {
                 objectName: "nodeLastApply"
                 visible: text !== ""
@@ -212,12 +198,67 @@ Rectangle {
                 Layout.maximumWidth: 320
                 text: {
                     const a = root.controller.lastApply
+                    if (a.changedMeanwhile)
+                        return qsTr("The file changed while applying; nothing changed.")
                     if (a.failed)
                         return qsTr("Apply stopped with a problem; nothing changed.")
                     if (a.lines === undefined)
                         return ""
                     //: After Apply: %n the Lines written, %1 the karaoke Lines they came from, %2 the run's time
                     return qsTr("Applied: %n lines from %1 in %2", "", a.lines).arg(root.karaokeLines(a.sources), root.milliseconds(a.ms))
+                }
+            }
+            Button {
+                objectName: "nodeApplyAgain"
+                visible: root.controller.lastApply.changedMeanwhile === true
+                flat: true
+                text: qsTr("Apply again")
+                enabled: !root.applying
+                onClicked: root.controller.applyAgain()
+            }
+            T.Button {
+                id: problemsButton
+                objectName: "nodeProblems"
+                readonly property int count: root.controller.problems.length
+                visible: root.controller.hasGraph
+                enabled: count > 0
+                implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                implicitHeight: Theme.controlHeight
+                leftPadding: 10
+                rightPadding: 10
+                focusPolicy: Qt.StrongFocus
+                down: problemsPopup.visible
+                text: count === 0 ? qsTr("No problems") : count === 1 ? qsTr("1 problem") : qsTr("%n problems", "", count)
+                onClicked: problemsPopup.open()
+                Accessible.role: Accessible.ButtonDropDown
+                background: Rectangle {
+                    radius: height / 2
+                    color: Theme.raised
+                    border.width: problemsButton.count > 0 ? 1 : 0
+                    border.color: Theme.danger
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        visible: problemsButton.enabled && (problemsButton.hovered || problemsButton.down)
+                        color: problemsButton.down ? Theme.pressed : Theme.hover
+                    }
+                    FocusRing { control: problemsButton; radius: parent.radius + 1 }
+                }
+                contentItem: RowLayout {
+                    spacing: 5
+                    Icon {
+                        visible: problemsButton.count > 0
+                        iconRole: "notice-warning"
+                        size: 14
+                        color: Theme.danger
+                        accentColor: Theme.danger
+                    }
+                    Label {
+                        objectName: "nodeProblemsText"
+                        textFormat: Text.PlainText
+                        text: problemsButton.text
+                        color: problemsButton.count > 0 ? Theme.danger : Theme.text
+                    }
                 }
             }
             RowLayout {
@@ -238,7 +279,7 @@ Rectangle {
                     leftPadding: 4
                     rightPadding: 4
                     text: "⌄"
-                    enabled: root.controller.hasGraph && root.editable
+                    enabled: root.controller.hasGraph && root.editable && !root.applying
                     onClicked: applyMenu.popup(applyArrow, applyArrow.width - applyMenu.width, applyArrow.height)
                     Accessible.name: qsTr("Apply options")
                     Accessible.role: Accessible.ButtonMenu
@@ -454,36 +495,66 @@ Rectangle {
         id: problemsPopup
         objectName: "nodeProblemsPopup"
         parent: problemsButton
-        y: problemsButton.height
+        y: problemsButton.height + 4
         x: problemsButton.width - width
         width: 420
         padding: 8
+        background: PopoverBackground { radius: Theme.popupRadius }
         contentItem: ColumnLayout {
-            spacing: 6
+            spacing: 2
+            Label {
+                objectName: "nodeProblemsHeading"
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.bottomMargin: 4
+                color: Theme.muted
+                wrapMode: Text.Wrap
+                //: Heads the node effects' problems list; %n is how many problems the graph has
+                text: qsTr("%n problem(s) · Apply waits until they’re fixed", "", problemsButton.count)
+            }
             Repeater {
                 model: root.controller.problems
                 delegate: ItemDelegate {
                     id: problem
                     required property var modelData
                     required property int index
+                    readonly property string severity: modelData.severity ?? "warning"
+                    readonly property bool isError: severity === "error"
+                    readonly property bool isInfo: severity === "info"
+                    readonly property string where: modelData.node + (modelData.port !== "" ? " · " + modelData.port : "")
                     objectName: "nodeProblem_" + index
                     Layout.fillWidth: true
-                    Accessible.name: label.text
+                    Accessible.name: where + ": " + modelData.message
                     contentItem: RowLayout {
-                        spacing: 6
+                        spacing: 8
                         Icon {
                             Layout.alignment: Qt.AlignTop
-                            iconRole: "problem"
-                            color: Theme.danger
-                            accentColor: Theme.danger
+                            Layout.topMargin: 1
+                            iconRole: problem.isError ? "notice-error" : problem.isInfo ? "notice-info" : "notice-warning"
+                            size: 14
+                            color: problem.isError ? Theme.danger : problem.isInfo ? Theme.accent : Theme.warning
+                            accentColor: color
                         }
-                        Label {
-                            id: label
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            textFormat: Text.StyledText
-                            text: "<b>" + Qt.escapeHtml(problem.modelData.node + (problem.modelData.port !== "" ? " › " + problem.modelData.port : ""))
-                                  + ":</b> " + Qt.escapeHtml(problem.modelData.message)
+                            spacing: 2
+                            Label {
+                                objectName: "nodeProblemWhere"
+                                Layout.fillWidth: true
+                                visible: problem.where !== ""
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                font.weight: Font.DemiBold
+                                text: problem.where
+                            }
+                            Label {
+                                objectName: "nodeProblemMessage"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: Theme.muted
+                                text: problem.modelData.message
+                            }
                         }
                     }
                     onClicked: {
