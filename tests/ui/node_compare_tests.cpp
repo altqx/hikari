@@ -92,7 +92,7 @@ struct GatedMeasure : application::TextMeasurePort {
     bool released = false;
     std::set<std::string> measured;
 
-    std::optional<application::TextExtents> measure(const std::vector<std::string> &, std::string_view text) override
+    std::optional<application::TextExtents> measure(const std::vector<std::string> &, const std::string &text) override
     {
         std::unique_lock lock(mutex);
         measured.emplace(text);

@@ -33843,8 +33843,23 @@ private slots:
         effects.commit();
         QTRY_VERIFY(effects.videoPreview());
         QTRY_VERIFY(item("videoNodeBadge")->isVisible());
-        QTRY_VERIFY(item("nodeValuePort_result") && !item("nodeValuePort_result")->property("truncated").toBool());
-        QTRY_VERIFY(item("nodeOutputName_result") && !item("nodeOutputName_result")->property("truncated").toBool());
+        const auto visualChild = [](QQuickItem *root, const QString &name) {
+            std::function<QQuickItem *(QQuickItem *)> walk = [&](QQuickItem *at) -> QQuickItem * {
+                if (!at || at->objectName() == name)
+                    return at;
+                for (QQuickItem *c : at->childItems())
+                    if (QQuickItem *found = walk(c))
+                        return found;
+                return nullptr;
+            };
+            return walk(root);
+        };
+        QQuickItem *inspector = item("nodeInspector");
+        QVERIFY(inspector);
+        QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeValuePort_result"))
+                    && !visualChild(inspector, QStringLiteral("nodeValuePort_result"))->property("truncated").toBool());
+        QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeOutputName_result"))
+                    && !visualChild(inspector, QStringLiteral("nodeOutputName_result"))->property("truncated").toBool());
 
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);

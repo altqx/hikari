@@ -1333,6 +1333,7 @@ void NodeEffectsController::finishPreview(const PreviewJob &job, application::No
         m_previewJob.reset();
     const bool stale = job.generation != m_previewGeneration || job.progress.stop || m_applying || !m_shown;
     if (!stale) {
+        const bool problemsChanged = m_runProblems != run.problems;
         m_runProblems = std::move(run.problems);
         if (run.ran && run.ok()) {
             m_trace = std::move(trace);
@@ -1347,7 +1348,8 @@ void NodeEffectsController::finishPreview(const PreviewJob &job, application::No
             }
         }
         emit previewChanged();
-        emit graphChanged();
+        if (problemsChanged)
+            emit graphChanged();
         emit inspectorChanged();
         emit videoChanged();
     }

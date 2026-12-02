@@ -10528,6 +10528,10 @@ Failed to copy %2 fonts.</source>
         <translation>இந்தக் கணுவைப் பற்றி</translation>
     </message>
     <message>
+        <source>Compare with the source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>உலகளாவிய</translation>
     </message>
@@ -15280,6 +15284,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
         <extracomment>Over the video: the node effects&apos; preview of Line %1, %2 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
         <translation type="obsolete">&lt;b&gt;முன்னோட்டம்&lt;/b&gt; · வரி %1 · %2</translation>
+    </message>
+    <message>
+        <source>Compare with the source (%1)</source>
+        <extracomment>Tooltip on the video preview badge; %1 is the bound key, such as &quot;&quot;</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare with the source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 · line %2</source>
+        <extracomment>Over the video while comparing with the source: %1 is &quot;Source&quot;, %2 is the line number</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>%1 · no source line here</source>

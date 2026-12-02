@@ -39,6 +39,12 @@ Pane {
     property var target: null
     property string refusal: ""
     property real fittedFor: -1
+    Component.onCompleted: {
+        if (controller.hasGraph && controller.nodes.length > 0) {
+            fittedFor = controller.current + controller.path.length * 1e-3
+            Qt.callLater(fit)
+        }
+    }
     property var hoveredWire: null
     property var selectedWire: null
     property var landingWire: null

@@ -17,7 +17,7 @@ T.Button {
         const key = MenuKeys.text("NODE_GRAPH_COMPARE_SOURCE", 5) || MenuKeys.text("VIDEO_COMPARE_SOURCE", 3)
         return key.replace(/(Ctrl|Shift|Alt|Meta|Win|Cmd)-/g, "$1+")
     }
-    //: Tooltip on the video preview badge; %1 is the bound key, e.g. \
+    //: Tooltip on the video preview badge; %1 is the bound key, such as "\"
     readonly property string compareTip: compareKey ? qsTr("Compare with the source (%1)").arg(compareKey)
                                                     : qsTr("Compare with the source")
     flat: true

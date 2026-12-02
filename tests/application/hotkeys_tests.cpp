@@ -582,7 +582,7 @@ TEST(Hotkeys, ListFollowsTheShortcutOrder)
     live[HotkeyId{kSave, GridHotkey}] = Hotkey{"Save", "F7"};
     HotkeyList more(copy);
     more.build(live);
-    ASSERT_EQ(more.rowCount(), 468u);
+    ASSERT_EQ(more.rowCount(), 470u);
     const int script = more.find("Global Script a.lua-1");
     const int copied = more.find("Subtitles Save");
     ASSERT_GE(script, 0);
@@ -971,17 +971,17 @@ TEST(Hotkeys, MapToAnotherWindowAddsOrUpdatesItsRow)
     const int save = list.find("Global Save");
     list.map(save, "F7", VideoHotkey, HotkeyAnswer::Cancel, live);
     EXPECT_EQ(list.row(save).accel, "Ctrl-S");
-    ASSERT_EQ(list.rowCount(), 467u);
-    const auto &added = list.row(466);
+    ASSERT_EQ(list.rowCount(), 469u);
+    const auto &added = list.row(468);
     EXPECT_EQ(added.text, "Video Save");
     EXPECT_EQ((added.key), (HotkeyId{kSave, VideoHotkey}));
     EXPECT_EQ(added.accel, "F7");
     EXPECT_EQ(list.selection(), -1);
     EXPECT_EQ(copy.at(HotkeyId{kSave, VideoHotkey}).accel, "F7");
     list.map(save, "F6", VideoHotkey, HotkeyAnswer::Cancel, live);
-    EXPECT_EQ(list.rowCount(), 467u);
-    EXPECT_EQ(list.row(466).accel, "F6");
-    EXPECT_EQ(list.selection(), 466);
+    EXPECT_EQ(list.rowCount(), 469u);
+    EXPECT_EQ(list.row(468).accel, "F6");
+    EXPECT_EQ(list.selection(), 468);
 }
 
 TEST(Hotkeys, ResetDeleteUndoRedo)

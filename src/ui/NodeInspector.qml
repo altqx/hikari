@@ -52,6 +52,7 @@ Pane {
         return items
     }
     readonly property real labelWidth: {
+        void root.labelProbeItems
         let widest = 0
         for (let i = 0; i < labelProbes.count; ++i) {
             const probe = labelProbes.itemAt(i)
@@ -380,7 +381,9 @@ Pane {
                     Label {
                         id: valuePortLabel
                         objectName: "nodeValuePort_" + value.modelData.port
+                        Layout.minimumWidth: root.labelWidth
                         Layout.preferredWidth: root.labelWidth
+                        Layout.maximumWidth: root.labelWidth
                         Layout.alignment: Qt.AlignTop
                         text: value.modelData.port
                         font: root.labelFont
@@ -418,7 +421,10 @@ Pane {
                     Layout.fillWidth: true
                     spacing: 8
                     RowLayout {
+                        Layout.minimumWidth: root.labelWidth
                         Layout.preferredWidth: root.labelWidth
+                        Layout.maximumWidth: root.labelWidth
+                        Layout.fillWidth: false
                         spacing: 4
                         NodePort {
                             type: output.modelData.type
