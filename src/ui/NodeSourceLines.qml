@@ -253,14 +253,25 @@ Pane {
                           : qsTr("%n chosen line(s)", "", root.controller.chosenCount)
                 }
             }
-            Label {
+            RowLayout {
                 objectName: "nodeSourcesNotFound"
                 visible: root.controller.chosenNotFound > 0
                 Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: Theme.muted
-                //: References the file keeps to chosen Lines that match no Line any more
-                text: qsTr("%n chosen line(s) weren’t found", "", root.controller.chosenNotFound)
+                spacing: 6
+                Icon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 1
+                    iconRole: "notice-warning"
+                    size: 14
+                    color: Theme.warning
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Theme.warning
+                    //: References the file keeps to chosen Lines that match no Line any more
+                    text: qsTr("%n chosen line(s) weren’t found", "", root.controller.chosenNotFound)
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -295,8 +306,10 @@ Pane {
             }
             Flow {
                 Layout.fillWidth: true
+                Layout.leftMargin: -chooseAll.leftPadding
                 spacing: 4
                 Button {
+                    id: chooseAll
                     objectName: "nodeSourceChooseAll"
                     flat: true
                     enabled: root.controller.editable && root.controller.chosenCount < root.controller.sources.length
