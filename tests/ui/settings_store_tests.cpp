@@ -24,6 +24,7 @@
 
 #include <semaphore>
 #include <thread>
+#include <vector>
 
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -33,6 +34,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include <RestartManager.h>
 #endif
 
 using namespace hikari;
@@ -74,6 +77,73 @@ void writeAll(const QString &path, const QByteArray &bytes)
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
     file.write(bytes);
+}
+
+#ifdef Q_OS_WIN
+struct Holders {
+    QStringList names;
+    bool thisProcess = false;
+};
+
+Holders holdersOf(const QString &path)
+{
+    Holders out;
+    DWORD session = 0;
+    WCHAR key[CCH_RM_SESSION_KEY + 1] = {};
+    if (RmStartSession(&session, 0, key) != ERROR_SUCCESS)
+        return out;
+    const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+    LPCWSTR files[] = {native.c_str()};
+    if (RmRegisterResources(session, 1, files, 0, nullptr, 0, nullptr) == ERROR_SUCCESS) {
+        std::vector<RM_PROCESS_INFO> processes;
+        UINT needed = 0;
+        UINT count = 0;
+        DWORD reasons = 0;
+        DWORD result = ERROR_MORE_DATA;
+        while (result == ERROR_MORE_DATA) {
+            processes.resize(needed);
+            count = needed;
+            result = RmGetList(session, &needed, &count, processes.data(), &reasons);
+        }
+        if (result == ERROR_SUCCESS)
+            for (UINT i = 0; i < count; ++i) {
+                const DWORD id = processes[i].Process.dwProcessId;
+                out.thisProcess = out.thisProcess || id == GetCurrentProcessId();
+                out.names << QStringLiteral("%1 (%2)").arg(QString::fromWCharArray(processes[i].strAppName)).arg(id);
+            }
+    }
+    RmEndSession(session);
+    return out;
+}
+
+QString heldBy(const Holders &holders)
+{
+    return holders.names.isEmpty() ? QStringLiteral("no holder left by the time it was asked")
+                                   : QStringLiteral("held by ") + holders.names.join(QStringLiteral(", "));
+}
+#endif
+
+// Windows refuses to replace a file that any process has open; editors try again, so this does too,
+// unless the holder is the test itself.
+QString saveAsAnotherProgram(const QString &path, const QByteArray &bytes)
+{
+    QElapsedTimer waited;
+    waited.start();
+    for (;;) {
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
+            return {};
+        const QString error = file.errorString();
+#ifdef Q_OS_WIN
+        const Holders holders = holdersOf(path);
+        if (holders.thisProcess || waited.elapsed() > 2000)
+            return error + QStringLiteral("; ") + heldBy(holders);
+        qWarning("another program's save was refused (%s); %s", qPrintable(error), qPrintable(heldBy(holders)));
+        Sleep(50);
+#else
+        return error;
+#endif
+    }
 }
 
 toml::table tomlOf(const QString &path)
@@ -895,10 +965,8 @@ private slots:
         store.sync();
         QCOMPARE(readAll(file), QByteArray("version = 1\n[audio\n"));
 
-        QSaveFile replaced(file);
-        QVERIFY(replaced.open(QIODevice::WriteOnly));
-        replaced.write("version = 1\n\n[audio]\nvolume = 30\n");
-        QVERIFY2(replaced.commit(), qPrintable(replaced.errorString()));
+        const QString refused = saveAsAnotherProgram(file, "version = 1\n\n[audio]\nvolume = 30\n");
+        QVERIFY2(refused.isEmpty(), qPrintable(refused));
         QTRY_VERIFY(store.fileProblem().isEmpty());
         QCOMPARE(store.integer("audio.volume"), 30);
         QCOMPARE(store.integer("audio.delay"), 5);
@@ -937,8 +1005,12 @@ private slots:
             QSaveFile replaced(file);
             if (!replaced.open(QIODevice::WriteOnly) || replaced.write(version(n) + QByteArray(64 * 1024, '#')) < 0 ||
                 !replaced.commit()) {
-                if (!failed++)
+                if (!failed++) {
                     firstError = QStringLiteral("save %1: %2").arg(n).arg(replaced.errorString());
+#ifdef Q_OS_WIN
+                    firstError += QStringLiteral("; ") + heldBy(holdersOf(file));
+#endif
+                }
             }
             saved.release();
             read.acquire();
@@ -957,10 +1029,9 @@ private slots:
         store.set("audio.volume", 70);
         store.sync();
         for (int n = 1; n <= 20; ++n) {
-            QSaveFile replaced(file);
-            QVERIFY(replaced.open(QIODevice::WriteOnly));
-            replaced.write(QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8());
-            QVERIFY2(replaced.commit(), qPrintable(QStringLiteral("save %1: %2").arg(n).arg(replaced.errorString())));
+            const QString refused =
+                saveAsAnotherProgram(file, QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8());
+            QVERIFY2(refused.isEmpty(), qPrintable(QStringLiteral("save %1: %2").arg(n).arg(refused)));
             QTest::qWait(n % 3 == 0 ? 160 : 20);
         }
         QTRY_COMPARE(store.integer("audio.volume"), 20);

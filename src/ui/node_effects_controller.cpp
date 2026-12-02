@@ -13,6 +13,7 @@
 #include <QCoreApplication>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QPointF>
 #include <QHash>
 #include <QSet>
 
@@ -656,9 +657,12 @@ QVariantList NodeEffectsController::wires() const
                 for (const application::PortSpec &p : ports->outputs)
                     if (p.name == w.from.port)
                         type = qstr(application::portTypeName(p.type));
+        QVariantList via;
+        for (const auto &[x, y] : w.via)
+            via << QPointF(x, y);
         out << QVariantMap{{QStringLiteral("fromNode"), qstr(w.from.node)}, {QStringLiteral("fromPort"), qstr(w.from.port)},
                            {QStringLiteral("toNode"), qstr(w.to.node)},     {QStringLiteral("toPort"), qstr(w.to.port)},
-                           {QStringLiteral("type"), type}};
+                           {QStringLiteral("type"), type},                  {QStringLiteral("via"), via}};
     }
     return out;
 }

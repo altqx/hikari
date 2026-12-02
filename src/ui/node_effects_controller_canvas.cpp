@@ -17,6 +17,7 @@
 
 namespace hikari::ui {
 
+using application::GraphFrame;
 using application::GraphNode;
 using application::GraphWire;
 using application::NodeGraph;
@@ -253,24 +254,94 @@ void NodeEffectsController::moveNodes(const QStringList &nodes, double dx, doubl
     editView(application::withNodesMoved(std::move(*v), idsOf(nodes), dx, dy));
 }
 
+void NodeEffectsController::editViewIfChanged(const NodeGraph &from, const NodeGraph &to)
+{
+    if (application::graphText(to) != application::graphText(from))
+        editView(to);
+}
+
 void NodeEffectsController::setBypassed(const QStringList &nodes, bool bypass)
 {
-    std::optional<NodeGraph> v = view();
-    if (!v || nodes.isEmpty())
-        return;
-    const NodeGraph next = application::withNodesBypassed(*v, idsOf(nodes), bypass);
-    if (application::graphText(next) != application::graphText(*v))
-        editView(next);
+    if (const std::optional<NodeGraph> v = view(); v && !nodes.isEmpty())
+        editViewIfChanged(*v, application::withNodesBypassed(*v, idsOf(nodes), bypass));
 }
 
 void NodeEffectsController::setCollapsed(const QStringList &nodes, bool collapsed)
 {
-    std::optional<NodeGraph> v = view();
-    if (!v || nodes.isEmpty())
-        return;
-    const NodeGraph next = application::withNodesCollapsed(*v, idsOf(nodes), collapsed);
-    if (application::graphText(next) != application::graphText(*v))
-        editView(next);
+    if (const std::optional<NodeGraph> v = view(); v && !nodes.isEmpty())
+        editViewIfChanged(*v, application::withNodesCollapsed(*v, idsOf(nodes), collapsed));
+}
+
+QVariantList NodeEffectsController::frames() const
+{
+    QVariantList out;
+    const std::optional<NodeGraph> v = view();
+    if (!v)
+        return out;
+    for (const GraphFrame &f : v->frames)
+        out << QVariantMap{{QStringLiteral("title"), QString::fromStdString(f.title)},
+                           {QStringLiteral("x"), f.at.first},
+                           {QStringLiteral("y"), f.at.second},
+                           {QStringLiteral("width"), f.size.first},
+                           {QStringLiteral("height"), f.size.second}};
+    return out;
+}
+
+void NodeEffectsController::addFrame(double x, double y, double width, double height, const QString &title)
+{
+    if (const std::optional<NodeGraph> v = view(); v && width > 0 && height > 0)
+        editView(application::withFrame(*v, GraphFrame{title.toStdString(), {x, y}, {width, height}}));
+}
+
+void NodeEffectsController::moveFrame(int frame, double dx, double dy)
+{
+    if (const std::optional<NodeGraph> v = view(); v && frame >= 0 && (dx != 0 || dy != 0))
+        editViewIfChanged(*v, application::withFrameMoved(*v, std::size_t(frame), dx, dy));
+}
+
+void NodeEffectsController::reshapeFrame(int frame, double x, double y, double width, double height)
+{
+    if (const std::optional<NodeGraph> v = view(); v && frame >= 0 && width > 0 && height > 0)
+        editViewIfChanged(*v, application::withFrameReshaped(*v, std::size_t(frame), {x, y}, {width, height}));
+}
+
+void NodeEffectsController::renameFrame(int frame, const QString &title)
+{
+    if (const std::optional<NodeGraph> v = view(); v && frame >= 0)
+        editViewIfChanged(*v, application::withFrameRenamed(*v, std::size_t(frame), title.trimmed().toStdString()));
+}
+
+void NodeEffectsController::deleteFrame(int frame)
+{
+    if (const std::optional<NodeGraph> v = view(); v && frame >= 0)
+        editViewIfChanged(*v, application::withoutFrame(*v, std::size_t(frame)));
+}
+
+QStringList NodeEffectsController::nodesInFrame(int frame) const
+{
+    QStringList out;
+    if (const std::optional<NodeGraph> v = view(); v && frame >= 0)
+        for (const std::string &id : application::nodesInFrame(application::laidOutGraph(*v), std::size_t(frame)))
+            out << QString::fromStdString(id);
+    return out;
+}
+
+void NodeEffectsController::addReroute(const QString &toNode, const QString &toPort, int index, double x, double y)
+{
+    if (const std::optional<NodeGraph> v = view(); v && index >= 0)
+        editViewIfChanged(*v, application::withReroute(*v, {toNode.toStdString(), toPort.toStdString()}, std::size_t(index), {x, y}));
+}
+
+void NodeEffectsController::moveReroute(const QString &toNode, const QString &toPort, int index, double x, double y)
+{
+    if (const std::optional<NodeGraph> v = view(); v && index >= 0)
+        editViewIfChanged(*v, application::withRerouteMoved(*v, {toNode.toStdString(), toPort.toStdString()}, std::size_t(index), {x, y}));
+}
+
+void NodeEffectsController::deleteReroute(const QString &toNode, const QString &toPort, int index)
+{
+    if (const std::optional<NodeGraph> v = view(); v && index >= 0)
+        editViewIfChanged(*v, application::withoutReroute(*v, {toNode.toStdString(), toPort.toStdString()}, std::size_t(index)));
 }
 
 }

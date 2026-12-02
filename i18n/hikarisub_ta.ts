@@ -10464,6 +10464,10 @@ Failed to copy %2 fonts.</source>
         <translation>குழுவாக்கு</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>சட்டகத்தில் இடு</translation>
+    </message>
+    <message>
         <source>Go into the group</source>
         <translation>குழுவுக்குள் செல்</translation>
     </message>
@@ -14335,6 +14339,11 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>சட்டகம்</translation>
+    </message>
+    <message>
         <source>Bypassed</source>
         <translation>தவிர்க்கப்பட்டது</translation>
     </message>
@@ -14666,6 +14675,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>குழுவாக்கு</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>சட்டகத்தில் இடு</translation>
+    </message>
+    <message>
         <source>About “%1”</source>
         <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
         <translation>“%1” பற்றி</translation>
@@ -14687,6 +14700,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>அனைத்தையும் தெரிவுசெய்</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>சட்டகத்தைச் சேர்</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>வரைபடத்தைப் பொருத்து</translation>
     </message>
@@ -14702,6 +14719,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>இங்கே ஒரு கணுவைச் செருகு…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>திசைமாற்றுப் புள்ளியைச் சேர்</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14736,6 +14757,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>இந்த உள்ளீட்டுக்கு எந்த வெளியீடும் தர முடியாது.</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>சட்டகத்தை நீக்கு</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -15554,6 +15580,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
             <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
             <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>சட்டகத் தலைப்பு</translation>
     </message>
 </context>
 <context>

@@ -208,6 +208,11 @@ NodeGraph copiedNodes(const NodeGraph &graph, std::span<const std::string> nodes
     NodeGraph clip = laidOutGraph(graph);
     std::erase_if(clip.nodes, [&](const GraphNode &n) { return !chosen(n.id); });
     std::erase_if(clip.wires, [&](const GraphWire &w) { return !chosen(w.from.node) || !chosen(w.to.node); });
+    std::vector<GraphFrame> frames;
+    for (std::size_t f = 0; f < clip.frames.size(); ++f)
+        if (std::ranges::any_of(nodesInFrame(clip, f), chosen))
+            frames.push_back(clip.frames[f]);
+    clip.frames = std::move(frames);
     return clip;
 }
 
@@ -250,13 +255,20 @@ PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double,
         out.ids.push_back(id);
         graph.nodes.push_back(std::move(n));
     }
+    const auto shifted = [&](std::pair<double, double> p) { return std::pair(at.first + p.first - left, at.second + p.second - top); };
     for (GraphWire w : clip.wires) {
         const auto from = renamed.find(w.from.node), to = renamed.find(w.to.node);
         if (from == renamed.end() || to == renamed.end())
             continue;
         w.from.node = from->second;
         w.to.node = to->second;
+        for (auto &point : w.via)
+            point = shifted(point);
         graph.wires.push_back(std::move(w));
+    }
+    for (GraphFrame f : clip.frames) {
+        f.at = shifted(f.at);
+        graph.frames.push_back(std::move(f));
     }
     out.graph = std::move(graph);
     return out;
@@ -265,9 +277,110 @@ PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double,
 NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy)
 {
     graph = laidOutGraph(std::move(graph));
+    const auto moving = [&](std::string_view id) { return std::ranges::find(nodes, id) != nodes.end(); };
     for (GraphNode &n : graph.nodes)
-        if (n.at && std::ranges::find(nodes, n.id) != nodes.end())
+        if (n.at && moving(n.id))
             n.at = std::pair(n.at->first + dx, n.at->second + dy);
+    for (GraphWire &w : graph.wires)
+        if (moving(w.from.node) && moving(w.to.node))
+            for (auto &[x, y] : w.via) {
+                x += dx;
+                y += dy;
+            }
+    return graph;
+}
+
+namespace {
+
+bool inFrame(const GraphFrame &frame, std::pair<double, double> p)
+{
+    return p.first >= frame.at.first && p.first < frame.at.first + frame.size.first && p.second >= frame.at.second
+           && p.second < frame.at.second + frame.size.second;
+}
+
+GraphWire *wireInto(NodeGraph &graph, const GraphEnd &to)
+{
+    const auto it = std::ranges::find_if(graph.wires, [&](const GraphWire &w) { return w.to.node == to.node && w.to.port == to.port; });
+    return it == graph.wires.end() ? nullptr : &*it;
+}
+
+}
+
+std::vector<std::string> nodesInFrame(const NodeGraph &graph, std::size_t frame)
+{
+    std::vector<std::string> out;
+    if (frame >= graph.frames.size())
+        return out;
+    for (const GraphNode &n : graph.nodes)
+        if (n.at && inFrame(graph.frames[frame], *n.at))
+            out.push_back(n.id);
+    return out;
+}
+
+NodeGraph withFrame(NodeGraph graph, GraphFrame frame)
+{
+    graph.frames.push_back(std::move(frame));
+    return graph;
+}
+
+NodeGraph withFrameMoved(NodeGraph graph, std::size_t frame, double dx, double dy)
+{
+    if (frame >= graph.frames.size())
+        return graph;
+    graph = laidOutGraph(std::move(graph));
+    GraphFrame &f = graph.frames[frame];
+    for (GraphNode &n : graph.nodes)
+        if (n.at && inFrame(f, *n.at))
+            n.at = std::pair(n.at->first + dx, n.at->second + dy);
+    for (GraphWire &w : graph.wires)
+        for (auto &point : w.via)
+            if (inFrame(f, point))
+                point = std::pair(point.first + dx, point.second + dy);
+    f.at = std::pair(f.at.first + dx, f.at.second + dy);
+    return graph;
+}
+
+NodeGraph withFrameReshaped(NodeGraph graph, std::size_t frame, std::pair<double, double> at, std::pair<double, double> size)
+{
+    if (frame < graph.frames.size()) {
+        graph.frames[frame].at = at;
+        graph.frames[frame].size = size;
+    }
+    return graph;
+}
+
+NodeGraph withFrameRenamed(NodeGraph graph, std::size_t frame, std::string title)
+{
+    if (frame < graph.frames.size())
+        graph.frames[frame].title = std::move(title);
+    return graph;
+}
+
+NodeGraph withoutFrame(NodeGraph graph, std::size_t frame)
+{
+    if (frame < graph.frames.size())
+        graph.frames.erase(graph.frames.begin() + std::ptrdiff_t(frame));
+    return graph;
+}
+
+NodeGraph withReroute(NodeGraph graph, const GraphEnd &to, std::size_t index, std::pair<double, double> point)
+{
+    if (GraphWire *w = wireInto(graph, to))
+        w->via.insert(w->via.begin() + std::ptrdiff_t(std::min(index, w->via.size())), point);
+    return graph;
+}
+
+NodeGraph withRerouteMoved(NodeGraph graph, const GraphEnd &to, std::size_t index, std::pair<double, double> point)
+{
+    if (GraphWire *w = wireInto(graph, to); w && index < w->via.size())
+        w->via[index] = point;
+    return graph;
+}
+
+NodeGraph withoutReroute(NodeGraph graph, const GraphEnd &to, std::size_t index)
+{
+    if (GraphWire *w = wireInto(graph, to); w && index < w->via.size())
+        w->via.erase(w->via.begin() + std::ptrdiff_t(index));
     return graph;
 }
 

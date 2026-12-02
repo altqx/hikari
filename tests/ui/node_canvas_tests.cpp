@@ -191,6 +191,23 @@ class NodeCanvasTests : public QObject {
         return point.toPointF();
     }
 
+    QRectF frameAt(int index) const
+    {
+        const QVariantMap f = m_controller->frames().value(index).toMap();
+        return {f.value(QStringLiteral("x")).toDouble(), f.value(QStringLiteral("y")).toDouble(),
+                f.value(QStringLiteral("width")).toDouble(), f.value(QStringLiteral("height")).toDouble()};
+    }
+
+    QPointF sceneOf(const QString &name, QPointF inside) const { return item(name)->mapToScene(inside); }
+
+    QList<QPointF> viaOf(const QString &node, const QString &port) const
+    {
+        QList<QPointF> out;
+        for (const QVariant &p : wireInto(node, port).value(QStringLiteral("via")).toList())
+            out << p.toPointF();
+        return out;
+    }
+
     bool flagOf(const QString &id, const QString &flag) const
     {
         for (const QVariant &n : m_controller->nodes())
@@ -778,6 +795,165 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(bypass, "triggered"));
         QTRY_VERIFY(!flagOf(to, QStringLiteral("bypass")));
         QTRY_VERIFY(!bypass->property("checked").toBool());
+    }
+
+    void ctrlJPutsTheSelectionInAFrameAndWithNothingChosenAddsOne()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({from, to});
+        QVERIFY(claims(Qt::Key_J, Qt::ControlModifier));
+        press(Qt::Key_J, Qt::ControlModifier);
+        QTRY_COMPARE(controller().frames().size(), qsizetype(1));
+        const QRectF wrapped = frameAt(0);
+        QCOMPARE(wrapped.topLeft(), QPointF(4500 - 20, 5000 - 20 - 24));
+        QCOMPARE(wrapped.right(), 5000 + item(QStringLiteral("node_") + to)->width() + 20);
+        QCOMPARE(wrapped.bottom(), 5000 + item(QStringLiteral("node_") + to)->height() + 20);
+        QCOMPARE(controller().frames().front().toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Frame"));
+        QCOMPARE(sorted(controller().nodesInFrame(0)), sorted({from, to}));
+        QTRY_VERIFY(item(QStringLiteral("nodeFrame_0")) && item(QStringLiteral("nodeFrame_0"))->isVisible());
+
+        controller().setSelection({});
+        const QPoint pointer = onScreen({5240, 5200}).toPoint();
+        QTest::mouseMove(m_view.get(), pointer);
+        QTRY_VERIFY(near(pastePoint(), pointer));
+        press(Qt::Key_J, Qt::ControlModifier);
+        QTRY_COMPARE(controller().frames().size(), qsizetype(2));
+        QCOMPARE(frameAt(1), QRectF(5240, 5200, 240, 160));
+        QVERIFY(controller().nodesInFrame(1).isEmpty());
+
+        controller().setEditable(false);
+        QVERIFY(!claims(Qt::Key_J, Qt::ControlModifier));
+    }
+
+    void aFramesTitleDragsItWithItsNodesItsEdgesResizeItAndDeleteKeepsTheNodes()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().addFrame(4480, 4940, 800, 300, QStringLiteral("Intro"));
+        canvas()->setProperty("zoom", 0.5);
+        canvas()->setProperty("panX", 400 - 4880 * 0.5);
+        canvas()->setProperty("panY", 300 - 5090 * 0.5);
+        QTRY_VERIFY(item(QStringLiteral("nodeFrameGrip_0")));
+        const QPointF a = positionOf(from), b = positionOf(to);
+
+        const QPointF grip = sceneOf(QStringLiteral("nodeFrameGrip_0"), {60, 12});
+        drag(grip, grip + QPointF(50, 20), Qt::LeftButton);
+        QTRY_COMPARE(frameAt(0).topLeft(), QPointF(4580, 4980));
+        QCOMPARE(positionOf(from), a + QPointF(100, 40));
+        QCOMPARE(positionOf(to), b + QPointF(100, 40));
+        QCOMPARE(canvas()->property("selectedFrame").toInt(), 0);
+
+        const QPointF right = sceneOf(QStringLiteral("nodeFrameEdge_0_right"), {4, 150});
+        drag(right, right + QPointF(30, 0), Qt::LeftButton);
+        QTRY_COMPARE(frameAt(0).width(), 860.0);
+        const QPointF corner = sceneOf(QStringLiteral("nodeFrameEdge_0_corner"), {6, 6});
+        drag(corner, corner - QPointF(400, 300), Qt::LeftButton);
+        QTRY_COMPARE(frameAt(0).size(), QSizeF(80, 60));
+
+        QTest::mouseDClick(m_view.get(), Qt::LeftButton, {}, sceneOf(QStringLiteral("nodeFrameGrip_0"), {20, 12}).toPoint());
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = item(QStringLiteral("nodeFrameRenameField"))) && field->hasActiveFocus());
+        field->setProperty("text", QStringLiteral("Chorus"));
+        press(Qt::Key_Return);
+        QTRY_COMPARE(controller().frames().front().toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Chorus"));
+        QTRY_VERIFY(keyTarget()->hasActiveFocus());
+
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, sceneOf(QStringLiteral("nodeFrameGrip_0"), {20, 12}).toPoint());
+        QTRY_COMPARE(canvas()->property("selectedFrame").toInt(), 0);
+        press(Qt::Key_Delete);
+        QTRY_VERIFY(controller().frames().isEmpty());
+        QVERIFY(positionOf(from) != QPointF(-1, -1));
+        QVERIFY(positionOf(to) != QPointF(-1, -1));
+    }
+
+    void theMenusPutInAFrameAddAFrameAndDeleteIt()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        controller().setSelection({to});
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, onScreen(positionOf(to) + QPointF(78, 15)).toPoint());
+        QTRY_VERIFY(popup(QStringLiteral("nodeMenu"))->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeMenuFrame")), "triggered"));
+        QTRY_COMPARE(controller().frames().size(), qsizetype(1));
+        QCOMPARE(controller().nodesInFrame(0), QStringList{to});
+        QMetaObject::invokeMethod(popup(QStringLiteral("nodeMenu")), "close");
+        QTRY_VERIFY(!popup(QStringLiteral("nodeMenu"))->property("visible").toBool());
+
+        controller().setSelection({});
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, onScreen({5240, 5200}).toPoint());
+        QTRY_VERIFY(popup(QStringLiteral("nodeCanvasMenu"))->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeCanvasMenuFrame")), "triggered"));
+        QTRY_COMPARE(controller().frames().size(), qsizetype(2));
+        QCOMPARE(frameAt(1).topLeft(), QPointF(5240, 5200));
+        QMetaObject::invokeMethod(popup(QStringLiteral("nodeCanvasMenu")), "close");
+        QTRY_VERIFY(!popup(QStringLiteral("nodeCanvasMenu"))->property("visible").toBool());
+
+        QTRY_VERIFY(item(QStringLiteral("nodeFrameGrip_1")));
+        QTest::mouseClick(m_view.get(), Qt::RightButton, {}, sceneOf(QStringLiteral("nodeFrameGrip_1"), {30, 12}).toPoint());
+        QObject *frameMenu = popup(QStringLiteral("nodeFrameMenu"));
+        QTRY_VERIFY(frameMenu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeFrameMenuDelete")), "triggered"));
+        QTRY_COMPARE(controller().frames().size(), qsizetype(1));
+        QCOMPARE(controller().nodesInFrame(0), QStringList{to});
+        QMetaObject::invokeMethod(frameMenu, "close");
+        QTRY_VERIFY(!frameMenu->property("visible").toBool());
+
+        keyTarget()->forceActiveFocus();
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "selectFrame", Q_ARG(QVariant, 0)));
+        press(Qt::Key_Menu);
+        QTRY_VERIFY(frameMenu->property("visible").toBool());
+    }
+
+    void aDoubleClickOnAWireAddsAReroutePointThatDragsAndDeletes()
+    {
+        QString from, to;
+        wireTwoNodes(from, to);
+        const QPointF onWire = alongWire(wireInto(to, QStringLiteral("a")), 0.25);
+        QTest::mouseDClick(m_view.get(), Qt::LeftButton, {}, onWire.toPoint());
+        QTRY_COMPARE(viaOf(to, QStringLiteral("a")).size(), qsizetype(1));
+        const QString dotName = QStringLiteral("nodeReroute_%1_a_0").arg(to);
+        QQuickItem *dot = nullptr;
+        QTRY_VERIFY((dot = item(dotName)));
+        QCOMPARE(dot->width(), 6.0);
+        const QColor core = dot->property("color").value<QColor>();
+        QVariant middle;
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "wireMiddle", Q_RETURN_ARG(QVariant, middle),
+                                          Q_ARG(QVariant, wireInto(to, QStringLiteral("a")))));
+        QVERIFY(QLineF(middle.toPointF(), sceneOf(dotName, {3, 3})).length() > 11);
+
+        const QPointF at = sceneOf(dotName, {3, 3});
+        drag(at, at + QPointF(0, 80), Qt::LeftButton);
+        QTRY_VERIFY(near(onScreen(viaOf(to, QStringLiteral("a")).front()), at + QPointF(0, 80)));
+        controller().commit();
+        QTRY_COMPARE(item(dotName)->width(), 10.0);
+        QCOMPARE(item(dotName)->property("border").value<QObject *>()->property("width").toInt(), 2);
+        QCOMPARE(item(dotName)->property("color").value<QColor>(), core);
+        QVariant hit;
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "wireAt", Q_RETURN_ARG(QVariant, hit),
+                                          Q_ARG(QVariant, viaOf(to, QStringLiteral("a")).front()), Q_ARG(QVariant, QString())));
+        QCOMPARE(hit.toMap().value(QStringLiteral("toNode")).toString(), to);
+
+        const QPointF end = endsOf(wireInto(to, QStringLiteral("a"))).value(QStringLiteral("b")).toPointF();
+        const QPointF secondLeg = onScreen((viaOf(to, QStringLiteral("a")).front() + end) / 2);
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeCanvasMenus")), "openWire",
+                                          Q_ARG(QVariant, wireInto(to, QStringLiteral("a"))), Q_ARG(QVariant, secondLeg)));
+        QTRY_VERIFY(popup(QStringLiteral("nodeWireMenu"))->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup(QStringLiteral("nodeWireMenuReroute")), "triggered"));
+        QTRY_COMPARE(viaOf(to, QStringLiteral("a")).size(), qsizetype(2));
+        QVERIFY(near(onScreen(viaOf(to, QStringLiteral("a"))[1]), secondLeg));
+        QMetaObject::invokeMethod(popup(QStringLiteral("nodeWireMenu")), "close");
+        QTRY_VERIFY(!popup(QStringLiteral("nodeWireMenu"))->property("visible").toBool());
+
+        keyTarget()->forceActiveFocus();
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, sceneOf(dotName, {3, 3}).toPoint());
+        QTRY_VERIFY(item(dotName)->width() > 6.0);
+        QTest::mouseDClick(m_view.get(), Qt::LeftButton, {}, sceneOf(dotName, {3, 3}).toPoint());
+        QCOMPARE(viaOf(to, QStringLiteral("a")).size(), qsizetype(2));
+        QTRY_VERIFY(item(dotName)->width() > 6.0);
+        press(Qt::Key_Delete);
+        QTRY_COMPARE(viaOf(to, QStringLiteral("a")).size(), qsizetype(1));
+        QVERIFY(!wireInto(to, QStringLiteral("a")).isEmpty());
     }
 
     void unboundLettersStillOpenAddNodeWithTheLetter()

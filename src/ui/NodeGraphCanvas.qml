@@ -46,6 +46,17 @@ Pane {
     property var box: null
     property bool spaceHeld: false
     property bool minimapShown: false
+    property int selectedFrame: -1
+    property var selectedReroute: null
+    property var frameDrag: null
+    property var frameShape: null
+    property var rerouteDrag: null
+    property int renamingFrame: -1
+    readonly property int frameMargin: 20
+    readonly property int frameTitleHeight: 24
+    readonly property size smallestFrame: Qt.size(80, 60)
+    //: The title a new frame on the node graph gets
+    readonly property string frameTitle: qsTr("Frame")
 
     readonly property bool editable: controller.editable && !controller.newerFormat
 
@@ -91,7 +102,114 @@ Pane {
     }
     function position(n) {
         const at = positions[n.id] ?? Qt.point(n.x, n.y)
-        return follows(n.id) ? Qt.point(at.x + dragBy.dx, at.y + dragBy.dy) : at
+        const by = offsetOf(n.id)
+        return Qt.point(at.x + by.x, at.y + by.y)
+    }
+    function offsetOf(id) {
+        if (follows(id))
+            return Qt.point(dragBy.dx, dragBy.dy)
+        if (frameDrag && frameDrag.ids.indexOf(id) >= 0)
+            return Qt.point(frameDrag.dx, frameDrag.dy)
+        return Qt.point(0, 0)
+    }
+    function frameRect(f, index) {
+        if (frameShape && frameShape.index === index)
+            return Qt.rect(frameShape.x, frameShape.y, frameShape.width, frameShape.height)
+        const by = frameDrag && frameDrag.index === index ? Qt.point(frameDrag.dx, frameDrag.dy) : Qt.point(0, 0)
+        return Qt.rect(f.x + by.x, f.y + by.y, f.width, f.height)
+    }
+    function reshaped(index, base, edge, dx, dy) {
+        let left = base.x, top = base.y, right = base.x + base.width, bottom = base.y + base.height
+        if (edge.left)
+            left = Math.min(left + dx, right - smallestFrame.width)
+        if (edge.right)
+            right = Math.max(right + dx, left + smallestFrame.width)
+        if (edge.top)
+            top = Math.min(top + dy, bottom - smallestFrame.height)
+        if (edge.bottom)
+            bottom = Math.max(bottom + dy, top + smallestFrame.height)
+        return { index: index, x: left, y: top, width: right - left, height: bottom - top }
+    }
+    function selectFrame(index) {
+        selectedReroute = null
+        selectedWire = null
+        controller.selection = []
+        selectedFrame = index
+    }
+    function putInFrame(ids) {
+        const nodes = ids.map(id => nodeById(id)).filter(n => !!n)
+        if (nodes.length === 0 || !editable)
+            return
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+        for (const n of nodes) {
+            const p = position(n)
+            left = Math.min(left, p.x)
+            top = Math.min(top, p.y)
+            right = Math.max(right, p.x + widthOf(n))
+            bottom = Math.max(bottom, p.y + nodeHeight(n))
+        }
+        const x = left - frameMargin, y = top - frameMargin - frameTitleHeight
+        controller.addFrame(x, y, right + frameMargin - x, bottom + frameMargin - y, frameTitle)
+    }
+    function addFrameAt(point) {
+        if (!editable)
+            return
+        const at = toWorld(point)
+        controller.addFrame(Math.round(at.x / gridStep) * gridStep, Math.round(at.y / gridStep) * gridStep, 240, 160, frameTitle)
+    }
+    function removeFrame(index) {
+        controller.deleteFrame(index)
+        selectedFrame = -1
+    }
+    function startFrameRename(index) {
+        selectFrame(index)
+        renamingFrame = index
+    }
+    function finishFrameRename(text) {
+        const index = renamingFrame
+        renamingFrame = -1
+        controller.renameFrame(index, text.trim() === "" ? frameTitle : text)
+        viewport.forceActiveFocus()
+    }
+    function cancelFrameRename() {
+        renamingFrame = -1
+        viewport.forceActiveFocus()
+    }
+    function viaPoint(w, index, p) {
+        const d = rerouteDrag
+        if (d && d.toNode === w.toNode && d.toPort === w.toPort && d.index === index)
+            return Qt.point(d.x, d.y)
+        if (frameDrag && controller.frames[frameDrag.index]) {
+            const f = controller.frames[frameDrag.index]
+            if (p.x >= f.x && p.x < f.x + f.width && p.y >= f.y && p.y < f.y + f.height)
+                return Qt.point(p.x + frameDrag.dx, p.y + frameDrag.dy)
+        }
+        const moving = id => !!dragBy && controller.selection.indexOf(id) >= 0
+        return moving(w.fromNode) && moving(w.toNode) ? Qt.point(p.x + dragBy.dx, p.y + dragBy.dy) : p
+    }
+    function wireStops(w) {
+        const ends = wireEnds(w)
+        if (!ends)
+            return null
+        return [ends.a].concat((w.via ?? []).map((p, i) => viaPoint(w, i, p)), [ends.b])
+    }
+    function rerouteExists(r) {
+        return controller.wires.some(w => w.toNode === r.toNode && w.toPort === r.toPort && w.via.length > r.index)
+    }
+    function isSelectedReroute(w, index) {
+        const r = selectedReroute
+        return !!r && r.toNode === w.toNode && r.toPort === w.toPort && r.index === index
+    }
+    function selectReroute(w, index) {
+        selectedFrame = -1
+        selectedWire = null
+        controller.selection = []
+        selectedReroute = { toNode: w.toNode, toPort: w.toPort, index: index }
+    }
+    function addRerouteAt(w, point) {
+        const at = toWorld(point)
+        const hit = wireHit(at, "", w)
+        controller.addReroute(w.toNode, w.toPort, hit ? hit.segment : (w.via ?? []).length, Math.round(at.x), Math.round(at.y))
     }
     function follows(id) {
         return !!dragBy && dragBy.lead !== id && controller.selection.indexOf(id) >= 0
@@ -172,48 +290,58 @@ Pane {
         const y = u * u * u * ends.a.y + 3 * u * u * t * ends.a.y + 3 * u * t * t * ends.b.y + t * t * t * ends.b.y
         return Qt.point(x, y)
     }
-    function wireAt(world, except) {
-        const reach = 6 / zoom
-        let best = null, bestDistance = reach
-        for (const w of controller.wires) {
+    function wireHit(world, except, only) {
+        let best = null, bestDistance = only ? Infinity : 6 / zoom
+        for (const w of only ? [only] : controller.wires) {
             if (except && (w.fromNode === except || w.toNode === except))
                 continue
-            const ends = wireEnds(w)
-            if (!ends)
+            const stops = wireStops(w)
+            if (!stops)
                 continue
-            let last = ends.a
-            for (let i = 1; i <= 32; ++i) {
-                const next = wirePoint(ends, i / 32)
-                const sx = next.x - last.x, sy = next.y - last.y
-                const length = sx * sx + sy * sy
-                const t = length > 0 ? Math.max(0, Math.min(1, ((world.x - last.x) * sx + (world.y - last.y) * sy) / length)) : 0
-                const d = Math.hypot(world.x - last.x - t * sx, world.y - last.y - t * sy)
-                if (d < bestDistance) {
-                    bestDistance = d
-                    best = w
+            for (let s = 0; s + 1 < stops.length; ++s) {
+                const ends = { a: stops[s], b: stops[s + 1] }
+                let last = ends.a
+                for (let i = 1; i <= 32; ++i) {
+                    const next = wirePoint(ends, i / 32)
+                    const sx = next.x - last.x, sy = next.y - last.y
+                    const length = sx * sx + sy * sy
+                    const t = length > 0 ? Math.max(0, Math.min(1, ((world.x - last.x) * sx + (world.y - last.y) * sy) / length)) : 0
+                    const d = Math.hypot(world.x - last.x - t * sx, world.y - last.y - t * sy)
+                    if (d < bestDistance) {
+                        bestDistance = d
+                        best = { wire: w, segment: s }
+                    }
+                    last = next
                 }
-                last = next
             }
         }
         return best
     }
+    function wireAt(world, except) {
+        const hit = wireHit(world, except, null)
+        return hit ? hit.wire : null
+    }
     function wireLength(w) {
-        const ends = w ? wireEnds(w) : null
-        if (!ends)
+        const stops = w ? wireStops(w) : null
+        if (!stops)
             return 0
-        let length = 0, last = ends.a
-        for (let i = 1; i <= 16; ++i) {
-            const next = wirePoint(ends, i / 16)
-            length += Math.hypot(next.x - last.x, next.y - last.y)
-            last = next
+        let length = 0
+        for (let s = 0; s + 1 < stops.length; ++s) {
+            let last = stops[s]
+            for (let i = 1; i <= 16; ++i) {
+                const next = wirePoint({ a: stops[s], b: stops[s + 1] }, i / 16)
+                length += Math.hypot(next.x - last.x, next.y - last.y)
+                last = next
+            }
         }
         return length * zoom
     }
     function wireMiddle(w) {
-        const ends = w ? wireEnds(w) : null
-        if (!ends)
+        const stops = w ? wireStops(w) : null
+        if (!stops)
             return null
-        const m = wirePoint(ends, 0.5)
+        const s = Math.floor((stops.length - 1) / 2)
+        const m = wirePoint({ a: stops[s], b: stops[s + 1] }, 0.5)
         return Qt.point(m.x * zoom + panX, m.y * zoom + panY)
     }
     function selectWire(w) {
@@ -272,7 +400,10 @@ Pane {
         return Qt.point(p.x * zoom + panX + 12, p.y * zoom + panY + headerHeight * zoom)
     }
     function openMenuFromKeys() {
-        if (selectedWire) {
+        if (selectedFrame >= 0 && controller.frames[selectedFrame]) {
+            const f = controller.frames[selectedFrame]
+            menus.openFrame(selectedFrame, Qt.point(f.x * zoom + panX + 12, f.y * zoom + panY + frameTitleHeight * zoom))
+        } else if (selectedWire) {
             menus.openWire(selectedWire, wireMiddle(selectedWire) ?? Qt.point(viewport.width / 2, viewport.height / 2))
         } else if (controller.selection.length > 0) {
             menus.openNode(controller.selection.slice(), cardPoint(controller.selection[0]))
@@ -407,6 +538,7 @@ Pane {
         case "NODE_GRAPH_CUT":
         case "NODE_GRAPH_DUPLICATE": return editable && controller.selection.length > 0
         case "NODE_GRAPH_PASTE": return editable && controller.canPaste
+        case "NODE_GRAPH_FRAME": return editable
         default: return true
         }
     }
@@ -414,7 +546,7 @@ Pane {
         if (!controller.hasGraph)
             return false
         const edits = ["NODE_GRAPH_ADD_NODE", "NODE_GRAPH_DELETE", "NODE_GRAPH_GROUP", "NODE_GRAPH_RENAME", "NODE_GRAPH_CUT",
-                       "NODE_GRAPH_BYPASS", "NODE_GRAPH_COLLAPSE",
+                       "NODE_GRAPH_BYPASS", "NODE_GRAPH_COLLAPSE", "NODE_GRAPH_FRAME",
                        "NODE_GRAPH_PASTE", "NODE_GRAPH_DUPLICATE", "NODE_GRAPH_MOVE_LEFT",
                        "NODE_GRAPH_MOVE_RIGHT", "NODE_GRAPH_MOVE_UP", "NODE_GRAPH_MOVE_DOWN"]
         if (edits.indexOf(symbol) >= 0 && !editable)
@@ -423,10 +555,16 @@ Pane {
         case "NODE_GRAPH_ADD_NODE": addPopup.openAt(null, null, ""); break
         case "NODE_GRAPH_SELECT_ALL": controller.selection = controller.nodes.map(n => n.id); break
         case "NODE_GRAPH_DELETE":
-            if (selectedWire)
+            if (selectedReroute) {
+                controller.deleteReroute(selectedReroute.toNode, selectedReroute.toPort, selectedReroute.index)
+                selectedReroute = null
+            } else if (selectedFrame >= 0) {
+                removeFrame(selectedFrame)
+            } else if (selectedWire) {
                 removeWire(selectedWire)
-            else
+            } else {
                 controller.removeSelected()
+            }
             break
         case "NODE_GRAPH_RENAME":
             if (controller.selection.length !== 1)
@@ -445,6 +583,12 @@ Pane {
             break
         }
         case "NODE_GRAPH_GROUP": controller.groupSelection(); break
+        case "NODE_GRAPH_FRAME":
+            if (controller.selection.length > 0)
+                putInFrame(controller.selection)
+            else
+                addFrameAt(pastePoint())
+            break
         case "NODE_GRAPH_BYPASS":
             if (controller.selection.length === 0)
                 return false
@@ -592,6 +736,11 @@ Pane {
         target: root.controller
         function onGraphChanged() {
             root.positions = ({})
+            if (root.selectedFrame >= root.controller.frames.length)
+                root.selectedFrame = -1
+            if (root.selectedReroute && !root.rerouteExists(root.selectedReroute))
+                root.selectedReroute = null
+            root.hoveredWire = null
             wires.requestPaint()
             if (root.fittedFor !== root.controller.current + root.controller.path.length * 1e-3) {
                 root.fittedFor = root.controller.current + root.controller.path.length * 1e-3
@@ -599,8 +748,11 @@ Pane {
             }
         }
         function onSelectionChanged() {
-            if (root.controller.selection.length > 0)
+            if (root.controller.selection.length > 0) {
                 root.selectedWire = null
+                root.selectedFrame = -1
+                root.selectedReroute = null
+            }
             wires.requestPaint()
         }
     }
@@ -612,6 +764,8 @@ Pane {
     onSelectedWireChanged: wires.requestPaint()
     onLandingWireChanged: wires.requestPaint()
     onDragByChanged: wires.requestPaint()
+    onFrameDragChanged: wires.requestPaint()
+    onRerouteDragChanged: wires.requestPaint()
     Connections {
         target: Theme
         function onChanged() { grid.requestPaint(); wires.requestPaint() }
@@ -846,6 +1000,8 @@ Pane {
                 } else if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
                     root.selectWire(null)
                     root.select("", false)
+                    root.selectedFrame = -1
+                    root.selectedReroute = null
                 }
             }
             TapHandler {
@@ -862,7 +1018,13 @@ Pane {
                 }
             }
             onDoubleClicked: mouse => {
-                if (root.editable)
+                if (!root.editable)
+                    return
+                const at = root.toWorld(Qt.point(mouse.x, mouse.y))
+                const hit = root.wireHit(at, "", null)
+                if (hit)
+                    root.controller.addReroute(hit.wire.toNode, hit.wire.toPort, hit.segment, Math.round(at.x), Math.round(at.y))
+                else
                     addPopup.openAt(Qt.point(mouse.x, mouse.y), null, "")
             }
             onWheel: wheel => root.zoomAt(Qt.point(wheel.x, wheel.y), root.zoom * Math.pow(1.0015, wheel.angleDelta.y))
@@ -907,8 +1069,9 @@ Pane {
                     const thick = chosen.indexOf(w.fromNode) >= 0 || chosen.indexOf(w.toNode) >= 0
                     const marked = root.sameWire(w, root.selectedWire) || root.sameWire(w, root.landingWire)
                     const width = thick || marked || root.sameWire(w, root.hoveredWire) ? 2.4 : 1.6
-                    draw(ctx, root.outputPoint(a, w.fromPort), root.inputPoint(b, w.toPort),
-                         marked || thick ? Theme.accent : root.wireColour(w.type), width)
+                    const stops = root.wireStops(w)
+                    for (let s = 0; s + 1 < stops.length; ++s)
+                        draw(ctx, stops[s], stops[s + 1], marked || thick ? Theme.accent : root.wireColour(w.type), width)
                 }
                 if (p && nodes[p.fromNode]) {
                     const refused = root.target && root.target.problem !== ""
@@ -925,6 +1088,19 @@ Pane {
             scale: root.zoom
             transformOrigin: Item.TopLeft
 
+            NodeCanvasFrames {
+                canvas: root
+                graphViewport: viewport
+                graphWorld: world
+                canvasMenus: menus
+            }
+            NodeCanvasReroutes {
+                canvas: root
+                graphViewport: viewport
+                graphWorld: world
+                canvasMenus: menus
+            }
+
             Repeater {
                 model: root.controller.nodes
                 delegate: Item {
@@ -936,8 +1112,8 @@ Pane {
                     x: node.x
                     y: node.y
                     transform: Translate {
-                        x: root.follows(card.node.id) ? root.dragBy.dx : 0
-                        y: root.follows(card.node.id) ? root.dragBy.dy : 0
+                        x: root.offsetOf(card.node.id).x
+                        y: root.offsetOf(card.node.id).y
                     }
                     width: root.widthOf(node)
                     height: root.nodeHeight(node)

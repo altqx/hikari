@@ -457,6 +457,7 @@ constexpr const char *kHotkeyCommands[] = {
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Bypass"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Collapse"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Group"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Put in a frame"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Go into the group"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Go out of the group"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Fit the graph"),
