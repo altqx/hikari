@@ -4,6 +4,7 @@
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
 #include "hikari/application/macro_transaction.h"
+#include "hikari/application/node_math.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/template_preview.h"
 #include "hikari/application/typesetting_line.h"
@@ -417,6 +418,9 @@ Compiled compile(const NodeGraph &flat)
             n.text = text("fx");
             break;
         case Kind::Calculate:
+            n.mode = text("op");
+            n.text = text("ease");
+            break;
         case Kind::Compare:
         case Kind::CombineShapes:
             n.mode = text("op");
@@ -1072,39 +1076,6 @@ NodeValue Evaluator::join(int node, const Element &)
     return out;
 }
 
-double calculated(std::string_view op, double a, double b)
-{
-    if (op == "add")
-        return a + b;
-    if (op == "subtract")
-        return a - b;
-    if (op == "multiply")
-        return a * b;
-    if (op == "divide")
-        return a / b;
-    if (op == "modulo")
-        return a - std::floor(a / b) * b;
-    if (op == "power")
-        return std::pow(a, b);
-    if (op == "minimum")
-        return std::min(a, b);
-    if (op == "maximum")
-        return std::max(a, b);
-    if (op == "floor")
-        return std::floor(a);
-    if (op == "ceil")
-        return std::ceil(a);
-    if (op == "round")
-        return std::floor(a + 0.5);
-    if (op == "absolute")
-        return std::fabs(a);
-    if (op == "sine" || op == "cosine") {
-        const double radians = a * std::numbers::pi / 180;
-        return std::floor((op == "sine" ? std::sin(radians) : std::cos(radians)) * 1e6 + 0.5) / 1e6;
-    }
-    return -a;
-}
-
 shape::Contours contoursAt(const NodeDrawing &d)
 {
     shape::Contours contours = shape::readDrawing(d.commands);
@@ -1149,18 +1120,6 @@ shape::GlyphStyle glyphStyleOf(const karaoke_layout::StyleInfo &s)
     return g;
 }
 
-double eased(double t, std::string_view ease)
-{
-    t = std::clamp(t, 0.0, 1.0);
-    if (ease == "in")
-        return t * t;
-    if (ease == "out")
-        return 1 - (1 - t) * (1 - t);
-    if (ease == "in_out")
-        return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
-    return t;
-}
-
 NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
 {
     const CNode &n = m_c.nodes[node];
@@ -1203,8 +1162,22 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         const auto k = static_cast<std::int64_t>(std::floor(index)) - 1;
         return n.list[static_cast<std::size_t>(((k % count) + count) % count)];
     }
-    case Kind::Calculate:
-        return calculated(n.mode, num("a"), num("b"));
+    case Kind::Calculate: {
+        node_math::Operands in{.ease = n.text};
+        const node_math::Operation *op = node_math::operation(n.mode);
+        for (const node_math::OperationInput &input : op ? op->inputs : std::span<const node_math::OperationInput>{}) {
+            if (node_math::pointInput(input.port)) {
+                const NodePoint p = get<NodePoint>(node, input.port, e, memo);
+                node_math::pointInput(in, input.port) = {p.x, p.y};
+            } else {
+                node_math::numberInput(in, input.port) = num(input.port);
+            }
+        }
+        node_math::Result r = node_math::calculated(n.mode, in);
+        if (r.problem)
+            m_problems.add(n.graph->id, std::move(*r.problem));
+        return r.value;
+    }
     case Kind::Compare: {
         const double a = num("a"), b = num("b");
         const std::string &op = n.mode;
@@ -1217,7 +1190,7 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
     }
     case Kind::Progress: {
         const double index = num("index"), count = num("count");
-        return eased(count > 1 ? (index - 1) / (count - 1) : 0.0, n.mode);
+        return node_math::eased(count > 1 ? (index - 1) / (count - 1) : 0.0, n.mode);
     }
     case Kind::Random: {
         const double lo = num("min"), hi = num("max"), step = num("step");
@@ -2237,30 +2210,37 @@ private:
 
     std::optional<Sym> calculate(int i, const Context &ctx)
     {
-        static const std::map<std::string_view, std::string_view> kInfix{
-            {"add", "+"}, {"subtract", "-"}, {"multiply", "*"}, {"divide", "/"}, {"modulo", "%"}, {"power", "^"}};
-        static const std::map<std::string_view, std::string_view> kCalls{
-            {"minimum", "math.min"}, {"maximum", "math.max"}, {"floor", "math.floor"},
-            {"ceil", "math.ceil"},   {"absolute", "math.abs"}};
-        const std::string &op = node(i).mode;
-        auto a = get<Scalar>(i, "a", ctx), b = get<Scalar>(i, "b", ctx);
-        if (!a || !b)
+        const CNode &n = node(i);
+        const node_math::Operation *op = node_math::operation(n.mode);
+        if (!op)
             return std::nullopt;
-        const bool binary = kInfix.contains(op) || op == "minimum" || op == "maximum";
-        const auto ca = constantNumber(*a), cb = constantNumber(*b);
-        if (ca && (cb || !binary))
-            return Scalar{calculated(op, *ca, cb.value_or(0))};
-        const std::string x = operand(*a), y = operand(*b);
-        if (const auto infix = kInfix.find(op); infix != kInfix.end())
-            return luaScalar("(" + x + " " + std::string(infix->second) + " " + y + ")");
-        if (const auto call = kCalls.find(op); call != kCalls.end())
-            return luaScalar(std::string(call->second) + "(" + x + (binary ? ", " + y : std::string()) + ")");
-        if (op == "round")
-            return luaScalar("math.floor(" + x + " + 0.5)");
-        if (op == "sine" || op == "cosine")
-            return luaScalar("(math.floor(math." + std::string(op == "sine" ? "sin" : "cos") + "(" + x +
-                             " * math.pi / 180) * 1e6 + 0.5) / 1e6)");
-        return luaScalar("(-" + x + ")");
+        node_math::Operands constants{.ease = n.text};
+        node_math::LuaOperands lua{.ease = n.text};
+        bool constant = true;
+        const auto take = [&](const Scalar &s, double &value, std::string &text) {
+            const auto c = constantNumber(s);
+            constant = constant && c.has_value();
+            value = c.value_or(0);
+            text = operand(s);
+        };
+        for (const node_math::OperationInput &input : op->inputs) {
+            if (node_math::pointInput(input.port)) {
+                auto p = get<PointSym>(i, input.port, ctx);
+                if (!p)
+                    return std::nullopt;
+                node_math::Point &value = node_math::pointInput(constants, input.port);
+                node_math::LuaPoint &text = node_math::pointInput(lua, input.port);
+                take(p->x, value.x, text.x);
+                take(p->y, value.y, text.y);
+            } else if (auto s = get<Scalar>(i, input.port, ctx)) {
+                take(*s, node_math::numberInput(constants, input.port), node_math::numberInput(lua, input.port));
+            } else {
+                return std::nullopt;
+            }
+        }
+        if (constant)
+            return Scalar{node_math::calculated(n.mode, constants).value};
+        return luaScalar(node_math::luaOf(n.mode, lua));
     }
 
     std::optional<Sym> stagger(int i, const Context &ctx)
@@ -2284,7 +2264,7 @@ private:
             return std::nullopt;
         const std::string &ease = node(i).mode;
         if (const auto x = constantNumber(*index), n = constantNumber(*count); x && n)
-            return Scalar{eased(*n > 1 ? (*x - 1) / (*n - 1) : 0.0, ease)};
+            return Scalar{node_math::eased(*n > 1 ? (*x - 1) / (*n - 1) : 0.0, ease)};
         const std::string curve = ease == "in"       ? "t * t"
                                   : ease == "out"    ? "1 - (1 - t) * (1 - t)"
                                   : ease == "in_out" ? "(t < 0.5 and 2 * t * t or 1 - 2 * (1 - t) * (1 - t))"

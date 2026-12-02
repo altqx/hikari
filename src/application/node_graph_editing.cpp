@@ -1,5 +1,8 @@
 #include "hikari/application/node_graph_editing.h"
 
+#include "hikari/application/node_math.h"
+#include "hikari/application/node_tags.h"
+
 #include <algorithm>
 #include <functional>
 #include <iterator>
@@ -84,7 +87,11 @@ double heightOf(const NodeGraph &graph, const GraphNode &node)
     std::size_t rows = cardFields(node).size() + (node.type == "lua.code" ? 1 : 0);
     if (ports) {
         const std::size_t outputs = shownOutputs(graph, node, *ports);
-        rows += ports->inputs.size() + outputs + (outputs < ports->outputs.size() ? 1 : 0);
+        const auto inputs = std::ranges::count_if(ports->inputs, [&](const PortSpec &p) {
+            return readsInput(node, p.name) ||
+                   std::ranges::any_of(graph.wires, [&](const GraphWire &w) { return w.to.node == node.id && w.to.port == p.name; });
+        });
+        rows += static_cast<std::size_t>(inputs) + outputs + (outputs < ports->outputs.size() ? 1 : 0);
     }
     return kHeader + kRow * static_cast<double>(std::max<std::size_t>(rows, 1));
 }
@@ -623,11 +630,69 @@ std::vector<const FieldSpec *> cardFields(const GraphNode &node)
     for (const FieldSpec &f : spec->fields) {
         const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const PortSpec &p) { return p.name == f.name; });
         const bool inTitle = (node.type == "lua.code" && f.name == "code") || (node.type == "tags.tag" && f.name == "tag");
-        const bool unusedFade = node.type == "tags.tag" && f.name == "fade" && nodeField(node, "tag") != json::Json("fade");
-        if (!isPort && !inTitle && !unusedFade && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports)
+        if (!isPort && !inTitle && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports && readsInput(node, f.name))
             shown.push_back(&f);
     }
     return shown;
+}
+
+namespace {
+
+const node_math::Operation *calculation(const GraphNode &node)
+{
+    if (node.type != "math.calculate")
+        return nullptr;
+    const json::Json op = nodeField(node, "op");
+    return node_math::operation(op.isString() ? op.asString() : std::string());
+}
+
+}
+
+bool readsInput(const GraphNode &node, std::string_view name)
+{
+    if (node.type == "tags.tag") {
+        if (name == "tag" || name == "before")
+            return true;
+        const json::Json tag = nodeField(node, "tag");
+        const TagSpec *spec = tag.isString() ? nodeTagSpec(tag.asString()) : nullptr;
+        if (!spec)
+            return false;
+        using enum TagValueKind;
+        switch (spec->kind) {
+        case Number:
+        case Integer:
+            return name == "value";
+        case Alpha:
+            return name == "alpha";
+        case Colour:
+            return name == "colour";
+        case Point:
+            return name == "point";
+        case Clip:
+            return name == "point" || name == "point2" || name == "drawing";
+        case Font:
+        case Style:
+        case Raw:
+            return name == "text";
+        case Fade7:
+            return name == "fade";
+        }
+        return false;
+    }
+    const node_math::Operation *operation = calculation(node);
+    if (!operation || name == "op")
+        return true;
+    return (name == "ease" && operation->eased) ||
+           std::ranges::any_of(operation->inputs, [&](const node_math::OperationInput &i) { return i.port == name; });
+}
+
+std::string_view inputLabel(const GraphNode &node, std::string_view name)
+{
+    const node_math::Operation *operation = calculation(node);
+    if (!operation)
+        return name;
+    const auto it = std::ranges::find(operation->inputs, name, &node_math::OperationInput::port);
+    return it == operation->inputs.end() ? name : it->label;
 }
 
 NodeGraph laidOutGraph(NodeGraph graph)

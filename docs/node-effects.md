@@ -153,8 +153,11 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 | Waves | `wave_sine`, `wave_triangle`, `wave_square`, `wave_saw` | phase (0 to 1, wrapping), low, high |
 | Easing | `ease` | t (0 to 1) and `ease`, the curves `math.progress` has |
 
-- New ports `c`, `d` and `e` (Number) and `p` and `q` (Point) carry the extra inputs. The Node panel shows only the inputs an operation uses, labelled as in the table, and one line under the operation on what it does ("map_range: value from one range into another").
-- Angles are in degrees, as `sine` and `cosine` take them; `atan2` and `angle` give degrees counter-clockwise from the right, as `\frz` takes them. Results of `tangent`, `atan2`, `angle`, `log` and `exp` round to millionths, as `sine` does. `square_root` of a negative number and `log` of 0 or less give 0 and a problem at the node.
+- New ports `c`, `d` and `e` (Number) and `p` and `q` (Point) carry the extra inputs. The Node panel shows only the inputs an operation uses, labelled as in the table with the port name after the label when the two differ ("From low  b"), and one sentence under the operation on what it does, naming inputs by those labels ("Moves Value from one range to the same place in another."). The node's description is one sentence: "Works out a number from its inputs. Op picks how."
+- The node's card lists only the inputs its operation uses, plus any input with a wire, so changing the operation never drops a wire. The two points are labelled from and to.
+- Angles are in degrees, as `sine` and `cosine` take them; `atan2` and `angle` give degrees counter-clockwise from the right, as `\frz` takes them. `atan2` takes y and x as numbers; `angle` measures on the screen, where y grows downwards, so a point up and to the right of `p` is at 45. Results of `tangent`, `atan2`, `angle`, `log` and `exp` round to millionths, as `sine` does. `square_root` of a negative number and `log` of 0 or less give 0 and a problem at the node. `distance` doesn't round.
+- Numbers are doubles, as in Lua. `modulo` is a − floor(a / b) · b, and `round` is floor(a + 0.5), so halves go up.
+- Every wave starts at low when the phase is 0. `wave_sine` is (1 − cos 2π·phase) / 2 rounded to millionths, so it reaches high at 0.5; `wave_triangle` also peaks at 0.5; `wave_square` is low for the first half and high for the second; `wave_saw` rises from low to high and drops back at 1.
 - **Template form:** yes, every operation, as a Lua expression (`math.sqrt`, `math.log`, `math.exp`, `math.atan2`, `math.tan` and the rest written out).
 
 ### Audio level controls

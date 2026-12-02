@@ -27,6 +27,7 @@ ColumnLayout {
     signal goTo(string node)
 
     readonly property string name: field.name ?? ""
+    readonly property string title: label(field.label ?? name)
     readonly property string kind: field.kind ?? ""
     readonly property bool port: kind === "Port"
     readonly property bool wired: (field.from ?? "") !== ""
@@ -120,19 +121,39 @@ ColumnLayout {
                 opacity: editor.field.changed === true ? 1 : 0
                 Accessible.ignored: true
             }
-            Label {
-                objectName: editor.objectName + "Label"
+            Item {
                 Layout.fillWidth: true
-                text: editor.label(editor.name)
-                font: editor.labelFont
-                color: Theme.muted
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                ToolTip.visible: labelHover.hovered && (editor.field.summary ?? "") !== ""
-                // Qt's ToolTip guesses rich text from the first tag, so a summary without code goes in as plain text
-                ToolTip.text: (editor.field.summary ?? "").includes("`") ? CodeSpans.richText(editor.field.summary, Theme.raised) : editor.field.summary ?? ""
-                HoverHandler {
-                    id: labelHover
+                implicitWidth: titleText.implicitWidth + portRoom
+                implicitHeight: titleText.implicitHeight
+                readonly property real portRoom: portText.visible ? 8 + portText.implicitWidth : 0
+                Label {
+                    id: titleText
+                    objectName: editor.objectName + "Label"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, parent.width - parent.portRoom)
+                    text: editor.title
+                    font: editor.labelFont
+                    color: Theme.muted
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    ToolTip.visible: labelHover.hovered && (editor.field.summary ?? "") !== ""
+                    // Qt's ToolTip guesses rich text from the first tag, so a summary without code goes in as plain text
+                    ToolTip.text: (editor.field.summary ?? "").includes("`") ? CodeSpans.richText(editor.field.summary, Theme.raised) : editor.field.summary ?? ""
+                    HoverHandler {
+                        id: labelHover
+                    }
+                }
+                Label {
+                    id: portText
+                    objectName: editor.objectName + "Port"
+                    visible: editor.field.label !== undefined
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: titleText.width + 8
+                    text: editor.name
+                    font: editor.monoFont
+                    color: Theme.muted
+                    textFormat: Text.PlainText
+                    Accessible.ignored: true
                 }
             }
         }
@@ -199,6 +220,17 @@ ColumnLayout {
         }
     }
 
+    Label {
+        objectName: editor.objectName + "Note"
+        visible: (editor.field.note ?? "") !== "" && !editor.onCard
+        Layout.fillWidth: true
+        Layout.leftMargin: editor.labelWidth + 8
+        text: editor.field.note ?? ""
+        font: editor.labelFont
+        color: Theme.muted
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
     Label {
         objectName: editor.objectName + "Refusal"
         visible: editor.refusal !== "" && !editor.onCard
@@ -299,7 +331,7 @@ ColumnLayout {
             refusedEdgeWidth: editor.onCard ? 2 : 1
             onCancelled: editor.refusal = ""
             valueFont: editor.valueFont
-            Accessible.name: editor.label(editor.name)
+            Accessible.name: editor.title
             stateText: editor.spokenState
             onEdited: value => editor.apply(value)
             onTyped: text => editor.applyTyped(text)
@@ -319,7 +351,7 @@ ColumnLayout {
                 stepSize: editor.kind === "Alpha" ? 1 : 0.01
                 value: Number(editor.field.value ?? 0)
                 enabled: editor.editable
-                Accessible.name: editor.label(editor.name)
+                Accessible.name: editor.title
                 Accessible.description: editor.spokenState
                 onMoved: editor.apply(Number(value.toFixed(editor.kind === "Alpha" ? 0 : 2)))
                 onPressedChanged: if (!pressed) editor.commit()
@@ -340,7 +372,7 @@ ColumnLayout {
                 refusedEdgeWidth: editor.onCard ? 2 : 1
                 onCancelled: editor.refusal = ""
                 valueFont: editor.valueFont
-                Accessible.name: editor.label(editor.name)
+                Accessible.name: editor.title
                 stateText: editor.spokenState
                 onEdited: value => editor.apply(value)
                 onTyped: text => editor.applyTyped(text)
@@ -355,7 +387,7 @@ ColumnLayout {
             font: editor.labelFont
             checkState: editor.mixed ? Qt.PartiallyChecked : editor.field.value === true ? Qt.Checked : Qt.Unchecked
             enabled: editor.editable
-            Accessible.name: editor.label(editor.name)
+            Accessible.name: editor.title
             Accessible.description: editor.spokenState
             onToggled: editor.apply(checkState !== Qt.Unchecked)
         }
@@ -371,7 +403,7 @@ ColumnLayout {
             enabled: editor.editable
             choices: (editor.field.choices ?? []).map(c => ({ text: editor.label(c), name: "nodeFieldChoice_" + editor.name + "_" + c }))
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
-            Accessible.name: editor.label(editor.name)
+            Accessible.name: editor.title
             Accessible.description: editor.spokenState
             onActivated: index => editor.apply(editor.field.choices[index])
         }
@@ -388,7 +420,7 @@ ColumnLayout {
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
             displayText: editor.mixed ? editor.mixedText : currentText
             enabled: editor.editable
-            Accessible.name: editor.label(editor.name)
+            Accessible.name: editor.title
             Accessible.description: editor.spokenState
             onActivated: index => editor.apply(editor.field.choices[index])
         }
@@ -406,7 +438,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 font: editor.monoFont
                 text: editor.mixed ? "" : String(editor.field.value ?? "")
-                Accessible.name: editor.label(editor.name)
+                Accessible.name: editor.title
                 Accessible.description: editor.spokenState
                 onEditingFinished: {
                     if (text !== String(editor.field.value ?? "") && editor.apply(text))
@@ -488,7 +520,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 font: editor.field.mono === true ? editor.monoFont : editor.valueFont
                 text: editor.mixed || editor.field.value === undefined || editor.field.value === null ? "" : String(editor.field.value)
-                Accessible.name: editor.label(editor.name)
+                Accessible.name: editor.title
                 Accessible.description: editor.spokenState
                 onTextEdited: editor.apply(text)
                 onEditingFinished: editor.commit()
