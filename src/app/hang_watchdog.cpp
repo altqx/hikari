@@ -5,7 +5,10 @@
 #include <QThread>
 
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -18,6 +21,7 @@
 #include <csignal>
 #include <execinfo.h>
 #include <pthread.h>
+#include <time.h>
 #endif
 
 namespace hikari::app {
@@ -31,6 +35,48 @@ qint64 nowMs()
 }
 
 constexpr qint64 kRewriteMs = 5000;
+
+std::optional<qint64> memoryStallUs()
+{
+#ifdef Q_OS_LINUX
+    QFile pressure(QStringLiteral("/proc/pressure/memory"));
+    if (!pressure.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const QByteArray some = pressure.readLine();
+    const qsizetype at = some.indexOf("total=");
+    bool ok = false;
+    const qint64 total = at < 0 ? 0 : some.mid(at + 6).trimmed().toLongLong(&ok);
+    return some.startsWith("some ") && ok ? std::optional(total) : std::nullopt;
+#else
+    return std::nullopt;
+#endif
+}
+
+std::optional<double> loadPerCpu()
+{
+#ifdef Q_OS_LINUX
+    double load = 0;
+    const unsigned cpus = std::thread::hardware_concurrency();
+    if (cpus == 0 || getloadavg(&load, 1) != 1)
+        return std::nullopt;
+    return std::round(load / cpus * 100) / 100;
+#else
+    return std::nullopt;
+#endif
+}
+
+std::optional<int> memoryLoad()
+{
+#ifdef _WIN32
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof status;
+    if (!GlobalMemoryStatusEx(&status))
+        return std::nullopt;
+    return int(status.dwMemoryLoad);
+#else
+    return std::nullopt;
+#endif
+}
 
 #ifndef _WIN32
 
@@ -70,6 +116,14 @@ struct HangWatchdog::Thread {
         if (handle)
             CloseHandle(handle);
     }
+    std::optional<qint64> cpuNs() const
+    {
+        FILETIME created, exited, kernel, user;
+        if (!handle || !GetThreadTimes(handle, &created, &exited, &kernel, &user))
+            return std::nullopt;
+        const auto ticks = [](const FILETIME &t) { return (qint64(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+        return (ticks(kernel) + ticks(user)) * 100;
+    }
 };
 
 // The stack is copied and unwound after the thread resumes: the unwinder may take locks
@@ -82,6 +136,15 @@ struct HangWatchdog::Stacks {
 
 struct HangWatchdog::Thread {
     pthread_t handle = pthread_self();
+    clockid_t clock{};
+    bool hasClock = pthread_getcpuclockid(handle, &clock) == 0;
+    std::optional<qint64> cpuNs() const
+    {
+        timespec spent{};
+        if (!hasClock || clock_gettime(clock, &spent) != 0)
+            return std::nullopt;
+        return qint64(spent.tv_sec) * 1000000000 + spent.tv_nsec;
+    }
 };
 
 struct HangWatchdog::Stacks {
@@ -155,12 +218,31 @@ QString HangWatchdog::typeFor(bool startup, qint64 stuckMs) const
     return QLatin1String(startup && stuckMs < m_config.startLimitMs ? crash::kSlowStartType : crash::kFreezeType);
 }
 
+HangWatchdog::Sample HangWatchdog::sample(qint64 at) const
+{
+    return {at, m_watched->cpuNs(), memoryStallUs()};
+}
+
+void HangWatchdog::measure(crash::Record &record, const Sample &from, qint64 now) const
+{
+    const Sample to = sample(now);
+    record.cpuMs = from.cpuNs && to.cpuNs ? std::optional((*to.cpuNs - *from.cpuNs) / 1000000) : std::nullopt;
+    record.memoryStallMs = from.memoryStallUs && to.memoryStallUs
+                               ? std::optional((*to.memoryStallUs - *from.memoryStallUs) / 1000)
+                               : std::nullopt;
+    record.load = loadPerCpu();
+    record.memoryLoad = memoryLoad();
+    record.diagnosis = crash::diagnose(now - from.at, record.cpuMs, record.load, record.memoryStallMs, record.memoryLoad);
+}
+
 void HangWatchdog::watch()
 {
     bool frozen = false;
     qint64 frozenFrom = 0;
     qint64 written = 0;
     qint64 last = nowMs();
+    qint64 lastBeat = m_beat.load();
+    Sample beforeFreeze = sample(last);
     crash::Record record;
     std::unique_lock lock(m_mutex);
     while (!m_wake.wait_for(lock, std::chrono::milliseconds(m_config.tickMs), [this] { return m_stop; })) {
@@ -171,6 +253,10 @@ void HangWatchdog::watch()
         last = now;
         const qint64 beat = m_beat.load();
         if (!frozen) {
+            if (beat != lastBeat) {
+                lastBeat = beat;
+                beforeFreeze = sample(now);
+            }
             if (now - beat < m_config.thresholdMs)
                 continue;
             frozen = true;
@@ -181,6 +267,7 @@ void HangWatchdog::watch()
                 record.renderFrames = captureStack(*m_render);
             record.startup = !m_shown.load();
             record.type = typeFor(record.startup, now - beat);
+            measure(record, beforeFreeze, now);
             crash::write(m_config.recordPath, record);
             written = now;
         } else if (beat > frozenFrom) {
@@ -188,10 +275,12 @@ void HangWatchdog::watch()
             QFile::remove(m_config.recordPath);
             record.seconds = std::max(int((beat - frozenFrom) / 1000), m_config.thresholdMs / 1000);
             record.type = typeFor(record.startup, beat - frozenFrom);
+            measure(record, beforeFreeze, now);
             QMetaObject::invokeMethod(this, [this, record] { emit recovered(record); }, Qt::QueuedConnection);
         } else if (now - written >= kRewriteMs) {
             record.seconds = int((now - frozenFrom) / 1000);
             record.type = typeFor(record.startup, now - frozenFrom);
+            measure(record, beforeFreeze, now);
             crash::write(m_config.recordPath, record);
             written = now;
         }

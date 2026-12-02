@@ -163,6 +163,8 @@ KDDWViews.TabBarBase {
                     const spare = left - root.othersLeastWidth
                     return leastWidth + Math.floor((naturalWidth - leastWidth) * spare / Math.max(1, others - root.othersLeastWidth))
                 }
+                // MUST KILL: tabRow can keep the places of wider tabs after the widths settle, so it lays out again
+                onWidthChanged: Qt.callLater(tabRow.forceLayout)
                 activeFocusOnTab: (selected && !root.titleMode) || activeFocus
                 Accessible.role: Accessible.PageTab
                 Accessible.name: title
@@ -278,9 +280,9 @@ KDDWViews.TabBarBase {
         anchors.right: parent.right
         anchors.rightMargin: 4
         height: parent.height
-        readonly property bool fits: toolbar !== null && toolbar.implicitWidth <= root.toolbarRoom
+        readonly property bool fits: toolbar !== null && leastWidth <= root.toolbarRoom
         visible: fits
-        width: fits ? toolbar.implicitWidth : 0
+        width: fits ? Math.min(toolbar.implicitWidth, root.toolbarRoom) : 0
     }
 
     MouseArea {

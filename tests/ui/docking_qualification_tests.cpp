@@ -81,6 +81,8 @@ ApplicationWindow {
         id: gridToolbar
         objectName: "gridToolbar"
         visible: parent !== null && parent.objectName === "dockToolbarSlot"
+        property real foldedWidth: -1
+        readonly property real leastWidth: foldedWidth < 0 ? implicitWidth : foldedWidth
         ToolButton { objectName: "gridTool"; text: "Tool" }
     }
 }
@@ -1745,6 +1747,31 @@ private slots:
         tool->setProperty("text", text);
         QTRY_VERIFY(slot->isVisible());
         QCOMPARE(slot->width(), toolbar->implicitWidth());
+    }
+
+    void aToolbarWithACompactFormShrinksToItsRoomInsteadOfHiding()
+    {
+        restoreInitial();
+        QQuickItem *bar = nullptr;
+        QTRY_VERIFY(bar = header(QStringLiteral("Grid")));
+        QQuickItem *slot = childNamed(bar, QStringLiteral("dockToolbarSlot"));
+        auto *toolbar = window->findChild<QQuickItem *>(QStringLiteral("gridToolbar"));
+        auto *tool = window->findChild<QQuickItem *>(QStringLiteral("gridTool"));
+        QVERIFY(slot && toolbar && tool);
+        const QString text = tool->property("text").toString();
+        auto restore = qScopeGuard([&] {
+            tool->setProperty("text", text);
+            toolbar->setProperty("foldedWidth", -1);
+        });
+        toolbar->setProperty("foldedWidth", 24);
+        tool->setProperty("text", QString(200, u'W'));
+        const auto room = [&] { return bar->property("toolbarRoom").toReal(); };
+        QTRY_VERIFY(toolbar->implicitWidth() > room());
+        QTRY_VERIFY(slot->isVisible());
+        QCOMPARE(slot->width(), room());
+        toolbar->setProperty("foldedWidth", room() + 1);
+        QTRY_VERIFY(!slot->isVisible());
+        QCOMPARE(slot->width(), 0.0);
     }
 
 };
