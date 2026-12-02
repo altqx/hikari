@@ -1620,7 +1620,7 @@ for card, roles in {
     "#1572": ["mux", "mux-queue", "chapter-add", "mux-all", "mux-changed", "mux-import-mtx", "mux-recipe-export",
               "mux-template-save", "append-files"],
     "#859": ["bake", "convert-to-hss"],
-    "#1436": ["node-frame", "node-reroute", "node-group"],
+    "#1436": ["node-group"],
 }.items():
     for role in roles:
         PENDING[role] = card

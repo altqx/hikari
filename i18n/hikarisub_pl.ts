@@ -10560,6 +10560,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Grupuj</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>Umieść w ramce</translation>
+    </message>
+    <message>
         <source>Go into the group</source>
         <translation>Wejdź do grupy</translation>
     </message>
@@ -14472,6 +14476,11 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>Ramka</translation>
+    </message>
+    <message>
         <source>Bypassed</source>
         <translation>Pominięty</translation>
     </message>
@@ -14806,6 +14815,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Grupuj</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>Umieść w ramce</translation>
+    </message>
+    <message>
         <source>About “%1”</source>
         <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
         <translation>O węźle „%1”</translation>
@@ -14827,6 +14840,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Zaznacz wszystko</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>Dodaj ramkę</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>Dopasuj graf</translation>
     </message>
@@ -14842,6 +14859,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>Wstaw tu węzeł…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>Dodaj punkt przekierowania</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14876,6 +14897,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>Żadne wyjście nie zasili tego wejścia.</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>Usuń ramkę</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -15708,6 +15734,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
             <numerusform>Źródło grafu: wtyczka %1. Jego %n węzły są wstawiane jako jedna grupa.</numerusform>
             <numerusform>Źródło grafu: wtyczka %1. Jego %n węzłów jest wstawianych jako jedna grupa.</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>Tytuł ramki</translation>
     </message>
 </context>
 <context>

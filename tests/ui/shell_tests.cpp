@@ -19779,6 +19779,97 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphFramesAndReroutesScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_FRAMES_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_FRAMES_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne5c-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-5c.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        const auto at = [&](const QString &id) {
+            for (const QVariant &n : effects.nodes())
+                if (n.toMap().value(QStringLiteral("id")).toString() == id)
+                    return QPointF(n.toMap().value(QStringLiteral("x")).toDouble(), n.toMap().value(QStringLiteral("y")).toDouble());
+            return QPointF();
+        };
+        const QStringList framed{QStringLiteral("palette"), QStringLiteral("place")};
+        effects.moveNodes(framed, 0, 140);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "putInFrame", Q_ARG(QVariant, framed)));
+        QTRY_COMPARE(effects.frames().size(), qsizetype(1));
+        effects.renameFrame(0, QStringLiteral("Colour"));
+        const QVariantMap made = effects.frames().front().toMap();
+        canvas->setProperty("panX", 40 - made.value(QStringLiteral("x")).toDouble() * 0.8);
+        canvas->setProperty("panY", 30 - made.value(QStringLiteral("y")).toDouble() * 0.8);
+        const QPointF bend = (at(QStringLiteral("place")) + QPointF(180, 0) + at(QStringLiteral("palette"))) / 2 + QPointF(0, 60);
+        effects.addReroute(QStringLiteral("palette"), QStringLiteral("index"), 0, bend.x(), bend.y());
+        QTRY_VERIFY(visualItem("nodeReroute_palette_index_0") != nullptr);
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({});
+            canvas->setProperty("selectedFrame", -1);
+            save(QStringLiteral("frame-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectFrame", Q_ARG(QVariant, 0)));
+            save(QStringLiteral("frame-chosen-") + code);
+            const QVariantMap f = effects.frames().front().toMap();
+            const double zoom = canvas->property("zoom").toDouble();
+            const QPointF title(f.value(QStringLiteral("x")).toDouble() * zoom + canvas->property("panX").toDouble() + 30,
+                                f.value(QStringLiteral("y")).toDouble() * zoom + canvas->property("panY").toDouble() + 12);
+            QVERIFY(QMetaObject::invokeMethod(menus, "openFrame", Q_ARG(QVariant, 0), Q_ARG(QVariant, title)));
+            auto *frameMenu = item<QObject>("nodeFrameMenu");
+            QTRY_VERIFY(frameMenu->property("visible").toBool());
+            save(QStringLiteral("frame-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(frameMenu, "close"));
+            QTRY_VERIFY(!frameMenu->property("visible").toBool());
+            const QVariantMap into{{QStringLiteral("toNode"), QStringLiteral("palette")}, {QStringLiteral("toPort"), QStringLiteral("index")}};
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectReroute", Q_ARG(QVariant, into), Q_ARG(QVariant, 0)));
+            save(QStringLiteral("reroute-chosen-") + code);
+            QVariantMap wire;
+            for (const QVariant &w : effects.wires())
+                if (w.toMap().value(QStringLiteral("toNode")).toString() == QStringLiteral("palette"))
+                    wire = w.toMap();
+            QVERIFY(QMetaObject::invokeMethod(menus, "openWire", Q_ARG(QVariant, wire), Q_ARG(QVariant, title + QPointF(0, 120))));
+            auto *wireMenu = item<QObject>("nodeWireMenu");
+            QTRY_VERIFY(wireMenu->property("visible").toBool());
+            save(QStringLiteral("wire-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(wireMenu, "close"));
+            QTRY_VERIFY(!wireMenu->property("visible").toBool());
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();

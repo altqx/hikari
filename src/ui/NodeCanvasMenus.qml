@@ -12,6 +12,7 @@ Item {
     property point at: Qt.point(0, 0)
     property var wire: null
     property var port: null
+    property int frame: -1
     readonly property var single: nodes.length === 1 ? canvas.nodeById(nodes[0]) : null
     readonly property bool editable: canvas.editable
 
@@ -35,6 +36,11 @@ Item {
         wire = w
         at = point
         wireMenu.popup(canvas.keyTarget, point.x, point.y)
+    }
+    function openFrame(index, point) {
+        frame = index
+        at = point
+        frameMenu.popup(canvas.keyTarget, point.x, point.y)
     }
     function openPort(node, entry, input, point) {
         port = { node: node, name: entry.name, type: entry.type, typeTitle: entry.typeTitle, input: input,
@@ -130,6 +136,14 @@ Item {
             enabled: menus.editable
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_GROUP")
         }
+        ShellMenuItem {
+            objectName: "nodeMenuFrame"
+            iconRole: "node-frame"
+            text: qsTr("Put in a frame")
+            command: "NODE_GRAPH_FRAME"
+            enabled: menus.editable
+            onTriggered: menus.canvas.putInFrame(menus.nodes)
+        }
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuAbout"
@@ -180,6 +194,14 @@ Item {
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_SELECT_ALL")
         }
         ShellMenuItem {
+            objectName: "nodeCanvasMenuFrame"
+            iconRole: "node-frame"
+            text: qsTr("Add a frame")
+            command: "NODE_GRAPH_FRAME"
+            enabled: menus.editable
+            onTriggered: menus.canvas.addFrameAt(menus.at)
+        }
+        ShellMenuItem {
             objectName: "nodeCanvasMenuFit"
             iconRole: "zoom-reset"
             text: qsTr("Fit the graph")
@@ -210,6 +232,13 @@ Item {
             text: qsTr("Insert a node here…")
             enabled: menus.editable
             onTriggered: menus.canvas.openInsert(menus.wire, menus.at)
+        }
+        ShellMenuItem {
+            objectName: "nodeWireMenuReroute"
+            iconRole: "node-reroute"
+            text: qsTr("Add a reroute point")
+            enabled: menus.editable
+            onTriggered: menus.canvas.addRerouteAt(menus.wire, menus.at)
         }
         MenuSeparator {}
         ShellMenuItem {
@@ -360,6 +389,29 @@ Item {
                     onClicked: connectPopup.choose(index)
                 }
             }
+        }
+    }
+
+    ShellMenu {
+        id: frameMenu
+        objectName: "nodeFrameMenu"
+        ShellMenuItem {
+            objectName: "nodeFrameMenuRename"
+            iconRole: "edit"
+            text: qsTr("Rename…")
+            enabled: menus.editable
+            onTriggered: menus.canvas.startFrameRename(menus.frame)
+        }
+        MenuSeparator {}
+        ShellMenuItem {
+            objectName: "nodeFrameMenuDelete"
+            iconRole: "delete"
+            //: Removes the frame but keeps the nodes in it
+            text: qsTr("Delete the frame")
+            command: "NODE_GRAPH_DELETE"
+            danger: true
+            enabled: menus.editable
+            onTriggered: menus.canvas.removeFrame(menus.frame)
         }
     }
 }
