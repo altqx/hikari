@@ -34,6 +34,10 @@ ColumnLayout {
     property string listType: ""
     readonly property bool scrubbed: kind === "Number" || kind === "Integer" || kind === "Time" || kind === "Alpha"
     readonly property bool slid: kind === "Alpha" || (field.minimum === 0 && field.maximum === 1)
+    readonly property bool segmented: kind === "Choice" && (field.choices ?? []).length <= 4 && !wired && !port
+    readonly property real choiceRoom: fieldRow.width - labelColumn.Layout.minimumWidth - resetSlot.implicitWidth - 2 * fieldRow.spacing
+    readonly property bool segmentsFit: segmentProbe.implicitWidth <= choiceRoom
+    readonly property bool segmentsFitBesideTrail: segmentProbe.implicitWidth <= choiceRoom - trailWidth - fieldRow.spacing
     readonly property string mixedText: qsTr("Mixed")
     //: Read out by screen readers for a Node panel field whose value isn't the node's default
     readonly property string changedText: editor.field.changed === true ? qsTr("Changed from the default") : ""
@@ -72,11 +76,20 @@ ColumnLayout {
         placeholderText: editor.mixed ? editor.mixedText : ""
     }
 
+    SegmentedButtons {
+        id: segmentProbe
+        visible: false
+        choices: editor.segmented ? editor.field.choices.map(c => ({ text: editor.label(c) })) : []
+    }
+
     RowLayout {
+        id: fieldRow
         Layout.fillWidth: true
         spacing: 8
 
         RowLayout {
+            id: labelColumn
+            Layout.minimumWidth: editor.labelWidth
             Layout.preferredWidth: editor.labelWidth
             Layout.maximumWidth: editor.labelWidth
             Layout.alignment: editor.code || editor.kind === "List" ? Qt.AlignTop : Qt.AlignVCenter
@@ -116,7 +129,7 @@ ColumnLayout {
                              : editor.slid ? sliderEditor
                              : editor.scrubbed ? scrubEditor
                              : editor.kind === "Bool" ? boolEditor
-                             : editor.kind === "Choice" && (editor.field.choices ?? []).length <= 4 ? segmentEditor
+                             : editor.segmented && editor.segmentsFit ? segmentEditor
                              : editor.kind === "Choice" ? choiceEditor
                              : editor.kind === "Colour" ? colourEditor
                              : editor.kind === "Point" ? pointEditor
@@ -124,7 +137,7 @@ ColumnLayout {
         }
 
         Item {
-            visible: !editor.port && editor.trailWidth > 0
+            visible: !editor.port && editor.trailWidth > 0 && !(editor.segmented && !editor.segmentsFitBesideTrail)
             implicitWidth: editor.trailWidth
             implicitHeight: Theme.controlHeight
             IconToolButton {
@@ -150,6 +163,7 @@ ColumnLayout {
         }
 
         Item {
+            id: resetSlot
             visible: !editor.port
             implicitWidth: Theme.controlHeight
             implicitHeight: Theme.controlHeight

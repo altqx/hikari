@@ -15114,6 +15114,52 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>all styles</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>%n wybrana linijka</numerusform>
+            <numerusform>%n wybrane linijki</numerusform>
+            <numerusform>%n wybranych linijek</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>Nie znaleziono %n wybranej linijki</numerusform>
+            <numerusform>Nie znaleziono %n wybranych linijek</numerusform>
+            <numerusform>Nie znaleziono %n wybranych linijek</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text, actor or time</source>
+        <translation>Tekst, aktor lub czas</translation>
+    </message>
+    <message>
+        <source>Chosen</source>
+        <translation>Wybrane</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Pokaż</translation>
+    </message>
+    <message>
+        <source>Choose all</source>
+        <extracomment>Ticks every Line of the Style the list shows, such as &quot;Choose all Sign&quot;</extracomment>
+        <translation>Wybierz wszystkie</translation>
+    </message>
+    <message>
+        <source>Choose all %1</source>
+        <translation>Wybierz wszystkie %1</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Oczyść</translation>
+    </message>
+    <message>
+        <source>Use the Grid’s selection</source>
+        <translation>Użyj zaznaczenia z listy napisów</translation>
+    </message>
     <message>
         <source>1 selected line</source>
         <translation type="unfinished"></translation>
@@ -15131,15 +15177,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">Linijka %1, %2</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>Linijka %1</translation>
+    </message>
+    <message>
         <source>Pick or add a graph to see the karaoke lines it applies to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No graph</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Target: selected lines</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15227,6 +15273,19 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Replace</source>
         <translation>Zamień</translation>
     </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>Źródła: %n wybrana linijka</numerusform>
+            <numerusform>Źródła: %n wybrane linijki</numerusform>
+            <numerusform>Źródła: %n wybranych linijek</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Apply to the chosen lines</source>
+        <translation>Zastosuj do wybranych linijek</translation>
+    </message>
     <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
@@ -15252,6 +15311,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Runs on every karaoke line of the graph’s style, ticked or not.</source>
+        <translation>Działa na każdej linijce karaoke w stylu grafu, wybranej lub nie.</translation>
+    </message>
+    <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">Zastosuj do zaznaczonych linijek</translation>
     </message>
@@ -15270,6 +15333,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Select karaoke lines in “Source lines” first.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply to the line at the playhead</source>
+        <translation>Zastosuj do linijki w miejscu odtwarzania</translation>
     </message>
     <message>
         <source>These nodes have no form in a karaoke template, so the graph can’t be exported:</source>

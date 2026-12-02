@@ -435,7 +435,7 @@ ApplicationWindow {
         dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnBottom, nodeGraphDock,
                                   Qt.size(0, Math.round(dockingArea.height * 0.4)))
         dockingArea.addDockWidget(nodeSourcesDock, KDDW.KDDockWidgets.Location_OnBottom, videoDock,
-                                  Qt.size(0, Math.round(dockingArea.height * 0.42)))
+                                  Qt.size(0, Math.round(dockingArea.height * 0.54)))
     }
     function setNodeEffects(on) {
         if (on === root.workspaceLayout.nodeEffects)
@@ -1457,7 +1457,7 @@ ApplicationWindow {
                 detailText: modelData.source
                 onTriggered: {
                     const choice = modelData
-                    Qt.callLater(() => root.problems.applyFix(choice.problem, choice.fix))
+                    root.whenIdle(() => root.problems.applyFix(choice.problem, choice.fix))
                 }
             }
             onObjectAdded: (index, object) => quickFixMenu.insertItem(index, object)
@@ -2222,7 +2222,7 @@ ApplicationWindow {
             const take = pending.focus || (() => pending.panel.forceActiveFocus(pending.reason))
             take()
             // Again after KDDW focuses its own frame on a floating window's activation.
-            Qt.callLater(take)
+            root.whenIdle(take)
         }
     }
 
@@ -2251,7 +2251,7 @@ ApplicationWindow {
             root.floatFromSideBar(dock)
         else if (floating || !root.dockBackIntoSideBar(dock))
             dock.isFloating = floating
-        Qt.callLater(() => root.focusPanel(panel, Qt.OtherFocusReason))
+        root.whenIdle(() => root.focusPanel(panel, Qt.OtherFocusReason))
     }
 
     function videoDoubleClick() {
@@ -2372,12 +2372,13 @@ ApplicationWindow {
         function onTabShown(scroll) {
             if (root.app.lastUsedWindow !== root.shellWindow)
                 return
-            Qt.callLater(() => {
-                grid.contentY = scroll * grid.rowHeight
-                root.app.scrollRestored()
-                root.checkExternalChange()
-            })
+            Qt.callLater(root.restoreTabScroll, scroll)
         }
+    }
+    function restoreTabScroll(scroll) {
+        grid.contentY = scroll * grid.rowHeight
+        root.app.scrollRestored()
+        root.checkExternalChange()
     }
 
     property string titleBarChoice: root.app.settings.value("appearance.titleBar")
@@ -5664,7 +5665,7 @@ ApplicationWindow {
             onPointChanged: if (active) {
                 const press = point.pressPosition
                 const current = point.position
-                Qt.callLater(() => field.selectCharacterWise(press, current))
+                Qt.callLater(field.selectCharacterWise, press, current)
             }
         }
         ContextMenu.onRequested: position => {
@@ -6198,7 +6199,7 @@ ApplicationWindow {
         z: 1
         visible: Qt.platform.pluginName.startsWith("wayland")
         property QtObject dropAreaCpp: null
-        Component.onCompleted: Qt.callLater(() => dropAreaCpp = Docking.mainDropArea(dockingArea.uniqueName))
+        Component.onCompleted: root.whenIdle(() => dropAreaCpp = Docking.mainDropArea(dockingArea.uniqueName))
     }
 
     property real homeInset: 0
@@ -9917,7 +9918,12 @@ ApplicationWindow {
             controller: root.nodeEffects
             quickInput: appQuickInput
             messages: root.messages
+            video: root.video
             onLeave: root.setNodeEffects(false)
+            onSourcesRequested: {
+                root.showPanel(nodeSourcesDock)
+                root.focusPanel(nodeSourcesPanel, Qt.OtherFocusReason)
+            }
             onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
             onProblemChosen: node => {
                 root.nodeEffects.selection = [node]
@@ -10648,7 +10654,7 @@ ApplicationWindow {
                 videoDock.open()
             }
             // A frame submitted just before the move to another window is refused there (its surface changed), so submit again.
-            Qt.callLater(() => root.video.attachPresenter(presenter))
+            root.whenIdle(() => root.video.attachPresenter(presenter))
         }
     }
 
@@ -12006,10 +12012,10 @@ ApplicationWindow {
             root.prepareMenusFrom(0)
         })
         if (root.shellWindow === 0 && root.automationReset?.due)
-            Qt.callLater(() => root.lazy(automationResetDialogLoader).open())
+            root.whenIdle(() => root.lazy(automationResetDialogLoader).open())
         if (root.shellWindow === 0 && root.crashReports.pending.length > 0
                 && !(root.crashReports.canSend && root.app.settings.value("privacy.alwaysSendCrashReports") === true))
-            Qt.callLater(() => crashReportWindow.showReport("start"))
+            root.whenIdle(() => crashReportWindow.showReport("start"))
     }
     Attachments {
         id: attachmentsWindow
