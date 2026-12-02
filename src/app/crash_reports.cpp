@@ -17,7 +17,6 @@
 #include <QUuid>
 #include <QtCore/private/qzipwriter_p.h>
 
-#include <algorithm>
 #include <utility>
 
 #ifdef Q_OS_UNIX
@@ -316,7 +315,7 @@ std::optional<FreezeSendLimit::Skipped> FreezeSendLimit::offer(std::chrono::mill
 {
     if (m_lastSent && now - *m_lastSent < m_gap) {
         ++m_skipped.count;
-        m_skipped.longestSeconds = std::max(m_skipped.longestSeconds, seconds);
+        m_skipped.longestSeconds = qMax(m_skipped.longestSeconds, seconds);
         return std::nullopt;
     }
     m_lastSent = now;

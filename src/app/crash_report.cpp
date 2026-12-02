@@ -508,8 +508,8 @@ std::optional<Report> Report::fromJson(const QJsonObject &json)
     r.when = QDateTime::fromString(json.value(QStringLiteral("when")).toString(), Qt::ISODate);
     r.exceptionSent = json.value(QStringLiteral("exceptionSent")).toBool();
     r.exceptionHeld = json.value(QStringLiteral("exceptionHeld")).toBool();
-    r.freezesSkipped = std::max(0, json.value(QStringLiteral("freezesSkipped")).toInt());
-    r.longestSkippedSeconds = std::max(0, json.value(QStringLiteral("longestSkippedSeconds")).toInt());
+    r.freezesSkipped = qMax(0, json.value(QStringLiteral("freezesSkipped")).toInt());
+    r.longestSkippedSeconds = qMax(0, json.value(QStringLiteral("longestSkippedSeconds")).toInt());
     r.recovered = json.value(QStringLiteral("recovered")).toBool();
     for (const QJsonValue &l : json.value(QStringLiteral("log")).toArray())
         r.log << l.toString();

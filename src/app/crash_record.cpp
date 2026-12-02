@@ -7,7 +7,6 @@
 #include <QSaveFile>
 #include <QRegularExpression>
 
-#include <algorithm>
 #include <atomic>
 #include <cstring>
 
@@ -601,7 +600,7 @@ bool write(const QString &path, const Record &record)
         if (record.cpuMs)
             text += "cpu-ms " + QByteArray::number(*record.cpuMs) + '\n';
         if (record.load)
-            text += "load " + QByteArray::number(std::min(*record.load, 9999.99), 'f', 2) + '\n';
+            text += "load " + QByteArray::number(qMin(*record.load, 9999.99), 'f', 2) + '\n';
         if (record.memoryStallMs)
             text += "memory-stall-ms " + QByteArray::number(*record.memoryStallMs) + '\n';
         if (record.memoryLoad)
