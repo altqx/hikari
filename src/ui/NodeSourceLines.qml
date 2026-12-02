@@ -20,9 +20,10 @@ Pane {
     property string styleFilter: ""
     property string textFilter: ""
     property bool chosenOnly: false
-    readonly property var styles: [...new Set(controller.sources.map(r => r.style))]
-    readonly property var rows: controller.sources.filter(r => (styleFilter === "" || r.style === styleFilter)
-                                                               && (!chosenOnly || r.chosen) && matches(r))
+    readonly property var allRows: controller.sources
+    readonly property var styles: [...new Set(allRows.map(r => r.style))]
+    readonly property var rows: allRows.filter(r => (styleFilter === "" || r.style === styleFilter)
+                                                   && (!chosenOnly || r.chosen) && matches(r))
 
     function time(ms) {
         const cs = Math.floor(Math.max(0, ms) / 10)
@@ -252,7 +253,7 @@ Pane {
                     textFormat: Text.PlainText
                     text: !root.controller.typesetting
                           //: Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-                          ? (root.controller.sources.length === 1 ? qsTr("1 karaoke line") : qsTr("%n karaoke lines", "", root.controller.sources.length))
+                          ? (root.allRows.length === 1 ? qsTr("1 karaoke line") : qsTr("%n karaoke lines", "", root.allRows.length))
                             + ", " + (root.controller.allStyles ? qsTr("all styles") : root.controller.style)
                           : qsTr("%n chosen line(s)", "", root.controller.chosenCount)
                 }
@@ -317,7 +318,7 @@ Pane {
                     id: chooseAll
                     objectName: "nodeSourceChooseAll"
                     flat: true
-                    enabled: root.controller.editable && root.controller.chosenCount < root.controller.sources.length
+                    enabled: root.controller.editable && root.controller.chosenCount < root.allRows.length
                     //: Ticks every Line of the Style the list shows, such as "Choose all Sign"
                     text: root.styleFilter === "" ? qsTr("Choose all") : qsTr("Choose all %1").arg(root.styleFilter)
                     onClicked: root.controller.chooseStyle(root.styleFilter)
