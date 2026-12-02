@@ -224,6 +224,10 @@ _Avoid_: Node effect (a graph), the Effect field of a Line, effector.
 A Line that a template, a Node effect, an Effect block or motion data makes from its source. It is previewed, read-only, folded under its source, and written only by Compile.
 _Avoid_: fx Line or output Line as the general name.
 
+**Rules level**:
+The level of the rules that make Generated Lines which a HikariSub Source File was made under, its `engine:` header field. A newer HikariSub keeps a file's output as it was until **Update rules** raises the level.
+_Avoid_: Engine version, generator version (a motion block's `generator:`), format version.
+
 **Bake**:
 Turning a source's Generated Lines into ordinary Lines in its place, cut loose from the source, which stops generating.
 _Avoid_: Apply (the `.ass` templater run), flatten or freeze.

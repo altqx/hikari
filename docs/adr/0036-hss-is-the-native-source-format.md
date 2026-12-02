@@ -40,3 +40,7 @@ On 2026-12-01 altqx decided, in nine grilling rounds on [#859](https://github.co
 - [The karaoke templater](../karaoke-templater.md) reads karaoke blocks and `[template]` blocks in a `.hss`, and its `.ass` behaviour stays.
 - [Source control](../ux/source-control.md) matches `.hss` Lines by id, and its drivers are named `hikarisub`.
 - `CONTEXT.md` gains HikariSub Source File, Block, Karaoke block, Effect block, Generated Line, Bake and Compile.
+
+## Addendum — version 1 is built to last, 2026-12-02
+
+In Q976–Q987 altqx made version 1 hold later files: `requires:` for features a reader must know, `x-` keys and `[plugin]` blocks for plugins, an `engine:` rules level, reader headroom for longer ids and finer times, and fields for text format, status, origin, forced and SDH Lines, speakers, text direction and a video check. Q986 widens Q865: additions stay version 1 for good, keys are never renamed or repurposed, and version 2 is only for a grammar break. The spec has the [details](../formats/hss.md#versions-and-unknown-data) and the [conformance set](../formats/hss.md#conformance).

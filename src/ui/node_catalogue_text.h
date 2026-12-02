@@ -15,6 +15,8 @@ QString nodeTitle(std::string_view type);
 QString nodeSummary(std::string_view type);
 QString nodeFieldSummary(std::string_view type, std::string_view field);
 QString nodeCategoryTitle(std::string_view category);
+// One line on what a Calculate operation does, for under its choice in the Node panel.
+QString calculateNote(std::string_view op);
 
 // Catalogue nodes, categories and fields ("type.field") whose text has no translation entry, or
 // one that no longer matches the catalogue.

@@ -50,7 +50,7 @@ Unknown keys are refused, so a later format can add keys safely.
 
 ## Port types
 
-Number, Text, Colour, Alpha, Time, Point, Tags, Drawing, Bool and Units.
+Number, Text, Colour, Alpha, Time, Point, Tags, Drawing, Bool, Units and Texture ([Procedural textures](#procedural-textures)).
 
 - Number, Time and Alpha connect to one another.
 - Every other type connects only to itself.
@@ -153,8 +153,11 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 | Waves | `wave_sine`, `wave_triangle`, `wave_square`, `wave_saw` | phase (0 to 1, wrapping), low, high |
 | Easing | `ease` | t (0 to 1) and `ease`, the curves `math.progress` has |
 
-- New ports `c`, `d` and `e` (Number) and `p` and `q` (Point) carry the extra inputs. The Node panel shows only the inputs an operation uses, labelled as in the table, and one line under the operation on what it does ("map_range: value from one range into another").
-- Angles are in degrees, as `sine` and `cosine` take them; `atan2` and `angle` give degrees counter-clockwise from the right, as `\frz` takes them. Results of `tangent`, `atan2`, `angle`, `log` and `exp` round to millionths, as `sine` does. `square_root` of a negative number and `log` of 0 or less give 0 and a problem at the node.
+- New ports `c`, `d` and `e` (Number) and `p` and `q` (Point) carry the extra inputs. The Node panel shows only the inputs an operation uses, labelled as in the table with the port name after the label when the two differ ("From low  b"), and one sentence under the operation on what it does, naming inputs by those labels ("Moves Value from one range to the same place in another."). The node's description is one sentence: "Works out a number from its inputs. Op picks how."
+- The node's card lists only the inputs its operation uses, plus any input with a wire, so changing the operation never drops a wire. The two points are labelled from and to.
+- Angles are in degrees, as `sine` and `cosine` take them; `atan2` and `angle` give degrees counter-clockwise from the right, as `\frz` takes them. `atan2` takes y and x as numbers; `angle` measures on the screen, where y grows downwards, so a point up and to the right of `p` is at 45. Results of `tangent`, `atan2`, `angle`, `log` and `exp` round to millionths, as `sine` does. `square_root` of a negative number and `log` of 0 or less give 0 and a problem at the node. `distance` doesn't round.
+- Numbers are doubles, as in Lua. `modulo` is a − floor(a / b) · b, and `round` is floor(a + 0.5), so halves go up.
+- Every wave starts at low when the phase is 0. `wave_sine` is (1 − cos 2π·phase) / 2 rounded to millionths, so it reaches high at 0.5; `wave_triangle` also peaks at 0.5; `wave_square` is low for the first half and high for the second; `wave_saw` rises from low to high and drops back at 1.
 - **Template form:** yes, every operation, as a Lua expression (`math.sqrt`, `math.log`, `math.exp`, `math.atan2`, `math.tan` and the rest written out).
 
 ### Audio level controls
@@ -446,3 +449,116 @@ NE4 ([#426](https://github.com/altqx/hikari/issues/426)). The mode bar menu's "E
 Both are read operations of API version 1 ([Hikari API](api.md)).
 
 The `effects.*` operations ([#444](https://github.com/altqx/hikari/issues/444)) let an AI agent build a graph and run it. `effects.edit` changes a graph it is given, step by step, and `effects.preview` runs one without writing. `effects.save` and `effects.apply` write the graph Line and its Lines, each as one undo step. Like Apply, `effects.apply` runs on the graph's chosen Lines unless it is given `sources`. They run with the editor's text measurement and plugin nodes but never trust the Document's Lua, so a graph with a `lua.code` node previews and applies only from the editor.
+
+## Procedural textures
+
+[#1623](https://github.com/altqx/hikari/issues/1623), beta.7. Seeded patterns (noise, cells, stripes, checkers, rings and gradients) that fill text, shapes and backgrounds. The owner's answers are Q988–Q996 (2026-12-02), and the prior art is in [the research note](research/procedural-textures.md). The catalogue only grows and the graph format stays 1: every node and port below is new, with `since` 1, and an existing graph gives the same Lines as before.
+
+A texture becomes vector drawings. libass and xy-VSFilter have no image fill, so a texture is traced into one drawing per colour level, and those drawings fill a shape or clip a Line's text ([research §1](research/procedural-textures.md#1-what-a-texture-can-become-in-ass-output)).
+
+### The Texture port
+
+A new port type, **Texture** (Q988). It carries a recipe (the node, its fields and its inputs), not pixels, and connects only to itself. Only the texture nodes below read it, and each one works the texture out where it is used: at a point, or over a region at a cell size.
+
+### The nodes
+
+**First batch** (Q989):
+
+| Node | Inputs | Fields (default) | Gives |
+| --- | --- | --- | --- |
+| `textures.noise` | `time` (Time), `offset` (Point) | `kind`: `gradient` (improved gradient noise) or `value`; `size`, px per feature (120); `octaves`, 1 to 8 (3), where more than 1 sums octaves as fBm; `roughness`, each octave's strength against the last (0.5); `detail`, each octave's frequency against the last (2); `period`, the ms one unit of `time` moves the noise through (1000); `seed` (0); `scope` (The graph's seed); `space`: `screen` or `unit` | `texture` |
+| `textures.pattern` | `offset` (Point) | `shape`: `stripes`, `checkers`, `rings`, `linear` or `radial`; `size`, px per repeat (40); `angle`, degrees counter-clockwise (0); `ratio`, the share of each repeat that is 1, for stripes, checkers and rings (0.5); `from` and `to`, the points where a linear or radial gradient is 0 and 1; `space` | `texture` |
+| `textures.sample` | `texture`, `point` (Point) | none | `value`, 0 to 1 |
+| `units.texture_levels` | `units`, `texture`, `padding` (Number) | `levels`, 2 to 16 (4); `colours`, a gradient as Clip gradient's (`#FFFFFF`, `#000000`); `region`: `line`, `unit` or `frame`; `padding`, px (0); `cell`, px (4); `tolerance`, px (1); `mode`: `smooth` or `blocky`; `layers`: `stacked` or `banded`; `scale`, the `\p` scale (1) | each unit once per level: `index`, `count`, `progress`, `drawing` (Drawing), `clip` (Tags) and `colour` (Colour) |
+
+**Second batch** (Q989):
+
+| Node | Inputs | Fields (default) | Gives |
+| --- | --- | --- | --- |
+| `textures.cells` | `offset` (Point) | `size`, px per cell (80); `jitter`, 0 to 1 (1); `output`: `distance` (to the nearest point), `edge` (the second-nearest minus the nearest) or `cell` (one flat value per cell, a mosaic); `seed`; `scope`; `space` | `texture` |
+| `textures.mix` | `a`, `b` (Texture), `amount` (Number) | `op`: `mix`, `add`, `multiply`, `minimum` or `maximum`; `amount`, 0 to 1 (0.5), for `mix` | `texture`, clamped to 0 to 1 |
+| `textures.adjust` | `texture` | `low` (0) and `high` (1), mapped to 0 and 1 and clamped; `invert` (off) | `texture` |
+| `drawings.trace` | `units`, `texture`, `threshold` (Number) | `threshold`, 0 to 1 (0.5), and Texture levels' `region`, `padding`, `cell`, `tolerance`, `mode` and `scale` | `drawing`: where the texture is at or above the threshold, for Combine drawings, Array's `path` or a `\clip` tag |
+
+- **Values** run from 0 to 1. Noise and cells are scaled into that range, and every texture node clamps its output to it.
+- **`space`.** `screen` (the default) samples at script pixels, so the pattern stays put while text moves over it. `unit` samples from the unit's top left, so the pattern travels with the unit.
+- **`offset`** moves the pattern by that many pixels before sampling.
+
+### Seeds and scope
+
+- **A texture's seed** mixes the graph's seed, the node's `seed` and its id, as Random's does, so two texture nodes never match by accident. Under a Build, Build's `seed` is mixed in too ([Build's scope](#builds-scope)).
+- **`scope`** has Random's four choices. The default is **The graph's seed** (Q990), not Random's **Each piece**: a texture lives in screen space, and one pattern for the whole run keeps it continuous from Line to Line. **Each Line** and **Each unit** give each one a pattern of its own; **Each piece** gives each element one.
+- **The pattern's table** (a 256-entry permutation) is built once from the seed and the scope's place, and kept for the run.
+
+### Regions
+
+`region` says what area Texture levels and Trace cover (Q991):
+
+- **`line`** (the default): the unit's Line's box, grown by `padding`. Every unit of one karaoke Line gets the same drawings, so their clips have the same text, and libass parses and draws that clip once per frame for all of them.
+- **`unit`**: the unit's own box, grown by `padding`. The smallest output.
+- **`frame`**: the whole script resolution, for backgrounds.
+
+Drawings are in script pixels, so an Emit places them with `\an7\pos(0,0)`.
+
+### From texture to drawings
+
+- **Sampling.** The texture is sampled on a grid of `cell` px over the region, with one ring of samples outside it so every outline closes at the region's edge.
+- **Levels.** The values are cut into `levels` levels at evenly spaced thresholds. With `layers` **stacked** (the default, Q992), level k is everything at or above its threshold: level 1 covers the whole region and each level sits on the one below, so there are no seams, even with `\blur`. With **banded**, level k is only what lies between its threshold and the next, so each pixel has one level and alpha is exact, but a blurred edge shows a thin seam.
+- **Tracing.** `smooth` traces each level with marching squares and resolves its two ambiguous cases by the average of the cell's four corners. It then simplifies each loop with Ramer–Douglas–Peucker at `tolerance` px. `blocky` writes each row's run of same-level cells as one rectangle, for a pixelated look.
+- **Exact patterns** skip sampling: stripes and checkers are written as polygons, and rings and radial gradients as 64-sided polygons.
+- **Coordinates** are whole numbers at the `scale` `\p` scale, because libass and xy-VSFilter round fractional ones differently. A loop's inside is always on its left, so it fills the same under nonzero and even-odd.
+- **`clip`** is `\clip(<scale>,<drawing>)`, or the rectangle form when the level is one rectangle ([Tidier output](#tidier-output)).
+- **A level with no area** gives no element.
+
+Two ways to use it:
+
+- **Fill a shape or a background:** For each → Texture levels → Emit with `\p` at the level's scale, its `drawing` and its `colour`. One Line for each level of each unit.
+- **Fill text:** For each → Texture levels → Emit with the unit's text, `\1c` from `colour` and the level's `clip`. The text is written once for each level. A clip has hard edges (`\blur` doesn't soften a vector clip), and a Line takes only one vector clip, so a Line that already has one can't take a texture clip too.
+
+### Byte-identical everywhere
+
+Every texture works with `+ − × ÷`, `floor`, comparisons and table lookups only, in the same order in C++ and in the exported Lua, so both compute the same numbers ([research §2.2](research/procedural-textures.md#22-staying-byte-identical)):
+
+- lattice points are hashed through the seeded permutation, never by multiplying;
+- gradients come from a table with components 0 and ±1, never from `sin` or `cos`;
+- cells compare squared distances;
+- constants are written as literals;
+- positions round once, with `floor(v + 0.5)`.
+
+### Moving textures
+
+Q994. Both come in beta.7:
+
+- **Scrolling a drawing texture:** a constant `offset` with the Emit moving the level drawings with `\move`. The drawing is the same on every frame, so libass parses it once. A clip can't scroll this way, as a vector clip can't be animated: a texture clip whose `offset` changes over a Line's span is a problem at the node.
+- **Evolving noise:** a Time into `textures.noise`'s `time`, usually from Frames' `start`, moves the noise along its third axis. Each frame step is a new set of drawings, so it costs one Line for each level of each step. A coarser Frames `step` and the `unit` region keep it small.
+
+### Size
+
+- **Readout.** The Node panel shows, under `levels`, the size of the drawings for the current source Line: “4 levels · 5.3 KB per Line”.
+- **Limit.** A generated Line larger than 256 KB is a problem at the node that made it (Q995), and the run writes nothing, as with any problem. Cropping to `line` or `unit`, fewer levels, a larger `cell` or `tolerance`, or `blocky` makes it smaller.
+
+### Exporting textures
+
+Every texture node exports to template lines, and its Lines match the engine's byte for byte (Q993):
+
+- The export runtime gains `hk_perm` (the seeded permutation, from the runtime's seeded generator), `hk_noise`, `hk_cells`, `hk_pattern`, `hk_sample`, `hk_trace` and `hk_rdp`. Each texture node compiles to a Lua table of its recipe, written once in the `code once` Line.
+- Texture levels becomes a `loop N` template with `j` as the level when `levels` is constant, as Repeat does, or a loop in the Build function. The runtime keeps each traced region, so a `line` region is traced once per karaoke Line, not once per syllable.
+- **Fixtures** in `tests/data/node-export/` add a noise, a pattern, a cells and a mixed texture, at the `line` and `unit` regions, stacked and banded, smooth and blocky, a scrolling drawing and evolving noise, so `KaraokePresets.BuildExportsGiveTheEngineLines` covers them.
+- **Still blocked:** Combine drawings (so a Trace intersected with text through it) and Text to drawing, as today.
+
+### Not in this card
+
+- **No image fills** (Q996). `\1img` renders only in VSFilterMod and its forks; libass, which most players and HikariSub's preview use, has none.
+- **Tracing image files into drawings** is a later card, after this one ships. It would reuse this card's tracer, and couldn't export.
+- **Simplex noise and domain warp** wait for users to ask.
+
+### Parts
+
+Each part adds its nodes to the catalogue, the API reference and [the Node panel](ux/node-editor.md#procedural-textures-in-the-node-panel) with additions only. It needs #1436 part 6 on main, for The graph's seed scope and the export runtime.
+
+| Part | What | Needs | Done when |
+| --- | --- | --- | --- |
+| 1. Texture and the first batch | The Texture port; `textures.noise` (with `time` and `offset`), `textures.pattern`, `textures.sample` and `units.texture_levels`; seeds and scope, regions, levels, the tracer; the size limit | #1436 part 6 | `hikari_application_node_effects_tests`: each node's goldens for every region, `layers` and `mode`; the same graph and seed give the same bytes on every run and thread count; a Line past 256 KB is a problem; Linux and the Winix VM give the same bytes |
+| 2. Exporting the first batch | The runtime's texture functions and the node compilers | 1 | `BuildExportsGiveTheEngineLines` passes with the first batch's fixtures, through the unchanged 3.2.2 templater and the built-in one, in 3.2.2 and karaOK Documents |
+| 3. The Node panel and canvas | The Texture port's look, the swatch, the size readout, the fields' controls; “Noise fill” and “Striped text” in From a preset | 1 | `hikari_ui` tests drive each field and the readout; RF has shots in four themes |
+| 4. The second batch | `textures.cells`, `textures.mix`, `textures.adjust` and `drawings.trace`, with their export and fixtures | 2, 3 | As parts 1 and 2 for the new nodes; Trace into Combine drawings refuses the export with Combine's reason |

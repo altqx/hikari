@@ -19846,6 +19846,76 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphMathSetScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_MATH_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_MATH_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto fullyShown = [&](QQuickItem *field) {
+            auto *panel = visualItem("nodeInspector");
+            const QRectF shown = panel->mapRectToScene(panel->boundingRect());
+            return field->isVisible() && shown.contains(field->mapRectToScene(field->boundingRect()));
+        };
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne6a1-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 1080);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-6a1.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_place") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QPointF place;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("place"))
+                place = {n.toMap().value(QStringLiteral("x")).toDouble(), n.toMap().value(QStringLiteral("y")).toDouble()};
+        const QString range = effects.addNode(QStringLiteral("math.calculate"), place.x(), place.y() + 160);
+        QVERIFY(!range.isEmpty());
+        effects.setSelection({range});
+        QVERIFY(effects.setSelectedField(QStringLiteral("op"), QStringLiteral("map_range")));
+        effects.commit();
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("place"))));
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({range});
+            QTRY_VERIFY(visualItem("nodeField_opNote") && visualItem("nodeField_opNote")->isVisible());
+            QTRY_VERIFY(visualItem("nodeField_e") && fullyShown(visualItem("nodeField_e")));
+            save(QStringLiteral("map-range-") + code);
+            effects.setSelection({QStringLiteral("place")});
+            QTRY_VERIFY(visualItem("nodeField_opNote") && visualItem("nodeField_opNote")->property("text").toString() == QStringLiteral("A plus B."));
+            save(QStringLiteral("add-") + code);
+        }
+        effects.setSelection({range});
+        QVERIFY(effects.setSelectedField(QStringLiteral("op"), QStringLiteral("ease")));
+        effects.commit();
+        QTRY_VERIFY(visualItem("nodeField_ease") && fullyShown(visualItem("nodeField_ease")));
+        save(QStringLiteral("ease-highContrastBlack"));
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void nodeGraphFramesAndReroutesScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_NODE_FRAMES_SHOT_DIR");

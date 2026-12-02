@@ -6,6 +6,7 @@
 #include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/application/node_graph_library.h"
+#include "hikari/application/node_math.h"
 #include "hikari/application/plugin_content.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/typesetting_graphs.h"
@@ -2109,4 +2110,103 @@ TEST(NodeEffectExport, ABypassedNodeExportsAsItsPassThrough)
         {0, u8"template pre-line classic_fill_emit", u8"!retime(\"line\", (-300), 300)!{\\fad(300,300)}"},
         {0, u8"template line classic_fill_emit", u8"{\\kf$kdur}"}};
     EXPECT_EQ(*lines, expected);
+}
+
+namespace {
+
+std::string calculateGraph(std::string_view fields, std::string_view wires = {})
+{
+    return R"({"format": 1, "nodes": [
+    {"id": "syl", "type": "units.for_each"},
+    {"id": "info", "type": "units.info"},
+    {"id": "calc", "type": "math.calculate", "fields": )" +
+           std::string(fields) + R"(},
+    {"id": "size", "type": "tags.tag", "fields": {"tag": "fs"}},
+    {"id": "emit", "type": "output.emit"}],
+  "wires": [{"from": "calc.result", "to": "size.value"}, {"from": "size.tags", "to": "emit.tags"},
+            {"from": "syl.units", "to": "emit.units"})" +
+           std::string(wires) + "]}";
+}
+
+double sizeOf(const std::string &line)
+{
+    const auto at = line.find("\\fs");
+    return at == std::string::npos ? std::nan("") : std::stod(line.substr(at + 3));
+}
+
+}
+
+TEST(NodeMath, TheNewOperationsGiveTheirValues)
+{
+    using node_math::calculated;
+    const auto value = [](std::string_view op, node_math::Operands in) { return calculated(op, in).value; };
+    EXPECT_EQ(value("clamp", {.a = 15, .b = 0, .c = 10}), 10);
+    EXPECT_EQ(value("lerp", {.a = 10, .b = 20, .c = 0.25}), 12.5);
+    EXPECT_EQ(value("map_range", {.a = 5, .b = 0, .c = 10, .d = 100, .e = 200}), 150);
+    EXPECT_EQ(value("snap", {.a = 7.3, .b = 0.5}), 7.5);
+    EXPECT_EQ(value("snap", {.a = 7.3, .b = 0}), 7.3);
+    EXPECT_EQ(value("sign", {.a = -3}), -1);
+    EXPECT_EQ(value("fraction", {.a = -1.25}), 0.75);
+    EXPECT_EQ(value("exp", {.a = 1}), 2.718282);
+    EXPECT_EQ(value("log", {.a = 10}), 2.302585);
+    EXPECT_EQ(value("tangent", {.a = 45}), 1);
+    EXPECT_EQ(value("atan2", {.a = 1, .b = -1}), 135);
+    EXPECT_EQ(value("distance", {.p = {1, 1}, .q = {4, 5}}), 5);
+    EXPECT_EQ(value("angle", {.p = {0, 0}, .q = {10, -10}}), 45);
+    EXPECT_EQ(value("wave_sine", {.a = 0.5, .b = 0, .c = 10}), 10);
+    EXPECT_EQ(value("wave_sine", {.a = 1.25, .b = 0, .c = 10}), 5);
+    EXPECT_EQ(value("wave_triangle", {.a = 0.75, .b = 0, .c = 10}), 5);
+    EXPECT_EQ(value("wave_square", {.a = 1.6, .b = 0, .c = 10}), 10);
+    EXPECT_EQ(value("wave_saw", {.a = -0.25, .b = 0, .c = 8}), 6);
+    EXPECT_EQ(value("ease", {.a = 0.5, .ease = "in"}), 0.25);
+    EXPECT_EQ(calculated("square_root", {.a = -4}).problem, "takes the square root of a negative number, so it gives 0");
+    EXPECT_EQ(calculated("log", {.a = 0}).problem, "takes the log of 0 or less, so it gives 0");
+    EXPECT_FALSE(calculated("square_root", {.a = 9}).problem);
+}
+
+TEST(NodeEffects, CalculateReadsOnlyTheInputsItsOperationUses)
+{
+    const auto lines = runOn(calculateGraph(R"({"op": "map_range", "b": 0, "c": 10, "d": 100, "e": 200})",
+                                            R"(, {"from": "info.i", "to": "calc.a"})"));
+    ASSERT_FALSE(lines.empty());
+    for (const std::string &line : lines) {
+        const double index = (sizeOf(line) - 100) / 10;
+        EXPECT_TRUE(index >= 1 && index == std::floor(index)) << line;
+    }
+    EXPECT_TRUE(std::ranges::any_of(lines, [](const std::string &l) { return sizeOf(l) == 110; }));
+    EXPECT_TRUE(std::ranges::any_of(lines, [](const std::string &l) { return sizeOf(l) == 120; }));
+    const auto added = runOn(calculateGraph(R"({"op": "add", "a": 2, "b": 3})", R"(, {"from": "info.i", "to": "calc.c"})"));
+    ASSERT_FALSE(added.empty());
+    EXPECT_TRUE(std::ranges::all_of(added, [](const std::string &l) { return sizeOf(l) == 5; }));
+}
+
+TEST(NodeEffects, ASquareRootOfANegativeNumberGivesZeroAndAProblemAtTheNode)
+{
+    static FakeMeasure measure;
+    NodeEffectOptions options;
+    options.measure = &measure;
+    const core::Document doc =
+        fixtureWith(commentLine("graph g", graphText(graphOf(calculateGraph(R"({"op": "square_root", "a": -4})")))));
+    const auto run = runDocumentGraph(doc, graphLineOf(doc, u8"g"), options);
+    ASSERT_TRUE(run);
+    ASSERT_FALSE(run->lines.empty());
+    EXPECT_EQ(sizeOf(linesOf(*run).front()), 0);
+    ASSERT_FALSE(run->problems.empty());
+    EXPECT_EQ(run->problems.front().node, "calc");
+    EXPECT_EQ(run->problems.front().message, "takes the square root of a negative number, so it gives 0");
+}
+
+TEST(NodeEffectExport, TheMathSetExportsAsLuaAndFoldsConstants)
+{
+    const auto mapped = exportTemplateLines(
+        graphOf(calculateGraph(R"({"op": "map_range", "b": 0, "c": 10, "d": 100, "e": 200})",
+                               R"(, {"from": "info.i", "to": "calc.a"})")),
+        u8"g");
+    ASSERT_TRUE(mapped.has_value());
+    const std::u8string text = mapped->back().text;
+    EXPECT_TRUE(text.contains(u8"(function(v, fl, fh, tl, th) return tl + (v - fl) * (th - tl) / (fh - fl) end)("))
+        << narrow(text);
+    const auto folded = exportTemplateLines(graphOf(calculateGraph(R"({"op": "wave_triangle", "a": 0.75, "c": 10})")), u8"g");
+    ASSERT_TRUE(folded.has_value());
+    EXPECT_TRUE(folded->back().text.contains(u8"\\fs5")) << narrow(folded->back().text);
 }

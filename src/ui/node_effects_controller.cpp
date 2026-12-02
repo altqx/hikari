@@ -604,6 +604,8 @@ QVariantList NodeEffectsController::nodes() const
         if (ports) {
             for (const application::PortSpec &p : ports->inputs) {
                 const bool wired = feeding(*v, n.id, p.name).has_value();
+                if (!wired && !application::readsInput(n, p.name))
+                    continue;
                 const application::FieldSpec *field = spec ? application::fieldSpec(*spec, p.name) : nullptr;
                 const bool hasField = field != nullptr;
                 const bool shown = hasField && std::ranges::contains(n.shown, p.name);

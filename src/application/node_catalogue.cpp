@@ -1,5 +1,7 @@
 #include "hikari/application/node_catalogue.h"
 
+#include "hikari/application/node_math.h"
+
 #include <array>
 #include <deque>
 #include <map>
@@ -46,6 +48,14 @@ FieldSpec choice(std::string name, std::vector<std::string> choices, std::string
     Json fallback(choices.front());
     return {std::move(name), FieldKind::Choice, std::move(fallback), std::move(summary), std::move(choices),
             std::nullopt, std::nullopt};
+}
+
+std::vector<std::string> calculateOperations()
+{
+    std::vector<std::string> out;
+    for (const node_math::Operation &op : node_math::operations())
+        out.emplace_back(op.name);
+    return out;
 }
 
 FieldSpec atLeast(FieldSpec spec, double minimum)
@@ -192,15 +202,19 @@ std::vector<NodeSpec> makeCatalogue()
     c.push_back(std::move(chooseSpec));
 
     c.push_back({"math.calculate", "math",
-                 "Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); "
-                 "sine and cosine take a in degrees and round to millionths. One-input operations use a.",
-                 {port("a", Number), port("b", Number)},
+                 "Works out a number from its inputs. Op picks how.",
+                 {port("a", Number), port("b", Number), port("c", Number), port("d", Number), port("e", Number),
+                  port("p", Point), port("q", Point)},
                  {port("result", Number)},
-                 {choice("op", {"add", "subtract", "multiply", "divide", "modulo", "power", "minimum", "maximum",
-                                "floor", "ceil", "round", "absolute", "negate", "sine", "cosine"},
-                         "The operation."),
+                 {choice("op", calculateOperations(), "The operation."),
                   field("a", FieldKind::Number, Json(0), "The first operand."),
-                  field("b", FieldKind::Number, Json(0), "The second operand.")}});
+                  field("b", FieldKind::Number, Json(0), "The second operand."),
+                  field("c", FieldKind::Number, Json(0), "The third operand."),
+                  field("d", FieldKind::Number, Json(0), "The fourth operand."),
+                  field("e", FieldKind::Number, Json(0), "The fifth operand."),
+                  field("p", FieldKind::Point, Json::array({Json(0), Json(0)}), "The first point."),
+                  field("q", FieldKind::Point, Json::array({Json(0), Json(0)}), "The second point."),
+                  choice("ease", {"linear", "in", "out", "in_out"}, "The easing (quadratic), for ease.")}});
     c.push_back({"math.compare", "math", "Whether a stands in that relation to b.",
                  {port("a", Number), port("b", Number)},
                  {port("result", Bool)},

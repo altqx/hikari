@@ -40,14 +40,15 @@ Pane {
     readonly property var labelProbeItems: {
         const items = root.fields.concat(root.wired).map(f => ({
             text: root.label(f.label ?? f.name),
+            port: f.label !== undefined ? String(f.name ?? "") : "",
             extra: root.changedMarkWidth
         }))
         if (!root.one)
             return items
         for (const v of (root.node.values ?? []))
-            items.push({ text: String(v.port ?? ""), extra: 0 })
+            items.push({ text: String(v.port ?? ""), port: "", extra: 0 })
         for (const o of (root.node.outputs ?? []))
-            items.push({ text: String(o.name ?? ""), extra: root.outputMarkWidth })
+            items.push({ text: String(o.name ?? ""), port: "", extra: root.outputMarkWidth })
         return items
     }
     readonly property real labelWidth: {
@@ -99,13 +100,23 @@ Pane {
     Repeater {
         id: labelProbes
         model: root.labelProbeItems
-        Label {
+        Item {
             required property var modelData
             readonly property real extraWidth: modelData.extra
             visible: false
-            text: modelData.text
-            font: root.labelFont
-            textFormat: Text.PlainText
+            implicitWidth: titleProbe.implicitWidth + (modelData.port !== "" ? 8 + portProbe.implicitWidth : 0)
+            Label {
+                id: titleProbe
+                text: modelData.text
+                font: root.labelFont
+                textFormat: Text.PlainText
+            }
+            Label {
+                id: portProbe
+                text: modelData.port
+                font: root.monoFont
+                textFormat: Text.PlainText
+            }
         }
     }
 

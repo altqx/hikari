@@ -113,6 +113,33 @@ TEST(NodeGraphEditing, RemovingOrRenamingANodeTakesItsWiresAlong)
     EXPECT_FALSE(withNodeRenamed(graph, "k", "has space"));
 }
 
+TEST(NodeGraphEditing, CalculateShowsOnlyTheInputsItsOperationReads)
+{
+    GraphNode calc{"calc", "math.calculate"};
+    const auto fieldNames = [&] {
+        std::vector<std::string> out;
+        for (const FieldSpec *f : cardFields(calc))
+            out.push_back(f->name);
+        return out;
+    };
+    EXPECT_TRUE(readsInput(calc, "a") && readsInput(calc, "b"));
+    EXPECT_FALSE(readsInput(calc, "c") || readsInput(calc, "p") || readsInput(calc, "ease"));
+    EXPECT_EQ(fieldNames(), std::vector<std::string>{"op"});
+    calc.fields["op"] = json::Json("map_range");
+    EXPECT_TRUE(readsInput(calc, "e"));
+    EXPECT_EQ(inputLabel(calc, "a"), "value");
+    EXPECT_EQ(inputLabel(calc, "d"), "to low");
+    calc.fields["op"] = json::Json("angle");
+    EXPECT_TRUE(readsInput(calc, "p") && readsInput(calc, "q"));
+    EXPECT_FALSE(readsInput(calc, "a"));
+    calc.fields["op"] = json::Json("ease");
+    EXPECT_EQ(inputLabel(calc, "a"), "t");
+    EXPECT_EQ(fieldNames(), (std::vector<std::string>{"op", "ease"}));
+    const GraphNode tag{"t", "tags.tag"};
+    EXPECT_TRUE(readsInput(tag, "point"));
+    EXPECT_EQ(inputLabel(tag, "point"), "point");
+}
+
 TEST(NodeGraphEditing, ANodePutOnAWireTakesItsPlace)
 {
     NodeGraph graph = palette();
