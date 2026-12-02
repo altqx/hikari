@@ -81,13 +81,23 @@ Pane {
     Label { id: fontSource; visible: false }
     Repeater {
         id: labelProbes
-        model: root.fields.concat(root.wired).map(f => root.label(f.name))
-        Label {
-            required property string modelData
+        model: root.fields.concat(root.wired)
+        Item {
+            required property var modelData
             visible: false
-            text: modelData
-            font: root.labelFont
-            textFormat: Text.PlainText
+            implicitWidth: titleProbe.implicitWidth + (modelData.label !== undefined ? 8 + portProbe.implicitWidth : 0)
+            Label {
+                id: titleProbe
+                text: root.label(modelData.label ?? modelData.name)
+                font: root.labelFont
+                textFormat: Text.PlainText
+            }
+            Label {
+                id: portProbe
+                text: modelData.name
+                font: root.monoFont
+                textFormat: Text.PlainText
+            }
         }
     }
 

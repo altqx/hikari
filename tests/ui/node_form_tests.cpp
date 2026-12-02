@@ -111,6 +111,63 @@ private slots:
         m_session.reset();
     }
 
+    void calculateShowsOnlyTheInputsItsOperationReadsUnderTheirNames()
+    {
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        controller().setSelection({calc});
+        const auto names = [&] {
+            QStringList out;
+            for (const QVariant &f : controller().form().value(QStringLiteral("fields")).toList())
+                out << f.toMap().value(QStringLiteral("name")).toString();
+            return out;
+        };
+        const auto cardInputs = [&] {
+            QStringList out;
+            for (const QVariant &n : controller().nodes())
+                if (n.toMap().value(QStringLiteral("id")).toString() == calc)
+                    for (const QVariant &i : n.toMap().value(QStringLiteral("inputs")).toList())
+                        out << i.toMap().value(QStringLiteral("name")).toString();
+            return out;
+        };
+        QCOMPARE(names(), (QStringList{QStringLiteral("op"), QStringLiteral("a"), QStringLiteral("b")}));
+        QCOMPARE(cardInputs(), (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        QVERIFY(!formField(controller(), QStringLiteral("a")).contains(QStringLiteral("label")));
+        QCOMPARE(formField(controller(), QStringLiteral("op")).value(QStringLiteral("note")).toString(), QStringLiteral("A plus B."));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("op"), QStringLiteral("map_range")));
+        QCOMPARE(names(), (QStringList{QStringLiteral("op"), QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c"),
+                                       QStringLiteral("d"), QStringLiteral("e")}));
+        QCOMPARE(formField(controller(), QStringLiteral("b")).value(QStringLiteral("label")).toString(), QStringLiteral("from low"));
+        QCOMPARE(formField(controller(), QStringLiteral("op")).value(QStringLiteral("note")).toString(),
+                 QStringLiteral("Moves Value from one range to the same place in another."));
+        showPanel();
+        QTRY_VERIFY(item(QStringLiteral("nodeField_bLabel")));
+        QTRY_COMPARE(item(QStringLiteral("nodeField_bLabel"))->property("text").toString(), QStringLiteral("From low"));
+        QTRY_VERIFY(!item(QStringLiteral("nodeField_bLabel"))->property("truncated").toBool());
+        QQuickItem *port = item(QStringLiteral("nodeField_bPort"));
+        QVERIFY(port && port->isVisible());
+        QCOMPARE(port->property("text").toString(), QStringLiteral("b"));
+        QVERIFY(item(QStringLiteral("nodeField_aPort"))->isVisible());
+        QQuickItem *note = item(QStringLiteral("nodeField_opNote"));
+        QVERIFY(note && note->isVisible());
+        QCOMPARE(note->property("text").toString(), QStringLiteral("Moves Value from one range to the same place in another."));
+        QVERIFY(!item(QStringLiteral("nodeField_aNote"))->isVisible());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("op"), QStringLiteral("add")));
+        QTRY_VERIFY(item(QStringLiteral("nodeField_aPort")) && !item(QStringLiteral("nodeField_aPort"))->isVisible());
+        const QString index = controller().addNode(QStringLiteral("units.info"), -200, 0);
+        QVERIFY(controller().connectPorts(index, QStringLiteral("i"), calc, QStringLiteral("c")).isEmpty());
+        QCOMPARE(cardInputs(), (QStringList{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
+
+        const QString other = controller().addNode(QStringLiteral("math.calculate"), 0, 200);
+        controller().setSelection({other});
+        QVERIFY(controller().setSelectedField(QStringLiteral("op"), QStringLiteral("clamp")));
+        controller().setSelection({calc, other});
+        QCOMPARE(names(), (QStringList{QStringLiteral("op"), QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
+        QVERIFY(!formField(controller(), QStringLiteral("b")).contains(QStringLiteral("label")));
+        QVERIFY(!formField(controller(), QStringLiteral("op")).contains(QStringLiteral("note")));
+    }
+
     void aFieldShowsItsRangeAndRefusesValuesOutsideIt()
     {
         const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);

@@ -157,6 +157,22 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
     return row;
 }
 
+QString sharedLabel(const std::vector<const GraphNode *> &nodes, const std::string &field)
+{
+    const std::string_view first = application::inputLabel(*nodes.front(), field);
+    const bool same = std::ranges::all_of(nodes, [&](const GraphNode *n) { return application::inputLabel(*n, field) == first; });
+    return QString::fromUtf8(same ? first : std::string_view(field));
+}
+
+QString sharedNote(const std::vector<const GraphNode *> &nodes, const std::string &field)
+{
+    if (nodes.front()->type != "math.calculate" || field != "op")
+        return {};
+    const Json op = application::nodeField(*nodes.front(), "op");
+    const bool same = std::ranges::all_of(nodes, [&](const GraphNode *n) { return sameValue(application::nodeField(*n, "op"), op); });
+    return same && op.isString() ? calculateNote(op.asString()) : QString();
+}
+
 QVariantList wiredRows(const NodeGraph &graph, const GraphNode &node, const application::NodeSpec &spec)
 {
     QVariantList out;
@@ -221,7 +237,14 @@ QVariantMap NodeEffectsController::form() const
             continue;
         if (nodes.size() > 1 && (f.kind == FieldKind::List || (type == "lua.code" && f.name == "code")))
             continue;
-        fields << fieldRow(*v, nodes, f);
+        if (std::ranges::none_of(nodes, [&](const GraphNode *n) { return application::readsInput(*n, f.name); }))
+            continue;
+        QVariantMap row = fieldRow(*v, nodes, f);
+        if (const QString label = sharedLabel(nodes, f.name); label != row.value(QStringLiteral("name")).toString())
+            row.insert(QStringLiteral("label"), label);
+        if (const QString note = sharedNote(nodes, f.name); !note.isEmpty())
+            row.insert(QStringLiteral("note"), note);
+        fields << row;
     }
     out.insert(QStringLiteral("fields"), fields);
     if (nodes.size() == 1)

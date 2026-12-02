@@ -15846,7 +15846,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); sine and cosine take a in degrees and round to millionths. One-input operations use a.</source>
+        <source>Works out a number from its inputs. Op picks how.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16074,6 +16074,30 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The third operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The fourth operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The fifth operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The first point.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The second point.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The easing (quadratic), for ease.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The relation.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16203,6 +16227,171 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Its inputs, each a name and a port type.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A plus B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;add&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A minus B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;subtract&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A times B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;multiply&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A divided by B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;divide&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What is left of A after taking away whole multiples of B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;modulo&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A to the power of B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;power&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The smaller of A and B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;minimum&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The larger of A and B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;maximum&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A down to a whole number.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;floor&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A up to a whole number.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ceil&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A to the nearest whole number; halves go up.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;round&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A without its sign.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;absolute&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A with its sign flipped.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;negate&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The sine of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;sine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The cosine of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;cosine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps Value between Low and High.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;clamp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The point T of the way from A to B: 0 gives A, 1 gives B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;lerp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moves Value from one range to the same place in another.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;map_range&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds Value to the nearest multiple of Step.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;snap&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>1 when A is above 0, -1 when it is below, 0 when it is 0.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;sign&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The part of A after the decimal point.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;fraction&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The square root of A. A below 0 gives 0 and a problem.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;square_root&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The natural log of A, rounded to millionths. A of 0 or less gives 0 and a problem.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;log&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Raises e to the power of A, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;exp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The tangent of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;tangent&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The angle of the point (X, Y) in degrees, counter-clockwise from the right, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;atan2&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How far it is from From to To.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;distance&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The direction from From to To in degrees, as \frz turns: up and right is 45.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;angle&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises smoothly from Low to High and back as Phase goes from 0 to 1, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_sine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises straight from Low to High and back as Phase goes from 0 to 1, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_triangle&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Low for the first half as Phase goes from 0 to 1, High for the second, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_square&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises straight from Low to High as Phase goes from 0 to 1, then jumps back to Low.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_saw&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps T between 0 and 1, then eases it by the curve.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ease&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
