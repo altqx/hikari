@@ -347,6 +347,32 @@ private slots:
         QTRY_VERIFY(gettingStarted());
     }
 
+    void aFirstFrameHookConnectedAtCreationFiresOnceAfterTheShow()
+    {
+        prepare();
+        bool completed = false;
+        int fired = 0;
+        bool firedBeforeComplete = false;
+        bool visibleWhenFired = false;
+        incubate({.created =
+                      [&](QQuickWindow &created) {
+                          QObject::connect(
+                              &created, &QQuickWindow::frameSwapped, application.get(),
+                              [&, window = &created] {
+                                  ++fired;
+                                  firedBeforeComplete = !completed;
+                                  visibleWhenFired = window->isVisible();
+                              },
+                              Qt::SingleShotConnection);
+                      },
+                  .complete = [&](QQuickWindow &) { completed = true; }});
+        QTRY_COMPARE_WITH_TIMEOUT(fired, 1, 20000);
+        QVERIFY(!firedBeforeComplete);
+        QVERIFY(visibleWhenFired);
+        QTest::qWait(500);
+        QCOMPARE(fired, 1);
+    }
+
     void aFileForwardedWhileMainIncubatesOpensInIt()
     {
         prepare();
