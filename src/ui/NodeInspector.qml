@@ -37,13 +37,30 @@ Pane {
         f.features = { "tnum": 1 }
         return f
     }
+    readonly property var labelProbeItems: {
+        const items = root.fields.concat(root.wired).map(f => ({
+            text: root.label(f.label ?? f.name),
+            extra: root.changedMarkWidth
+        }))
+        if (!root.one)
+            return items
+        for (const v of (root.node.values ?? []))
+            items.push({ text: String(v.port ?? ""), extra: 0 })
+        for (const o of (root.node.outputs ?? []))
+            items.push({ text: String(o.name ?? ""), extra: root.outputMarkWidth })
+        return items
+    }
     readonly property real labelWidth: {
         let widest = 0
-        for (let i = 0; i < labelProbes.count; ++i)
-            widest = Math.max(widest, labelProbes.itemAt(i)?.implicitWidth ?? 0)
-        return Math.ceil(Math.min(widest, 110)) + root.changedMarkWidth
+        for (let i = 0; i < labelProbes.count; ++i) {
+            const probe = labelProbes.itemAt(i)
+            if (probe)
+                widest = Math.max(widest, Math.min(Math.ceil(probe.implicitWidth), 110) + probe.extraWidth)
+        }
+        return widest
     }
     readonly property real changedMarkWidth: 6 + 4
+    readonly property real outputMarkWidth: 10 + 4
     property real trailWidth: 0
     function measureTrail() {
         let widest = 0
@@ -81,11 +98,12 @@ Pane {
     Label { id: fontSource; visible: false }
     Repeater {
         id: labelProbes
-        model: root.fields.concat(root.wired).map(f => root.label(f.name))
+        model: root.labelProbeItems
         Label {
-            required property string modelData
+            required property var modelData
+            readonly property real extraWidth: modelData.extra
             visible: false
-            text: modelData
+            text: modelData.text
             font: root.labelFont
             textFormat: Text.PlainText
         }
@@ -349,6 +367,8 @@ Pane {
                     Layout.fillWidth: true
                     spacing: 8
                     Label {
+                        id: valuePortLabel
+                        objectName: "nodeValuePort_" + value.modelData.port
                         Layout.preferredWidth: root.labelWidth
                         Layout.alignment: Qt.AlignTop
                         text: value.modelData.port
@@ -356,6 +376,11 @@ Pane {
                         color: Theme.muted
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
+                        ToolTip.visible: valuePortHover.hovered && valuePortLabel.truncated
+                        ToolTip.text: valuePortLabel.text
+                        HoverHandler {
+                            id: valuePortHover
+                        }
                     }
                     Label {
                         Layout.fillWidth: true
@@ -388,12 +413,19 @@ Pane {
                             type: output.modelData.type
                         }
                         Label {
+                            id: outputNameLabel
+                            objectName: "nodeOutputName_" + output.modelData.name
                             Layout.fillWidth: true
                             text: output.modelData.name
                             font: root.labelFont
                             color: Theme.muted
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
+                            ToolTip.visible: outputNameHover.hovered && outputNameLabel.truncated
+                            ToolTip.text: outputNameLabel.text
+                            HoverHandler {
+                                id: outputNameHover
+                            }
                         }
                     }
                     Label {

@@ -573,7 +573,7 @@ public:
               const NodeEffectOptions &options, std::atomic<bool> &luaStopped, Problems &problems,
               NodeValueTrace *trace)
         : m_c(c), m_line(line), m_name(name), m_seed(seed), m_lua(options.lua), m_audio(options.audio),
-          m_glyphs(options.glyphs),
+          m_glyphs(options.glyphs), m_stop(options.progress ? &options.progress->stop : nullptr),
           m_luaStopped(luaStopped), m_problems(problems), m_trace(trace),
           m_lineMemo(static_cast<std::size_t>(c.slots))
     {
@@ -965,6 +965,7 @@ private:
     LuaNodePort *m_lua;
     std::optional<const DisplayAudio *> m_audio;
     shape::GlyphOutlinePort *m_glyphs;
+    const std::atomic<bool> *m_stop;
     std::map<std::string, shape::TextOutline, std::less<>> m_outlines;
     std::atomic<bool> &m_luaStopped;
     Problems &m_problems;
@@ -1413,6 +1414,8 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
             return false;
     const std::u8string effect = generatedEffect(m_name);
     for (std::size_t i = 0; i < elements.size(); ++i) {
+        if (m_stop && *m_stop)
+            return false;
         const Element &e = elements[i];
         Memo &memo = memos[i];
         if (!std::get<bool>(input(node, "when", e, memo)))

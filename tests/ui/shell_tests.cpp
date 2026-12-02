@@ -33697,6 +33697,111 @@ private slots:
         press(Qt::Key_Escape);
     }
 
+    void nodeCompareWithTheSourceWorksFromGraphAndVideo()
+    {
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("compare.ass",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n")));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        application->video().session().seekTo(core::DocumentTime(1'500'000));
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addPreset(0));
+        effects.commit();
+        QTRY_VERIFY(effects.videoPreview());
+        QTRY_VERIFY(item("videoNodeBadge")->isVisible());
+        QVERIFY(!effects.comparingSource());
+
+        item("nodeCanvas")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(effects.comparingSource());
+        QVERIFY(item("videoNodeBadgeText")->property("text").toString().contains(QStringLiteral("Source")));
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(!effects.comparingSource());
+
+        item("videoPanel")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(effects.comparingSource());
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(!effects.comparingSource());
+
+        auto *badge = item("videoNodeBadge");
+        const QPoint badgeCenter = badge->mapToScene(QPointF(badge->width() / 2, badge->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, {}, badgeCenter);
+        QTRY_VERIFY(effects.comparingSource());
+        QTest::mouseClick(window, Qt::LeftButton, {}, badgeCenter);
+        QTRY_VERIFY(!effects.comparingSource());
+
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+        item("videoPanel")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTest::qWait(50);
+        QVERIFY(!effects.comparingSource());
+    }
+
+    void nodeCompareScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("compare.ass",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n")));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        application->video().session().seekTo(core::DocumentTime(1'500'000));
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addPreset(0));
+        const QString calc = effects.addNode(QStringLiteral("math.calculate"), 320, 40);
+        QVERIFY(!calc.isEmpty());
+        QVERIFY(effects.connectPorts(calc, QStringLiteral("result"), QStringLiteral("emit"), QStringLiteral("layer")).isEmpty());
+        effects.setSelection({calc});
+        effects.commit();
+        QTRY_VERIFY(effects.videoPreview());
+        QTRY_VERIFY(item("videoNodeBadge")->isVisible());
+        QTRY_VERIFY(item("nodeValuePort_result") && !item("nodeValuePort_result")->property("truncated").toBool());
+        QTRY_VERIFY(item("nodeOutputName_result") && !item("nodeOutputName_result")->property("truncated").toBool());
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *root = engine->rootObjects().first();
+        const auto theme = [&](auto code) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QQuickTest::qWaitForPolish(window);
+        };
+        const auto save = [&](const QString &state, auto code) {
+            return window->grabWindow().save(out + QStringLiteral("/compare-%1-%2x%3-%4.png").arg(state, size.value(0), size.value(1),
+                                                                                                  ui::theme::codeName(code)));
+        };
+        const auto shoot = [&](const QString &state) {
+            for (const auto code : ui::theme::kCodes) {
+                theme(code);
+                QTest::qWait(200);
+                QVERIFY(save(state, code));
+            }
+        };
+        shoot(QStringLiteral("preview"));
+        effects.setComparingSource(true);
+        QTRY_VERIFY(item("videoNodeBadgeText")->property("text").toString().contains(QStringLiteral("Source")));
+        shoot(QStringLiteral("source"));
+        effects.setComparingSource(false);
+    }
+
     void nodeAddScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");

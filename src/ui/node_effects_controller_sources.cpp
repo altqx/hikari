@@ -157,7 +157,7 @@ bool NodeEffectsController::applyOn(const std::set<core::LineId> &lines)
     job->revision = s->revision();
     job->lines = lines;
     m_applying = job;
-    m_previewTimer.stop();
+    stopPreview();
     m_applyThread = std::jthread([this, job, document = s->document(), name = g->name, style = g->style,
                                   graph = *m_graph, o = options(), lines, typesetting = typesetting(),
                                   everyLine = !typesetting() && lines.size() == m_candidates.size()]() mutable {

@@ -33,6 +33,7 @@ Pane {
     property real panX: 40
     property real panY: 40
     property var positions: ({})
+    property int compareHeldKey: 0
     property var unfolded: ({})
     property var pending: null
     property var target: null
@@ -543,6 +544,7 @@ Pane {
         case "NODE_GRAPH_DUPLICATE": return editable && controller.selection.length > 0
         case "NODE_GRAPH_PASTE": return editable && controller.canPaste
         case "NODE_GRAPH_FRAME": return editable
+        case "NODE_GRAPH_COMPARE_SOURCE": return controller.videoPreview
         default: return true
         }
     }
@@ -624,6 +626,11 @@ Pane {
         case "NODE_GRAPH_MOVE_RIGHT": nudge(1, 0); break
         case "NODE_GRAPH_MOVE_UP": nudge(0, -1); break
         case "NODE_GRAPH_MOVE_DOWN": nudge(0, 1); break
+        case "NODE_GRAPH_COMPARE_SOURCE":
+            if (!controller.videoPreview)
+                return false
+            controller.comparingSource = !controller.comparingSource
+            break
         default: return false
         }
         return true
@@ -1676,13 +1683,24 @@ Pane {
             onClicked: root.openInsert(wire, Qt.point(middle.x, middle.y + height))
         }
 
-        onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
+        onActiveFocusChanged: if (!activeFocus) {
+            root.spaceHeld = false
+            if (root.compareHeldKey !== 0) {
+                root.compareHeldKey = 0
+                root.controller.cancelCompareHold()
+            }
+        }
         Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && (root.pending !== null || root.selectedWire !== null))
                                                           || (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier)
                                                           || root.claims(root.action(event))
         Keys.onReleased: event => {
             if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
                 root.spaceHeld = false
+                event.accepted = true
+            } else if (root.compareHeldKey !== 0 && (event.key === root.compareHeldKey || root.action(event) === "NODE_GRAPH_COMPARE_SOURCE")) {
+                if (!event.isAutoRepeat)
+                    root.compareHeldKey = 0
+                root.controller.compareKeyReleased(event.isAutoRepeat)
                 event.accepted = true
             }
         }
@@ -1691,6 +1709,13 @@ Pane {
             if (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier) {
                 root.spaceHeld = true
                 event.accepted = true
+            } else if (symbol === "NODE_GRAPH_COMPARE_SOURCE") {
+                if (root.controller.videoPreview) {
+                    if (!event.isAutoRepeat)
+                        root.compareHeldKey = event.key
+                    root.controller.compareKeyPressed(event.isAutoRepeat)
+                    event.accepted = true
+                }
             } else if (symbol !== "") {
                 if (root.runHotkey(symbol))
                     event.accepted = true
