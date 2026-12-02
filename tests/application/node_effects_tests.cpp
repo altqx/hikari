@@ -763,6 +763,46 @@ TEST(NodeGraphFormat, ItsJsonRoundTripsInAGraphLine)
         EXPECT_FALSE(isGraphName(bad)) << narrow(bad);
 }
 
+TEST(NodeGraphFormat, LineReferencesRoundTripAndFindTheirLinesByTimesStyleAndText)
+{
+    const auto lineAt = [](std::uint64_t id, std::int64_t start, std::u8string style, std::u8string text) {
+        core::LineRecord l;
+        l.id = core::LineId{id};
+        l.start.value = core::DocumentTime(start * 1000);
+        l.end.value = core::DocumentTime((start + 2000) * 1000);
+        l.style = std::move(style);
+        l.text = std::move(text);
+        return l;
+    };
+    const core::LineRecord sign = lineAt(1, 62340, u8"Sign", u8"Exit");
+    EXPECT_EQ(lineRef(sign), (GraphLineRef{"0:01:02.34", "0:01:04.34", "Sign", lineRef(sign).text}));
+    EXPECT_EQ(lineRef(sign).text->size(), 16U);
+    EXPECT_NE(lineRef(sign).text, lineRef(lineAt(1, 62340, u8"Sign", u8"Exit.")).text);
+
+    NodeGraph graph = graphOf(kBounce);
+    graph.sources = {lineRef(sign), GraphLineRef{"0:00:01.00", {}, "Sign", {}}};
+    graph.skip = {GraphLineRef{"0:00:05.00", "0:00:07.00", "Romaji", "0123456789abcdef"}};
+    const auto back = parseGraph(graphText(graph));
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->sources, graph.sources);
+    EXPECT_EQ(back->skip, graph.skip);
+    EXPECT_EQ(graphJson(graphOf(kBounce)).find("sources"), nullptr);
+    EXPECT_FALSE(parseGraph(R"({"format": 1, "nodes": [], "sources": [{"start": "0:00:01.00", "line": 3}]})"));
+    EXPECT_FALSE(parseGraph(R"({"format": 1, "nodes": [], "skip": [{"start": 100}]})"));
+
+    const core::LineRecord edited = lineAt(2, 1000, u8"Sign", u8"Now edited");
+    const core::LineRecord exact = lineAt(3, 1000, u8"Sign", u8"Kept");
+    const core::LineRecord other = lineAt(4, 1000, u8"Romaji", u8"Kept");
+    const std::vector<const core::LineRecord *> candidates{&edited, &exact, &other, &sign};
+    const GraphLineRef kept = lineRef(exact);
+    GraphLineRef wasEdited = lineRef(edited);
+    wasEdited.text = lineRef(lineAt(2, 1000, u8"Sign", u8"Before the edit")).text;
+    const GraphLineRef gone{"0:09:00.00", "0:09:02.00", "Sign", "0123456789abcdef"};
+    const ResolvedLineRefs found = resolveLineRefs(candidates, {wasEdited, kept, gone});
+    EXPECT_EQ(found.lines, (std::vector<core::LineId>{core::LineId{2}, core::LineId{3}}));
+    EXPECT_EQ(found.missing, 1U);
+}
+
 TEST(NodeGraphLibrary, KeepsTheUsersGraphsAsFiles)
 {
     const auto folder = std::filesystem::temp_directory_path() / ("hikari-ne1-" + std::to_string(std::random_device{}()));

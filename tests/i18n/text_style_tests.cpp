@@ -114,6 +114,8 @@ QStringList textStyleProblems(const QString &source)
             QString bare = w;
             while (bare.endsWith(u'.'))
                 bare.chop(1);
+            if (bare.endsWith(QStringLiteral("’s")) || bare.endsWith(QStringLiteral("'s")))
+                bare.chop(2);
             const bool identifier = std::any_of(w.begin() + 1, w.end(), [](QChar c) { return c.isUpper(); });
             const QString key = bare.section(u'+', 0, 0);
             if (w[0].isUpper() && w != w.toUpper() && !identifier && !properNames().contains(key) &&
@@ -183,6 +185,8 @@ TEST(TextStyle, FindsEachRule)
     EXPECT_TRUE(has("Apply to All", "title-case"));
     EXPECT_TRUE(has("Insert &Tag at text beginning", "title-case"));
     EXPECT_FALSE(has("Open in Style manager", "title-case"));
+    EXPECT_FALSE(has("Use the Grid’s selection", "title-case"));
+    EXPECT_TRUE(has("Open the Style Manager’s list", "title-case"));
     EXPECT_FALSE(has("Saves %1 · Discards %2", "title-case"));
     EXPECT_FALSE(has("Show VSFilterMod tags", "title-case"));
     EXPECT_FALSE(has("Shift &times…", "title-case"));

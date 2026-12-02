@@ -323,10 +323,13 @@ void NodeEffectsController::setShown(bool shown)
     if (m_shown == shown)
         return;
     m_shown = shown;
-    if (!shown)
+    if (!shown) {
         commit();
-    else
+    } else {
+        const auto *s = session();
+        m_gridSelection = s ? s->selection().selected : std::set<core::LineId>{};
         refresh();
+    }
     emit changed();
     emit previewChanged();
     schedulePreview();
@@ -468,50 +471,24 @@ void NodeEffectsController::reload()
 void NodeEffectsController::updateSources()
 {
     m_sources.clear();
-    const core::Document *doc = document();
-    const application::DocumentGraph *g = currentGraph();
-    if (doc && g && typesetting()) {
-        std::optional<core::LineId> last;
-        for (const core::LineRecord *l : doc->lines()) {
-            if (application::isGeneratedBy(*l, g->name)) {
-                const auto owner = l->generatedFrom.value != 0 ? std::optional(l->generatedFrom) : last;
-                if (owner && std::ranges::find(m_sources, *owner) == m_sources.end())
-                    m_sources.push_back(*owner);
-                continue;
-            }
-            last = application::isTypesettingSource(*l) ? std::optional(l->id) : std::nullopt;
-            if (last && m_targets.contains(l->id) && std::ranges::find(m_sources, l->id) == m_sources.end())
+    m_candidates.clear();
+    if (document() && currentGraph()) {
+        const Choice &c = resolvedChoice();
+        for (const core::LineRecord *l : candidateLines()) {
+            m_candidates.push_back(l->id);
+            if (c.lines.contains(l->id) == typesetting())
                 m_sources.push_back(l->id);
         }
-        std::ranges::sort(m_sources, {}, [&](core::LineId id) {
-            const auto lines = doc->lines();
-            return std::ranges::find_if(lines, [&](const core::LineRecord *l) { return l->id == id; }) - lines.begin();
-        });
-    } else if (doc && g) {
-        for (const core::LineRecord *l : doc->lines())
-            if (application::isKaraokeLine(*l) && ((m_graph && m_graph->allStyles) || l->style == g->style))
-                m_sources.push_back(l->id);
     }
-    if (!m_source || std::ranges::find(m_sources, *m_source) == m_sources.end())
+    if (!m_source || std::ranges::find(m_candidates, *m_source) == m_candidates.end())
         m_source = m_sources.empty() ? activeSource() : std::optional(m_sources.front());
     followActiveLine();
-    std::erase_if(m_sourceSelection, [&](core::LineId id) { return std::ranges::find(m_sources, id) == m_sources.end(); });
-    if (m_selectEveryTarget && typesetting() && !m_sources.empty()) {
-        m_selectEveryTarget = false;
-        if (m_sourceSelection.empty())
-            m_sourceSelection.insert(m_sources.begin(), m_sources.end());
-    }
-}
-
-void NodeEffectsController::selectEveryTarget()
-{
-    m_selectEveryTarget = true;
-    updateSources();
+    std::erase_if(m_sourceSelection,
+                  [&](core::LineId id) { return std::ranges::find(m_candidates, id) == m_candidates.end(); });
 }
 
 void NodeEffectsController::setTargetLines(std::set<core::LineId> lines)
 {
-    m_targets = std::move(lines);
     m_sourceSelection.clear();
     m_seenActive.reset();
     refresh();
@@ -521,8 +498,10 @@ void NodeEffectsController::setTargetLines(std::set<core::LineId> lines)
                 setCurrent(g.line.value);
                 break;
             }
-    updateSources();
-    selectEveryTarget();
+    if (typesetting())
+        changeChoice([&](std::set<core::LineId> &chosen) { chosen.insert(lines.begin(), lines.end()); });
+    else
+        m_targets = std::move(lines);
     emit changed();
     schedulePreview();
 }
@@ -551,7 +530,6 @@ void NodeEffectsController::setCurrent(qulonglong id)
     m_seenActive.reset();
     emit selectionChanged();
     reload();
-    selectEveryTarget();
 }
 
 QString NodeEffectsController::name() const
@@ -914,9 +892,11 @@ QVariantList NodeEffectsController::sources() const
     const auto lines = doc->lines();
     for (std::size_t row = 0; row < lines.size(); ++row) {
         const core::LineRecord *l = lines[row];
-        if (std::ranges::find(m_sources, l->id) == m_sources.end())
+        if (std::ranges::find(m_candidates, l->id) == m_candidates.end())
             continue;
         out << QVariantMap{{QStringLiteral("line"), qulonglong(l->id.value)},
+                           {QStringLiteral("chosen"), std::ranges::find(m_sources, l->id) != m_sources.end()},
+                           {QStringLiteral("actor"), qstr(l->actor)},
                            {QStringLiteral("number"), int(row) + 1},
                            {QStringLiteral("text"), stripped(l->text)},
                            {QStringLiteral("style"), qstr(l->style)},
@@ -929,7 +909,7 @@ QVariantList NodeEffectsController::sources() const
 
 void NodeEffectsController::setSource(qulonglong id)
 {
-    if (source() == id || std::ranges::none_of(m_sources, [&](core::LineId l) { return l.value == id; }))
+    if (source() == id || std::ranges::none_of(m_candidates, [&](core::LineId l) { return l.value == id; }))
         return;
     m_source = core::LineId{id};
     emit changed();
@@ -949,7 +929,7 @@ void NodeEffectsController::setSourceSelection(const QVariantList &ids)
 {
     std::set<core::LineId> chosen;
     for (const QVariant &v : ids)
-        if (const core::LineId id{v.toULongLong()}; std::ranges::find(m_sources, id) != m_sources.end())
+        if (const core::LineId id{v.toULongLong()}; std::ranges::find(m_candidates, id) != m_candidates.end())
             chosen.insert(id);
     if (chosen == m_sourceSelection)
         return;
@@ -1122,8 +1102,7 @@ bool NodeEffectsController::editKeepingTrust(const std::function<bool()> &edit)
 
 bool NodeEffectsController::canApply() const
 {
-    return m_editable && m_graph && !m_newerFormat && !m_sources.empty() && trusted() &&
-           application::validateGraph(*m_graph).empty();
+    return !m_sources.empty() && canRun();
 }
 
 bool NodeEffectsController::canApplySelected() const
@@ -1231,8 +1210,10 @@ void NodeEffectsController::commit()
     }
     if (!s || !m_current || !m_graph)
         return;
-    if (editKeepingTrust([&] { return application::editGraph(*s, *m_current, *m_graph).has_value(); }))
+    if (editKeepingTrust([&] { return application::editGraph(*s, *m_current, withChoice(*m_graph)).has_value(); })) {
+        m_choices[*m_current].graphText = graphLineText();
         emit documentEdited();
+    }
     m_seenRevision = 0;
     refresh();
 }
@@ -1571,9 +1552,13 @@ bool NodeEffectsController::addTypesettingGraph(int index)
             title = p.toMap().value(QStringLiteral("title")).toString();
     const std::u8string name = application::freeGraphName(*doc, wide(title));
     const std::u8string style = defaultStyle(*doc, m_sources, m_sources.empty() ? m_source : std::optional(m_sources.front()));
+    NodeGraph laidOut = application::laidOutGraph(*graph);
+    for (const core::LineRecord *l : doc->lines())
+        if (m_targets.contains(l->id) && application::isTypesettingSource(*l))
+            laidOut.sources.push_back(application::lineRef(*l));
     std::optional<core::LineId> added;
     const bool done = runGraphCommand([&](application::EditSession &s) {
-        const auto line = application::addGraph(s, name, style, application::laidOutGraph(*graph));
+        const auto line = application::addGraph(s, name, style, laidOut);
         added = line ? std::optional(*line) : std::nullopt;
         return added.has_value();
     });
@@ -1717,33 +1702,9 @@ bool NodeEffectsController::deleteGraph()
 bool NodeEffectsController::apply(bool selectedOnly)
 {
     commit();
-    const application::DocumentGraph *g = currentGraph();
-    auto *s = session();
-    if (!s || !g || !m_graph || !(selectedOnly ? canApplySelected() : canApply()))
+    if (!(selectedOnly ? canApplySelected() : canApply()))
         return false;
-    application::NodeEffectOptions o = options();
-    std::optional<application::NodeEffectRun> owners;
-    if (typesetting()) {
-        o.sources = selectedOnly ? m_sourceSelection : std::set<core::LineId>(m_sources.begin(), m_sources.end());
-    } else if (selectedOnly) {
-        owners = application::runNodeEffect(s->document(), g->name, g->style, *m_graph, o);
-        o.sources = m_sourceSelection;
-    }
-    const application::NodeEffectRun run = application::runNodeEffect(s->document(), g->name, g->style, *m_graph, o);
-    if (!run.ran || !run.ok()) {
-        m_lastApply = {{QStringLiteral("failed"), true}};
-        emit changed();
-        return false;
-    }
-    if (!application::applyNodeEffect(*s, run, owners ? &*owners : nullptr))
-        return false;
-    m_lastApply = {{QStringLiteral("lines"), qulonglong(run.lines.size())},
-                   {QStringLiteral("sources"), qulonglong(run.applied.size())},
-                   {QStringLiteral("ms"), run.seconds * 1000}};
-    emit documentEdited();
-    m_seenRevision = 0;
-    refresh();
-    return true;
+    return applyOn(selectedOnly ? m_sourceSelection : std::set<core::LineId>(m_sources.begin(), m_sources.end()));
 }
 
 }
