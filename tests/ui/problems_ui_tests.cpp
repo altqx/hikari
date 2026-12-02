@@ -443,6 +443,29 @@ private slots:
         auto *grid = application->shell().lines();
         QTRY_COMPARE(grid->index(1, 0).data(ui::LineTableModel::RowMarkColoursRole).toList(),
                      QVariantList{int(application::MarkColour::Accent)});
+
+        application::Problems held;
+        app::EffectsProblems source(held);
+        const auto synced = [&] {
+            source.sync({{document(), target()}});
+            std::vector<std::string> out;
+            for (const application::HeldProblem &h : held.of(document()))
+                out.push_back(h.problem.message);
+            return out;
+        };
+        const std::vector<std::string> both{effects()[0].message, effects()[1].message};
+        QCOMPARE(synced(), both);
+        QVERIFY(target()->editDraftText(target()->document().lines()[0]->id, u8"second"));
+        QVERIFY(target()->commitDraft());
+        QCOMPARE(synced(), both);
+
+        QString kept = graph;
+        kept.replace(QStringLiteral(R"("type":"values.number","bypass":true)"), QStringLiteral(R"("type":"values.number")"));
+        const QByteArray text = kept.toUtf8();
+        QVERIFY(target()->editDraftText(target()->document().lines()[1]->id,
+                                        std::u8string(reinterpret_cast<const char8_t *>(text.constData()), std::size_t(text.size()))));
+        QVERIFY(target()->commitDraft());
+        QCOMPARE(synced(), std::vector<std::string>{both[0]});
     }
 };
 

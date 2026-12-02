@@ -10452,6 +10452,14 @@ Failed to copy %2 fonts.</source>
         <translation>நீக்கு</translation>
     </message>
     <message>
+        <source>Bypass</source>
+        <translation>தவிர்</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>சுருக்கு</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>குழுவாக்கு</translation>
     </message>
@@ -14327,6 +14335,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>தவிர்க்கப்பட்டது</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>சிறிதாக்கு</translation>
     </message>
@@ -14640,6 +14652,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>அனைத்தையும் துண்டி</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>தவிர்</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>சுருக்கு</translation>
     </message>
     <message>
         <source>Group</source>
