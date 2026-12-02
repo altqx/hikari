@@ -1,8 +1,17 @@
+#include "hikari/app/ai_features.h"
+#include "hikari/app/ai_mcp.h"
+#include "hikari/app/ai_settings.h"
 #include "hikari/app/application.h"
+#include "hikari/app/forwarded_launches.h"
+#include "hikari/app/main_incubation.h"
 #include "docking.h"
+#include "settings_store.h"
+#include "workspace_layout.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQmlProperty>
@@ -75,6 +84,50 @@ private slots:
     }
 };
 
+QString writeAss(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write("[Script Info]\nScriptType: v4.00+\n"
+               "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+               "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,forwarded\n");
+    return path;
+}
+
+QStringList objectNamesIn(const QObject *root)
+{
+    QStringList names;
+    for (const QObject *object : root->findChildren<QObject *>())
+        if (!object->objectName().isEmpty())
+            names << object->objectName();
+    names.sort();
+    return names;
+}
+
+QStringList only(QStringList names, const QStringList &other)
+{
+    for (const QString &name : other)
+        names.removeOne(name);
+    return names;
+}
+
+void namesAtFirstFrame(QQuickWindow &window, QStringList &names)
+{
+    QObject::connect(
+        &window, &QQuickWindow::frameSwapped, &window, [&window, &names] { names = objectNamesIn(&window); },
+        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
+}
+
+QStringList loadersStillLoading(const QObject *root)
+{
+    QStringList loading;
+    for (const QObject *object : root->findChildren<QObject *>())
+        if (object->inherits("QQuickLoader") && object->property("status").toInt() == 2)
+            loading << object->objectName();
+    return loading;
+}
+
 bool mediaBackendLoaded()
 {
 #ifdef _WIN32
@@ -98,20 +151,38 @@ class ColdStartTests : public QObject {
     std::unique_ptr<QTemporaryDir> dir;
     std::unique_ptr<app::Application> application;
     std::unique_ptr<QQmlApplicationEngine> engine;
+    std::unique_ptr<app::MainIncubation> incubation;
     QQuickWindow *window = nullptr;
 
-    void load(bool gettingStarted = false)
+    void prepare(bool gettingStarted = false, const std::function<void(app::Application::Options &)> &adjust = {})
     {
         dir = std::make_unique<QTemporaryDir>();
         QVERIFY(dir->isValid());
+        open(gettingStarted, adjust);
+    }
+    void reopen(bool gettingStarted)
+    {
+        engine.reset();
+        application.reset();
+        window = nullptr;
+        open(gettingStarted, {});
+    }
+    void open(bool gettingStarted, const std::function<void(app::Application::Options &)> &adjust)
+    {
         app::Application::Options options;
         options.settingsFile = dir->filePath(QStringLiteral("settings.toml"));
         options.recoveryDir = dir->filePath(QStringLiteral("Recovery"));
         options.spellingBackend = {};
         options.gettingStarted = gettingStarted;
+        if (adjust)
+            adjust(options);
         application = std::make_unique<app::Application>(options);
         engine = std::make_unique<QQmlApplicationEngine>();
         hikari::ui::attachDocking(*engine);
+    }
+    void load(bool gettingStarted = false)
+    {
+        prepare(gettingStarted);
         engine->setInitialProperties(application->qmlProperties());
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
@@ -122,6 +193,24 @@ class ColdStartTests : public QObject {
     {
         load();
         QVERIFY(QTest::qWaitForWindowExposed(window));
+    }
+    void incubate(app::MainIncubation::Hooks hooks)
+    {
+        hooks.complete = [this, complete = std::move(hooks.complete)](QQuickWindow &built) {
+            window = &built;
+            if (complete)
+                complete(built);
+        };
+        incubation = std::make_unique<app::MainIncubation>(*engine, application->qmlProperties(), std::move(hooks));
+        incubation->start();
+        QTRY_VERIFY_WITH_TIMEOUT(incubation->window(), 30000);
+    }
+    QStringList titles() const
+    {
+        QStringList out;
+        for (const QVariant &tab : application->tabs())
+            out << tab.toMap().value(QStringLiteral("title")).toString();
+        return out;
     }
     QQuickWindow *gettingStarted() const
     {
@@ -175,6 +264,7 @@ class ColdStartTests : public QObject {
 private slots:
     void cleanup()
     {
+        incubation.reset();
         engine.reset();
         application.reset();
         dir.reset();
@@ -205,6 +295,164 @@ private slots:
         QTRY_VERIFY(firstFrame.seen);
         QVERIFY2(!openBeforeTheFrame, "the setup opened before the main window's first frame");
         QTRY_VERIFY(gettingStarted());
+    }
+
+    void anIncubatedMainIsShownOnlyOnceComplete()
+    {
+        prepare();
+        QStringList steps;
+        incubate({.created =
+                      [&](QQuickWindow &created) {
+                          steps << QStringLiteral("created");
+                          QVERIFY(!created.isVisible());
+                      },
+                  .complete =
+                      [&](QQuickWindow &complete) {
+                          steps << QStringLiteral("complete");
+                          QVERIFY(!complete.isVisible());
+                          QVERIFY(!complete.property("framed").toBool());
+                      }});
+        QVERIFY(window);
+        QCOMPARE(steps, (QStringList{QStringLiteral("created"), QStringLiteral("complete")}));
+        QVERIFY(window->isVisible());
+        QTRY_VERIFY(window->property("framed").toBool());
+    }
+
+    void anIncubatedMainIsBuiltLikeASynchronousOne()
+    {
+        load();
+        QStringList synchronous;
+        namesAtFirstFrame(*window, synchronous);
+        QTRY_VERIFY_WITH_TIMEOUT(!synchronous.isEmpty(), 20000);
+        QVERIFY(synchronous.size() > 500);
+        cleanup();
+
+        prepare();
+        QStringList incubated;
+        QStringList loading;
+        incubate({.complete = [&](QQuickWindow &complete) {
+            loading = loadersStillLoading(&complete);
+            namesAtFirstFrame(complete, incubated);
+        }});
+        QVERIFY2(loading.isEmpty(), qPrintable(loading.join(QStringLiteral(", "))));
+        QTRY_VERIFY_WITH_TIMEOUT(!incubated.isEmpty(), 20000);
+        const QStringList missing = only(synchronous, incubated);
+        const QStringList extra = only(incubated, synchronous);
+        QVERIFY2(missing.isEmpty() && extra.isEmpty(),
+                 qPrintable(QStringLiteral("missing: %1; extra: %2")
+                                .arg(missing.join(QStringLiteral(", ")), extra.join(QStringLiteral(", ")))));
+    }
+
+    void gettingStartedOpensAfterTheFirstFrameOfAnIncubatedMain()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("TypeError")));
+        prepare(true);
+        QVERIFY(application->gettingStartedDue());
+        bool openBeforeTheFrame = false;
+        std::unique_ptr<FirstFrame> firstFrame;
+        incubate({.complete = [&](QQuickWindow &complete) {
+            firstFrame = std::make_unique<FirstFrame>(&complete, [&] { openBeforeTheFrame = gettingStarted() != nullptr; });
+        }});
+        QVERIFY(firstFrame);
+        QTRY_VERIFY(firstFrame->seen);
+        QVERIFY2(!openBeforeTheFrame, "the setup opened before the main window's first frame");
+        QTRY_VERIFY(gettingStarted());
+    }
+
+    void aSavedLayoutLeavesAnIncubatedMainHiddenUntilComplete()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("TypeError")));
+        load(true);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        QVERIFY(application->workspaceLayout().save());
+        const QString layout = dir->filePath(QStringLiteral("layout.json"));
+        QTRY_VERIFY(QFileInfo::exists(layout));
+        reopen(true);
+        QVERIFY(application->gettingStartedDue());
+
+        bool completed = false;
+        int shownBeforeComplete = 0;
+        incubate({.created =
+                      [&](QQuickWindow &created) {
+                          QObject::connect(&created, &QWindow::visibleChanged, application.get(), [&](bool shown) {
+                              if (shown && !completed)
+                                  ++shownBeforeComplete;
+                          });
+                      },
+                  .complete = [&](QQuickWindow &) { completed = true; }});
+        if (QTest::currentTestFailed())
+            return;
+        QCOMPARE(shownBeforeComplete, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(gettingStarted(), 10000);
+    }
+
+    void aFileForwardedWhileMainIncubatesOpensInIt()
+    {
+        prepare();
+        const QString path = writeAss(dir->filePath(QStringLiteral("forwarded.ass")));
+        QVERIFY(!path.isEmpty());
+        app::ForwardedLaunches forwarded(*application);
+        bool takenWhileIncubating = false;
+        QStringList titlesAtCompletion;
+        incubate({.created =
+                      [&](QQuickWindow &created) {
+                          takenWhileIncubating = !created.isVisible();
+                          forwarded.take({QStringList{path}, QString()});
+                      },
+                  .complete =
+                      [&](QQuickWindow &complete) {
+                          titlesAtCompletion = titles();
+                          forwarded.setWindow(&complete);
+                      }});
+        QVERIFY(window);
+        QVERIFY(takenWhileIncubating);
+        QVERIFY2(!titlesAtCompletion.contains(QStringLiteral("forwarded.ass")), qPrintable(titlesAtCompletion.join(u',')));
+        QTRY_VERIFY_WITH_TIMEOUT(titles().contains(QStringLiteral("forwarded.ass")), 10000);
+    }
+
+    void aPanelAPluginShowsAtStartOpensInAnIncubatedMain()
+    {
+        prepare(false, [this](app::Application::Options &options) {
+            const auto put = [this](const QString &path, const QByteArray &bytes) {
+                QDir().mkpath(QFileInfo(dir->filePath(path)).absolutePath());
+                QFile file(dir->filePath(path));
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                file.write(bytes);
+            };
+            put(QStringLiteral("plugins/com.example.shows/hikari-plugin.json"), R"({"id": "com.example.shows", "name": "Shows",
+                "version": "1.0.0", "api": 1, "main": "main.lua", "authors": ["Ana"],
+                "contributes": {"panels": [{"id": "notes", "title": "Notes", "area": "bottom"}]}})");
+            put(QStringLiteral("plugins/com.example.shows/main.lua"), "hikari.panels.show('notes')\n");
+            put(QStringLiteral("plugins.json"), R"({"format": 1, "plugins": {"com.example.shows": {"version": "1.0.0", "enabled": true}}})");
+            options.plugins = {dir->filePath(QStringLiteral("plugins")), dir->filePath(QStringLiteral("plugin-data")),
+                               dir->filePath(QStringLiteral("plugin-cache")), dir->filePath(QStringLiteral("plugins.json"))};
+            options.pluginHelper = QStringLiteral(HIKARI_PLUGIN_HELPER);
+            options.startServicesAfterMainWindow = true;
+        });
+        incubate({});
+        QVERIFY(window);
+        const QString dock = QStringLiteral("pluginDock_plugin:com.example.shows/notes");
+        QObject *notes = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((notes = window->findChild<QObject *>(dock)) && notes->property("isOpen").toBool(), 15000);
+    }
+
+    void theMcpServerListensOnlyOnceTheIncubatedMainHasLoaded()
+    {
+        prepare(false, [](app::Application::Options &options) { options.startServicesAfterMainWindow = true; });
+        application->settingsStore()->set(app::AiFeatures::kOffSetting, false);
+        application->settingsStore()->set(app::AiMcp::kSetting, true);
+        auto *mcp = qobject_cast<app::AiMcp *>(application->aiSettings()->mcp());
+        QVERIFY(mcp);
+        QVERIFY(!mcp->server());
+        bool listeningWhileIncubating = true;
+        bool listeningOnceLoaded = false;
+        incubate({.created = [&](QQuickWindow &) { listeningWhileIncubating = mcp->server() != nullptr; },
+                  .complete = [&](QQuickWindow &) { listeningOnceLoaded = mcp->server() != nullptr; }});
+        QVERIFY(window);
+        QVERIFY(!listeningWhileIncubating);
+        QVERIFY(listeningOnceLoaded);
+        QVERIFY(!mcp->server()->socketName().isEmpty());
     }
 
     void theCommandPalettesFirstOpenBuildsNoMenu()

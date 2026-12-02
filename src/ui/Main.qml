@@ -9607,6 +9607,7 @@ ApplicationWindow {
             root.defaultLayout()
         }
     }
+    property bool building: false
     property bool arrangementSettled: false
     function settleArrangement() {
         if (root.arrangementSettled)
@@ -9629,7 +9630,7 @@ ApplicationWindow {
     onFrameSwapped: settleArrangement()
     Timer { // a hidden window swaps no frames
         interval: 1000
-        running: !root.arrangementSettled
+        running: !root.arrangementSettled && !root.building
         onTriggered: root.settleArrangement()
     }
     Timer {
