@@ -10356,6 +10356,14 @@ Failed to copy %2 fonts.</source>
         <translation>ลบ</translation>
     </message>
     <message>
+        <source>Bypass</source>
+        <translation>ข้าม</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>ย่อ</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>จัดกลุ่ม</translation>
     </message>
@@ -14190,6 +14198,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>ถูกข้าม</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>ซูมออก</translation>
     </message>
@@ -14500,6 +14512,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>ตัดการเชื่อมต่อทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>ข้าม</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>ย่อ</translation>
     </message>
     <message>
         <source>Group</source>

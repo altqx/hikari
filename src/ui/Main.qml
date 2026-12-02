@@ -9030,7 +9030,10 @@ ApplicationWindow {
                     id: gridHeaderTools
                     objectName: "gridHeaderTools"
                     spacing: 8
+                    readonly property real leastWidth: gridFilterField.Layout.minimumWidth
+                        + (root.translationMode && root.shell.hasEditingTarget ? spacing + gridTranslationProgress.implicitWidth : 0)
                     GridFilterField {
+                        id: gridFilterField
                         shell: root.shell
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
@@ -9043,6 +9046,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
+                        id: gridTranslationProgress
                         objectName: "gridTranslationProgress"
                         visible: root.translationMode && root.shell.hasEditingTarget
                         //: %1 is the translated lines; %n all the lines that aren't comments.

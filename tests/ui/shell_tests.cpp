@@ -670,6 +670,7 @@ class ShellTest : public QObject {
 
     QTemporaryDir dir;
     QTemporaryDir noLegacyHere;
+    QTranslator shotEnglish;
     QString episode, original;
     app::Application *application = nullptr;
     QQmlApplicationEngine *engine = nullptr;
@@ -1146,6 +1147,11 @@ class ShellTest : public QObject {
         return QColor(shot.pixel(int(std::floor(p.x())), int(std::floor(p.y()))));
     }
 
+    static bool isScreenshotTest(const char *testFunction)
+    {
+        return QByteArrayView(testFunction).endsWith("Screenshots");
+    }
+
 private slots:
     void initTestCase()
     {
@@ -1158,6 +1164,10 @@ private slots:
     }
     void init()
     {
+        if (isScreenshotTest(QTest::currentTestFunction())) {
+            QVERIFY(shotEnglish.load(QStringLiteral(HIKARI_EN_CATALOG)));
+            QCoreApplication::installTranslator(&shotEnglish);
+        }
         episode = writeFile(dir, "episode.ass",
                             "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,first\n"
                             "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,second\n");
@@ -1172,6 +1182,7 @@ private slots:
         delete application;
         engine = nullptr;
         application = nullptr;
+        QCoreApplication::removeTranslator(&shotEnglish);
         removeTestFolders();
     }
 
@@ -2160,10 +2171,6 @@ private slots:
         QQuickItem *filter = stylesFilter();
         QVERIFY(filter);
         filter->setProperty("text", QStringLiteral("Default"));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->tagButtons().add(QStringLiteral("Blur"), QStringLiteral("\\blur2"), 0));
         const auto grab = [&](const QString &name) {
             QTest::qWait(300);
@@ -2317,10 +2324,6 @@ private slots:
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
         auto *root = engine->rootObjects().first();
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->tagButtons().add(QStringLiteral("Blur"), QStringLiteral("\\blur2"), 0));
         const auto grab = [&](const QString &name) {
             QTest::qWait(300);
@@ -11985,10 +11988,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         application->setAskForBadResolution(false);
         const QString path = dir.filePath(QStringLiteral("interpolate-shots.ass"));
         {
@@ -12326,10 +12325,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         application->setAskForBadResolution(false);
         const QString path = dir.filePath(QStringLiteral("motion-shots.ass"));
         {
@@ -15686,10 +15681,6 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QTemporaryDir home;
         QVERIFY(home.isValid());
         writeDictionary(home.path());
@@ -17634,10 +17625,6 @@ private slots:
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("dark")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         QVERIFY(application->openFile(episode));
         showShiftTimes();
         showPostprocessor();
@@ -19594,6 +19581,71 @@ private slots:
             effects.setSelection({QStringLiteral("palette")});
             QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
             save(QStringLiteral("cards-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
+    void nodeGraphBypassAndCollapseScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_BYPASS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_BYPASS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne5b-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-5b.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        effects.setBypassed({QStringLiteral("palette")}, true);
+        effects.setCollapsed({QStringLiteral("place")}, true);
+        QTRY_VERIFY(visualItem("nodeBypassed_palette") && visualItem("nodeBypassed_palette")->isVisible());
+        const auto cardPoint = [&](const QString &id) {
+            QVariant at;
+            QMetaObject::invokeMethod(canvas, "cardPoint", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, id));
+            return at.toPointF();
+        };
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({});
+            save(QStringLiteral("cards-") + code);
+            effects.setSelection({QStringLiteral("palette")});
+            save(QStringLiteral("chosen-") + code);
+            QVERIFY(QMetaObject::invokeMethod(menus, "openNode", Q_ARG(QVariant, QStringList{QStringLiteral("palette")}),
+                                              Q_ARG(QVariant, cardPoint(QStringLiteral("palette")))));
+            auto *menu = item<QObject>("nodeMenu");
+            QTRY_VERIFY(menu->property("visible").toBool());
+            save(QStringLiteral("node-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
         }
         QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
@@ -33075,10 +33127,6 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        QTranslator english;
-        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
-        QCoreApplication::installTranslator(&english);
-        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
         const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
         auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
         QVERIFY(action);
@@ -41102,7 +41150,7 @@ private slots:
         QCOMPARE(application->settingsStore()->list("shortcuts.hotkeys"), QStringList{QStringLiteral("GLOBAL_SAVE_SUBS G=Ctrl-S")});
     }
 
-    void popupScreenshotsPu4()
+    void pu4Screenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
         if (out.isEmpty())
