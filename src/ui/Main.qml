@@ -11515,6 +11515,7 @@ ApplicationWindow {
                 shellWindow: root.shellWindow
                 notices: root.notices
                 hotkeys: root.hotkeys
+                menuCommands: root.appMenuCommands
                 updates: root.updates
                 crashReports: root.crashReports
                 ai: root.aiSettings
@@ -12345,6 +12346,26 @@ ApplicationWindow {
     function buildMenus() {
         const built = root.buildAppMenus()
         return ShellMenus.buildAll(root) || built
+    }
+    function appMenuCommands() {
+        root.buildAppMenus()
+        const symbolOf = new Map()
+        const actions = root.globalActions()
+        for (const s in actions)
+            symbolOf.set(actions[s], s)
+        const out = []
+        const walk = menu => {
+            for (let i = 0; i < menu.count; ++i) {
+                const item = menu.itemAt(i)
+                if (item?.subMenu)
+                    walk(item.subMenu)
+                else if (item && (item.command || symbolOf.has(item.action)))
+                    out.push(item.command || symbolOf.get(item.action))
+            }
+        }
+        for (let i = 0; i < appMenus.count; ++i)
+            walk(appMenus.menuAt(i))
+        return out
     }
     Item {
         id: unplacedMenuRows
