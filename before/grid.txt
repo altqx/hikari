@@ -1,0 +1,55 @@
+0	Subtitles Move lines down	Alt-Down
+1	Subtitles Move lines up	Alt-Up
+2	Subtitles Split lines every N frames or seconds…	
+3	Subtitles Split lines at tag blocks	
+4	Subtitles Set new FPS…	
+5	Subtitles Set FPS from video	
+6	Subtitles Copy columns	Ctrl-Shift-C
+7	Subtitles Paste columns	Ctrl-Shift-V
+8	Subtitles Make times continuous with the next line	
+9	Subtitles Make times continuous with the previous line	
+10	Subtitles Import subtitles from MKV…	
+11	Subtitles Translation matching…	
+12	Subtitles Paste translation from a file…	
+13	Subtitles Make line group	
+14	Subtitles Ignore filtering in some actions	
+15	Subtitles Do not reset previous filtering	
+16	Subtitles Reverse filtering	
+17	Subtitles Filter after loading subtitles	
+18	Subtitles Filter	
+19	Subtitles Show untranslated	
+20	Subtitles Show unconfirmed	
+21	Subtitles Hide comments	
+22	Subtitles Filtering: hide selected lines	
+23	Subtitles Hide lines with styles	
+24	Subtitles Turn off filtering	
+25	Subtitles Hide selected lines	
+26	Subtitles Show subtitles preview	Ctrl-Q
+27	Subtitles Join lines and keep last	
+28	Subtitles Join lines and keep first	
+29	Subtitles Join lines	
+30	Subtitles Duplicate lines	Ctrl-D
+31	Subtitles Swap lines	
+32	Subtitles Split lines by wraps	
+33	Subtitles Split lines into words	
+34	Subtitles Split lines into characters	
+35	Subtitles Split lines into frames	
+36	Subtitles Split line at video time	
+37	Subtitles Select all lines visible on video	
+38	Subtitles Insert after with video frame time	
+39	Subtitles Insert before with video frame time	
+40	Subtitles Insert after with video time	
+41	Subtitles Insert before with video time	
+42	Subtitles Insert after	
+43	Subtitles Insert before	
+44	Subtitles Hide line wraps	
+45	Subtitles Hide characters per second	
+46	Subtitles Hide effect	
+47	Subtitles Hide vertical margin	
+48	Subtitles Hide right margin	
+49	Subtitles Hide left margin	
+50	Subtitles Hide actor	
+51	Subtitles Hide style	
+52	Subtitles Hide end time	
+53	Subtitles Hide start time	
+54	Subtitles Hide layer	

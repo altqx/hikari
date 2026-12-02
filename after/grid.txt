@@ -1,0 +1,55 @@
+0	Subtitles Insert before	
+1	Subtitles Insert after	
+2	Subtitles Insert before with video time	
+3	Subtitles Insert after with video time	
+4	Subtitles Insert before with video frame time	
+5	Subtitles Insert after with video frame time	
+6	Subtitles Duplicate lines	Ctrl-D
+7	Subtitles Swap lines	
+8	Subtitles Move lines up	Alt-Up
+9	Subtitles Move lines down	Alt-Down
+10	Subtitles Join lines	
+11	Subtitles Join lines and keep first	
+12	Subtitles Join lines and keep last	
+13	Subtitles Make line group	
+14	Subtitles Split line at video time	
+15	Subtitles Split lines into frames	
+16	Subtitles Split lines into characters	
+17	Subtitles Split lines into words	
+18	Subtitles Split lines by wraps	
+19	Subtitles Split lines at tag blocks	
+20	Subtitles Split lines every N frames or seconds…	
+21	Subtitles Make times continuous with the previous line	
+22	Subtitles Make times continuous with the next line	
+23	Subtitles Set FPS from video	
+24	Subtitles Set new FPS…	
+25	Subtitles Copy columns	Ctrl-Shift-C
+26	Subtitles Paste columns	Ctrl-Shift-V
+27	Subtitles Paste translation from a file…	
+28	Subtitles Translation matching…	
+29	Subtitles Import subtitles from MKV…	
+30	Subtitles Select all lines visible on video	
+31	Subtitles Filter	
+32	Subtitles Turn off filtering	
+33	Subtitles Hide selected lines	
+34	Subtitles Filtering: hide selected lines	
+35	Subtitles Hide lines with styles	
+36	Subtitles Hide comments	
+37	Subtitles Show unconfirmed	
+38	Subtitles Show untranslated	
+39	Subtitles Reverse filtering	
+40	Subtitles Filter after loading subtitles	
+41	Subtitles Do not reset previous filtering	
+42	Subtitles Ignore filtering in some actions	
+43	Subtitles Show subtitles preview	Ctrl-Q
+44	Subtitles Hide layer	
+45	Subtitles Hide start time	
+46	Subtitles Hide end time	
+47	Subtitles Hide style	
+48	Subtitles Hide actor	
+49	Subtitles Hide left margin	
+50	Subtitles Hide right margin	
+51	Subtitles Hide vertical margin	
+52	Subtitles Hide effect	
+53	Subtitles Hide characters per second	
+54	Subtitles Hide line wraps	

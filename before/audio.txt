@@ -1,0 +1,31 @@
+0	Audio Commit and use the default timing for the next line	
+1	Audio Go to selection end	
+2	Audio Go to selection start	
+3	Audio Faster	]
+4	Audio Slower	[
+5	Audio Tap to time	Y
+6	Audio Switch long syllables between \k and \kf	Shift-K
+7	Audio Split syllable at the cursor	K
+8	Audio Add lead-out	V
+9	Audio Add lead-in	C
+10	Audio Go to selection	B
+11	Audio Scroll left	A
+12	Audio Scroll right	F
+13	Audio Play to the end	T
+14	Audio Play the last 500 ms	D
+15	Audio Play the first 500 ms	E
+16	Audio Play 500 ms after the end	W
+17	Audio Play 500 ms before the start	Q
+18	Audio Play after the mark	Num .
+19	Audio Play before the mark	Num 0
+20	Audio Stop	H
+21	Audio Next line	Right
+22	Audio Previous line	Left
+23	Audio Play line	Up
+24	Audio Play	Down
+25	Audio Apply changes	Enter
+26	Audio Next line alt	X
+27	Audio Previous line alt	Z
+28	Audio Play line alt	R
+29	Audio Play alt	S
+30	Audio Apply changes alt	G

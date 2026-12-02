@@ -1,0 +1,452 @@
+0	Global Open subtitles…	Ctrl-O
+1	Global Open video…	Ctrl-Shift-O
+2	Global Open folder…	
+3	Global Quick Open…	Ctrl-P
+4	Global Reopen with encoding…	
+5	Global Import lyrics…	
+6	Global Import text…	
+7	Global Save	Ctrl-S
+8	Global Save as…	Ctrl-Shift-S
+9	Global Save all	
+10	Global Save translation…	
+11	Global Export as…	
+12	Global Name new files after the video	
+13	Global Open autosave…	
+14	Global Delete old autosaves…	
+15	Global Load last session	
+16	Global Load session from file…	
+17	Global Save session to file…	
+18	Global Remove subtitles from the editor	
+19	Global Close tab	Ctrl-W
+20	Global Close project	
+21	Global Settings	
+22	Global Close window	Alt-F4
+23	Global Exit	
+24	Global Undo	Ctrl-Z
+25	Global Redo	Ctrl-Y
+26	Global Undo to last save	
+27	Global History	Ctrl-Shift-H
+28	Global Find…	Ctrl-F
+29	Global Replace…	Ctrl-H
+30	Global Find next	F3
+31	Global Find previous	Shift-F3
+32	Global Select lines…	
+33	Global Sort all lines by start time	
+34	Global Sort all lines by end time	
+35	Global Sort all lines by style	
+36	Global Sort all lines by actor	
+37	Global Sort all lines by effect	
+38	Global Sort all lines by layer	
+39	Global Sort all lines by text	
+40	Global Sort all lines by text without tags	
+41	Global Sort selected lines by start time	
+42	Global Sort selected lines by end time	
+43	Global Sort selected lines by style	
+44	Global Sort selected lines by actor	
+45	Global Sort selected lines by effect	
+46	Global Sort selected lines by layer	
+47	Global Sort selected lines by text	
+48	Global Sort selected lines by text without tags	
+49	Global Insert hard space	Ctrl-Shift-Space
+50	Global Shift times…	Ctrl-I
+51	Global Timing postprocessor…	
+52	Global Snap to the scene	
+53	Global Snap start to the previous keyframe	
+54	Global Snap start to the next keyframe	
+55	Global Snap end to the previous keyframe	
+56	Global Snap end to the next keyframe	
+57	Global Add lead-in to the selected lines	
+58	Global Remove lead-in from the selected lines	
+59	Global Add lead-out to the selected lines	
+60	Global Remove lead-out from the selected lines	
+61	Global Move start one frame earlier	
+62	Global Move start one frame later	
+63	Global Move end one frame earlier	
+64	Global Move end one frame later	
+65	Global Lengthen and shift what follows	
+66	Global Shorten and shift what follows	
+67	Global Extend the previous line to this start	
+68	Global Extend the next line to this end	
+69	Global Timing assistant	
+70	Global Accept the timing assistant’s suggestion	
+71	Global Blur and glow layers…	
+72	Global Build layers with the last values	
+73	Global Typesetting graph…	Ctrl-Shift-G
+74	Global Style manager	Ctrl-M
+75	Global Script properties	
+76	Global Collect fonts…	
+77	Global Attachments…	
+78	Global Resample subtitles…	
+79	Global Convert Aegisub folds to line groups	
+80	Global Check spelling	
+81	Global Check karaoke	
+82	Global Kanji timer	
+83	Global QC notes	
+84	Global Translation mode	
+85	Global Open dummy video…	
+86	Global Reload video	
+87	Global Open keyframes…	
+88	Global Save keyframes…	
+89	Global Close keyframes	
+90	Global Open timecodes…	
+91	Global Save timecodes…	
+92	Global Close timecodes	
+93	Global Play or pause	Alt-Space
+94	Global Go to previous frame	Left
+95	Global Go to next frame	Right
+96	Global Go to previous keyframe	
+97	Global Go to next keyframe	
+98	Global Go to start time of line	
+99	Global Go to end time of line	
+100	Global Previous subtitle boundary	Ctrl-Shift-Left
+101	Global Next subtitle boundary	Ctrl-Shift-Right
+102	Global Jump to	Ctrl-G
+103	Global Set start time from video	Ctrl-Left
+104	Global Set end time from video	Ctrl-Right
+105	Global Shift selected lines by frames: start at video	
+106	Global Shift selected lines by frames: end at video	
+107	Global Shift following lines by frames: start at video	
+108	Global Shift following lines by frames: end at video	
+109	Global Centre times within frames	
+110	Global Align to video…	
+111	Global Track colour…	
+112	Global Find fade…	
+113	Global Apply motion data…	
+114	Global Apply Power-Pin data…	
+115	Global Copy motion data from lines	
+116	Global Copy Power-Pin data from lines	
+117	Global Extend tracked lines…	
+118	Global Extrapolate \move to the line	
+119	Global Revert motion data	
+120	Global Zoom video	
+121	Global Reset zoom and pan	
+122	Global Zoom to fit	
+123	Global Zoom 50 %	
+124	Global Zoom 100 %	
+125	Global Zoom 200 %	
+126	Global Zoom to 1:1 device pixels	
+127	Global Zoom in	Ctrl-Num +
+128	Global Zoom out	Ctrl-Num -
+129	Global Render cost	
+130	Global Video details	
+131	Global Open audio…	
+132	Global Open audio from video	
+133	Global Reload audio	
+134	Global Close audio	
+135	Global Save audio of selected lines…	
+136	Global Set audio position to video time	
+137	Global Set audio mark to video time	
+138	Global Apply the audio selection and end the previous line there	
+139	Global Load script…	
+140	Global Refresh autoload scripts	
+141	Global Run the last loaded script	
+142	Global Run the last macro again	
+143	Global Repeat last run	
+144	Global Plugins	
+145	Global Command palette…	Ctrl-Shift-P
+146	Global Lock layout	
+147	Global Toggle left side bar	Ctrl-Alt-B
+148	Global Toggle right side bar	
+149	Global Swap side bars	
+150	Global Explorer	
+151	Global Node effects	Ctrl-Shift-E
+152	Global Full screen typesetting	
+153	Global Show tags in the Grid	
+154	Global Replace tags in the Grid with a symbol	
+155	Global Hide tags in the Grid	
+156	Global Mark lines on the current frame	
+157	Global Hide tags in the line editor	
+158	Global Getting started	
+159	Global User guide	F1
+160	Global Report an issue…	
+161	Global Check for updates	
+162	Global About	
+163	Global Credits	
+164	Global Open new tab	Ctrl-T
+165	Global Previous tab	Ctrl-PgUp
+166	Global Next tab	Ctrl-PgDn
+167	Global Move tab to new window	
+168	Global Move tab to window	
+169	Global Import settings…	
+170	Global Previous line	Ctrl-Up
+171	Global Next line	Ctrl-Down
+172	Global Select line at current video position	F2
+173	Global Delete line	Shift-Delete
+174	Global Delete text	Alt-Delete
+175	Global Delete text, keep tags	
+176	Global Merge with previous line	F4
+177	Global Merge with next line	F5
+178	Global Split by karaoke syllables	
+179	Global Join as karaoke	
+180	Global Remove tags…	
+181	Global Interpolate across lines…	
+182	Global Swap dialogue alternatives	
+183	Global Insert balanced break	
+184	Global Move break left	
+185	Global Move break right	
+186	Global Remove breaks	
+187	Global Wrap only at \N (\q2)	
+188	Global Change case to lowercase	
+189	Global Change case to UPPERCASE	
+190	Global Change case to Title Case	
+191	Global Change case to Sentence case	
+192	Global Change text to full-width	
+193	Global Change text to half-width	
+194	Global Cycle \blur back	
+195	Global Cycle \blur	
+196	Global Cycle \bord back	
+197	Global Cycle \bord	
+198	Global Cycle \shad back	
+199	Global Cycle \shad	
+200	Global Cycle \alpha back	
+201	Global Cycle \alpha	
+202	Global Cycle \an back	
+203	Global Cycle \an	
+204	Global Cycle \fsp back	
+205	Global Cycle \fsp	
+206	Global Change alignment to bottom left (\an1), keep position	
+207	Global Change alignment to bottom centre (\an2), keep position	
+208	Global Change alignment to bottom right (\an3), keep position	
+209	Global Change alignment to middle left (\an4), keep position	
+210	Global Change alignment to middle centre (\an5), keep position	
+211	Global Change alignment to middle right (\an6), keep position	
+212	Global Change alignment to top left (\an7), keep position	
+213	Global Change alignment to top centre (\an8), keep position	
+214	Global Change alignment to top right (\an9), keep position	
+215	Global Align left edges	
+216	Global Align centres	
+217	Global Align right edges	
+218	Global Align top edges	
+219	Global Align middles	
+220	Global Align bottom edges	
+221	Global Distribute horizontally	
+222	Global Distribute vertically	
+223	Global Margins to position	
+224	Global Position to margins	
+225	Global Clean styles of ASS file	
+226	Global Quick fix	Alt-Enter
+227	Global Change start time to nearest keyframe	Shift-Left
+228	Global Change end time to nearest keyframe	Shift-Right
+229	Global Phantom: keep the start aligned	
+230	Global Phantom: keep the end aligned	
+231	Global Shift times with the last values	
+232	Global Timing postprocessor with the last values	
+233	Global Play active line	
+234	Global Cycle tags in the Grid	
+235	Global Add QC note…	
+236	Global Previous QC note	
+237	Global Next QC note	
+238	Global Clear command history	
+239	Subtitles Insert before	
+240	Subtitles Insert after	
+241	Subtitles Insert before with video time	
+242	Subtitles Insert after with video time	
+243	Subtitles Insert before with video frame time	
+244	Subtitles Insert after with video frame time	
+245	Subtitles Duplicate lines	Ctrl-D
+246	Subtitles Swap lines	
+247	Subtitles Move lines up	Alt-Up
+248	Subtitles Move lines down	Alt-Down
+249	Subtitles Join lines	
+250	Subtitles Join lines and keep first	
+251	Subtitles Join lines and keep last	
+252	Subtitles Make line group	
+253	Subtitles Split line at video time	
+254	Subtitles Split lines into frames	
+255	Subtitles Split lines into characters	
+256	Subtitles Split lines into words	
+257	Subtitles Split lines by wraps	
+258	Subtitles Split lines at tag blocks	
+259	Subtitles Split lines every N frames or seconds…	
+260	Subtitles Make times continuous with the previous line	
+261	Subtitles Make times continuous with the next line	
+262	Subtitles Set FPS from video	
+263	Subtitles Set new FPS…	
+264	Subtitles Copy columns	Ctrl-Shift-C
+265	Subtitles Paste columns	Ctrl-Shift-V
+266	Subtitles Paste translation from a file…	
+267	Subtitles Translation matching…	
+268	Subtitles Import subtitles from MKV…	
+269	Subtitles Select all lines visible on video	
+270	Subtitles Filter	
+271	Subtitles Turn off filtering	
+272	Subtitles Hide selected lines	
+273	Subtitles Filtering: hide selected lines	
+274	Subtitles Hide lines with styles	
+275	Subtitles Hide comments	
+276	Subtitles Show unconfirmed	
+277	Subtitles Show untranslated	
+278	Subtitles Reverse filtering	
+279	Subtitles Filter after loading subtitles	
+280	Subtitles Do not reset previous filtering	
+281	Subtitles Ignore filtering in some actions	
+282	Subtitles Show subtitles preview	Ctrl-Q
+283	Subtitles Hide layer	
+284	Subtitles Hide start time	
+285	Subtitles Hide end time	
+286	Subtitles Hide style	
+287	Subtitles Hide actor	
+288	Subtitles Hide left margin	
+289	Subtitles Hide right margin	
+290	Subtitles Hide vertical margin	
+291	Subtitles Hide effect	
+292	Subtitles Hide characters per second	
+293	Subtitles Hide line wraps	
+294	Editor Apply changes	Ctrl-Enter
+295	Editor Apply the changes and go to the next line	Enter
+296	Editor Mark as unconfirmed and go to the next line	Alt-Down
+297	Editor Next unconfirmed line	Ctrl-D
+298	Editor Next untranslated line	Ctrl-R
+299	Editor Show the line as it was	
+300	Editor Revert the line	
+301	Editor Insert the line as it was	
+302	Editor Split at the cursor, estimating times	Ctrl-Alt-Enter
+303	Editor Split at the cursor, keeping times	
+304	Editor Split at the cursor, at the video frame	
+305	Editor Add bold	Ctrl-B
+306	Editor Add italic	Ctrl-I
+307	Editor Underline	
+308	Editor Strikethrough	
+309	Editor Choose font…	
+310	Editor Primary colour	
+311	Editor Secondary colour for karaoke	
+312	Editor Border colour	
+313	Editor Shadow colour	
+314	Editor Add line wrap	Shift-Enter
+315	Editor Insert difference from the start	Ctrl-,
+316	Editor Insert difference to the end	Ctrl-.
+317	Editor Paste all	
+318	Editor Paste the selected text	
+319	Editor Trigger completion	Ctrl-Space
+320	Editor Hide original	
+321	Editor Place run 1	Alt-1
+322	Editor Place run 2	Alt-2
+323	Editor Place run 3	Alt-3
+324	Editor Place run 4	Alt-4
+325	Editor Place run 5	Alt-5
+326	Editor Place run 6	Alt-6
+327	Editor Place run 7	Alt-7
+328	Editor Place run 8	Alt-8
+329	Editor Place run 9	Alt-9
+330	Editor Place the next run	
+331	Editor First tag button	
+332	Editor Second tag button	
+333	Editor Third tag button	
+334	Editor 4th tag button	
+335	Editor 5th tag button	
+336	Editor 6th tag button	
+337	Editor 7th tag button	
+338	Editor 8th tag button	
+339	Editor 9th tag button	
+340	Editor 10th tag button	
+341	Editor 11th tag button	
+342	Editor 12th tag button	
+343	Editor 13th tag button	
+344	Editor 14th tag button	
+345	Editor 15th tag button	
+346	Editor 16th tag button	
+347	Editor 17th tag button	
+348	Editor 18th tag button	
+349	Editor 19th tag button	
+350	Editor 20th tag button	
+351	Video Play or pause	Space
+352	Video Stop	
+353	Video 5 seconds backward	;
+354	Video 5 seconds forward	L
+355	Video 1 minute backward	Down
+356	Video 1 minute forward	Up
+357	Video Previous chapter	N
+358	Video Next chapter	M
+359	Video Previous file	,
+360	Video Next file	.
+361	Video Volume down	Num 0
+362	Video Volume up	Num .
+363	Video Progress bar	
+364	Video Full screen	
+365	Video Full screen bar: when the pointer moves / always / never	Tab
+366	Video Change aspect ratio…	
+367	Video Unload video	
+368	Video Save frame as PNG	
+369	Video Copy frame to clipboard	
+370	Video Save frame with subtitles as PNG	
+371	Video Copy frame with subtitles to clipboard	
+372	Video Save subtitles as PNG	
+373	Video Copy subtitles to clipboard	
+374	Video Position pointer	X
+375	Video Text positioning	P
+376	Video Text moving	G
+377	Video Text scaling	S
+378	Video Text Z rotation	R
+379	Video Text X / Y rotation	T
+380	Video Perspective	Q
+381	Video Rectangle clipping	C
+382	Video Vector clipping	V
+383	Video Vector drawing	D
+384	Video Position shifter	A
+385	Video Hydra	H
+386	Video Gradient	W
+387	Video Text on path	
+388	Video Vector clip: move points	
+389	Video Vector clip: add line	
+390	Video Vector clip: add Bézier curve	
+391	Video Vector clip: add B-spline	
+392	Video Vector clip: add separate point	
+393	Video Vector clip: delete point	
+394	Video Vector clip: freehand	
+395	Video Vector clip: invert	
+396	Audio Play	Down
+397	Audio Play alt	S
+398	Audio Play line	Up
+399	Audio Play line alt	R
+400	Audio Stop	H
+401	Audio Play before the mark	Num 0
+402	Audio Play after the mark	Num .
+403	Audio Play 500 ms before the start	Q
+404	Audio Play 500 ms after the end	W
+405	Audio Play the first 500 ms	E
+406	Audio Play the last 500 ms	D
+407	Audio Play to the end	T
+408	Audio Slower	[
+409	Audio Faster	]
+410	Audio Previous line	Left
+411	Audio Previous line alt	Z
+412	Audio Next line	Right
+413	Audio Next line alt	X
+414	Audio Scroll left	A
+415	Audio Scroll right	F
+416	Audio Go to selection	B
+417	Audio Go to selection start	
+418	Audio Go to selection end	
+419	Audio Apply changes	Enter
+420	Audio Apply changes alt	G
+421	Audio Commit and use the default timing for the next line	
+422	Audio Add lead-in	C
+423	Audio Add lead-out	V
+424	Audio Split syllable at the cursor	K
+425	Audio Switch long syllables between \k and \kf	Shift-K
+426	Audio Tap to time	Y
+427	Node graph Add node…	Shift-A
+428	Node graph Copy	Ctrl-C
+429	Node graph Cut	Ctrl-X
+430	Node graph Paste	Ctrl-V
+431	Node graph Duplicate	Ctrl-D
+432	Node graph Select all	Ctrl-A
+433	Node graph Rename…	F2
+434	Node graph Delete	Delete
+435	Node graph Group	Ctrl-G
+436	Node graph Go into the group	Enter
+437	Node graph Go out of the group	Backspace
+438	Node graph Fit the graph	Home
+439	Node graph Frame the selection	F
+440	Node graph Zoom to 100 %	Ctrl-0
+441	Node graph Zoom in	Ctrl-=
+442	Node graph Zoom out	Ctrl--
+443	Node graph Select the nearest node left	Left
+444	Node graph Select the nearest node right	Right
+445	Node graph Select the nearest node up	Up
+446	Node graph Select the nearest node down	Down
+447	Node graph Move the selection left	Ctrl-Left
+448	Node graph Move the selection right	Ctrl-Right
+449	Node graph Move the selection up	Ctrl-Up
+450	Node graph Move the selection down	Ctrl-Down
+451	Node graph About this node	F1
