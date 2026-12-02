@@ -14824,6 +14824,48 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>all styles</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>บรรทัดที่เลือกไว้ %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>ไม่พบบรรทัดที่เลือกไว้ %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text, actor or time</source>
+        <translation>ข้อความ ผู้พูด หรือเวลา</translation>
+    </message>
+    <message>
+        <source>Chosen</source>
+        <translation>ที่เลือกไว้</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>แสดง</translation>
+    </message>
+    <message>
+        <source>Choose all</source>
+        <extracomment>Ticks every Line of the Style the list shows, such as &quot;Choose all Sign&quot;</extracomment>
+        <translation>เลือกทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Choose all %1</source>
+        <translation>เลือก %1 ทั้งหมด</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>ล้าง</translation>
+    </message>
+    <message>
+        <source>Use the Grid’s selection</source>
+        <translation>ใช้สิ่งที่เลือกในตาราง</translation>
+    </message>
     <message>
         <source>1 selected line</source>
         <translation type="unfinished"></translation>
@@ -14839,15 +14881,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">บรรทัด %1, %2</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>บรรทัด %1</translation>
+    </message>
+    <message>
         <source>Pick or add a graph to see the karaoke lines it applies to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No graph</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Target: selected lines</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -14931,6 +14973,17 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Replace</source>
         <translation>แทนที่</translation>
     </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>ต้นทาง: บรรทัดที่เลือกไว้ %n บรรทัด</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Apply to the chosen lines</source>
+        <translation>นำไปใช้กับบรรทัดที่เลือกไว้</translation>
+    </message>
     <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
@@ -14956,6 +15009,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Runs on every karaoke line of the graph’s style, ticked or not.</source>
+        <translation>ทำงานกับทุกบรรทัดคาราโอเกะในสไตล์ของกราฟ ไม่ว่าจะทำเครื่องหมายไว้หรือไม่</translation>
+    </message>
+    <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">นำไปใช้กับบรรทัดที่เลือก</translation>
     </message>
@@ -14974,6 +15031,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Select karaoke lines in “Source lines” first.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply to the line at the playhead</source>
+        <translation>นำไปใช้กับบรรทัดที่ตำแหน่งเล่น</translation>
     </message>
     <message>
         <source>These nodes have no form in a karaoke template, so the graph can’t be exported:</source>

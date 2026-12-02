@@ -12,7 +12,7 @@ Popup {
     readonly property real rowHeight: controller.rowHeight(field.font)
     readonly property int shownRows: Math.min(controller.rows.length, controller.maxVisible)
     readonly property bool menuOpen: optionsMenu.visible
-    readonly property real headerHeight: Math.max(rowHeight, 20)
+    readonly property real gutterWidth: Math.max(rowHeight, 20)
 
     function openOptions() {
         optionsMenu.popup(optionsButton, 0, optionsButton.height)
@@ -22,8 +22,8 @@ Popup {
     parent: field
     x: field.cursorRectangle.x
     y: field.cursorRectangle.y + field.cursorRectangle.height + 5
-    width: controller.rows.length >= 0 ? controller.popupWidth(field.font) : 0
-    height: headerHeight + rowHeight * shownRows + 2
+    width: controller.rows.length >= 0 ? controller.popupWidth(field.font) + gutterWidth : 0
+    height: Math.max(rowHeight * shownRows, gutterWidth) + 2
     padding: 1
     focus: false
     modal: false
@@ -42,8 +42,8 @@ Popup {
             objectName: popup.objectName + "OptionsButton"
             anchors.right: parent.right
             anchors.top: parent.top
-            width: popup.headerHeight
-            height: popup.headerHeight
+            width: popup.gutterWidth
+            height: popup.gutterWidth
             iconRole: "panel-menu"
             iconSize: 14
             text: qsTranslate("HikariSub.Workspace", "More options")
@@ -51,18 +51,11 @@ Popup {
             down: optionsMenu.visible
             onClicked: popup.openOptions()
         }
-        Rectangle {
-            anchors.top: optionsButton.bottom
-            width: parent.width
-            height: 1
-            color: Theme.line
-        }
         ListView {
             id: rows
             objectName: popup.objectName + "Rows"
             anchors.fill: parent
-            anchors.topMargin: popup.headerHeight + 1
-            anchors.rightMargin: scrollBar.visible ? scrollBar.width + 1 : 0
+            anchors.rightMargin: popup.gutterWidth
             model: popup.controller.rows
             interactive: false
             boundsBehavior: Flickable.StopAtBounds
@@ -114,8 +107,8 @@ Popup {
             id: scrollBar
             objectName: popup.objectName + "ScrollBar"
             orientation: Qt.Vertical
-            anchors.right: parent.right
-            anchors.top: rows.top
+            anchors.horizontalCenter: optionsButton.horizontalCenter
+            anchors.top: optionsButton.bottom
             anchors.bottom: parent.bottom
             visible: popup.controller.rows.length > popup.controller.maxVisible
             size: popup.controller.maxVisible / Math.max(1, popup.controller.rows.length)

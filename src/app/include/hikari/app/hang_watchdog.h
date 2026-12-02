@@ -12,6 +12,7 @@ class QQuickWindow;
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace hikari::app {
@@ -49,7 +50,14 @@ signals:
 private:
     struct Thread;
     struct Stacks;
+    struct Sample {
+        qint64 at = 0;
+        std::optional<qint64> cpuNs;
+        std::optional<qint64> memoryStallUs;
+    };
     void watch();
+    Sample sample(qint64 at) const;
+    void measure(crash::Record &record, const Sample &from, qint64 now) const;
     QString typeFor(bool startup, qint64 stuckMs) const;
     QList<crash::Frame> captureStack(Thread &thread);
 

@@ -1672,7 +1672,7 @@ DialogWindow {
                         textFormat: Text.PlainText
                         font: manager.fontAt(13, Font.DemiBold)
                         elide: Text.ElideRight
-                        Layout.preferredWidth: implicitWidth
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
                         Layout.minimumWidth: 40
                     }
                     Label {

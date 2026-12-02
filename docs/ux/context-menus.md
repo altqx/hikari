@@ -599,7 +599,7 @@ The total is **28 menus with 257 items**: 16 right-click entries (two of them, R
 - **Grid header.** A right-click in the header row emits `LineGrid::headerMenuRequested` and opens the column list (`gridHeaderMenu`), ticked when shown. Grid ⋯ › Columns ▸ is a second instance of the same `GridColumnsMenu` component.
 - **Grid ⋯.** `panelOptionsMenu` hosts Filtering ▸ and Columns ▸ at its top while it is open for the Grid and takes them out for any other panel. Ignore filtering joins Fold generated lines as one of the Grid's own items; an own item with a `command` takes Shift+click hotkey mapping like any other row.
 - **Line groups.** "Add N selected lines" names the Grid's selection; Ungroup sits alone after a separator.
-- **Tag buttons and the tag list.** Tag buttons take Tab focus, so the Menu key opens their menu. The tag list has a ⋯ button in its header ("Tag list options"); while the list is open, the Menu key in the Line editor opens those options instead of the text menu.
+- **Tag buttons and the tag list.** Tag buttons take Tab focus, so the Menu key opens their menu. The tag list has a ⋯ button beside its first row, with the scroll bar under it ("Tag list options"); while the list is open, the Menu key in the Line editor opens those options instead of the text menu.
 - **Menu bar.** Subtitles › Set FPS ▸ and File › Import subtitles from MKV…; `menu_bar.txt` and the docs export (paths "Grid header menu > …" and "Grid options > …") follow.
 - **Names.** GRID_PASTE_TRANSLATION is "Paste translation from a file…" and GRID_TRANSLATION_DIALOG "Translation matching…" in the menu, the hotkey list and the command search (1.3).
 

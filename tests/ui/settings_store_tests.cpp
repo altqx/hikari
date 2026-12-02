@@ -6,9 +6,11 @@
 #include "tag_buttons_controller.h"
 
 #include "hikari/application/hotkeys.h"
+#include "hikari/application/owned_file.h"
 #include "toml_file.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +21,19 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <semaphore>
+#include <thread>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 using namespace hikari;
 using hikari::ui::SettingsFiles;
@@ -391,7 +406,7 @@ private slots:
         QCOMPARE(buttons.button(0).icon, QStringLiteral("tag-bold"));
         again.reset("editor.tagButton5");
         again.reset("editor.tagButton3");
-        again.sync();
+        QVERIFY(again.sync());
         QCOMPARE(int(tomlOf(file)["editor"]["tagButton"].as_array()->size()), 1);
     }
 
@@ -883,7 +898,7 @@ private slots:
         QSaveFile replaced(file);
         QVERIFY(replaced.open(QIODevice::WriteOnly));
         replaced.write("version = 1\n\n[audio]\nvolume = 30\n");
-        QVERIFY(replaced.commit());
+        QVERIFY2(replaced.commit(), qPrintable(replaced.errorString()));
         QTRY_VERIFY(store.fileProblem().isEmpty());
         QCOMPARE(store.integer("audio.volume"), 30);
         QCOMPARE(store.integer("audio.delay"), 5);
@@ -892,6 +907,136 @@ private slots:
 
         writeAll(file, "version = 1\n\n[audio]\nvolume = 20\n");
         QTRY_COMPARE(store.integer("audio.volume"), 20);
+    }
+
+    void anotherProgramReplacesTheFileBetweenReads()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        const auto version = [](int n) { return QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8(); };
+        writeAll(file, version(0) + QByteArray(64 * 1024, '#'));
+        std::binary_semaphore saved{0};
+        std::binary_semaphore read{0};
+        int unread = 0;
+        int stale = 0;
+        std::thread reader([&] {
+            const auto path = std::filesystem::path(file.toStdU16String());
+            for (int n = 1; n <= 200; ++n) {
+                saved.acquire();
+                const auto bytes = application::readOwnedFile(path);
+                if (!bytes)
+                    ++unread;
+                else if (!QByteArray::fromStdString(*bytes).startsWith(version(n)))
+                    ++stale;
+                read.release();
+            }
+        });
+        int failed = 0;
+        QString firstError;
+        for (int n = 1; n <= 200; ++n) {
+            QSaveFile replaced(file);
+            if (!replaced.open(QIODevice::WriteOnly) || replaced.write(version(n) + QByteArray(64 * 1024, '#')) < 0 ||
+                !replaced.commit()) {
+                if (!failed++)
+                    firstError = QStringLiteral("save %1: %2").arg(n).arg(replaced.errorString());
+            }
+            saved.release();
+            read.acquire();
+        }
+        reader.join();
+        QVERIFY2(failed == 0, qPrintable(QStringLiteral("%1 of 200 saves failed; first %2").arg(failed).arg(firstError)));
+        QCOMPARE(unread, 0);
+        QCOMPARE(stale, 0);
+    }
+
+    void aReplacedFileReloadsAfterEachSave()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        store.sync();
+        for (int n = 1; n <= 20; ++n) {
+            QSaveFile replaced(file);
+            QVERIFY(replaced.open(QIODevice::WriteOnly));
+            replaced.write(QStringLiteral("version = 1\n\n[audio]\nvolume = %1\n").arg(n).toUtf8());
+            QVERIFY2(replaced.commit(), qPrintable(QStringLiteral("save %1: %2").arg(n).arg(replaced.errorString())));
+            QTest::qWait(n % 3 == 0 ? 160 : 20);
+        }
+        QTRY_COMPARE(store.integer("audio.volume"), 20);
+        QVERIFY(store.fileProblem().isEmpty());
+    }
+
+    void aSaveWaitsOutAShortHoldOnTheFile()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        QVERIFY(store.sync());
+        QVERIFY(readAll(file).contains("volume = 70"));
+        HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(file.utf16()), GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        std::thread release([held] {
+            Sleep(300);
+            CloseHandle(held);
+        });
+        store.set("audio.volume", 40);
+        QVERIFY(store.sync());
+        release.join();
+        QVERIFY(readAll(file).contains("volume = 40"));
+        QVERIFY(!QFileInfo::exists(file + QStringLiteral(".writing")));
+#else
+        QSKIP("only Windows keeps a file that is open without delete sharing from being replaced");
+#endif
+    }
+
+    void aSaveTriesAgainAfterALongerHold()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        QVERIFY(store.sync());
+        HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(file.utf16()), GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        std::thread release([held] {
+            Sleep(2000);
+            CloseHandle(held);
+        });
+        store.set("audio.volume", 40);
+        QVERIFY(!store.sync());
+        QVERIFY(readAll(file).contains("volume = 70"));
+        QTRY_VERIFY_WITH_TIMEOUT(readAll(file).contains("volume = 40"), 10000);
+        release.join();
+#else
+        QSKIP("only Windows keeps a file that is open without delete sharing from being replaced");
+#endif
+    }
+
+    void aReadOnlyFileFailsWithoutWaiting()
+    {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        SettingsStore store(file);
+        store.set("audio.volume", 70);
+        QVERIFY(store.sync());
+        QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+        store.set("audio.volume", 40);
+        QElapsedTimer took;
+        took.start();
+        QVERIFY(!store.sync());
+        QVERIFY2(took.elapsed() < 500, qPrintable(QStringLiteral("%1 ms").arg(took.elapsed())));
+        QVERIFY(readAll(file).contains("volume = 70"));
+        QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+#else
+        QSKIP("only Windows refuses to replace a read-only file");
+#endif
     }
 
     void aHikariIniThatCannotBeReadIsNotConverted()

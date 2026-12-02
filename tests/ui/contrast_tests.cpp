@@ -119,6 +119,57 @@ void collectTexts(QQuickItem *at, QList<QQuickItem *> &out)
         collectTexts(child, out);
 }
 
+
+QList<QQuickItem *> segmentedButtonsUnder(QQuickItem *top)
+{
+    QList<QQuickItem *> out;
+    std::vector<QQuickItem *> pending{top};
+    while (!pending.empty()) {
+        QQuickItem *at = pending.back();
+        pending.pop_back();
+        if (QLatin1String(at->metaObject()->className()).startsWith(QLatin1String("SegmentedButtons_QMLTYPE")) && shown(at))
+            out << at;
+        for (QQuickItem *child : at->childItems())
+            pending.push_back(child);
+    }
+    return out;
+}
+
+QStringList cutLabelsUnder(QQuickItem *top)
+{
+    QStringList out;
+    std::vector<QQuickItem *> pending{top};
+    while (!pending.empty()) {
+        QQuickItem *at = pending.back();
+        pending.pop_back();
+        if (at->inherits("QQuickText") && shown(at) && at->property("truncated").toBool())
+            out << at->property("text").toString();
+        for (QQuickItem *child : at->childItems())
+            pending.push_back(child);
+    }
+    return out;
+}
+
+struct Cells {
+    qreal widest = 0;
+    int widestIndex = 0;
+    int count = 0;
+};
+
+Cells cellsOf(QQuickItem *group)
+{
+    Cells cells;
+    for (QQuickItem *row : group->childItems())
+        for (QQuickItem *cell : row->childItems())
+            if (cell->inherits("QQuickAbstractButton")) {
+                if (cell->implicitWidth() > cells.widest) {
+                    cells.widest = cell->implicitWidth();
+                    cells.widestIndex = cells.count;
+                }
+                ++cells.count;
+            }
+    return cells;
+}
 }
 
 class ContrastTests : public QObject {
@@ -255,6 +306,30 @@ class ContrastTests : public QObject {
         return problems;
     }
 
+    QStringList cutSegmentLabels(QQuickWindow *quick, const QString &name)
+    {
+        QStringList cut;
+        for (QQuickItem *group : segmentedButtonsUnder(quick->contentItem())) {
+            const Cells cells = cellsOf(group);
+            const QVariant chosen = group->property("currentIndex");
+            group->setProperty("currentIndex", cells.widestIndex);
+            QTest::qWait(50);
+            qInfo().noquote() << QStringLiteral("SEGPROBE %1 | %2 | implicit %3 | uniform %4 | width %5 | window %6 natural %7")
+                                     .arg(name, pathOf(group))
+                                     .arg(group->implicitWidth())
+                                     .arg(cells.widest * cells.count)
+                                     .arg(group->width())
+                                     .arg(quick->width())
+                                     .arg(quick->property("naturalWidth").toInt());
+            for (const QString &label : cutLabelsUnder(group))
+                cut << QStringLiteral("%1: %2 \"%3\"").arg(name, pathOf(group), label);
+            if (QQuickItem *box = group->parentItem(); box && box->inherits("QQuickLayout") && group->x() + group->width() > box->width() + 0.5)
+                cut << QStringLiteral("%1: %2 is %3 wide in a %4 layout").arg(name, pathOf(group)).arg(group->width()).arg(box->width());
+            group->setProperty("currentIndex", chosen);
+        }
+        return cut;
+    }
+
     void shootRunLines()
     {
         QQmlComponent component(engine);
@@ -314,6 +389,60 @@ private slots:
         delete application;
         engine = nullptr;
         application = nullptr;
+    }
+
+    void segmentedButtonLabelsAreNotCut_data()
+    {
+        QTest::addColumn<int>("code");
+        QTest::newRow("light") << int(theme::Code::Light);
+        QTest::newRow("dark") << int(theme::Code::Dark);
+    }
+    void segmentedButtonLabelsAreNotCut()
+    {
+        QFETCH(int, code);
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        settings.setValue(QStringLiteral("appearance.theme"), theme::codeName(theme::Code(code)));
+        auto *controls = root()->property("palette").value<QObject *>();
+        QTRY_COMPARE(controls->property("window").value<QColor>(), theme::current().roles.panel);
+        activateDialogLoaders();
+        QStringList cut = cutSegmentLabels(window, QStringLiteral("main"));
+        QList<QPointer<QQuickWindow>> windows;
+        for (QWindow *top : QGuiApplication::topLevelWindows())
+            if (auto *quick = qobject_cast<QQuickWindow *>(top))
+                windows << quick;
+        for (const QPointer<QQuickWindow> &quick : std::as_const(windows)) {
+            if (!quick || quick == window || quick->inherits("QQuickPopupWindow") || quick->isVisible())
+                continue;
+            const QString name = quick->objectName().isEmpty() ? QString::fromLatin1(quick->metaObject()->className())
+                                                               : quick->objectName();
+            quick->show();
+            if (!QTest::qWaitFor([&] { return !quick || quick->isExposed(); }, 1500))
+                continue;
+            QTest::qWait(50);
+            if (!quick)
+                continue;
+            if (!segmentedButtonsUnder(quick->contentItem()).isEmpty()) {
+                cut << cutSegmentLabels(quick, name);
+                shoot(quick, QStringLiteral("segments-") + name);
+            }
+            if (quick)
+                quick->hide();
+        }
+        for (const char *type : {"AllTagsEditionDialog", "ShapesEditionDialog"}) {
+            QQmlComponent component(engine);
+            component.setData(QStringLiteral("import Hikari.Ui\n%1 {}").arg(QLatin1String(type)).toUtf8(), QUrl());
+            std::unique_ptr<QQuickWindow> dialog(qobject_cast<QQuickWindow *>(component.create()));
+            QVERIFY2(dialog, qPrintable(component.errorString()));
+            for (QQuickItem *advanced : dialog->contentItem()->findChildren<QQuickItem *>(QStringLiteral("tagsAdvanced")))
+                advanced->setProperty("expanded", true);
+            dialog->show();
+            QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+            QTest::qWait(50);
+            cut << cutSegmentLabels(dialog.get(), QLatin1String(type));
+            shoot(dialog.get(), QStringLiteral("segments-") + QLatin1String(type));
+        }
+        QVERIFY2(cut.isEmpty(), qPrintable(QStringLiteral("%1 segment labels cut:\n").arg(cut.size()) + cut.join(u'\n')));
     }
 
     void luaTrustBarIsReadable_data()

@@ -297,6 +297,9 @@ private slots:
                 QQuickItem *label = item(QStringLiteral("nodeField_%1Label").arg(name));
                 QVERIFY2(label, qPrintable(name));
                 QVERIFY2(!label->property("truncated").toBool(), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(type), name)));
+                QQuickItem *segments = item(QStringLiteral("nodeFieldChoice_%1").arg(name));
+                if (segments && segments->property("choices").isValid())
+                    QVERIFY2(segments->width() >= segments->implicitWidth(), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(type), name)));
             }
         }
     }
@@ -366,6 +369,19 @@ private slots:
         QVERIFY(line);
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, line->mapToScene(QPointF(line->width() / 2, line->height() / 2)).toPoint());
         QTRY_COMPARE(stored(controller(), random, QStringLiteral("scope")).toString(), QStringLiteral("line"));
+    }
+
+    void smallChoicesTooWideForThePanelAreAList()
+    {
+        const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);
+        controller().setSelection({random});
+        showPanel();
+        m_view->resize(200, 640);
+        QTRY_VERIFY(!item(QStringLiteral("nodeFieldChoice_scope_line")));
+        QQuickItem *list = item(QStringLiteral("nodeFieldChoice_scope"));
+        QVERIFY(list);
+        QVERIFY(!list->property("choices").isValid());
+        QVERIFY(!item(QStringLiteral("nodeField_scopeLabel"))->property("truncated").toBool());
     }
 };
 

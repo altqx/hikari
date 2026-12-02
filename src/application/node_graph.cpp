@@ -2,6 +2,8 @@
 
 #include "hikari/core/ass_save.h"
 
+#include <boost/dynamic_bitset.hpp>
+
 #include <algorithm>
 #include <map>
 #include <set>
@@ -191,6 +193,59 @@ std::u8string wide(std::string_view s)
     return std::u8string(s.begin(), s.end());
 }
 
+std::string textHash(std::u8string_view text)
+{
+    std::uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const char8_t c : text) {
+        hash ^= static_cast<unsigned char>(c);
+        hash *= 0x100000001b3ULL;
+    }
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 15; i >= 0; --i, hash >>= 4)
+        out[static_cast<std::size_t>(i)] = kDigits[hash & 0xf];
+    return out;
+}
+
+Json refsJson(const std::vector<GraphLineRef> &refs)
+{
+    Json out = Json::array();
+    for (const GraphLineRef &r : refs) {
+        Json ref = Json::object();
+        for (const auto &[key, value] : {std::pair{"start", &r.start}, {"end", &r.end}, {"style", &r.style}, {"text", &r.text}})
+            if (*value)
+                ref[key] = Json(**value);
+        out.push(std::move(ref));
+    }
+    return out;
+}
+
+std::expected<std::vector<GraphLineRef>, GraphProblem> refsOf(const Json &json, std::string_view key)
+{
+    const std::string name(key);
+    if (!json.isArray())
+        return std::unexpected(problem({}, {}, name + " is not a list"));
+    std::vector<GraphLineRef> refs;
+    for (std::size_t i = 0; i < json.asArray().size(); ++i) {
+        const Json &item = json.asArray()[i];
+        const std::string where = name + "[" + std::to_string(i) + "]";
+        std::string unknown;
+        if (!item.isObject())
+            return std::unexpected(problem({}, {}, where + " is not an object"));
+        if (!onlyKeys(item, {"start", "end", "style", "text"}, &unknown))
+            return std::unexpected(problem({}, {}, where + " has an unknown key \"" + unknown + "\""));
+        GraphLineRef ref;
+        for (const auto &[part, value] : {std::pair{"start", &ref.start}, {"end", &ref.end}, {"style", &ref.style}, {"text", &ref.text}})
+            if (const Json *v = item.find(part)) {
+                if (!v->isString())
+                    return std::unexpected(problem({}, {}, where + "." + part + " is not text"));
+                *value = v->asString();
+            }
+        refs.push_back(std::move(ref));
+    }
+    return refs;
+}
+
 }
 
 Json graphJson(const NodeGraph &graph)
@@ -230,6 +285,10 @@ Json graphJson(const NodeGraph &graph)
         out["target"] = Json("lines");
     out["nodes"] = std::move(nodes);
     out["wires"] = std::move(wires);
+    if (!graph.sources.empty())
+        out["sources"] = refsJson(graph.sources);
+    if (!graph.skip.empty())
+        out["skip"] = refsJson(graph.skip);
     if (!graph.frames.empty()) {
         Json frames = Json::array();
         for (const GraphFrame &f : graph.frames)
@@ -244,7 +303,7 @@ std::expected<NodeGraph, GraphProblem> graphFromJson(const Json &json)
     if (!json.isObject())
         return std::unexpected(problem({}, {}, "the graph is not a JSON object"));
     std::string unknown;
-    if (!onlyKeys(json, {"format", "seed", "allStyles", "target", "nodes", "wires", "frames"}, &unknown))
+    if (!onlyKeys(json, {"format", "seed", "allStyles", "target", "nodes", "wires", "sources", "skip", "frames"}, &unknown))
         return std::unexpected(problem({}, {}, "the graph has an unknown key \"" + unknown + "\""));
     NodeGraph graph;
     const Json *format = json.find("format");
@@ -288,6 +347,13 @@ std::expected<NodeGraph, GraphProblem> graphFromJson(const Json &json)
             graph.wires.push_back(std::move(*wire));
         }
     }
+    for (const auto &[key, refs] : {std::pair{"sources", &graph.sources}, {"skip", &graph.skip}})
+        if (const Json *list = json.find(key)) {
+            auto read = refsOf(*list, key);
+            if (!read)
+                return std::unexpected(read.error());
+            *refs = std::move(*read);
+        }
     if (const Json *frames = json.find("frames")) {
         if (!frames->isArray())
             return std::unexpected(problem({}, {}, "frames is not a list"));
@@ -299,6 +365,40 @@ std::expected<NodeGraph, GraphProblem> graphFromJson(const Json &json)
         }
     }
     return graph;
+}
+
+GraphLineRef lineRef(const core::LineRecord &line)
+{
+    const auto time = [](const core::TimeField &t) { return narrow(core::legacy::assTimeText(t.value.microseconds() / 1000)); };
+    return {time(line.start), time(line.end), narrow(line.style), textHash(line.text)};
+}
+
+ResolvedLineRefs resolveLineRefs(const std::vector<const core::LineRecord *> &candidates,
+                                 const std::vector<GraphLineRef> &refs)
+{
+    std::vector<GraphLineRef> own;
+    own.reserve(candidates.size());
+    for (const core::LineRecord *l : candidates)
+        own.push_back(lineRef(*l));
+    boost::dynamic_bitset<> taken(candidates.size());
+    std::vector<std::optional<core::LineId>> found(refs.size());
+    const auto pass = [&](auto matches) {
+        for (std::size_t r = 0; r < refs.size(); ++r)
+            for (std::size_t c = 0; !found[r] && c < candidates.size(); ++c)
+                if (!taken[c] && matches(refs[r], own[c])) {
+                    taken[c] = true;
+                    found[r] = candidates[c]->id;
+                }
+    };
+    pass([](const GraphLineRef &a, const GraphLineRef &b) { return a == b; });
+    pass([](const GraphLineRef &a, const GraphLineRef &b) { return a.start && a.start == b.start && a.style == b.style; });
+    ResolvedLineRefs out;
+    for (const auto &id : found)
+        if (id)
+            out.lines.push_back(*id);
+        else
+            ++out.missing;
+    return out;
 }
 
 std::string graphText(const NodeGraph &graph)

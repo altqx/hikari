@@ -1062,7 +1062,7 @@ void SettingsFiles::queueFlush(int delayMs)
     });
 }
 
-void SettingsFiles::flush()
+bool SettingsFiles::flush()
 {
     m_flushQueued = false;
     if (m_conversionPending) {
@@ -1070,11 +1070,13 @@ void SettingsFiles::flush()
                                   return writeConversion();
                               }) == application::Conversion::Failed;
         if (m_conversionPending)
-            return;
+            return false;
     }
+    bool written = true;
     for (const File file : {Hotkeys, State, Settings})
         if (m_dirty[file])
-            writeFile(file);
+            written = writeFile(file) && written;
+    return written;
 }
 
 SettingsFiles::Reloaded SettingsFiles::reloadSettings()
@@ -1132,8 +1134,12 @@ bool SettingsFiles::writeFile(File file)
         text = jsonDocumentText(m_state);
         break;
     }
-    if (!application::writeFileAtomically(pathOf(path(file)), text, m_converting ? pathOf(legacyIni()) : fs::path()))
+    if (!application::writeFileAtomically(pathOf(path(file)), text, m_converting ? pathOf(legacyIni()) : fs::path())) {
+        if (++m_failedWrites <= kWriteRetries)
+            queueFlush(kWriteRetryDelayMs);
         return false;
+    }
+    m_failedWrites = 0;
     m_dirty[file] = false;
     m_changed[file].clear();
     return true;
