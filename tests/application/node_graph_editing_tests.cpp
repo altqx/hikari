@@ -138,6 +138,22 @@ TEST(NodeGraphEditing, CalculateShowsOnlyTheInputsItsOperationReads)
     const GraphNode tag{"t", "tags.tag"};
     EXPECT_TRUE(readsInput(tag, "point"));
     EXPECT_EQ(inputLabel(tag, "point"), "point");
+
+    PluginNode plugin{"example.cond", "Example", "Conditional", "", {}};
+    plugin.spec.id = pluginNodeType("example.cond", "cond");
+    plugin.spec.category = "example.cond";
+    FieldSpec flag{"relative", FieldKind::Bool, json::Json(false), "Relative."};
+    FieldSpec angle{"rotation", FieldKind::Number, json::Json(0), "Angle."};
+    angle.shownWhen = FieldCondition{"relative", {json::Json(true)}};
+    plugin.spec.fields = {flag, angle};
+    setPluginNodes({plugin}, {});
+    GraphNode cond{"c", plugin.spec.id};
+    EXPECT_FALSE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 1u);
+    cond.fields["relative"] = json::Json(true);
+    EXPECT_TRUE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 2u);
+    setPluginNodes({}, {});
 }
 
 TEST(NodeGraphEditing, ANodePutOnAWireTakesItsPlace)

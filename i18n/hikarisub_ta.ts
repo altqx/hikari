@@ -15766,10 +15766,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>One number per output line, per unit (the same across repeats and frames) or per line.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Added to the graph’s seed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16018,6 +16014,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>One layout for the whole run, per line, per unit (the same across repeats and frames) or per piece.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The span’s start; null: the unit’s start.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16123,6 +16123,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>0: any value.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One number for the whole run, per line, per unit (the same across repeats and frames) or per piece.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16392,6 +16396,34 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Keeps T between 0 and 1, then eases it by the curve.</source>
         <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ease&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The graph’s seed</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value for the whole graph run
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout for the whole graph run</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each line</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per subtitle line
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per subtitle line</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each unit</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per unit (syllable, character or furigana)
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per unit (syllable, character or furigana)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each piece</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per generated piece
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per generated piece</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>

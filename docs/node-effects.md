@@ -194,13 +194,13 @@ Part 6 of [#1436](https://github.com/altqx/hikari/issues/1436) (the owner's addi
 ### Tidier output
 
 - **Rectangle clips.** A vector `\clip` or `\iclip` whose drawing is one axis-aligned rectangle with whole-number corners (after its `\p` scale) is written in the rectangle form, `\clip(x1,y1,x2,y2)`. The export writes the same.
-- **Times.** Every generated time is worked out in milliseconds and rounded once, to centiseconds, half up, at the Emit or Build (Q826). Times inside tags (`\t`, `\move`, `\fad`) are measured from that rounded start. The pieces of one unit that share a span therefore start and end on the same frame. `NodeEffects.PiecesOfOneUnitShareTheirFrames` pins it. The export is unchanged: the templater rounds as it does.
+- **Times.** Every generated time is worked out in milliseconds and rounded once, to centiseconds by truncation towards zero (like the stock templater), at the Emit or Build (Q997). Times inside tags (`\t`, `\move`, `\fad`) are measured from that rounded start. The pieces of one unit that share a span therefore start and end on the same frame. `NodeEffects.PiecesOfOneUnitShareTheirFrames` pins it. The export is unchanged: the templater rounds as it does.
 
 ### Scoped randomness
 
 `math.random`'s `scope` adds `graph`: one value for the whole run, the same on every Line. Its choices read, in the Node panel, **The graph's seed** (`graph`), **Each Line** (`line`), **Each unit** (`unit`) and **Each piece** (`element`, the default as today).
 
-- `units.particles` gets the same `scope`, `line` by default (today's particles).
+- `units.particles` gets the same `scope`, `element` by default (today's particles).
 - Two Random nodes never share a value by accident: the node's id is part of its seed, as today.
 - Repeated runs give the same output: a value depends only on the graph's seed, the node, the scope's place and the source Line.
 - **Template form:** yes, through the export runtime's seeded generator ([Exporting part 6](#exporting-part-6)). Random and Particles no longer block the export.
@@ -226,7 +226,7 @@ Q822. Build and moving pieces compile into templater code that builds each Line'
 - **Which Lua.** HikariSub's built-in templater and 3.2.2's `kara-templater.lua` both run on LuaJIT; the engine's Lua nodes run in the node Lua state, also LuaJIT, with base, `string`, `table`, `math` and `bit` only. The runtime uses only those: no `ffi`, no 64-bit literals.
 
 - **The runtime.** The export writes one `code once` Line first, holding the functions the compiled code calls, each named `hk_…` so they can't clash with a file's own code:
-  - rounding: times to centiseconds half up, places as the Document's mode rounds them;
+  - rounding: times to centiseconds by truncation towards zero (Q997), places as the Document's mode rounds them;
   - the seeded generator: the engine's 64-bit seed mixing done in two 32-bit halves with `bit`, so Random, Particles and Build's seed give the engine's numbers;
   - text width: `aegisub.text_extents` with the Line's Style, as karaskel measures;
   - a drawing's bounding box at its `\p` scale;
@@ -288,7 +288,7 @@ The engine runs only a graph without problems.
 - `$li` counts the Script Info and Style lines first. It leaves out the graph's own `fx` Lines, so it doesn't change between runs.
 - Numbers are written as LuaJIT's `%.14g`, whatever the locale.
 - Variables are rounded as `floor(x + 0.5)`.
-- Times are truncated to whole milliseconds.
+- Times are truncated to centiseconds once, at the Emit or Build.
 - Line Emits come first, then syllables and characters, then furigana. Within each, units go in order, then Emits in their `order`, then characters, then repeats.
 
 **Deterministic.** The same graph, seed and Lines give byte-identical Lines on every run, with any number of threads.
