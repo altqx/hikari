@@ -9,11 +9,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <utility>
+
 namespace hikari::app {
 
 AiMcp::AiMcp(ui::SettingsStore &settings, AiFeatures &ai, QString endpointFile, std::function<QString()> project,
-             QObject *parent)
-    : QObject(parent), m_settings(settings), m_ai(ai), m_endpointFile(std::move(endpointFile)), m_project(std::move(project))
+             Start start, QObject *parent)
+    : QObject(parent), m_settings(settings), m_ai(ai), m_endpointFile(std::move(endpointFile)), m_project(std::move(project)),
+      m_held(start == Start::Held)
 {
     m_endpoint = (m_endpointFile.isEmpty() ? std::nullopt : backends::ai::readMcpEndpoint(m_endpointFile))
                      .value_or(backends::ai::McpEndpoint{});
@@ -38,8 +41,16 @@ AiMcp::~AiMcp()
     save();
 }
 
+void AiMcp::start()
+{
+    if (std::exchange(m_held, false))
+        apply();
+}
+
 void AiMcp::apply()
 {
+    if (m_held)
+        return;
     if (!m_ai.on() || !m_settings.boolean(kSetting)) {
         if (!m_server)
             return;

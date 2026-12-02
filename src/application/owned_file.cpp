@@ -4,11 +4,85 @@
 #include <fstream>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace hikari::application {
 
 namespace fs = std::filesystem;
 
 namespace {
+
+#ifdef _WIN32
+// Windows refuses a replace while any handle is open, whatever the sharing; keep the read to one call.
+std::optional<std::string> readBytes(const fs::path &path)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return std::nullopt;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart > MAXDWORD) {
+        CloseHandle(file);
+        return std::nullopt;
+    }
+    std::string bytes(std::size_t(size.QuadPart), '\0');
+    DWORD got = 0;
+    const BOOL ok = ReadFile(file, bytes.data(), DWORD(bytes.size()), &got, nullptr);
+    CloseHandle(file);
+    if (!ok)
+        return std::nullopt;
+    bytes.resize(got);
+    return bytes;
+}
+
+bool readOnly(const fs::path &path)
+{
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY);
+}
+
+// Defender and the search indexer briefly open a new file without FILE_SHARE_DELETE, which fails a rename over it.
+void replaceWith(const fs::path &temporary, const fs::path &path, std::error_code &ec)
+{
+    for (int tries = 0;; ++tries) {
+        ec.clear();
+        fs::rename(temporary, path, ec);
+        const bool held = ec == std::errc::permission_denied ||
+                          (ec.category() == std::system_category() && ec.value() == ERROR_SHARING_VIOLATION);
+        if (!held || tries == 10 || readOnly(path))
+            return;
+        Sleep(100);
+    }
+}
+#else
+void replaceWith(const fs::path &temporary, const fs::path &path, std::error_code &ec)
+{
+    fs::rename(temporary, path, ec);
+}
+
+std::optional<std::string> readBytes(const fs::path &path)
+{
+    try {
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return std::nullopt;
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (in.bad())
+            return std::nullopt;
+        return bytes;
+    } catch (const std::ios_base::failure &) {
+        return std::nullopt;
+    }
+}
+#endif
 
 fs::path withSuffix(const fs::path &path, std::string_view suffix)
 {
@@ -64,17 +138,7 @@ std::optional<std::string> readOwnedFile(const fs::path &path)
     std::error_code ec;
     if (!fs::is_regular_file(path, ec))
         return std::nullopt;
-    try {
-        std::ifstream in(path, std::ios::binary);
-        if (!in)
-            return std::nullopt;
-        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (in.bad())
-            return std::nullopt;
-        return bytes;
-    } catch (const std::ios_base::failure &) {
-        return std::nullopt;
-    }
+    return readBytes(path);
 }
 
 bool writeFileAtomically(const fs::path &path, std::string_view bytes, const fs::path &permissionsOf)
@@ -100,7 +164,7 @@ bool writeFileAtomically(const fs::path &path, std::string_view bytes, const fs:
             return false;
         }
     }
-    fs::rename(temporary, path, ec);
+    replaceWith(temporary, path, ec);
     if (ec) {
         fs::remove(temporary, ec);
         return false;

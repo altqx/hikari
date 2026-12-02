@@ -14,6 +14,7 @@
 #include "hikari/core/ass_save.h"
 #include "hikari/core/extradata.h"
 #include "hikari/application/node_graph.h"
+#include "hikari/application/node_graph_editing.h"
 #include "hikari/application/typesetting_graphs.h"
 #include "hikari/application/document_overlay.h"
 #include "hikari/application/resample.h"
@@ -4055,6 +4056,116 @@ private slots:
         const QVariantList panels = json.value(QStringLiteral("second")).toObject().value(QStringLiteral("panels")).toArray().toVariantList();
         QCOMPARE(panels.indexOf(QStringLiteral("History")), panels.indexOf(QStringLiteral("Postprocessor")) + 1);
         restoreSideBars(bars);
+    }
+
+    void segmentedButtonsInPanelsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QVERIFY(application->openFile(fiftyLines()));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QObject *root = engine->rootObjects().first();
+        const auto under = [](QQuickItem *top, const auto &pick) {
+            QList<QQuickItem *> found;
+            std::vector<QQuickItem *> pending{top};
+            while (!pending.empty()) {
+                QQuickItem *at = pending.back();
+                pending.pop_back();
+                if (!at->isVisible())
+                    continue;
+                if (pick(at))
+                    found << at;
+                for (QQuickItem *child : at->childItems())
+                    pending.push_back(child);
+            }
+            return found;
+        };
+        QStringList cut;
+        for (const QSize size : {QSize(1366, 768), QSize(1280, 800)}) {
+            window->resize(size);
+            QTRY_COMPARE(window->size(), size);
+            for (const char *dock : {"timingDock", "searchDock", "automationDock", "spellDock", "referenceDock", "videoDock"}) {
+                QVERIFY(QMetaObject::invokeMethod(root, "showPanel", Q_ARG(QVariant, QVariant::fromValue(item<QObject>(dock)))));
+                QTest::qWait(300);
+                const auto groups = under(window->contentItem(), [](QQuickItem *at) {
+                    return QLatin1String(at->metaObject()->className()).startsWith(QLatin1String("SegmentedButtons_QMLTYPE"));
+                });
+                for (QQuickItem *group : groups) {
+                    qreal widest = 0;
+                    int cells = 0;
+                    for (QQuickItem *row : group->childItems())
+                        for (QQuickItem *cell : row->childItems())
+                            if (cell->inherits("QQuickAbstractButton")) {
+                                widest = std::max(widest, cell->implicitWidth());
+                                ++cells;
+                            }
+                    qInfo().noquote() << QStringLiteral("SEGPROBE %1 %2x%3 | %4 | implicit %5 | uniform %6 | width %7")
+                                             .arg(QLatin1String(dock)).arg(size.width()).arg(size.height())
+                                             .arg(group->objectName()).arg(group->implicitWidth()).arg(widest * cells)
+                                             .arg(group->width());
+                    for (QQuickItem *label : under(group, [](QQuickItem *at) {
+                             return at->inherits("QQuickText") && at->property("truncated").toBool();
+                         }))
+                        cut << QStringLiteral("%1: %2 \"%3\"").arg(QLatin1String(dock), group->objectName(),
+                                                                     label->property("text").toString());
+                }
+                if (groups.isEmpty())
+                    continue;
+                for (const auto code : {ui::theme::Code::Light, ui::theme::Code::Dark}) {
+                    settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                    auto *controls = root->property("palette").value<QObject *>();
+                    QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                    QTest::qWait(200);
+                    QVERIFY(window->grabWindow().save(out + QStringLiteral("/segments-%1-%2x%3-%4.png")
+                                                      .arg(QLatin1String(dock)).arg(size.width()).arg(size.height())
+                                                      .arg(ui::theme::codeName(code))));
+                }
+            }
+        }
+        cut.removeDuplicates();
+        QVERIFY2(cut.isEmpty(), qPrintable(cut.join(u'\n')));
+    }
+
+    void selectLinesFieldScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        window->resize(1280, 800);
+        QVERIFY(application->openFile(fiftyLines()));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        QObject *root = engine->rootObjects().first();
+        auto *dialog = qobject_cast<QQuickWindow *>(named("selectLinesDialog"));
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(named("selectLinesMenuItem")->property("action").value<QObject *>(), "trigger"));
+        QTRY_VERIFY(dialog->isVisible());
+        auto *fields = dialogItem("selectLinesDialog", "selectField");
+        QVERIFY(fields);
+        fields->setProperty("currentIndex", fields->property("count").toInt() - 1);
+        qInfo().noquote() << QStringLiteral("SELECTLINES width %1 natural %2").arg(dialog->width()).arg(dialog->property("naturalWidth").toInt());
+        for (const auto code : {ui::theme::Code::Light, ui::theme::Code::Dark}) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QTest::qWait(200);
+            const QString theme = ui::theme::codeName(code);
+            QVERIFY(dialog->grabWindow().save(out + QStringLiteral("/select-lines-closed-1280x800-%1.png").arg(theme)));
+            auto *popup = fields->property("popup").value<QObject *>();
+            if (!popup)
+                continue;
+            QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+            QTRY_VERIFY(popup->property("opened").toBool());
+            QTest::qWait(200);
+            QVERIFY(dialog->grabWindow().save(out + QStringLiteral("/select-lines-open-1280x800-%1.png").arg(theme)));
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        }
+        dialog->close();
     }
 
     void historyPanelScreenshots()
@@ -19669,6 +19780,97 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphFramesAndReroutesScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_FRAMES_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_FRAMES_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne5c-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 820);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-5c.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto palette = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Colour per line");
+        });
+        QVERIFY(palette != presets.end());
+        QVERIFY(effects.addPreset(palette->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_palette") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        auto *menus = item<QObject>("nodeCanvasMenus");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("palette"))));
+        const auto at = [&](const QString &id) {
+            for (const QVariant &n : effects.nodes())
+                if (n.toMap().value(QStringLiteral("id")).toString() == id)
+                    return QPointF(n.toMap().value(QStringLiteral("x")).toDouble(), n.toMap().value(QStringLiteral("y")).toDouble());
+            return QPointF();
+        };
+        const QStringList framed{QStringLiteral("palette"), QStringLiteral("place")};
+        effects.moveNodes(framed, 0, 140);
+        QVERIFY(QMetaObject::invokeMethod(canvas, "putInFrame", Q_ARG(QVariant, framed)));
+        QTRY_COMPARE(effects.frames().size(), qsizetype(1));
+        effects.renameFrame(0, QStringLiteral("Colour"));
+        const QVariantMap made = effects.frames().front().toMap();
+        canvas->setProperty("panX", 40 - made.value(QStringLiteral("x")).toDouble() * 0.8);
+        canvas->setProperty("panY", 30 - made.value(QStringLiteral("y")).toDouble() * 0.8);
+        const QPointF bend = (at(QStringLiteral("place")) + QPointF(180, 0) + at(QStringLiteral("palette"))) / 2 + QPointF(0, 60);
+        effects.addReroute(QStringLiteral("palette"), QStringLiteral("index"), 0, bend.x(), bend.y());
+        QTRY_VERIFY(visualItem("nodeReroute_palette_index_0") != nullptr);
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastWhite"),
+                                    QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({});
+            canvas->setProperty("selectedFrame", -1);
+            save(QStringLiteral("frame-") + code);
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectFrame", Q_ARG(QVariant, 0)));
+            save(QStringLiteral("frame-chosen-") + code);
+            const QVariantMap f = effects.frames().front().toMap();
+            const double zoom = canvas->property("zoom").toDouble();
+            const QPointF title(f.value(QStringLiteral("x")).toDouble() * zoom + canvas->property("panX").toDouble() + 30,
+                                f.value(QStringLiteral("y")).toDouble() * zoom + canvas->property("panY").toDouble() + 12);
+            QVERIFY(QMetaObject::invokeMethod(menus, "openFrame", Q_ARG(QVariant, 0), Q_ARG(QVariant, title)));
+            auto *frameMenu = item<QObject>("nodeFrameMenu");
+            QTRY_VERIFY(frameMenu->property("visible").toBool());
+            save(QStringLiteral("frame-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(frameMenu, "close"));
+            QTRY_VERIFY(!frameMenu->property("visible").toBool());
+            const QVariantMap into{{QStringLiteral("toNode"), QStringLiteral("palette")}, {QStringLiteral("toPort"), QStringLiteral("index")}};
+            QVERIFY(QMetaObject::invokeMethod(canvas, "selectReroute", Q_ARG(QVariant, into), Q_ARG(QVariant, 0)));
+            save(QStringLiteral("reroute-chosen-") + code);
+            QVariantMap wire;
+            for (const QVariant &w : effects.wires())
+                if (w.toMap().value(QStringLiteral("toNode")).toString() == QStringLiteral("palette"))
+                    wire = w.toMap();
+            QVERIFY(QMetaObject::invokeMethod(menus, "openWire", Q_ARG(QVariant, wire), Q_ARG(QVariant, title + QPointF(0, 120))));
+            auto *wireMenu = item<QObject>("nodeWireMenu");
+            QTRY_VERIFY(wireMenu->property("visible").toBool());
+            save(QStringLiteral("wire-menu-") + code);
+            QVERIFY(QMetaObject::invokeMethod(wireMenu, "close"));
+            QTRY_VERIFY(!wireMenu->property("visible").toBool());
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void translatorModeSwitchesWithOneStepEach()
     {
         auto *action = translationModeAction();
@@ -32096,6 +32298,23 @@ private:
         f.write(extra);
         return path;
     }
+    QString styledDocument(const char *name, const char *extra)
+    {
+        const QString path = dir.filePath(QLatin1String(name));
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return {};
+        f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[V4+ Styles]\n"
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
+                "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+                "Style: Sign,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1\n\n[Events]\n"
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n"
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,second\n");
+        f.write(extra);
+        return path;
+    }
     // Offscreen QPA renders a frame (and polishes) only when asked.
     void settleVisualBar() const
     {
@@ -33094,7 +33313,7 @@ private slots:
         auto *action = menuItem->property("action").value<QObject *>();
         QVERIFY(action);
         QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
-        QVERIFY(application->openFile(visualDocument("nodes.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
+        QVERIFY(application->openFile(styledDocument("nodes.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
         application->settingsStore()->set("video.openAtActiveLine", true);
         application->video().openVideo(nativeFixture("cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
@@ -33157,6 +33376,83 @@ private slots:
         QVERIFY(effects.connectPorts(number, QStringLiteral("value"), random, QStringLiteral("max")).isEmpty());
         effects.commit();
         shoot(QStringLiteral("wired"), {random});
+    }
+
+    void nodeSourcesScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("sources.ass", "Dialogue: 0,0:00:02.00,0:00:03.00,Sign,,0,0,0,,{\\an8}Bakery\n"
+                                                                    "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,See you there\n"
+                                                                    "Dialogue: 0,0:00:04.00,0:00:05.00,Sign,,0,0,0,,{\\an8}Station board\n"
+                                                                    "Dialogue: 0,0:00:05.00,0:00:06.00,Sign,,0,0,0,,{\\an8}Poster\n")));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        const auto graphs = application::typesettingGraphs();
+        const auto shake = std::ranges::find(graphs, std::string_view("shake"), &application::TypesettingGraph::id);
+        auto *session = application->files().session(*application->workspace().editingTarget());
+        QVERIFY(session);
+        QVariantList signs;
+        for (const core::LineRecord *l : session->document().lines())
+            if (l->style == u8"Sign" && signs.size() < 2)
+                signs.append(qulonglong(l->id.value));
+        QVERIFY(effects.addTypesettingGraph(int(shake - graphs.begin())));
+        effects.setChosen(signs, true);
+        effects.commit();
+        QTRY_COMPARE(effects.chosenCount(), 2);
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *root = engine->rootObjects().first();
+        auto *panel = item("nodeSourceLines");
+        QVERIFY(panel);
+        const auto shoot = [&](const QString &state) {
+            for (const auto code : ui::theme::kCodes) {
+                settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QQuickTest::qWaitForPolish(window);
+                QTest::qWait(200);
+                QVERIFY(window->grabWindow().save(out + QStringLiteral("/sources-%1-%2x%3-%4.png").arg(state, size.value(0), size.value(1),
+                                                                                                      ui::theme::codeName(code))));
+            }
+        };
+        shoot(QStringLiteral("chosen"));
+        panel->setProperty("styleFilter", QStringLiteral("Sign"));
+        QTRY_VERIFY(item("nodeSourceChooseAll")->property("text").toString().endsWith(QStringLiteral("Sign")));
+        shoot(QStringLiteral("style"));
+        panel->setProperty("styleFilter", QString());
+
+        const core::LineId graphLine{effects.current()};
+        std::optional<application::NodeGraph> graph;
+        for (const core::LineRecord *l : session->document().lines())
+            if (l->id == graphLine)
+                if (auto parsed = application::parseGraph(std::string(l->text.begin(), l->text.end())))
+                    graph = *parsed;
+        QVERIFY(graph);
+        graph->sources.push_back(application::GraphLineRef{"0:00:09.00", "0:00:10.00", "Sign", "0123456789abcdef"});
+        QVERIFY(application::editGraph(*session, graphLine, *graph).has_value());
+        effects.refresh();
+        QTRY_VERIFY(item("nodeSourcesNotFound")->isVisible());
+        shoot(QStringLiteral("notfound"));
+
+        auto *arrow = item("nodeApplyArrow");
+        QTest::mouseClick(window, Qt::LeftButton, {}, arrow->mapToScene(QPointF(arrow->width() / 2, arrow->height() / 2)).toPoint());
+        QTRY_VERIFY(item("nodeApplyPlayhead") && item("nodeApplyPlayhead")->isVisible());
+        shoot(QStringLiteral("menu"));
+        press(Qt::Key_Escape);
     }
 
     void nodeAddScreenshots()
@@ -37302,7 +37598,9 @@ private slots:
                 QQuickItem *video = dockHeader(QStringLiteral("Video"));
                 QVERIFY(video);
                 QQuickItem *gridGroup = groupOf(dockHeader(QStringLiteral("Grid")));
-                const QPoint start = window->mapToGlobal(video->mapToScene(QPointF(60, video->height() / 2)).toPoint());
+                const QPointF grip = video->mapToScene(QPointF(12, video->height() / 2));
+                QVERIFY(!panelMenuButtonRect(QStringLiteral("Video")).contains(grip));
+                const QPoint start = window->mapToGlobal(grip.toPoint());
                 const QRectF g = gridGroup->mapRectToScene(QRectF(0, 0, gridGroup->width(), gridGroup->height()));
                 const QPoint target = window->mapToGlobal(QPointF(g.left() + g.width() / 8, g.center().y()).toPoint());
                 sendMouse(window, QEvent::MouseButtonPress, start, Qt::LeftButton);

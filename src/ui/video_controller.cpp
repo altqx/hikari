@@ -280,6 +280,12 @@ QString VideoController::status() const
     return QCoreApplication::translate("HikariSub.Video", "Frame %1 of %2 · %3").arg(f).arg(frameCount()).arg(clock(start->microseconds()));
 }
 
+int VideoController::timeMs() const
+{
+    const auto start = m_session.frameStart(frame());
+    return start ? int(start->microseconds() / 1000) : -1;
+}
+
 void VideoController::attachPresenter(QObject *presenter)
 {
     if (m_presenter)

@@ -12,6 +12,7 @@
 #include "hikari/app/qt_workarounds.h"
 #include "hikari/app/docs_export.h"
 #include "hikari/app/forwarded_launches.h"
+#include "hikari/app/main_incubation.h"
 #include "hikari/app/single_instance.h"
 #include "hikari/app/startup_look.h"
 #include "hikari/app/resolution_preview.h"
@@ -278,6 +279,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     options.plugins = {userFolder.plugins(), userFolder.pluginData(), userFolder.pluginCache(), userFolder.pluginRegistry(),
                        userFolder.pluginPrograms()};
     options.gettingStarted = true;
+    options.startServicesAfterMainWindow = true;
     options.askVideoProperties = true;
     options.settingsFile = userFolder.settingsFile();
     options.recoveryDir = userFolder.recovery();
@@ -359,67 +361,76 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     attachVideoAnalysisStill(engine, application.videoAnalysis());
     attachResolutionPreview(engine, [&application] { return application.shownFrame(); });
     attachMarketplaceImages(engine, *application.pluginMarketplace());
-    engine.setInitialProperties(application.qmlProperties());
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
-                     [] { QCoreApplication::exit(2); }, Qt::QueuedConnection);
-    engine.loadFromModule("Hikari.Ui", "Main");
-    if (engine.rootObjects().isEmpty())
-        return 2;
-    if (startVideo)
-        openStartVideo(engine.rootObjects().first(), startPath);
-    forwarded.setWindow(qobject_cast<QWindow *>(engine.rootObjects().first()));
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); window && watchdog)
-        watchdog->watchWindow(window);
-    if (mode == StartupMode::ExitAfterWindowCreated) {
-        QTimer::singleShot(0, &app, [] { QCoreApplication::exit(0); });
-        return app.exec();
-    }
-    QTimer::singleShot(0, &application, [&application] {
-        application.updates().startUp();
-        application.updates().checkOnStartup();
-        // MUST KILL: after checkOnStartup(), whose list it shares.
-        application.whatsNew().start();
-        application.pluginMarketplace()->start();
-    });
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
-        QObject::connect(
-            window, &QQuickWindow::frameSwapped, &application,
-            [&application, &started, window, portableCopy = folderEnvironment.portable,
-             kind = updateEnvironment.package.kind] {
-                const qint64 elapsed = started.elapsed();
-                QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
-                    Analytics::StartFacts facts;
-                    facts.package = usagePackage(kind, portableCopy);
-                    facts.screens = int(QGuiApplication::screens().size());
-                    facts.scale = window->devicePixelRatio();
-                    facts.startupMs = elapsed;
-                    facts.layout = application.workspaceLayout().layout().isEmpty()
-                                       ? application.workspaceLayout().preset()
-                                       : QStringLiteral("saved");
-                    application.analytics().appStarted(facts);
-                    application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
-                });
-            },
-            Qt::SingleShotConnection);
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
-        whenFirstShown(window, &application,
-                       [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
-                           if (windowShown)
-                               windowShown();
-                           keepStartupLook(&application, look);
-                           application.automation().autoload();
-                       });
     if (!startup.healthFile.empty())
         application.updates().installer().expectHealthReport();
-    if (!startup.healthFile.empty())
-        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
-            QObject::connect(
-                window, &QQuickWindow::frameSwapped, &application,
-                [&application, health = QString::fromLocal8Bit(startup.healthFile)] {
-                    application.updates().installer().reportHealthy(health);
-                },
-                Qt::SingleShotConnection);
+    bool mainFailed = false;
+    MainIncubation incubation(
+        engine, application.qmlProperties(),
+        {.created =
+             [&watchdog](QQuickWindow &window) {
+                 if (watchdog)
+                     watchdog->watchWindow(&window);
+             },
+         .complete =
+             [&](QQuickWindow &mainWindow) {
+                 QQuickWindow *window = &mainWindow;
+                 if (startVideo)
+                     openStartVideo(window, startPath);
+                 forwarded.setWindow(window);
+                 if (mode == StartupMode::ExitAfterWindowCreated) {
+                     QTimer::singleShot(0, &app, [] { QCoreApplication::exit(0); });
+                     return;
+                 }
+                 QTimer::singleShot(0, &application, [&application] {
+                     application.updates().startUp();
+                     application.updates().checkOnStartup();
+                     // MUST KILL: after checkOnStartup(), whose list it shares.
+                     application.whatsNew().start();
+                     application.pluginMarketplace()->start();
+                 });
+                 QObject::connect(
+                     window, &QQuickWindow::frameSwapped, &application,
+                     [&application, &started, window, portableCopy = folderEnvironment.portable,
+                      kind = updateEnvironment.package.kind] {
+                         const qint64 elapsed = started.elapsed();
+                         QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
+                             Analytics::StartFacts facts;
+                             facts.package = usagePackage(kind, portableCopy);
+                             facts.screens = int(QGuiApplication::screens().size());
+                             facts.scale = window->devicePixelRatio();
+                             facts.startupMs = elapsed;
+                             facts.layout = application.workspaceLayout().layout().isEmpty()
+                                                ? application.workspaceLayout().preset()
+                                                : QStringLiteral("saved");
+                             application.analytics().appStarted(facts);
+                             application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
+                         });
+                     },
+                     Qt::SingleShotConnection);
+                 whenFirstShown(window, &application,
+                                [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
+                                    if (windowShown)
+                                        windowShown();
+                                    keepStartupLook(&application, look);
+                                    application.automation().autoload();
+                                });
+                 if (!startup.healthFile.empty())
+                     QObject::connect(
+                         window, &QQuickWindow::frameSwapped, &application,
+                         [&application, health = QString::fromLocal8Bit(startup.healthFile)] {
+                             application.updates().installer().reportHealthy(health);
+                         },
+                         Qt::SingleShotConnection);
+             },
+         .failed =
+             [&mainFailed, &app](const QList<QQmlError> &) {
+                 mainFailed = true;
+                 QTimer::singleShot(0, &app, [] { QCoreApplication::exit(2); });
+             }});
+    incubation.start();
     const int code = app.exec();
+    if (mainFailed || mode == StartupMode::ExitAfterWindowCreated)
+        return code;
     application.analytics().quit();
     reclaim.stop();
     instance.release();

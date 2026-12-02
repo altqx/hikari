@@ -1,4 +1,5 @@
 add_library(hikari_composition STATIC composition.cpp application.cpp include/hikari/app/application.h
+    main_incubation.cpp include/hikari/app/main_incubation.h
     application_tabs.cpp
     session_json.cpp include/hikari/app/session_json.h
     project_windows.cpp include/hikari/app/project_windows.h window_settings.cpp include/hikari/app/window_settings.h

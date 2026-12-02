@@ -1,0 +1,130 @@
+#include "hikari/app/main_incubation.h"
+
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlIncubationController>
+#include <QQmlIncubator>
+#include <QQuickWindow>
+#include <QTimer>
+#include <QUrl>
+
+namespace hikari::app {
+
+namespace {
+
+constexpr int kSliceMs = 8;
+
+}
+
+class MainIncubation::Controller : public QObject, public QQmlIncubationController {
+public:
+    Controller()
+    {
+        m_timer.setInterval(0);
+        QObject::connect(&m_timer, &QTimer::timeout, this, [this] { incubateFor(kSliceMs); });
+    }
+
+protected:
+    void incubatingObjectCountChanged(int count) override
+    {
+        if (count > 0)
+            m_timer.start();
+        else
+            m_timer.stop();
+    }
+
+private:
+    QTimer m_timer;
+};
+
+class MainIncubation::Incubator : public QQmlIncubator {
+public:
+    explicit Incubator(MainIncubation &owner)
+        : QQmlIncubator(Asynchronous)
+        , m_owner(owner)
+    {
+    }
+
+protected:
+    void setInitialState(QObject *object) override
+    {
+        if (auto *window = qobject_cast<QQuickWindow *>(object); window && m_owner.m_hooks.created)
+            m_owner.m_hooks.created(*window);
+    }
+    void statusChanged(Status status) override
+    {
+        if (status == Ready)
+            QMetaObject::invokeMethod(&m_owner, &MainIncubation::finish, Qt::QueuedConnection);
+        else if (status == Error)
+            QMetaObject::invokeMethod(&m_owner, [this] { m_owner.fail(errors()); }, Qt::QueuedConnection);
+    }
+
+private:
+    MainIncubation &m_owner;
+};
+
+MainIncubation::MainIncubation(QQmlEngine &engine, QVariantMap properties, Hooks hooks)
+    : m_engine(engine)
+    , m_properties(std::move(properties))
+    , m_hooks(std::move(hooks))
+    , m_controller(std::make_unique<Controller>())
+{
+    m_properties.insert(QStringLiteral("visible"), false);
+    m_properties.insert(QStringLiteral("building"), true);
+}
+
+MainIncubation::~MainIncubation() = default;
+
+void MainIncubation::start()
+{
+    m_engine.setIncubationController(m_controller.get());
+    m_component = std::make_unique<QQmlComponent>(&m_engine);
+    connect(m_component.get(), &QQmlComponent::statusChanged, this, [this](QQmlComponent::Status status) {
+        if (status == QQmlComponent::Ready)
+            create();
+        else if (status == QQmlComponent::Error)
+            fail(m_component->errors());
+    });
+    // loadFromModule(…, Asynchronous) crashes in incubateCppBasedComponent on Qt 6.12; the URL is the same unit.
+    m_component->loadUrl(QUrl(QStringLiteral("qrc:/qt/qml/Hikari/Ui/Main.qml")), QQmlComponent::Asynchronous);
+    if (m_component->isReady())
+        create();
+    else if (m_component->isError())
+        fail(m_component->errors());
+}
+
+void MainIncubation::create()
+{
+    if (m_incubator)
+        return;
+    m_incubator = std::make_unique<Incubator>(*this);
+    m_incubator->setInitialProperties(m_properties);
+    m_component->create(*m_incubator);
+}
+
+void MainIncubation::finish()
+{
+    QObject *object = m_incubator->object();
+    auto *window = qobject_cast<QQuickWindow *>(object);
+    if (!window) {
+        delete object;
+        fail({});
+        return;
+    }
+    m_window.reset(window);
+    m_engine.setIncubationController(window->incubationController());
+    if (m_hooks.complete)
+        m_hooks.complete(*window);
+    window->setProperty("building", false);
+    window->setVisible(true);
+}
+
+void MainIncubation::fail(const QList<QQmlError> &errors)
+{
+    for (const QQmlError &error : errors)
+        qWarning().noquote() << error.toString();
+    if (m_hooks.failed)
+        m_hooks.failed(errors);
+}
+
+}

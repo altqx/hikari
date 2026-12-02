@@ -10368,6 +10368,10 @@ Failed to copy %2 fonts.</source>
         <translation>그룹으로 묶기</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>프레임에 넣기</translation>
+    </message>
+    <message>
         <source>Go into the group</source>
         <translation>그룹 안으로 들어가기</translation>
     </message>
@@ -14198,6 +14202,11 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>프레임</translation>
+    </message>
+    <message>
         <source>Bypassed</source>
         <translation>우회됨</translation>
     </message>
@@ -14526,6 +14535,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>그룹으로 묶기</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>프레임에 넣기</translation>
+    </message>
+    <message>
         <source>About “%1”</source>
         <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
         <translation>“%1” 정보</translation>
@@ -14547,6 +14560,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>모두 선택</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>프레임 추가</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>그래프 맞춤</translation>
     </message>
@@ -14562,6 +14579,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>여기에 노드 삽입…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>경유점 추가</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14596,6 +14617,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>이 입력에 연결할 수 있는 출력이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>프레임 삭제</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -14828,6 +14854,48 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>all styles</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>고른 줄 %n개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>고른 줄 %n개를 찾지 못했습니다</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text, actor or time</source>
+        <translation>텍스트, 배우 또는 시간</translation>
+    </message>
+    <message>
+        <source>Chosen</source>
+        <translation>고른 줄</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>표시</translation>
+    </message>
+    <message>
+        <source>Choose all</source>
+        <extracomment>Ticks every Line of the Style the list shows, such as &quot;Choose all Sign&quot;</extracomment>
+        <translation>모두 고르기</translation>
+    </message>
+    <message>
+        <source>Choose all %1</source>
+        <translation>%1 모두 고르기</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>지우기</translation>
+    </message>
+    <message>
+        <source>Use the Grid’s selection</source>
+        <translation>자막 목록의 선택 사용</translation>
+    </message>
     <message>
         <source>1 selected line</source>
         <translation type="unfinished"></translation>
@@ -14843,15 +14911,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">%1번 줄, %2</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>%1번 줄</translation>
+    </message>
+    <message>
         <source>Pick or add a graph to see the karaoke lines it applies to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No graph</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Target: selected lines</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -14935,6 +15003,17 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Replace</source>
         <translation>교체</translation>
     </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>원본: 고른 줄 %n개</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Apply to the chosen lines</source>
+        <translation>고른 줄에 적용</translation>
+    </message>
     <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
@@ -14960,6 +15039,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Runs on every karaoke line of the graph’s style, ticked or not.</source>
+        <translation>체크 여부와 관계없이 그래프 스타일의 모든 노래방 줄에 실행합니다.</translation>
+    </message>
+    <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">선택한 줄에 적용</translation>
     </message>
@@ -14978,6 +15061,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Select karaoke lines in “Source lines” first.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply to the line at the playhead</source>
+        <translation>재생 위치의 줄에 적용</translation>
     </message>
     <message>
         <source>These nodes have no form in a karaoke template, so the graph can’t be exported:</source>
@@ -15339,6 +15426,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>
             <numerusform>플러그인 %1의 그래프입니다. 노드 %n개가 하나의 그룹으로 추가됩니다.</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>프레임 제목</translation>
     </message>
 </context>
 <context>

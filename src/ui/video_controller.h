@@ -38,6 +38,8 @@ class VideoController : public QObject {
     Q_PROPERTY(bool playing READ playing NOTIFY changed)
     Q_PROPERTY(bool looping READ looping NOTIFY changed)
     Q_PROPERTY(QString timecode READ timecode NOTIFY textsChanged)
+    // The shown frame's start in milliseconds; -1 without a frame.
+    Q_PROPERTY(int timeMs READ timeMs NOTIFY textsChanged)
     Q_PROPERTY(QVariantMap lineDistance READ lineDistance NOTIFY textsChanged)
     Q_PROPERTY(bool keyframeShown READ keyframeShown NOTIFY textsChanged)
     Q_PROPERTY(bool indexing READ indexing NOTIFY changed)
@@ -92,6 +94,7 @@ public:
     Q_INVOKABLE bool loopRange(int startMs, int endMs);
     bool looping() const { return m_session.looping(); }
     QString timecode() const;
+    int timeMs() const;
     // {} without an active Line, else {frames, fromStart, fromEnd}: the shown frame's distance from its start frame
     // and, in milliseconds, from its start and end times.
     QVariantMap lineDistance() const;

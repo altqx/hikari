@@ -215,6 +215,8 @@ public:
         bool autoload = false;
         // The first start marks Getting started due.
         bool gettingStarted = false;
+        // Plugins and the MCP server start once shell window 0 has loaded, for a main window built in slices.
+        bool startServicesAfterMainWindow = false;
         // Aegisub 3.5's questions and warnings about the YCbCr Matrix and LayoutRes when a video opens.
         bool askVideoProperties = false;
         // Empty: in memory only.
@@ -1805,6 +1807,7 @@ private:
     std::optional<int> m_closingWindow;
     std::optional<int> m_closeApproved;
     bool m_firstWindowHidden = false;
+    bool m_servicesAwaitMainWindow = false;
     QList<QPointer<QWindow>> m_hiddenFloating;
     int m_lastUsedWindow = 0;
     std::optional<application::StagedOpen> m_pendingOpen;

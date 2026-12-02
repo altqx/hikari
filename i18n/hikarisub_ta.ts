@@ -10464,6 +10464,10 @@ Failed to copy %2 fonts.</source>
         <translation>குழுவாக்கு</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>சட்டகத்தில் இடு</translation>
+    </message>
+    <message>
         <source>Go into the group</source>
         <translation>குழுவுக்குள் செல்</translation>
     </message>
@@ -14335,6 +14339,11 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>சட்டகம்</translation>
+    </message>
+    <message>
         <source>Bypassed</source>
         <translation>தவிர்க்கப்பட்டது</translation>
     </message>
@@ -14666,6 +14675,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>குழுவாக்கு</translation>
     </message>
     <message>
+        <source>Put in a frame</source>
+        <translation>சட்டகத்தில் இடு</translation>
+    </message>
+    <message>
         <source>About “%1”</source>
         <extracomment>Opens the user guide at the node&apos;s page: About “Transform”</extracomment>
         <translation>“%1” பற்றி</translation>
@@ -14687,6 +14700,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>அனைத்தையும் தெரிவுசெய்</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>சட்டகத்தைச் சேர்</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>வரைபடத்தைப் பொருத்து</translation>
     </message>
@@ -14702,6 +14719,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>இங்கே ஒரு கணுவைச் செருகு…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>திசைமாற்றுப் புள்ளியைச் சேர்</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14736,6 +14757,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>இந்த உள்ளீட்டுக்கு எந்த வெளியீடும் தர முடியாது.</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>சட்டகத்தை நீக்கு</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -14971,6 +14997,50 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>all styles</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>%n தேர்வுசெய்த வரி</numerusform>
+            <numerusform>%n தேர்வுசெய்த வரிகள்</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>தேர்வுசெய்த %n வரி கிடைக்கவில்லை</numerusform>
+            <numerusform>தேர்வுசெய்த %n வரிகள் கிடைக்கவில்லை</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text, actor or time</source>
+        <translation>உரை, நடிகர் அல்லது நேரம்</translation>
+    </message>
+    <message>
+        <source>Chosen</source>
+        <translation>தேர்வுசெய்தவை</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>காட்டு</translation>
+    </message>
+    <message>
+        <source>Choose all</source>
+        <extracomment>Ticks every Line of the Style the list shows, such as &quot;Choose all Sign&quot;</extracomment>
+        <translation>அனைத்தையும் தேர்வுசெய்</translation>
+    </message>
+    <message>
+        <source>Choose all %1</source>
+        <translation>%1 அனைத்தையும் தேர்வுசெய்</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>அழி</translation>
+    </message>
+    <message>
+        <source>Use the Grid’s selection</source>
+        <translation>கட்டத்தின் தேர்வைப் பயன்படுத்து</translation>
+    </message>
     <message>
         <source>1 selected line</source>
         <translation type="unfinished"></translation>
@@ -14987,15 +15057,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">வரி %1, %2</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>வரி %1</translation>
+    </message>
+    <message>
         <source>Pick or add a graph to see the karaoke lines it applies to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No graph</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Target: selected lines</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15081,6 +15151,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Replace</source>
         <translation>மாற்று</translation>
     </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>மூலங்கள்: %n தேர்வுசெய்த வரி</numerusform>
+            <numerusform>மூலங்கள்: %n தேர்வுசெய்த வரிகள்</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Apply to the chosen lines</source>
+        <translation>தேர்வுசெய்த வரிகளுக்குப் பயன்படுத்து</translation>
+    </message>
     <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
@@ -15106,6 +15188,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Runs on every karaoke line of the graph’s style, ticked or not.</source>
+        <translation>தேர்வுசெய்யப்பட்டாலும் இல்லாவிட்டாலும், வரைபடத்தின் பாணியிலுள்ள ஒவ்வொரு கரோக்கி வரியிலும் இயங்கும்.</translation>
+    </message>
+    <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">தேர்ந்தெடுத்த வரிகளுக்குப் பயன்படுத்து</translation>
     </message>
@@ -15124,6 +15210,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Select karaoke lines in “Source lines” first.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply to the line at the playhead</source>
+        <translation>இயக்க நிலையிலுள்ள வரிக்குப் பயன்படுத்து</translation>
     </message>
     <message>
         <source>These nodes have no form in a karaoke template, so the graph can’t be exported:</source>
@@ -15490,6 +15580,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
             <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
             <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>சட்டகத் தலைப்பு</translation>
     </message>
 </context>
 <context>

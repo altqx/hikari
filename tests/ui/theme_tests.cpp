@@ -975,7 +975,7 @@ import QtQuick
 import Hikari.Ui
 Window {
     width: 200; height: 60
-    color: Theme.bg
+    color: Theme.background
     property color accent: Theme.accent
     property alias apply: apply
     property alias arrow: arrow
@@ -999,20 +999,45 @@ Window {
         QCOMPARE(arrow->x(), apply->width());
         const QRectF left = apply->mapRectToScene(QRectF(0, 0, apply->width(), apply->height()));
         const QRectF right = arrow->mapRectToScene(QRectF(0, 0, arrow->width(), arrow->height()));
+        const QString sheetDir = qEnvironmentVariable("HIKARI_THEME_SHEET_DIR");
         for (const Code code : ui::theme::kCodes) {
             const QString what = ui::theme::codeName(code);
             store.setValue(QStringLiteral("appearance.theme"), what);
             const ui::theme::Roles r = ui::theme::current().roles;
             QTRY_COMPARE(window->property("accent").value<QColor>(), r.accent);
             const QImage shot = window->grabWindow();
+            if (!sheetDir.isEmpty())
+                QVERIFY(shot.save(sheetDir + QStringLiteral("/joined-rest-%1.png").arg(what)));
             const qreal dpr = window->effectiveDevicePixelRatio();
             const auto at = [&](qreal x, qreal y) { return shot.pixelColor(QPoint(int(x * dpr), int(y * dpr))); };
+            const auto accentShare = [&](const QColor &c) {
+                const double dr = r.accent.redF() - r.background.redF(), dg = r.accent.greenF() - r.background.greenF(),
+                             db = r.accent.blueF() - r.background.blueF();
+                return ((c.redF() - r.background.redF()) * dr + (c.greenF() - r.background.greenF()) * dg + (c.blueF() - r.background.blueF()) * db) /
+                       (dr * dr + dg * dg + db * db);
+            };
             for (const qreal x : {left.right() - 0.5, right.left() + 0.5})
                 for (const qreal y : {left.top() + 0.5, left.bottom() - 0.5})
                     QVERIFY2(at(x, y) == r.accent,
                              qPrintable(QStringLiteral("%1 seam %2,%3 is %4").arg(what).arg(x).arg(y).arg(at(x, y).name())));
-            QVERIFY2(at(left.left() + 0.5, left.top() + 0.5) != r.accent, qPrintable(what));
-            QVERIFY2(at(right.right() - 0.5, right.top() + 0.5) != r.accent, qPrintable(what));
+            QVERIFY2(accentShare(at(left.left() + 0.5, left.top() + 0.5)) < 0.5, qPrintable(what));
+            QVERIFY2(accentShare(at(right.right() - 0.5, right.top() + 0.5)) < 0.5, qPrintable(what));
+            for (QQuickItem *half : {apply, arrow}) {
+                half->setProperty("down", true);
+                const QColor pressed = half->property("background").value<QQuickItem *>()->property("color").value<QColor>();
+                QVERIFY(pressed != r.accent);
+                const QImage held = window->grabWindow();
+                if (!sheetDir.isEmpty())
+                    QVERIFY(held.save(sheetDir + QStringLiteral("/joined-pressed-%1-%2.png").arg(half == apply ? "apply" : "arrow", what)));
+                const qreal x = half == apply ? left.right() - 0.5 : right.left() + 0.5;
+                for (const qreal y : {left.top() + 0.5, left.top() + 2.5, left.bottom() - 0.5}) {
+                    const QColor seen = held.pixelColor(QPoint(int(x * dpr), int(y * dpr)));
+                    QVERIFY2(seen.rgb() == pressed.rgb(), qPrintable(QStringLiteral("%1 pressed seam %2,%3 is %4 not %5")
+                                                             .arg(what).arg(x).arg(y).arg(seen.name(), pressed.name())));
+                }
+                half->setProperty("down", QVariant());
+                QTRY_VERIFY(!half->property("down").toBool());
+            }
             QVERIFY2(divider->isVisible(), qPrintable(what));
             const QColor line = divider->property("color").value<QColor>();
             QCOMPARE(line.rgb(), r.onAccent.rgb());
@@ -1022,7 +1047,6 @@ Window {
         QVERIFY(!apply->findChild<QQuickItem *>(QStringLiteral("primaryButtonDivider"))->isVisible());
 
         store.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(Code::Light));
-        const QString sheetDir = qEnvironmentVariable("HIKARI_THEME_SHEET_DIR");
         for (QQuickItem *half : {apply, arrow}) {
             half->forceActiveFocus(Qt::TabFocusReason);
             auto *ring = half->property("background").value<QQuickItem *>()->findChild<QQuickItem *>(QStringLiteral("focusRing"));

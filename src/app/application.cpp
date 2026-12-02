@@ -897,7 +897,8 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     m_ai = std::make_unique<AiFeatures>(*m_settings, std::move(aiPorts));
     m_aiMcp = std::make_unique<AiMcp>(*m_settings, *m_ai,
                                       m_userFolder.isEmpty() ? QString() : backends::ai::mcpEndpointFile(m_userFolder),
-                                      [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); });
+                                      [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); },
+                                      options.startServicesAfterMainWindow ? AiMcp::Start::Held : AiMcp::Start::Now);
     m_aiMcpServers = std::make_unique<AiMcpServers>(*m_settings, *m_ai);
     m_aiSettings = std::make_unique<AiSettings>(*m_ai, m_aiMcp.get(), m_aiMcpServers.get());
     m_review = std::make_unique<ReviewController>(ReviewController::Wiring{
@@ -1065,7 +1066,9 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     });
     connect(m_pluginRuntime.get(), &PluginRuntime::aiToolsChanged, m_ai.get(),
             [this] { m_ai->setPluginTools(m_pluginRuntime->aiTools()); });
-    QMetaObject::invokeMethod(m_pluginRuntime.get(), &PluginRuntime::sync, Qt::QueuedConnection);
+    m_servicesAwaitMainWindow = options.startServicesAfterMainWindow;
+    if (!m_servicesAwaitMainWindow)
+        QMetaObject::invokeMethod(m_pluginRuntime.get(), &PluginRuntime::sync, Qt::QueuedConnection);
     connect(m_pluginManager.get(), &PluginManager::pluginsChanged, this, &Application::readPluginDictionaries);
     QMetaObject::invokeMethod(this, &Application::readPluginDictionaries, Qt::QueuedConnection);
     connect(m_pluginManager.get(), &PluginManager::pluginsChanged, this, &Application::showPluginContent);
@@ -7650,8 +7653,13 @@ void Application::shellWindowLoaded(QQuickWindow *window)
     const auto id = shellWindowOf(window);
     if (!id)
         return;
-    if (*id == 0)
+    if (*id == 0) {
         m_firstWindow = window;
+        if (std::exchange(m_servicesAwaitMainWindow, false)) {
+            QMetaObject::invokeMethod(m_pluginRuntime.get(), &PluginRuntime::sync, Qt::QueuedConnection);
+            m_aiMcp->start();
+        }
+    }
     const auto keepPlace = [this, window, id = *id] { notePlace(*window, m_windowPlaces[id]); };
     for (const auto changed : {&QWindow::xChanged, &QWindow::yChanged, &QWindow::widthChanged, &QWindow::heightChanged})
         connect(window, changed, this, keepPlace);

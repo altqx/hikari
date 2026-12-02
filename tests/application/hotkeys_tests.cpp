@@ -73,7 +73,7 @@ constexpr ToolCommand kToolCommands[] = {
 TEST(Hotkeys, ActionTableIsLegacyIdsAndTheMigrationMap)
 {
     ASSERT_EQ(ids().size(), 243u);
-    ASSERT_EQ(hotkeyActions().size(), 490u);
+    ASSERT_EQ(hotkeyActions().size(), 491u);
     for (const auto &a : hotkeyActions().first(kLegacyHotkeyActions)) {
         EXPECT_EQ(hotkeyIdOf(a.symbol), a.id);
         EXPECT_EQ(hotkeySymbol(a.id), a.symbol);
@@ -362,7 +362,7 @@ TEST(Hotkeys, StoredLinesAreSaveHkeys)
     map[HotkeyId{ids().at("AUDIO_PLAY"), GlobalHotkey}] = Hotkey{"", "Ctrl-P"};
     const auto main = hotkeyLines(map, false);
     const auto audio = hotkeyLines(map, true);
-    EXPECT_EQ(main.size(), 62u + 2u - 1u + 1u + 12u + 9u + 1u + 1u + 4u - 4u + 1u + 1u + 2u + 2u + 1u + 1u + 5u + 2u + 27u + 1u);
+    EXPECT_EQ(main.size(), 62u + 2u - 1u + 1u + 12u + 9u + 1u + 1u + 4u - 4u + 1u + 1u + 2u + 2u + 1u + 1u + 5u + 2u + 28u + 1u);
     EXPECT_EQ(audio.size(), 23u + 3u + 2u);
     EXPECT_EQ(main.front(), "AUDIO_PLAY G=Ctrl-P");
     EXPECT_NE(std::ranges::find(main, "GLOBAL_SAVE_SUBS G=Ctrl-S"), main.end());
@@ -498,7 +498,7 @@ TEST(Hotkeys, ListFollowsTheShortcutOrder)
     for (std::size_t i = 0; i < list.rowCount(); ++i)
         rows.push_back(list.row(int(i)).key);
     EXPECT_EQ(rows, expected);
-    EXPECT_EQ(list.rowCount(), 465u);
+    EXPECT_EQ(list.rowCount(), 466u);
     EXPECT_EQ(rowNamed(list, "Global Quick fix").accel, "Alt-Enter");
     EXPECT_EQ(rowNamed(list, "Global Previous subtitle boundary").accel, "Ctrl-Shift-Left");
     EXPECT_EQ(rowNamed(list, "Global Next subtitle boundary").accel, "Ctrl-Shift-Right");
@@ -581,7 +581,7 @@ TEST(Hotkeys, ListFollowsTheShortcutOrder)
     live[HotkeyId{kSave, GridHotkey}] = Hotkey{"Save", "F7"};
     HotkeyList more(copy);
     more.build(live);
-    ASSERT_EQ(more.rowCount(), 467u);
+    ASSERT_EQ(more.rowCount(), 468u);
     const int script = more.find("Global Script a.lua-1");
     const int copied = more.find("Subtitles Save");
     ASSERT_GE(script, 0);
@@ -595,14 +595,14 @@ TEST(Hotkeys, ListFollowsTheShortcutOrder)
     fewer.erase(HotkeyId{hotkeyIdOf("NODE_GRAPH_ADD_NODE"), NodeGraphHotkey});
     HotkeyList cut(copy);
     cut.build(fewer);
-    EXPECT_EQ(cut.rowCount(), 465u);
+    EXPECT_EQ(cut.rowCount(), 466u);
     ASSERT_GE(cut.find("Node graph Add node…"), 0);
     EXPECT_EQ(cut.row(cut.find("Node graph Add node…")).accel, "");
     auto odd = fewer;
     odd[HotkeyId{5001, -1}] = Hotkey{"", "F1"};
     HotkeyList whole(copy);
     whole.build(odd);
-    EXPECT_EQ(whole.rowCount(), 465u);
+    EXPECT_EQ(whole.rowCount(), 466u);
 }
 
 TEST(Hotkeys, EveryNamedCommandHasAPlaceInTheShortcutOrder)
@@ -674,7 +674,7 @@ TEST(Hotkeys, FilterModesAndSelection)
         list.filter(mode);
         return list.shown().size();
     };
-    EXPECT_EQ(count(1), 156u);
+    EXPECT_EQ(count(1), 157u);
     EXPECT_EQ(count(3), std::size_t(std::ranges::count_if(hotkeyNames(), [](const auto &n) { return hotkeyType(n.first) == GridHotkey; })));
     EXPECT_EQ(count(6), 31u);
     list.filter(5);
@@ -684,12 +684,12 @@ TEST(Hotkeys, FilterModesAndSelection)
     list.filter(1);
     const int first = list.selection();
     list.remove(first, live);
-    EXPECT_EQ(list.shown().size(), 156u);
+    EXPECT_EQ(list.shown().size(), 157u);
     EXPECT_EQ(list.row(first).accel, "");
     list.filter(1);
-    EXPECT_EQ(list.shown().size(), 155u);
+    EXPECT_EQ(list.shown().size(), 156u);
     list.filter(0);
-    EXPECT_EQ(list.shown().size(), 465u);
+    EXPECT_EQ(list.shown().size(), 466u);
 }
 
 TEST(Hotkeys, SourceAndConflictsFilters)
@@ -970,17 +970,17 @@ TEST(Hotkeys, MapToAnotherWindowAddsOrUpdatesItsRow)
     const int save = list.find("Global Save");
     list.map(save, "F7", VideoHotkey, HotkeyAnswer::Cancel, live);
     EXPECT_EQ(list.row(save).accel, "Ctrl-S");
-    ASSERT_EQ(list.rowCount(), 466u);
-    const auto &added = list.row(465);
+    ASSERT_EQ(list.rowCount(), 467u);
+    const auto &added = list.row(466);
     EXPECT_EQ(added.text, "Video Save");
     EXPECT_EQ((added.key), (HotkeyId{kSave, VideoHotkey}));
     EXPECT_EQ(added.accel, "F7");
     EXPECT_EQ(list.selection(), -1);
     EXPECT_EQ(copy.at(HotkeyId{kSave, VideoHotkey}).accel, "F7");
     list.map(save, "F6", VideoHotkey, HotkeyAnswer::Cancel, live);
-    EXPECT_EQ(list.rowCount(), 466u);
-    EXPECT_EQ(list.row(465).accel, "F6");
-    EXPECT_EQ(list.selection(), 465);
+    EXPECT_EQ(list.rowCount(), 467u);
+    EXPECT_EQ(list.row(466).accel, "F6");
+    EXPECT_EQ(list.selection(), 466);
 }
 
 TEST(Hotkeys, ResetDeleteUndoRedo)
@@ -1061,7 +1061,7 @@ TEST(Hotkeys, TheCopyOutlivesTheDialogAndSetDefault)
     auto reset = defaultHotkeys();
     third.clear();
     third.build(reset);
-    EXPECT_EQ(third.shown().size(), 465u);
+    EXPECT_EQ(third.shown().size(), 466u);
     EXPECT_EQ(third.filterMode(), 2);
     EXPECT_EQ(rowNamed(third, "Global Open subtitles…").accel, "Ctrl-O");
     EXPECT_TRUE(third.modified());
@@ -1385,6 +1385,7 @@ TEST(Hotkeys, TheNodeGraphHasItsOwnWindowAndKeys)
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_DUPLICATE"), NodeGraphHotkey}), "Ctrl-D");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_BYPASS"), NodeGraphHotkey}), "B");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_COLLAPSE"), NodeGraphHotkey}), "H");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_FRAME"), NodeGraphHotkey}), "Ctrl-J");
     EXPECT_EQ(defaultHotkey(HotkeyId{5244, GlobalHotkey}), "Ctrl-Shift-E");
     EXPECT_EQ(defaultHotkey(HotkeyId{5338, GlobalHotkey}), "Ctrl-Shift-G");
 }
@@ -1416,7 +1417,7 @@ TEST(Hotkeys, NodeGraphRowsFollowTheAudioRowsAndHaveTheirOwnFilter)
     EXPECT_EQ(types, (std::vector<int>{GlobalHotkey, GridHotkey, EditorHotkey, VideoHotkey, AudioHotkey, NodeGraphHotkey}));
     list.filter(9);
     const auto shown = list.shown();
-    ASSERT_EQ(shown.size(), 27u);
+    ASSERT_EQ(shown.size(), 28u);
     EXPECT_EQ(list.row(shown.front()).text, "Node graph Add node…");
     EXPECT_EQ(list.row(shown.back()).text, "Node graph About this node");
     for (const int i : shown)

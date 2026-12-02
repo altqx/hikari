@@ -29,11 +29,16 @@ public:
     static constexpr const char *kHttpSetting = "ai.mcp.http";
     static constexpr const char *kSkillsSetting = "ai.mcp.skills";
 
+    enum class Start { Now, Held };
+
     /// An empty `endpointFile` keeps nothing, for tests without a user folder.
     /// `project` answers the active window's Project folder, empty without one.
+    /// A Held server listens only after start().
     AiMcp(ui::SettingsStore &settings, AiFeatures &ai, QString endpointFile, std::function<QString()> project = {},
-          QObject *parent = nullptr);
+          Start start = Start::Now, QObject *parent = nullptr);
     ~AiMcp() override;
+
+    void start();
 
     /// Null while off.
     backends::ai::McpServer *server() const { return m_server.get(); }
@@ -63,6 +68,7 @@ private:
     backends::ai::McpEndpoint m_endpoint;
     std::unique_ptr<backends::ai::McpServer> m_server;
     int m_busySource = 0;
+    bool m_held = false;
 };
 
 }
