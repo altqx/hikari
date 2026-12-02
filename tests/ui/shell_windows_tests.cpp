@@ -1220,6 +1220,23 @@ private slots:
         QVERIFY(tabs.first().toObject().value(QStringLiteral("subtitles")).toString().endsWith(QStringLiteral("first.ass")));
     }
 
+    void aWindowClosedRightAfterQueuingWorkLeavesNothingBehind()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("of null")));
+        QPointer<QQuickWindow> closing = second;
+        QVERIFY(QMetaObject::invokeMethod(closing, "toggleSideBar", Q_ARG(QVariant, true)));
+        QVERIFY(QMetaObject::invokeMethod(closing, "setPanelFloating",
+                                          Q_ARG(QVariant, QVariant::fromValue(dock(closing, "gridDock"))),
+                                          Q_ARG(QVariant, false)));
+        emit application->tabShown(0);
+        closing->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!closing);
+        QTest::qWait(100);
+        QVERIFY(first()->isVisible());
+        QVERIFY(dock(first(), "gridDock")->property("isOpen").toBool());
+    }
+
     void closingTheLastWindowQuits()
     {
         second->close();

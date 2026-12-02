@@ -469,8 +469,6 @@ double TagListController::popupWidth(const QFont &font) const
         width = std::max(width, metrics.horizontalAdvance(rowText(entry)));
     width += 18;
     const auto *list = m_completion.list();
-    if (list && list->count() > static_cast<std::size_t>(core::taglist::kMaxVisible))
-        width += 20;
     for (const ProviderRow &row : m_provided)
         width = std::max(width, metrics.horizontalAdvance(row.label) + 24 +
                                     metrics.horizontalAdvance(row.detail.isEmpty() ? row.source : row.detail + QStringLiteral(" · ") + row.source));

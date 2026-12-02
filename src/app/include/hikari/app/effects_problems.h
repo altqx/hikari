@@ -7,14 +7,15 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace hikari::app {
 
-// One Information problem on each graph Line per bypassed node, squiggling the node's id.
-std::vector<application::Problem> effectsProblems(const core::Document &document);
+// One Information problem per bypassed node in a graph Line, squiggling the node's id; none for other Lines.
+std::vector<application::Problem> graphLineProblems(const core::LineRecord &line);
 
 // The built-in "effects" source: keeps every open Document's effects problems current.
 class EffectsProblems {
@@ -28,8 +29,13 @@ public:
 
 private:
     struct Seen {
+        struct Line {
+            std::u8string text;
+            std::vector<application::Problem> problems;
+        };
         std::optional<std::uint64_t> revision;
         std::vector<application::Problem> problems;
+        std::map<std::uint64_t, Line> lines;
     };
     application::Problems &m_problems;
     std::map<std::uint64_t, Seen> m_seen;

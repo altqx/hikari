@@ -78,6 +78,10 @@ constexpr int kNoteChars = 4000;
 // The last kLogLines of lines, within kLogChars in all, each cut at kLogLineChars.
 QStringList boundLog(QStringList lines);
 
+// A freeze's $exception_fingerprint: type, phase, diagnosis and the top frame in HikariSub's own modules. A starved
+// freeze leaves the frame out, so each phase's starved freezes group as one issue. Empty without a diagnosis.
+QString freezeFingerprint(const crash::Record &record);
+
 struct Report {
     QString id;                         // a UUID, shared by its events
     std::optional<crash::Record> record; // none: an issue report
@@ -87,6 +91,9 @@ struct Report {
     QList<Window> windows;              // in the order they were opened
     QStringList log;                    // scrubbed, oldest first
     bool exceptionSent = false;         // usage data sent its $exception already
+    bool exceptionHeld = false;         // a freeze the session's send limit keeps from sending its $exception
+    int freezesSkipped = 0;             // freezes held back since the last $exception sent
+    int longestSkippedSeconds = 0;
     bool recovered = false;             // a freeze the window came back from
 
     QString kind() const; // crash, freeze or issue
