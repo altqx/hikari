@@ -264,6 +264,7 @@ Pane {
                     iconRole: "notice-warning"
                     size: 14
                     color: Theme.warning
+                    accentColor: Theme.warning
                 }
                 Label {
                     Layout.fillWidth: true
