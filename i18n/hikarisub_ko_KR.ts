@@ -7758,8 +7758,8 @@ Failed to copy %2 fonts.</source>
         <translation>스타일</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>선택 줄 숨김 (필터)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>필터에서 선택한 줄 숨김</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9104,8 +9104,8 @@ Failed to copy %2 fonts.</source>
         <translation>필터링 해제</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>선택 줄 숨김</translation>
+        <source>Hide selected lines now</source>
+        <translation>선택한 줄 바로 숨김</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9484,8 +9484,8 @@ Failed to copy %2 fonts.</source>
         <translation>이전 줄과 시간을 연속으로 설정</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>필터: 선택 줄 숨김</translation>
+        <source>Filter hides selected lines</source>
+        <translation>필터에서 선택한 줄 숨김</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -10354,6 +10354,14 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Delete</source>
         <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>우회</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>접기</translation>
     </message>
     <message>
         <source>Group</source>
@@ -14190,6 +14198,10 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>우회됨</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>축소</translation>
     </message>
@@ -14500,6 +14512,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>모든 연결 끊기</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>우회</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>접기</translation>
     </message>
     <message>
         <source>Group</source>

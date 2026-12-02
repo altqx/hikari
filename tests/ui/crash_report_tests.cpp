@@ -337,8 +337,25 @@ private slots:
         const QStringList parts = out.trimmed().split(u' ');
         QCOMPARE(parts.value(0), QStringLiteral("recovered"));
         QVERIFY2(parts.value(1).toInt() >= 1, qPrintable(out));
-        QVERIFY2(parts.value(2).split(u',').contains(kProbeModule), qPrintable(out));
+        QVERIFY2(parts.value(2) == QLatin1String(crash::kBlocked) || parts.value(2) == QLatin1String(crash::kStarved),
+                 qPrintable(out));
+        QVERIFY2(parts.value(3).toLongLong() < 300, qPrintable(out));
+        QVERIFY2(parts.value(4).split(u',').contains(kProbeModule), qPrintable(out));
         QVERIFY(!QFile::exists(path("hang-record.txt")));
+    }
+
+    void aFreezeThatSpinsUsesItsThread()
+    {
+        QProcess probe;
+        startProbe(probe, path("hang-record.txt"), QStringLiteral("hang-busy"));
+        QVERIFY(probe.waitForFinished(30000));
+        const QString out = QString::fromLocal8Bit(probe.readAllStandardOutput());
+        QVERIFY2(probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0,
+                 qPrintable(QStringLiteral("exit %1: %2 %3").arg(probe.exitCode()).arg(out, probe.readAllStandardError())));
+        const QStringList parts = out.trimmed().split(u' ');
+        QCOMPARE(parts.value(0), QStringLiteral("recovered"));
+        QVERIFY2(parts.value(2) != QLatin1String("-"), qPrintable(out));
+        QVERIFY2(parts.value(3).toLongLong() >= 300, qPrintable(out));
     }
 
     void freezeRecordsTheRenderThreadToo()
@@ -351,9 +368,9 @@ private slots:
                  qPrintable(QStringLiteral("exit %1: %2 %3").arg(probe.exitCode()).arg(out, probe.readAllStandardError())));
         const QStringList parts = out.trimmed().split(u' ');
         QCOMPARE(parts.value(0), QStringLiteral("recovered"));
-        QCOMPARE(parts.size(), 4);
-        QVERIFY2(parts.value(2).split(u',').contains(kProbeModule), qPrintable(out));
-        QVERIFY2(parts.value(3).split(u',').contains(kProbeModule), qPrintable(out));
+        QCOMPARE(parts.size(), 6);
+        QVERIFY2(parts.value(4).split(u',').contains(kProbeModule), qPrintable(out));
+        QVERIFY2(parts.value(5).split(u',').contains(kProbeModule), qPrintable(out));
     }
 
     void freezeBeforeTheFirstFrameIsTheStarts()
@@ -373,6 +390,15 @@ private slots:
         const auto later = freeze();
         QVERIFY(later && !later->startup);
         QCOMPARE(later->type, QStringLiteral("APP_HANG"));
+        QVERIFY(later->cpuMs);
+        QVERIFY(!later->diagnosis.isEmpty());
+#ifdef _WIN32
+        QVERIFY(later->memoryLoad && *later->memoryLoad > 0 && *later->memoryLoad <= 100);
+        QVERIFY(!later->load && !later->memoryStallMs);
+#else
+        QVERIFY(later->load);
+        QVERIFY(!later->memoryLoad);
+#endif
     }
 
     void theWatchedWindowsFirstFrameEndsTheStart()
@@ -1304,6 +1330,297 @@ private slots:
         rec.insert(QStringLiteral("frames"), fs);
         stored.insert(QStringLiteral("record"), rec);
         QVERIFY(!report::Report::fromJson(stored));
+    }
+
+    void diagnosisReadsTheMachine_data()
+    {
+        QTest::addColumn<qint64>("cpuMs");
+        QTest::addColumn<double>("load");
+        QTest::addColumn<qint64>("stallMs");
+        QTest::addColumn<int>("memoryLoad");
+        QTest::addColumn<QString>("diagnosis");
+        const QString busy = QLatin1String(crash::kBusy), starved = QLatin1String(crash::kStarved),
+                      blocked = QLatin1String(crash::kBlocked);
+        QTest::newRow("ran half") << qint64(5000) << 4.0 << qint64(9000) << 99 << busy;
+        QTest::newRow("ran just under half") << qint64(4999) << -1.0 << qint64(-1) << -1 << blocked;
+        QTest::newRow("ran a fifth, machine loaded") << qint64(2000) << 4.0 << qint64(9000) << 99 << blocked;
+        QTest::newRow("stalled a fifth") << qint64(1999) << -1.0 << qint64(2000) << -1 << starved;
+        QTest::newRow("stalled under a fifth") << qint64(1999) << -1.0 << qint64(1999) << -1 << blocked;
+        QTest::newRow("load 1.5") << qint64(0) << 1.5 << qint64(-1) << -1 << starved;
+        QTest::newRow("load 1.49") << qint64(0) << 1.49 << qint64(-1) << -1 << blocked;
+        QTest::newRow("memory 90 % in use") << qint64(100) << -1.0 << qint64(-1) << 90 << starved;
+        QTest::newRow("memory 89 % in use") << qint64(100) << -1.0 << qint64(-1) << 89 << blocked;
+        QTest::newRow("nothing known but its thread") << qint64(0) << -1.0 << qint64(-1) << -1 << blocked;
+        QTest::newRow("its thread unknown") << qint64(-1) << 4.0 << qint64(9000) << 99 << QString();
+    }
+    void diagnosisReadsTheMachine()
+    {
+        QFETCH(qint64, cpuMs);
+        QFETCH(double, load);
+        QFETCH(qint64, stallMs);
+        QFETCH(int, memoryLoad);
+        QFETCH(QString, diagnosis);
+        const auto known = [](auto v) { return v < 0 ? std::nullopt : std::optional(v); };
+        QCOMPARE(crash::diagnose(10000, known(cpuMs), known(load), known(stallMs), known(memoryLoad)), diagnosis);
+        QCOMPARE(crash::diagnose(0, known(cpuMs), known(load), known(stallMs), known(memoryLoad)), QString());
+    }
+
+    void freezeRecordCarriesTheDiagnosis()
+    {
+        crash::Record freeze{QStringLiteral("APP_HANG"), QStringLiteral("watchdog"), QStringLiteral("0.1.0"),
+                             {{QStringLiteral("libc.so.6"), 0x9a3c4}, kNamed}, 12};
+        freeze.cpuMs = 140;
+        freeze.load = 2.5;
+        freeze.memoryStallMs = 3100;
+        freeze.memoryLoad = 91;
+        freeze.diagnosis = QLatin1String(crash::kStarved);
+        QVERIFY(crash::write(path("hang-record.txt"), freeze));
+        const auto back = crash::read(path("hang-record.txt"));
+        QVERIFY(back);
+        QCOMPARE(back->cpuMs, freeze.cpuMs);
+        QCOMPARE(back->load, freeze.load);
+        QCOMPARE(back->memoryStallMs, freeze.memoryStallMs);
+        QCOMPARE(back->memoryLoad, freeze.memoryLoad);
+        QCOMPARE(back->diagnosis, freeze.diagnosis);
+
+        const auto check = [&](const QByteArray &text) {
+            writeRecord("hang-record.txt", text);
+            return bool(crash::read(path("hang-record.txt")));
+        };
+        const QByteArray hang = "hikari-crash 1\nversion 0.1.0\ntype APP_HANG\nmechanism watchdog\nseconds 12\n";
+        const QByteArray segv = "hikari-crash 1\nversion 0.1.0\ntype SIGSEGV\nmechanism signal\n";
+        QVERIFY(check(hang + "cpu-ms 140\nload 2.50\nmemory-stall-ms 3100\nmemory-load 91\ndiagnosis starved\n"));
+        QVERIFY(!check(hang + "diagnosis lazy\n"));
+        QVERIFY(!check(hang + "load 2.505\n"));
+        QVERIFY(!check(hang + "load -1\n"));
+        QVERIFY(!check(hang + "memory-load 101\n"));
+        QVERIFY(!check(hang + "cpu-ms 1.5\n"));
+        for (const QByteArray &line : {"cpu-ms 140\n", "load 2.50\n", "memory-stall-ms 3\n", "memory-load 91\n",
+                                       "diagnosis busy\n"})
+            QVERIFY2(!check(segv + line), line.constData());
+
+        report::Report r;
+        r.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        r.recovered = true;
+        r.record = *back;
+        const QJsonObject properties = r.exceptionProperties();
+        QVERIFY(Analytics::conforms(QStringLiteral("$exception"), properties));
+        QCOMPARE(properties.value(QStringLiteral("freeze_cpu_ms")).toInteger(), 140);
+        QCOMPARE(properties.value(QStringLiteral("freeze_load")).toDouble(), 2.5);
+        QCOMPARE(properties.value(QStringLiteral("freeze_memory_stall_ms")).toInteger(), 3100);
+        QCOMPARE(properties.value(QStringLiteral("freeze_memory_load")).toInt(), 91);
+        QCOMPARE(properties.value(QStringLiteral("freeze_diagnosis")).toString(), QStringLiteral("starved"));
+        QCOMPARE(properties.value(QStringLiteral("$exception_fingerprint")).toString(),
+                 QStringLiteral("APP_HANG running starved"));
+        QVERIFY(r.recordText().contains(
+            QStringLiteral("  starved: its thread ran 0.1 s, load 2.50 per CPU, memory stalls 3.1 s, memory 91% in use\n"
+                           "  Main thread:")));
+        const auto stored = report::Report::fromJson(r.toJson());
+        QVERIFY(stored && stored->record);
+        QCOMPARE(stored->exceptionProperties(), properties);
+        report::Report held = r;
+        held.exceptionHeld = true;
+        held.freezesSkipped = 4;
+        held.longestSkippedSeconds = 61;
+        const auto heldBack = report::Report::fromJson(held.toJson());
+        QVERIFY(heldBack && heldBack->exceptionHeld);
+        QCOMPARE(heldBack->exceptionProperties().value(QStringLiteral("freezes_skipped")).toInt(), 4);
+        QCOMPARE(heldBack->exceptionProperties().value(QStringLiteral("longest_skipped_seconds")).toInt(), 61);
+
+        const auto with = [&](const char *key, const QJsonValue &value) {
+            QJsonObject p = properties;
+            p.insert(QString::fromLatin1(key), value);
+            return Analytics::conforms(QStringLiteral("$exception"), p);
+        };
+        QVERIFY(!with("freeze_diagnosis", QStringLiteral("lazy")));
+        QVERIFY(!with("freeze_load", -1.0));
+        QVERIFY(!with("freeze_load", QStringLiteral("2.5")));
+        QVERIFY(!with("$exception_fingerprint", QStringLiteral("APP_HANG running starved /home/me")));
+        QVERIFY(with("freezes_skipped", 3));
+        QVERIFY(!with("freezes_skipped", -1));
+    }
+
+    void freezesWithTheSameDiagnosisAndTopFrameGroup()
+    {
+        const crash::Frame ours{QStringLiteral("hikarisub"), 0x31c0a8};
+        crash::Record one{QStringLiteral("APP_HANG"), QStringLiteral("watchdog"), QStringLiteral("0.1.0"),
+                          {{QStringLiteral("libc.so.6"), 0x9a3c4}, ours, {QStringLiteral("libQt6Core.so.6"), 0x2c41b8}}, 12};
+        one.cpuMs = 9000;
+        one.diagnosis = QLatin1String(crash::kBusy);
+        crash::Record two = one;
+        two.frames = {{QStringLiteral("libpthread.so.0"), 0x11a0}, {QStringLiteral("other"), 0x4d2a0}, ours,
+                      {QStringLiteral("hikarisub"), 0x10}};
+        two.seconds = 40;
+        QCOMPARE(report::freezeFingerprint(one), QStringLiteral("APP_HANG running busy hikarisub+0x31c0a8"));
+        QCOMPARE(report::freezeFingerprint(two), report::freezeFingerprint(one));
+
+        const auto propertiesOfRecord = [](const crash::Record &record) {
+            report::Report r;
+            r.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            r.recovered = true;
+            r.record = record;
+            return r.exceptionProperties();
+        };
+        QVERIFY(Analytics::conforms(QStringLiteral("$exception"), propertiesOfRecord(two)));
+        QCOMPARE(propertiesOfRecord(two).value(QStringLiteral("$exception_fingerprint")),
+                 propertiesOfRecord(one).value(QStringLiteral("$exception_fingerprint")));
+
+        crash::Record blocked = one;
+        blocked.diagnosis = QLatin1String(crash::kBlocked);
+        QVERIFY(report::freezeFingerprint(blocked) != report::freezeFingerprint(one));
+        crash::Record elsewhere = one;
+        elsewhere.frames[1].offset = 0x31c0b0;
+        QVERIFY(report::freezeFingerprint(elsewhere) != report::freezeFingerprint(one));
+        crash::Record atStart = one;
+        atStart.startup = true;
+        QCOMPARE(report::freezeFingerprint(atStart), QStringLiteral("APP_HANG startup busy hikarisub+0x31c0a8"));
+
+        crash::Record starvedOne = one, starvedTwo = two;
+        starvedOne.diagnosis = starvedTwo.diagnosis = QLatin1String(crash::kStarved);
+        starvedTwo.frames[2].offset = 0x77;
+        QCOMPARE(report::freezeFingerprint(starvedOne), QStringLiteral("APP_HANG running starved"));
+        QCOMPARE(report::freezeFingerprint(starvedTwo), report::freezeFingerprint(starvedOne));
+
+        crash::Record noneOfOurs = one;
+        noneOfOurs.frames = {{QStringLiteral("libc.so.6"), 0x9a3c4}};
+        QCOMPARE(report::freezeFingerprint(noneOfOurs), QStringLiteral("APP_HANG running busy"));
+        crash::Record undiagnosed = one;
+        undiagnosed.diagnosis.clear();
+        QVERIFY(report::freezeFingerprint(undiagnosed).isEmpty());
+        QVERIFY(!propertiesOfRecord(undiagnosed).contains(QStringLiteral("$exception_fingerprint")));
+    }
+
+    void freezeSendsAreLimitedPerGap()
+    {
+        using std::chrono::minutes;
+        using std::chrono::milliseconds;
+        hikari::app::FreezeSendLimit limit;
+        const auto at = [](auto t) { return std::chrono::duration_cast<milliseconds>(t); };
+        auto sent = limit.offer(at(minutes(0)), 12);
+        QVERIFY(sent);
+        QCOMPARE(sent->count, 0);
+        QVERIFY(!limit.offer(at(minutes(1)), 8));
+        QVERIFY(!limit.offer(at(minutes(10)), 40));
+        QVERIFY(!limit.offer(at(minutes(30)) - milliseconds(1), 5));
+        sent = limit.offer(at(minutes(30)), 7);
+        QVERIFY(sent);
+        QCOMPARE(sent->count, 3);
+        QCOMPARE(sent->longestSeconds, 40);
+        QVERIFY(!limit.offer(at(minutes(31)), 4));
+        sent = limit.offer(at(minutes(90)), 6);
+        QVERIFY(sent);
+        QCOMPARE(sent->count, 1);
+        QCOMPARE(sent->longestSeconds, 4);
+        sent = limit.offer(at(minutes(200)), 6);
+        QVERIFY(sent);
+        QCOMPARE(sent->count, 0);
+    }
+
+    void aFloodOfFreezesSendsOneAndCountsTheRest()
+    {
+        AnalyticsEndpoint endpoint;
+        hikari::ui::SettingsStore settings;
+        Analytics analytics(settings, analyticsConfig(endpoint.url()));
+        hikari::ui::LogController log;
+        std::chrono::milliseconds now{0};
+        CrashReports::Config c = config();
+        c.now = [&now] { return now; };
+        CrashReports reports(settings, analytics, log, c);
+        reports.started(QStringLiteral("appimage"), 1, 1, QStringLiteral("editing"));
+        QSignalSpy noticed(&reports, &CrashReports::freezeNoticed);
+        const auto exceptions = [&] {
+            QList<QJsonObject> out;
+            for (const QJsonValue &e : analytics.queued())
+                if (e.toObject().value(QStringLiteral("event")) == QJsonValue(QStringLiteral("$exception")))
+                    out << e.toObject().value(QStringLiteral("properties")).toObject();
+            return out;
+        };
+        const auto freeze = [&](int seconds) {
+            reports.freezeRecovered({QStringLiteral("APP_HANG"), QStringLiteral("watchdog"),
+                                     QStringLiteral("0.1.0-beta.1"), {{QStringLiteral("hikarisub"), 0x31c0a8}}, seconds});
+        };
+        freeze(12);
+        now = std::chrono::minutes(5);
+        freeze(30);
+        freeze(9);
+        crash::Record slow{QStringLiteral("APP_SLOW_START"), QStringLiteral("watchdog"), QStringLiteral("0.1.0-beta.1"),
+                           {{QStringLiteral("hikarisub"), 0x31c0a8}}, 24};
+        slow.startup = true;
+        reports.freezeRecovered(slow);
+        QCOMPARE(noticed.size(), 3);
+        QCOMPARE(exceptions().size(), 2);
+        QVERIFY(!exceptions().first().contains(QStringLiteral("freezes_skipped")));
+        QCOMPARE(exceptions().last().value(QStringLiteral("freeze_phase")).toString(), QStringLiteral("startup"));
+
+        now = std::chrono::minutes(30);
+        freeze(15);
+        QCOMPARE(noticed.size(), 4);
+        const QList<QJsonObject> sent = exceptions();
+        QCOMPARE(sent.size(), 3);
+        QCOMPARE(sent.last().value(QStringLiteral("freeze_seconds")).toInt(), 15);
+        QCOMPARE(sent.last().value(QStringLiteral("freezes_skipped")).toInt(), 2);
+        QCOMPARE(sent.last().value(QStringLiteral("longest_skipped_seconds")).toInt(), 30);
+        QString why;
+        QVERIFY2(AnalyticsEndpoint::closedOnly(analytics.queued(), &why), qPrintable(why));
+    }
+
+    void aHeldFreezeSendsOnlyItsReport()
+    {
+        AnalyticsEndpoint endpoint;
+        hikari::ui::SettingsStore settings;
+        settings.set("privacy.usageData", false);
+        settings.set(CrashReports::kAlwaysSend, true);
+        Analytics analytics(settings, analyticsConfig(endpoint.url()));
+        hikari::ui::LogController log;
+        std::chrono::milliseconds now{0};
+        CrashReports::Config c = config();
+        c.now = [&now] { return now; };
+        CrashReports reports(settings, analytics, log, c);
+        reports.started(QStringLiteral("appimage"), 1, 1, QStringLiteral("editing"));
+        QSignalSpy autoSent(&reports, &CrashReports::autoSent);
+        QSignalSpy sent(&reports, &CrashReports::sent);
+        const auto freeze = [&](int seconds) {
+            reports.freezeRecovered({QStringLiteral("APP_HANG"), QStringLiteral("watchdog"),
+                                     QStringLiteral("0.1.0-beta.1"), {{QStringLiteral("hikarisub"), 0x31c0a8}}, seconds});
+        };
+        const auto count = [&](const QString &event) {
+            const QJsonArray events = endpoint.events();
+            return std::count_if(events.begin(), events.end(),
+                                 [&](const QJsonValue &e) { return e.toObject().value(QStringLiteral("event")) == QJsonValue(event); });
+        };
+        freeze(12);
+        QVERIFY(autoSent.wait(5000));
+        now = std::chrono::minutes(5);
+        freeze(30);
+        QVERIFY(autoSent.wait(5000));
+        QCOMPARE(count(QStringLiteral("$exception")), 1);
+        QCOMPARE(count(QStringLiteral("crash_report")), 2);
+
+        settings.set(CrashReports::kAlwaysSend, false);
+        freeze(9);
+        QVERIFY(reports.freezeOffered());
+        QVERIFY(reports.send(QStringLiteral("freeze"), {}));
+        QVERIFY(sent.wait(5000));
+        QCOMPARE(count(QStringLiteral("$exception")), 1);
+        QCOMPARE(count(QStringLiteral("crash_report")), 3);
+
+        now = std::chrono::minutes(30);
+        freeze(15);
+        sent.clear();
+        QVERIFY(reports.send(QStringLiteral("freeze"), {}));
+        QVERIFY(sent.wait(5000));
+        QCOMPARE(count(QStringLiteral("$exception")), 2);
+        QCOMPARE(count(QStringLiteral("crash_report")), 4);
+        QJsonObject last;
+        for (const QJsonValue &e : endpoint.events())
+            if (e.toObject().value(QStringLiteral("event")) == QJsonValue(QStringLiteral("$exception")))
+                last = e.toObject().value(QStringLiteral("properties")).toObject();
+        QCOMPARE(last.value(QStringLiteral("freeze_seconds")).toInt(), 15);
+        QCOMPARE(last.value(QStringLiteral("freezes_skipped")).toInt(), 2);
+        QCOMPARE(last.value(QStringLiteral("longest_skipped_seconds")).toInt(), 30);
+        for (const char *common : {"distinct_id", "$process_person_profile", "$geoip_disable", "$lib", "$lib_version"})
+            last.remove(QString::fromLatin1(common));
+        QVERIFY(Analytics::conforms(QStringLiteral("$exception"), last));
     }
 };
 

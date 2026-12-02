@@ -2050,7 +2050,7 @@ ApplicationWindow {
         MenuSeparator {}
         FilterCheck {
             objectName: "filterBySelection"; command: "GRID_FILTER_BY_SELECTIONS"; bit: 2
-            text: qsTranslate("HikariSub.Grid", "Hide selected lines (filter)")
+            text: qsTranslate("HikariSub.Grid", "Filter hides selected lines")
         }
         FilterCheck {
             objectName: "filterByComments"; command: "GRID_FILTER_BY_DIALOGUES"; bit: 4; assOnly: true
@@ -9028,7 +9028,10 @@ ApplicationWindow {
                     id: gridHeaderTools
                     objectName: "gridHeaderTools"
                     spacing: 8
+                    readonly property real leastWidth: gridFilterField.Layout.minimumWidth
+                        + (root.translationMode && root.shell.hasEditingTarget ? spacing + gridTranslationProgress.implicitWidth : 0)
                     GridFilterField {
+                        id: gridFilterField
                         shell: root.shell
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
@@ -9041,6 +9044,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
+                        id: gridTranslationProgress
                         objectName: "gridTranslationProgress"
                         visible: root.translationMode && root.shell.hasEditingTarget
                         //: %1 is the translated lines; %n all the lines that aren't comments.

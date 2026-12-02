@@ -23,6 +23,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStyleHints>
 #include <QtQml/qqmlextensionplugin.h>
@@ -80,6 +81,8 @@ ApplicationWindow {
         id: gridToolbar
         objectName: "gridToolbar"
         visible: parent !== null && parent.objectName === "dockToolbarSlot"
+        property real foldedWidth: -1
+        readonly property real leastWidth: foldedWidth < 0 ? implicitWidth : foldedWidth
         ToolButton { objectName: "gridTool"; text: "Tool" }
     }
 }
@@ -1698,6 +1701,8 @@ private slots:
         QVERIFY(docking()->resizeInLayout(QStringLiteral("Grid"), int(group->width() - natural * 0.75), 0, 0, 0));
         QTRY_VERIFY2(bar->width() < natural, qPrintable(QStringLiteral("%1 %2").arg(bar->width()).arg(natural)));
         const int selected = bar->property("currentTabIndex").toInt();
+        const bool roomForLeastWidths = bar->width() - bar->property("slotWidth").toReal() >= childNamed(bar, QStringLiteral("dockTab%1").arg(selected))->property("naturalWidth").toReal()
+            + bar->property("othersLeastWidth").toReal();
         qreal used = 0;
         for (int i = 0; i < 3; ++i) {
             QQuickItem *tab = childNamed(bar, QStringLiteral("dockTab%1").arg(i));
@@ -1709,12 +1714,64 @@ private slots:
             } else {
                 QVERIFY(tab->property("cutOff").toBool());
                 QVERIFY(tab->width() < tab->property("naturalWidth").toReal());
+                if (roomForLeastWidths)
+                    QVERIFY(tab->width() >= tab->property("leastWidth").toReal());
+                else
+                    QVERIFY(tab->width() > 0);
                 QVERIFY(tab->clip());
                 QVERIFY(fade->isVisible());
                 QCOMPARE(fade->width(), qMin(20.0, tab->width() - 1));
             }
         }
         QVERIFY2(used <= bar->width() + 0.5, qPrintable(QStringLiteral("%1 > %2").arg(used).arg(bar->width())));
+    }
+
+    void toolbarShowsWholeOrNotAtAll()
+    {
+        restoreInitial();
+        QQuickItem *bar = nullptr;
+        QTRY_VERIFY(bar = header(QStringLiteral("Grid")));
+        QQuickItem *slot = childNamed(bar, QStringLiteral("dockToolbarSlot"));
+        auto *toolbar = window->findChild<QQuickItem *>(QStringLiteral("gridToolbar"));
+        auto *tool = window->findChild<QQuickItem *>(QStringLiteral("gridTool"));
+        QVERIFY(slot && toolbar && tool);
+        QTRY_VERIFY(slot->isVisible());
+        QCOMPARE(slot->width(), toolbar->implicitWidth());
+        const QString text = tool->property("text").toString();
+        auto restore = qScopeGuard([&] { tool->setProperty("text", text); });
+        tool->setProperty("text", QString(200, u'W'));
+        QTRY_VERIFY(toolbar->implicitWidth() > bar->property("toolbarRoom").toReal());
+        QTRY_VERIFY(!slot->isVisible());
+        QCOMPARE(slot->width(), 0.0);
+        QCOMPARE(childNamed(bar, QStringLiteral("dockTab0"))->width(), childNamed(bar, QStringLiteral("dockTab0"))->property("naturalWidth").toReal());
+        tool->setProperty("text", text);
+        QTRY_VERIFY(slot->isVisible());
+        QCOMPARE(slot->width(), toolbar->implicitWidth());
+    }
+
+    void aToolbarWithACompactFormShrinksToItsRoomInsteadOfHiding()
+    {
+        restoreInitial();
+        QQuickItem *bar = nullptr;
+        QTRY_VERIFY(bar = header(QStringLiteral("Grid")));
+        QQuickItem *slot = childNamed(bar, QStringLiteral("dockToolbarSlot"));
+        auto *toolbar = window->findChild<QQuickItem *>(QStringLiteral("gridToolbar"));
+        auto *tool = window->findChild<QQuickItem *>(QStringLiteral("gridTool"));
+        QVERIFY(slot && toolbar && tool);
+        const QString text = tool->property("text").toString();
+        auto restore = qScopeGuard([&] {
+            tool->setProperty("text", text);
+            toolbar->setProperty("foldedWidth", -1);
+        });
+        toolbar->setProperty("foldedWidth", 24);
+        tool->setProperty("text", QString(200, u'W'));
+        const auto room = [&] { return bar->property("toolbarRoom").toReal(); };
+        QTRY_VERIFY(toolbar->implicitWidth() > room());
+        QTRY_VERIFY(slot->isVisible());
+        QCOMPARE(slot->width(), room());
+        toolbar->setProperty("foldedWidth", room() + 1);
+        QTRY_VERIFY(!slot->isVisible());
+        QCOMPARE(slot->width(), 0.0);
     }
 
 };

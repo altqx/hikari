@@ -29,6 +29,7 @@ FocusScope {
         // MUST KILL: referenceBar shows only once the dock header reparents it
         visible: parent !== tray
         spacing: 4
+        readonly property real leastWidth: implicitWidth - matchStatus.implicitWidth
         SegmentedButtons {
             objectName: "referenceNavigation"
             choices: [{ name: "referenceIndependent", text: qsTr("Independent"), tip: qsTr("Independent navigation") },
@@ -38,6 +39,7 @@ FocusScope {
             Accessible.name: qsTr("Reference navigation")
         }
         Label {
+            id: matchStatus
             objectName: "referenceMatchStatus"
             Layout.fillWidth: true
             elide: Text.ElideRight

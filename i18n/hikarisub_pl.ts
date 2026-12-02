@@ -7908,8 +7908,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Styl</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>Ukryj zaznaczone linijki (filtr)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>Filtr ukrywa zaznaczone linijki</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9296,8 +9296,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Wyłącz filtrowanie</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>Ukryj zaznaczone linijki</translation>
+        <source>Hide selected lines now</source>
+        <translation>Ukryj zaznaczone linijki teraz</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9676,8 +9676,8 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation>Ustaw czasy jako ciągłe z poprzednią linijką</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>Filtrowanie: ukryj zaznaczone linijki</translation>
+        <source>Filter hides selected lines</source>
+        <translation>Filtr ukrywa zaznaczone linijki</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -10546,6 +10546,14 @@ Nie udało się skopiować czcionek: %2.</translation>
     <message>
         <source>Delete</source>
         <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Pomiń</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Zwiń</translation>
     </message>
     <message>
         <source>Group</source>
@@ -14464,6 +14472,10 @@ Nie udało się skopiować czcionek: %2.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Bypassed</source>
+        <translation>Pominięty</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>Pomniejsz</translation>
     </message>
@@ -14780,6 +14792,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Disconnect all</source>
         <translation>Rozłącz wszystko</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Pomiń</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Zwiń</translation>
     </message>
     <message>
         <source>Group</source>

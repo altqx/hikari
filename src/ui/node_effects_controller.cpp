@@ -635,6 +635,8 @@ QVariantList NodeEffectsController::nodes() const
                            {QStringLiteral("x"), x},
                            {QStringLiteral("y"), y},
                            {QStringLiteral("problem"), broken.contains(qstr(n.id))},
+                           {QStringLiteral("bypass"), n.bypass},
+                           {QStringLiteral("collapsed"), n.collapsed},
                            {QStringLiteral("inputs"), inputs},
                            {QStringLiteral("outputs"), outputs}};
     }
