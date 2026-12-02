@@ -6,6 +6,7 @@
 #include "hikari/app/main_incubation.h"
 #include "docking.h"
 #include "settings_store.h"
+#include "workspace_layout.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -157,6 +158,17 @@ class ColdStartTests : public QObject {
     {
         dir = std::make_unique<QTemporaryDir>();
         QVERIFY(dir->isValid());
+        open(gettingStarted, adjust);
+    }
+    void reopen(bool gettingStarted)
+    {
+        engine.reset();
+        application.reset();
+        window = nullptr;
+        open(gettingStarted, {});
+    }
+    void open(bool gettingStarted, const std::function<void(app::Application::Options &)> &adjust)
+    {
         app::Application::Options options;
         options.settingsFile = dir->filePath(QStringLiteral("settings.toml"));
         options.recoveryDir = dir->filePath(QStringLiteral("Recovery"));
@@ -347,30 +359,32 @@ private slots:
         QTRY_VERIFY(gettingStarted());
     }
 
-    void aFirstFrameHookConnectedAtCreationFiresOnceAfterTheShow()
+    void aSavedLayoutLeavesAnIncubatedMainHiddenUntilComplete()
     {
-        prepare();
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("TypeError")));
+        load(true);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        QVERIFY(application->workspaceLayout().save());
+        const QString layout = dir->filePath(QStringLiteral("layout.json"));
+        QTRY_VERIFY(QFileInfo::exists(layout));
+        reopen(true);
+        QVERIFY(application->gettingStartedDue());
+
         bool completed = false;
-        int fired = 0;
-        bool firedBeforeComplete = false;
-        bool visibleWhenFired = false;
+        int shownBeforeComplete = 0;
         incubate({.created =
                       [&](QQuickWindow &created) {
-                          QObject::connect(
-                              &created, &QQuickWindow::frameSwapped, application.get(),
-                              [&, window = &created] {
-                                  ++fired;
-                                  firedBeforeComplete = !completed;
-                                  visibleWhenFired = window->isVisible();
-                              },
-                              Qt::SingleShotConnection);
+                          QObject::connect(&created, &QWindow::visibleChanged, application.get(), [&](bool shown) {
+                              if (shown && !completed)
+                                  ++shownBeforeComplete;
+                          });
                       },
                   .complete = [&](QQuickWindow &) { completed = true; }});
-        QTRY_COMPARE_WITH_TIMEOUT(fired, 1, 20000);
-        QVERIFY(!firedBeforeComplete);
-        QVERIFY(visibleWhenFired);
-        QTest::qWait(500);
-        QCOMPARE(fired, 1);
+        if (QTest::currentTestFailed())
+            return;
+        QCOMPARE(shownBeforeComplete, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(gettingStarted(), 10000);
     }
 
     void aFileForwardedWhileMainIncubatesOpensInIt()
