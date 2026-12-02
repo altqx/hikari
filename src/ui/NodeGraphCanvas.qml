@@ -89,10 +89,14 @@ Pane {
         for (const f of n.fields)
             need = Math.max(need, 16 + textMetrics.advanceWidth(fieldName(f.name)) + 12 + monoMetrics.advanceWidth(f.text))
         for (const i of n.inputs)
-            need = Math.max(need, 18 + textMetrics.advanceWidth(i.name) + (i.constant !== "" ? 12 + monoMetrics.advanceWidth(i.constant) : 0))
+            need = Math.max(need, 18 + textMetrics.advanceWidth(i.name)
+                                  + (i.shown && !i.wired ? 16 + shownEditorWidth(i.field) : i.constant !== "" ? 12 + monoMetrics.advanceWidth(i.constant) : 0))
         for (const o of n.outputs)
             need = Math.max(need, 18 + textMetrics.advanceWidth(o.name))
         return Math.min(widestNode, Math.max(nodeWidth, Math.ceil(need / gridStep) * gridStep))
+    }
+    function shownEditorWidth(field) {
+        return field.kind === "Point" ? 170 : 110
     }
     function widthOf(n) {
         return widths[n.id] ?? nodeWidth
@@ -1425,6 +1429,7 @@ Pane {
                             delegate: Item {
                                 id: inputRow
                                 required property var modelData
+                                readonly property bool editsHere: modelData.shown === true && !modelData.wired
                                 readonly property bool refused: root.pending !== null
                                     && !(root.pending.detachNode === card.node.id && root.pending.detachPort === modelData.name)
                                     && root.controller.wireProblem(root.pending.fromNode, root.pending.fromPort, card.node.id, modelData.name) !== ""
@@ -1449,7 +1454,7 @@ Pane {
                                 }
                                 Label {
                                     objectName: "nodeConstant_" + card.node.id + "_" + inputRow.modelData.name
-                                    visible: inputRow.modelData.constant !== ""
+                                    visible: inputRow.modelData.constant !== "" && !inputRow.editsHere
                                     x: inputName.x + inputName.width + 12
                                     width: parent.width - x - 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1460,8 +1465,31 @@ Pane {
                                     color: Theme.muted
                                     text: inputRow.modelData.constant
                                 }
+                                Loader {
+                                    id: shownEditor
+                                    objectName: "nodeShown_" + card.node.id + "_" + inputRow.modelData.name
+                                    active: inputRow.editsHere
+                                    x: inputName.x + inputName.width + 8
+                                    width: parent.width - x - 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    sourceComponent: NodeFieldEditor {
+                                        controller: root.controller
+                                        field: inputRow.modelData.field
+                                        node: card.node.id
+                                        onCard: true
+                                        editable: root.editable
+                                        monoFont: monoMetrics.font
+                                        readonly property bool tipShown: ToolTip.text !== "" && (shownHover.hovered || shownEditor.activeFocus)
+                                        ToolTip.visible: tipShown
+                                        ToolTip.text: refusal
+                                        HoverHandler {
+                                            id: shownHover
+                                        }
+                                    }
+                                }
                                 TapHandler {
                                     acceptedButtons: Qt.RightButton
+                                    gesturePolicy: TapHandler.WithinBounds
                                     onTapped: point => menus.openPort(card.node.id, inputRow.modelData, true, inputRow.mapToItem(viewport, point.position))
                                 }
                                 MouseArea {
@@ -1504,6 +1532,7 @@ Pane {
                                 }
                                 TapHandler {
                                     acceptedButtons: Qt.RightButton
+                                    gesturePolicy: TapHandler.WithinBounds
                                     onTapped: point => menus.openPort(card.node.id, outputRow.modelData, false, outputRow.mapToItem(viewport, point.position))
                                 }
                                 MouseArea {

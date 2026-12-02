@@ -14603,6 +14603,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1(으)로 재설정</translation>
     </message>
     <message>
+        <source>Show on the node</source>
+        <extracomment>A check row in an input&apos;s menu: edit the input&apos;s value on the node&apos;s card</extracomment>
+        <translation>노드에 표시</translation>
+    </message>
+    <message>
         <source>Search inputs</source>
         <translation>입력 검색</translation>
     </message>

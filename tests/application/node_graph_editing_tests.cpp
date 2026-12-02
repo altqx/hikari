@@ -230,6 +230,19 @@ TEST(NodeGraphEditing, BypassAndCollapseAreSetOnTheChosenNodesOnly)
     EXPECT_FALSE(withNodesCollapsed(collapsed, std::vector<std::string>{"fade2"}, false).nodes[1].collapsed);
 }
 
+TEST(NodeGraphEditing, ShowingAnInputAddsItOnceAndHidingItTakesItOff)
+{
+    NodeGraph graph;
+    graph.nodes.push_back({"pop", "tags.fade"});
+    graph.nodes.push_back({"pop2", "tags.fade"});
+    const NodeGraph shown = withInputShown(withInputShown(graph, "pop", "in", true), "pop", "out", true);
+    EXPECT_EQ(shown.nodes[0].shown, (std::vector<std::string>{"in", "out"}));
+    EXPECT_TRUE(shown.nodes[1].shown.empty());
+    EXPECT_EQ(withInputShown(shown, "pop", "in", true).nodes[0].shown, (std::vector<std::string>{"out", "in"}));
+    EXPECT_EQ(withInputShown(shown, "pop", "in", false).nodes[0].shown, (std::vector<std::string>{"out"}));
+    EXPECT_EQ(withInputShown(graph, "pop", "in", false).nodes[0].shown, std::vector<std::string>{});
+}
+
 namespace {
 
 std::optional<std::pair<double, double>> at(const NodeGraph &graph, std::string_view id)

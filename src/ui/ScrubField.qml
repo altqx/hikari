@@ -17,12 +17,14 @@ FocusScope {
     property real fineStep: 0.1
     property int decimals: 2
     property bool refused: false
+    property int refusedEdgeWidth: 1
     property font valueFont: Qt.application.font
     readonly property alias editing: input.activeFocus
     readonly property real pixelsPerStep: 4
     signal edited(real value)
     signal typed(string text)
     signal finished()
+    signal cancelled()
 
     implicitWidth: 96
     implicitHeight: Theme.controlHeight
@@ -60,7 +62,7 @@ FocusScope {
         anchors.fill: parent
         radius: Theme.radius
         color: Theme.field
-        border.width: 1
+        border.width: scrub.refused ? scrub.refusedEdgeWidth : 1
         border.color: scrub.refused ? Theme.danger
                       : !scrub.enabled ? Theme.disabled
                       : input.activeFocus ? Theme.accent
@@ -149,9 +151,10 @@ FocusScope {
             Keys.onUpPressed: event => scrub.stepBy(1, event.modifiers & Qt.ShiftModifier)
             Keys.onDownPressed: event => scrub.stepBy(-1, event.modifiers & Qt.ShiftModifier)
             Keys.onEscapePressed: event => {
-                event.accepted = retyped
+                event.accepted = retyped || scrub.refused
                 retyped = false
                 text = scrub.blank ? "" : scrub.shown(scrub.value)
+                scrub.cancelled()
             }
 
             MouseArea {
