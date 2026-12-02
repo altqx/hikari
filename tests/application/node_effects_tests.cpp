@@ -2110,3 +2110,114 @@ TEST(NodeEffectExport, ABypassedNodeExportsAsItsPassThrough)
         {0, u8"template line classic_fill_emit", u8"{\\kf$kdur}"}};
     EXPECT_EQ(*lines, expected);
 }
+
+TEST(NodeEffects, EveryNewTagEvaluatesAndExports)
+{
+    const std::string json = R"({"format": 1, "nodes": [
+        {"id": "fe_u", "type": "units.for_each", "fields": {"unit": "line", "skip_blank": false}},
+        {"id": "t_kt", "type": "tags.tag", "fields": {"tag": "kt", "value": 25}},
+        {"id": "t_fe", "type": "tags.tag", "fields": {"tag": "fe", "value": 128}},
+        {"id": "t_pbo", "type": "tags.tag", "fields": {"tag": "pbo", "value": -12}},
+        {"id": "t_a", "type": "tags.tag", "fields": {"tag": "a", "value": 6}},
+        {"id": "t_fr", "type": "tags.tag", "fields": {"tag": "fr", "value": 45}},
+        {"id": "t_c", "type": "tags.tag", "fields": {"tag": "c", "colour": "#112233"}},
+        {"id": "t_fade", "type": "tags.tag", "fields": {"tag": "fade", "fade": [255, 0, 200, 0, 100, 400, 500]}},
+        {"id": "t_clip", "type": "tags.tag", "fields": {"tag": "clip", "drawing": "m 0 0 l 10 0 10 10"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "fe_u.units", "to": "emit.units"},
+        {"from": "t_kt.tags", "to": "t_fe.before"},
+        {"from": "t_fe.tags", "to": "t_pbo.before"},
+        {"from": "t_pbo.tags", "to": "t_a.before"},
+        {"from": "t_a.tags", "to": "t_fr.before"},
+        {"from": "t_fr.tags", "to": "t_c.before"},
+        {"from": "t_c.tags", "to": "t_fade.before"},
+        {"from": "t_fade.tags", "to": "t_clip.before"},
+        {"from": "t_clip.tags", "to": "emit.tags"}]})";
+    const NodeGraph g = graphOf(json);
+    EXPECT_TRUE(validateGraph(g).empty());
+    const core::Document doc = fixtureWith(commentLine("graph tags", graphText(g)));
+    const NodeEffectRun run = runGraph(doc, u8"tags");
+    ASSERT_FALSE(run.lines.empty());
+    const std::string text = narrow(run.lines.front().text);
+    const std::string want =
+        "{\\kt25\\fe128\\pbo-12\\a6\\fr45\\c&H332211&\\fade(255,0,200,0,100,400,500)\\clip(m 0 0 l 10 0 10 10)}";
+    EXPECT_TRUE(text.starts_with(want)) << text;
+
+    const auto exported = exportTemplateLines(g, u8"tags");
+    ASSERT_TRUE(exported.has_value());
+    ASSERT_EQ(exported->size(), 1u);
+    EXPECT_EQ(narrow(exported->front().text), want);
+}
+
+TEST(NodeEffects, SeveralTagsEvaluatesConstantsWiredInputsAndExports)
+{
+    const std::string json = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "skip_blank": true}},
+        {"id": "info", "type": "units.info"},
+        {"id": "num", "type": "values.number", "fields": {"value": 30}},
+        {"id": "col", "type": "values.colour", "fields": {"value": "#40A0FF"}},
+        {"id": "many", "type": "tags.tags", "fields": {"tags": [
+            {"tag": "an", "value": 5},
+            {"tag": "pos", "value": [0, 0], "input": true},
+            {"tag": "frz", "value": 0, "input": true},
+            {"tag": "c", "value": "#FFFFFF", "input": true},
+            {"tag": "blur", "value": 2},
+            {"tag": "fn", "value": "Arial"},
+            {"tag": "r", "value": "Default"},
+            {"tag": "clip", "value": [1, 2, 3, 4]},
+            {"tag": "fade", "value": [255, 0, 255, 0, 200, 800, 1000]}
+        ]}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "emit.units"},
+        {"from": "info.position", "to": "many.pos"},
+        {"from": "num.value", "to": "many.frz"},
+        {"from": "col.value", "to": "many.c"},
+        {"from": "many.tags", "to": "emit.tags"}]})";
+    const NodeGraph g = graphOf(json);
+    EXPECT_TRUE(validateGraph(g).empty());
+    const auto ports = nodePorts(nodeNamed(g, "many"));
+    ASSERT_TRUE(ports.has_value());
+    ASSERT_EQ(ports->inputs.size(), 4u);
+    EXPECT_EQ(ports->inputs[1].name, "pos");
+    EXPECT_EQ(ports->inputs[1].type, PortType::Point);
+    EXPECT_EQ(ports->inputs[2].name, "frz");
+    EXPECT_EQ(ports->inputs[2].type, PortType::Number);
+    EXPECT_EQ(ports->inputs[3].name, "c");
+    EXPECT_EQ(ports->inputs[3].type, PortType::Colour);
+
+    const core::Document doc = fixtureWith(commentLine("graph many", graphText(g)));
+    const NodeEffectRun run = runGraph(doc, u8"many");
+    ASSERT_FALSE(run.lines.empty());
+    const std::string text = narrow(run.lines.front().text);
+    EXPECT_NE(text.find("\\an5\\pos("), std::string::npos) << text;
+    EXPECT_NE(text.find("\\frz30\\c&HFFA040&\\blur2\\fnArial\\rDefault\\clip(1,2,3,4)\\fade(255,0,255,0,200,800,1000)}"),
+              std::string::npos) << text;
+
+    const auto exported = exportTemplateLines(g, u8"many");
+    ASSERT_TRUE(exported.has_value());
+    ASSERT_EQ(exported->size(), 1u);
+    EXPECT_EQ(narrow(exported->front().text),
+              "{\\an5\\pos($x,$y)\\frz30\\c&HFFA040&\\blur2\\fnArial\\rDefault\\clip(1,2,3,4)\\fade(255,0,255,0,200,800,1000)}");
+}
+
+TEST(NodeEffects, SeveralTagsValidationCatchesBadRowsAndDuplicateInputPorts)
+{
+    const NodeGraph dup = graphOf(R"({"format": 1, "nodes": [
+        {"id": "u", "type": "units.for_each"},
+        {"id": "many", "type": "tags.tags", "fields": {"tags": [
+            {"tag": "frz", "value": 10, "input": true},
+            {"tag": "frz", "value": 20, "input": true}
+        ]}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "u.units", "to": "emit.units"}, {"from": "many.tags", "to": "emit.tags"}]})");
+    EXPECT_FALSE(validateGraph(dup).empty());
+
+    const NodeGraph badFade = graphOf(R"({"format": 1, "nodes": [
+        {"id": "u", "type": "units.for_each"},
+        {"id": "t", "type": "tags.tag", "fields": {"tag": "fade", "fade": [300, 0, 255, 0, 100, 200, 300]}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "u.units", "to": "emit.units"}, {"from": "t.tags", "to": "emit.tags"}]})");
+    EXPECT_FALSE(validateGraph(badFade).empty());
+}

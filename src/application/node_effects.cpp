@@ -1,4 +1,5 @@
 #include "hikari/application/node_effects.h"
+#include "hikari/application/node_tags.h"
 
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
@@ -67,7 +68,7 @@ int lineAlignment(const karaoke_layout::Line &line, const karaoke_layout::StyleI
 
 enum class Kind {
     ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, Number, Text, Colour, Point, Choose, Calculate, Compare, Progress, Random,
-    Retime, Stagger, Tag, Move, Fade, Transform, Gradient, Shape, TextShape, CombineShapes, AudioPeaks, Join, Emit, Lua
+    Retime, Stagger, Tag, Tags, Move, Fade, Transform, Gradient, Shape, TextShape, CombineShapes, AudioPeaks, Join, Emit, Lua
 };
 
 const std::map<std::string, Kind, std::less<>> kKinds{
@@ -78,7 +79,7 @@ const std::map<std::string, Kind, std::less<>> kKinds{
     {"values.colour", Kind::Colour},   {"values.point", Kind::Point},      {"values.choose", Kind::Choose},
     {"math.calculate", Kind::Calculate}, {"math.compare", Kind::Compare},  {"math.progress", Kind::Progress},
     {"math.random", Kind::Random},     {"time.retime", Kind::Retime},      {"time.stagger", Kind::Stagger},
-    {"tags.tag", Kind::Tag},           {"tags.move", Kind::Move},          {"tags.fade", Kind::Fade},
+    {"tags.tag", Kind::Tag},           {"tags.tags", Kind::Tags},          {"tags.move", Kind::Move},          {"tags.fade", Kind::Fade},
     {"tags.transform", Kind::Transform}, {"colours.gradient", Kind::Gradient}, {"drawings.shape", Kind::Shape},
     {"drawings.text", Kind::TextShape}, {"drawings.combine", Kind::CombineShapes},
     {"audio.peaks", Kind::AudioPeaks},
@@ -120,7 +121,7 @@ NodeValue constantOf(const Json &value, PortType type)
     case PortType::Tags:
         return NodeValue(NodeTags{});
     case PortType::Drawing:
-        return NodeValue(NodeDrawing{});
+        return value.isString() ? NodeValue(NodeDrawing{value.asString(), 1}) : NodeValue(NodeDrawing{});
     default:
         return NodeValue(value.isNumber() ? value.asNumber() : 0.0);
     }
@@ -304,7 +305,13 @@ struct CNode {
     bool flag = false;
     double number = 0;
     std::string text;
+    struct TagRow {
+        std::string tag;
+        Json value;
+        bool input = false;
+    };
     std::vector<NodeValue> list;
+    std::vector<TagRow> tagRows;
     std::optional<double> start, end;
     std::map<std::string, int, std::less<>> inputIndex, outputIndex;
 
@@ -429,6 +436,22 @@ Compiled compile(const NodeGraph &flat)
             break;
         case Kind::Tag:
             n.mode = text("tag");
+            n.text = text("drawing");
+            for (const Json &v : nodeField(g, "fade").asArray())
+                n.list.push_back(v.asNumber());
+            break;
+        case Kind::Tags:
+            for (const Json &row : nodeField(g, "tags").asArray()) {
+                const Json *t = row.find("tag");
+                const std::string tag = t && t->isString() ? t->asString() : std::string();
+                const Json *val = row.find("value");
+                const Json *asInput = row.find("input");
+                const Json value = val ? *val : nodeTagDefaultValue(tag);
+                const bool input = asInput && asInput->isBool() && asInput->asBool();
+                if (input)
+                    n.inputs[n.in(tag)].constant = constantOf(value, n.ports.inputs[n.in(tag)].type);
+                n.tagRows.push_back({tag, value, input});
+            }
             break;
         case Kind::Move:
         case Kind::Transform:
@@ -1254,7 +1277,7 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
             return NodeTags{out + "\\" + tag + "(" + numberText(p.x) + "," + numberText(p.y) + ")"};
         }
         if (tag == "clip" || tag == "iclip") {
-            if (wired(node, "drawing")) {
+            if (wired(node, "drawing") || !n.text.empty()) {
                 const NodeDrawing d = get<NodeDrawing>(node, "drawing", e, memo);
                 const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
                 return NodeTags{out + "\\" + tag + "(" + scale + d.commands + ")"};
@@ -1263,11 +1286,81 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
             return NodeTags{out + "\\" + tag + "(" + numberText(a.x) + "," + numberText(a.y) + "," +
                             numberText(b.x) + "," + numberText(b.y) + ")"};
         }
-        if (tag.size() == 2 && tag[1] == 'c')
+        if (tag == "fade") {
+            std::string args;
+            for (std::size_t k = 0; k < n.list.size(); ++k) {
+                if (k)
+                    args += ',';
+                args += numberText(std::get<double>(n.list[k]));
+            }
+            return NodeTags{out + "\\fade(" + args + ")"};
+        }
+        if (tag == "c" || (tag.size() == 2 && tag[1] == 'c'))
             return NodeTags{out + "\\" + tag + assColour(get<NodeColour>(node, "colour", e, memo))};
         if (tag == "alpha" || (tag.size() == 2 && tag[1] == 'a'))
             return NodeTags{out + "\\" + tag + assAlpha(num("alpha"))};
         return NodeTags{out + "\\" + tag + numberText(num("value"))};
+    }
+    case Kind::Tags: {
+        std::string out = before();
+        for (const CNode::TagRow &row : n.tagRows) {
+            const TagSpec *spec = nodeTagSpec(row.tag);
+            if (!spec)
+                continue;
+            const bool fromPort = row.input && wired(node, row.tag);
+            switch (spec->kind) {
+            case TagValueKind::Raw:
+                out += fromPort ? get<std::string>(node, row.tag, e, memo) : row.value.asString();
+                break;
+            case TagValueKind::Font:
+            case TagValueKind::Style:
+                out += "\\" + row.tag + (fromPort ? get<std::string>(node, row.tag, e, memo) : row.value.asString());
+                break;
+            case TagValueKind::Point: {
+                const NodePoint p = fromPort ? get<NodePoint>(node, row.tag, e, memo)
+                                             : NodePoint{row.value.asArray()[0].asNumber(), row.value.asArray()[1].asNumber()};
+                out += "\\" + row.tag + "(" + numberText(p.x) + "," + numberText(p.y) + ")";
+                break;
+            }
+            case TagValueKind::Clip:
+                if (fromPort) {
+                    const NodeDrawing d = get<NodeDrawing>(node, row.tag, e, memo);
+                    const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
+                    out += "\\" + row.tag + "(" + scale + d.commands + ")";
+                } else if (row.value.isString()) {
+                    out += "\\" + row.tag + "(" + row.value.asString() + ")";
+                } else {
+                    const auto &a = row.value.asArray();
+                    out += "\\" + row.tag + "(" + numberText(a[0].asNumber()) + "," + numberText(a[1].asNumber()) + "," +
+                           numberText(a[2].asNumber()) + "," + numberText(a[3].asNumber()) + ")";
+                }
+                break;
+            case TagValueKind::Fade7:
+                if (fromPort) {
+                    out += "\\fade(" + get<std::string>(node, row.tag, e, memo) + ")";
+                } else {
+                    std::string args;
+                    for (std::size_t k = 0; k < row.value.asArray().size(); ++k) {
+                        if (k)
+                            args += ',';
+                        args += numberText(row.value.asArray()[k].asNumber());
+                    }
+                    out += "\\fade(" + args + ")";
+                }
+                break;
+            case TagValueKind::Colour:
+                out += "\\" + row.tag + assColour(fromPort ? get<NodeColour>(node, row.tag, e, memo) : colourOf(row.value));
+                break;
+            case TagValueKind::Alpha:
+                out += "\\" + row.tag + assAlpha(fromPort ? num(row.tag) : row.value.asNumber());
+                break;
+            case TagValueKind::Number:
+            case TagValueKind::Integer:
+                out += "\\" + row.tag + numberText(fromPort ? num(row.tag) : row.value.asNumber());
+                break;
+            }
+        }
+        return NodeTags{std::move(out)};
     }
     case Kind::Move: {
         const NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
@@ -2049,6 +2142,8 @@ private:
             return progress(i, ctx);
         case Kind::Tag:
             return tag(i, ctx);
+        case Kind::Tags:
+            return tags(i, ctx);
         case Kind::Move:
             return move(i, ctx);
         case Kind::Fade: {
@@ -2211,14 +2306,28 @@ private:
             arg = textOf(i, "text", PortType::Text, ctx).transform([&](std::string t) { return "\\" + tag + t; });
         else if (tag == "pos" || tag == "org")
             arg = pointText(i, "point", ctx).transform([&](std::string p) { return "\\" + tag + "(" + p + ")"; });
-        else if ((tag == "clip" || tag == "iclip") && wired(i, "drawing")) {
-            if (auto d = get<NodeDrawing>(i, "drawing", ctx))
-                arg = "\\" + tag + "(" + (d->scale != 1 ? std::to_string(d->scale) + "," : std::string()) + d->commands + ")";
+        else if ((tag == "clip" || tag == "iclip") && (wired(i, "drawing") || !node(i).text.empty())) {
+            if (wired(i, "drawing")) {
+                if (auto d = get<NodeDrawing>(i, "drawing", ctx))
+                    arg = "\\" + tag + "(" + (d->scale != 1 ? std::to_string(d->scale) + "," : std::string()) + d->commands + ")";
+            } else if (!templateSafe(node(i).text)) {
+                return refuse(i, "writes a ! or $, which the templater reads as code");
+            } else {
+                arg = "\\" + tag + "(" + node(i).text + ")";
+            }
         } else if (tag == "clip" || tag == "iclip") {
             auto a = pointText(i, "point", ctx), b = pointText(i, "point2", ctx);
             if (a && b)
                 arg = "\\" + tag + "(" + *a + "," + *b + ")";
-        } else if (tag.size() == 2 && tag[1] == 'c')
+        } else if (tag == "fade") {
+            std::string args;
+            for (std::size_t k = 0; k < node(i).list.size(); ++k) {
+                if (k)
+                    args += ',';
+                args += numberText(std::get<double>(node(i).list[k]));
+            }
+            arg = "\\fade(" + args + ")";
+        } else if (tag == "c" || (tag.size() == 2 && tag[1] == 'c'))
             arg = textOf(i, "colour", PortType::Colour, ctx).transform([&](std::string c) { return "\\" + tag + c; });
         else if (tag == "alpha" || (tag.size() == 2 && tag[1] == 'a'))
             arg = textOf(i, "alpha", PortType::Alpha, ctx).transform([&](std::string a) { return "\\" + tag + a; });
@@ -2227,6 +2336,93 @@ private:
         if (!arg)
             return std::nullopt;
         return NodeTags{before->text + *arg};
+    }
+
+    std::optional<Sym> tags(int i, const Context &ctx)
+    {
+        auto before = get<NodeTags>(i, "before", ctx);
+        if (!before)
+            return std::nullopt;
+        std::string out = before->text;
+        for (const CNode::TagRow &row : node(i).tagRows) {
+            const TagSpec *spec = nodeTagSpec(row.tag);
+            if (!spec)
+                return refuse(i, "holds an unknown tag");
+            const bool fromPort = row.input && wired(i, row.tag);
+            std::optional<std::string> part;
+            switch (spec->kind) {
+            case TagValueKind::Raw:
+                if (fromPort)
+                    part = textOf(i, row.tag, PortType::Text, ctx);
+                else if (!templateSafe(row.value.asString()))
+                    return refuse(i, "writes a ! or $, which the templater reads as code");
+                else
+                    part = row.value.asString();
+                break;
+            case TagValueKind::Font:
+            case TagValueKind::Style:
+                if (fromPort)
+                    part = textOf(i, row.tag, PortType::Text, ctx).transform([&](std::string t) { return "\\" + row.tag + t; });
+                else if (!templateSafe(row.value.asString()))
+                    return refuse(i, "writes a ! or $, which the templater reads as code");
+                else
+                    part = "\\" + row.tag + row.value.asString();
+                break;
+            case TagValueKind::Point:
+                if (fromPort) {
+                    part = pointText(i, row.tag, ctx).transform([&](std::string p) { return "\\" + row.tag + "(" + p + ")"; });
+                } else {
+                    const auto &a = row.value.asArray();
+                    part = "\\" + row.tag + "(" + numberText(a[0].asNumber()) + "," + numberText(a[1].asNumber()) + ")";
+                }
+                break;
+            case TagValueKind::Clip:
+                if (fromPort) {
+                    if (auto d = get<NodeDrawing>(i, row.tag, ctx))
+                        part = "\\" + row.tag + "(" + (d->scale != 1 ? std::to_string(d->scale) + "," : std::string()) +
+                               d->commands + ")";
+                } else if (row.value.isString()) {
+                    if (!templateSafe(row.value.asString()))
+                        return refuse(i, "writes a ! or $, which the templater reads as code");
+                    part = "\\" + row.tag + "(" + row.value.asString() + ")";
+                } else {
+                    const auto &a = row.value.asArray();
+                    part = "\\" + row.tag + "(" + numberText(a[0].asNumber()) + "," + numberText(a[1].asNumber()) + "," +
+                           numberText(a[2].asNumber()) + "," + numberText(a[3].asNumber()) + ")";
+                }
+                break;
+            case TagValueKind::Fade7:
+                if (fromPort) {
+                    part = textOf(i, row.tag, PortType::Text, ctx).transform([](std::string t) { return "\\fade(" + t + ")"; });
+                } else {
+                    std::string args;
+                    for (std::size_t k = 0; k < row.value.asArray().size(); ++k) {
+                        if (k)
+                            args += ',';
+                        args += numberText(row.value.asArray()[k].asNumber());
+                    }
+                    part = "\\fade(" + args + ")";
+                }
+                break;
+            case TagValueKind::Colour:
+                part = fromPort ? textOf(i, row.tag, PortType::Colour, ctx).transform([&](std::string c) { return "\\" + row.tag + c; })
+                                : std::optional("\\" + row.tag + assColour(colourOf(row.value)));
+                break;
+            case TagValueKind::Alpha:
+                part = fromPort ? textOf(i, row.tag, PortType::Alpha, ctx).transform([&](std::string a) { return "\\" + row.tag + a; })
+                                : std::optional("\\" + row.tag + assAlpha(row.value.asNumber()));
+                break;
+            case TagValueKind::Number:
+            case TagValueKind::Integer:
+                part = fromPort ? textOf(i, row.tag, PortType::Number, ctx).transform([&](std::string v) { return "\\" + row.tag + v; })
+                                : std::optional("\\" + row.tag + numberText(row.value.asNumber()));
+                break;
+            }
+            if (!part)
+                return std::nullopt;
+            out += *part;
+        }
+        return NodeTags{std::move(out)};
     }
 
     std::optional<Sym> move(int i, const Context &ctx)

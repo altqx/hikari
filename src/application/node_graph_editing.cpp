@@ -623,7 +623,8 @@ std::vector<const FieldSpec *> cardFields(const GraphNode &node)
     for (const FieldSpec &f : spec->fields) {
         const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const PortSpec &p) { return p.name == f.name; });
         const bool inTitle = (node.type == "lua.code" && f.name == "code") || (node.type == "tags.tag" && f.name == "tag");
-        if (!isPort && !inTitle && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports)
+        const bool unusedFade = node.type == "tags.tag" && f.name == "fade" && nodeField(node, "tag") != json::Json("fade");
+        if (!isPort && !inTitle && !unusedFade && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports)
             shown.push_back(&f);
     }
     return shown;
