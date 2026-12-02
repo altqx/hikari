@@ -6,9 +6,9 @@
 5	Audio Play before the mark	Num 0
 6	Audio Play after the mark	Num .
 7	Audio Play 500 ms before the start	Q
-8	Audio Play 500 ms after the end	W
-9	Audio Play the first 500 ms	E
-10	Audio Play the last 500 ms	D
+8	Audio Play the first 500 ms	E
+9	Audio Play the last 500 ms	D
+10	Audio Play 500 ms after the end	W
 11	Audio Play to the end	T
 12	Audio Slower	[
 13	Audio Faster	]

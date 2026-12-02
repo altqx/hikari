@@ -225,13 +225,13 @@
 224	Global Position to margins	
 225	Global Clean styles of ASS file	
 226	Global Quick fix	Alt-Enter
-227	Global Change start time to nearest keyframe	Shift-Left
-228	Global Change end time to nearest keyframe	Shift-Right
-229	Global Phantom: keep the start aligned	
-230	Global Phantom: keep the end aligned	
-231	Global Shift times with the last values	
-232	Global Timing postprocessor with the last values	
-233	Global Play active line	
+227	Global Play active line	
+228	Global Change start time to nearest keyframe	Shift-Left
+229	Global Change end time to nearest keyframe	Shift-Right
+230	Global Phantom: keep the start aligned	
+231	Global Phantom: keep the end aligned	
+232	Global Shift times with the last values	
+233	Global Timing postprocessor with the last values	
 234	Global Cycle tags in the Grid	
 235	Global Add QC note…	
 236	Global Previous QC note	
@@ -270,8 +270,8 @@
 269	Subtitles Select all lines visible on video	
 270	Subtitles Filter	
 271	Subtitles Turn off filtering	
-272	Subtitles Hide selected lines	
-273	Subtitles Filtering: hide selected lines	
+272	Subtitles Hide selected lines now	
+273	Subtitles Filter hides selected lines	
 274	Subtitles Hide lines with styles	
 275	Subtitles Hide comments	
 276	Subtitles Show unconfirmed	
@@ -402,9 +402,9 @@
 401	Audio Play before the mark	Num 0
 402	Audio Play after the mark	Num .
 403	Audio Play 500 ms before the start	Q
-404	Audio Play 500 ms after the end	W
-405	Audio Play the first 500 ms	E
-406	Audio Play the last 500 ms	D
+404	Audio Play the first 500 ms	E
+405	Audio Play the last 500 ms	D
+406	Audio Play 500 ms after the end	W
 407	Audio Play to the end	T
 408	Audio Slower	[
 409	Audio Faster	]
@@ -433,20 +433,23 @@
 432	Node graph Select all	Ctrl-A
 433	Node graph Rename…	F2
 434	Node graph Delete	Delete
-435	Node graph Group	Ctrl-G
-436	Node graph Go into the group	Enter
-437	Node graph Go out of the group	Backspace
-438	Node graph Fit the graph	Home
-439	Node graph Frame the selection	F
-440	Node graph Zoom to 100 %	Ctrl-0
-441	Node graph Zoom in	Ctrl-=
-442	Node graph Zoom out	Ctrl--
-443	Node graph Select the nearest node left	Left
-444	Node graph Select the nearest node right	Right
-445	Node graph Select the nearest node up	Up
-446	Node graph Select the nearest node down	Down
-447	Node graph Move the selection left	Ctrl-Left
-448	Node graph Move the selection right	Ctrl-Right
-449	Node graph Move the selection up	Ctrl-Up
-450	Node graph Move the selection down	Ctrl-Down
-451	Node graph About this node	F1
+435	Node graph Bypass	B
+436	Node graph Collapse	H
+437	Node graph Group	Ctrl-G
+438	Node graph Put in a frame	Ctrl-J
+439	Node graph Go into the group	Enter
+440	Node graph Go out of the group	Backspace
+441	Node graph Fit the graph	Home
+442	Node graph Frame the selection	F
+443	Node graph Zoom to 100 %	Ctrl-0
+444	Node graph Zoom in	Ctrl-=
+445	Node graph Zoom out	Ctrl--
+446	Node graph Select the nearest node left	Left
+447	Node graph Select the nearest node right	Right
+448	Node graph Select the nearest node up	Up
+449	Node graph Select the nearest node down	Down
+450	Node graph Move the selection left	Ctrl-Left
+451	Node graph Move the selection right	Ctrl-Right
+452	Node graph Move the selection up	Ctrl-Up
+453	Node graph Move the selection down	Ctrl-Down
+454	Node graph About this node	F1

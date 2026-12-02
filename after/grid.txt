@@ -31,8 +31,8 @@
 30	Subtitles Select all lines visible on video	
 31	Subtitles Filter	
 32	Subtitles Turn off filtering	
-33	Subtitles Hide selected lines	
-34	Subtitles Filtering: hide selected lines	
+33	Subtitles Hide selected lines now	
+34	Subtitles Filter hides selected lines	
 35	Subtitles Hide lines with styles	
 36	Subtitles Hide comments	
 37	Subtitles Show unconfirmed	
