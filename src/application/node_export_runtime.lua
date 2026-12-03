@@ -70,7 +70,8 @@ end
 local function hk_char(b, s)
   local left, k = b.left, 0
   local ext = _G.aegisub.text_extents
-  for c in _G.unicode.chars(b.text_stripped) do
+  local clusters = _G.unicode.graphemes or _G.unicode.chars
+  for c in clusters(b.text_stripped) do
     k = k + 1
     if c == s.text_stripped and abs(left - s.left) < 1e-6 then
       return k

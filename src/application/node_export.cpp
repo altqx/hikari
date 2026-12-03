@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -681,7 +682,8 @@ private:
         if (node(at).kind == Kind::Repeat || node(at).kind == Kind::Particles) {
             const bool isParticles = node(at).kind == Kind::Particles;
             const auto count = get<Scalar>(at, "count", {}).and_then([](const Scalar &s) { return constantNumber(s); });
-            if (!count || *count < 1 || *count != std::floor(*count))
+            if (!count || *count < 1 || *count != std::floor(*count) ||
+                *count > static_cast<double>(std::numeric_limits<int>::max()))
                 return refuse(at, isParticles
                                       ? "places a number of particles that is not a constant whole number above 0"
                                       : "repeats a number of times that is not a constant whole number above 0");
