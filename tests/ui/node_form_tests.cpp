@@ -8,6 +8,8 @@
 
 #include <QAccessible>
 #include <QDir>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickView>
@@ -93,6 +95,8 @@ class NodeFormTests : public QObject {
     }
 
 private slots:
+    void initTestCase() { ui::theme::chooseControlsStyle(); }
+
     void init()
     {
         m_session.emplace(fixture());
@@ -515,7 +519,10 @@ private slots:
 
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, showInput->mapToScene(QPointF(showInput->width() / 2, showInput->height() / 2)).toPoint());
         QTRY_VERIFY(!item(QStringLiteral("nodeTagRowChip_0")));
-        QVERIFY(controller().wires().isEmpty());
+        const bool wiredToMany = std::ranges::any_of(controller().wires(), [&](const QVariant &w) {
+            return w.toMap().value(QStringLiteral("toNode")).toString() == many;
+        });
+        QVERIFY(!wiredToMany);
 
         QQuickItem *remove = item(QStringLiteral("nodeTagRowRemove_0"));
         QVERIFY(remove);
@@ -529,7 +536,10 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_TAG_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
-        auto restore = qScopeGuard([] { theme::endPreview(); });
+        auto restore = qScopeGuard([] {
+            ui::theme::endPreview();
+            QGuiApplication::setPalette(QPalette());
+        });
 
         const QString num = controller().addNode(QStringLiteral("values.number"), 0, 0);
         const QString tag = controller().addNode(QStringLiteral("tags.tag"), 0, 100);
@@ -544,21 +554,30 @@ private slots:
         QVERIFY(controller().setSelectedField(QStringLiteral("tags"), rows));
         QVERIFY(controller().connectPorts(num, QStringLiteral("value"), many, QStringLiteral("frz")).isEmpty());
 
-        showPanel();
         const auto grab = [&](const QString &name) {
             QTest::qWait(150);
             QVERIFY(m_view->grabWindow().save(out + QLatin1Char('/') + name + QStringLiteral(".png")));
         };
         for (const auto &[label, themeId] : {std::pair{QStringLiteral("light"), QStringLiteral("light")},
                                              std::pair{QStringLiteral("hc-black"), QStringLiteral("highContrastBlack")}}) {
-            theme::preview({{QStringLiteral("appearance.followSystem"), false}, {QStringLiteral("appearance.theme"), themeId}});
+            ui::theme::preview({{QStringLiteral("appearance.followSystem"), false}, {QStringLiteral("appearance.theme"), themeId}});
+            QGuiApplication::setPalette(QPalette());
+            QGuiApplication::setPalette(ui::theme::palette(ui::theme::current().roles));
+            showPanel();
+            m_view->setColor(ui::theme::current().roles.panel);
             QTest::qWait(100);
             controller().setSelection({tag});
+            QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("frz")));
+            QVERIFY(controller().setSelectedField(QStringLiteral("value"), 15.0));
+            grab(label + QStringLiteral("-tag-frz"));
             QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("clip")));
             QVERIFY(controller().setSelectedField(QStringLiteral("drawing"), QStringLiteral("m 0 0 l 120 0 120 40 0 40")));
             grab(label + QStringLiteral("-tag-clip"));
             QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fade")));
             grab(label + QStringLiteral("-tag-fade"));
+            QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fn")));
+            QVERIFY(controller().setSelectedField(QStringLiteral("text"), QStringLiteral("Sans")));
+            grab(label + QStringLiteral("-tag-fn"));
             controller().setSelection({many});
             grab(label + QStringLiteral("-tags-several"));
         }

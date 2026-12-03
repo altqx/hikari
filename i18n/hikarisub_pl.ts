@@ -14991,6 +14991,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Wskaż na wideo</translation>
     </message>
     <message>
+        <source>Alpha %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Time %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Lua code</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15027,6 +15035,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>px</translation>
     </message>
     <message>
+        <source>cs</source>
+        <extracomment>A unit after a karaoke time in the Node panel: centiseconds</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>ms</source>
         <extracomment>The unit after a time in the Node panel: milliseconds</extracomment>
         <translation type="unfinished">ms</translation>
@@ -15034,6 +15047,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Enter a number</source>
         <translation>Wpisz liczbę</translation>
+    </message>
+    <message>
+        <source>Enter a whole number</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter alpha values 0–255 and times in ms</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Enter X and Y as numbers</source>
@@ -15787,6 +15808,42 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Frame title</source>
         <translation>Tytuł ramki</translation>
     </message>
+    <message>
+        <source>Tag %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show as input</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove tag %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Top</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Bottom</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drawing commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a tag</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Nodes</name>
@@ -15892,6 +15949,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>A line’s start and end as the templater’s retime(mode, start_offset, end_offset) sets them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One override tag after `before`. pos and org take point, clip and iclip take point and point2 (or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text as it is, fade takes seven values, and the others take value.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Several tags</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Several override tags after `before`, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16013,10 +16082,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Tag</source>
         <translation type="unfinished">Tag</translation>
-    </message>
-    <message>
-        <source>One override tag after `before`. pos and org take point, clip and iclip take point and point2 (or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text as it is, and the others take value.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Move</source>
@@ -16324,6 +16389,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Its text.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vector drawing commands for clip or iclip.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The tag rows, each a tag, its value and an optional input flag.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

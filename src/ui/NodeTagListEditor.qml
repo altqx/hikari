@@ -20,10 +20,19 @@ ColumnLayout {
     signal applied(var nextRows)
     signal committed()
 
-    readonly property var rawValues: Array.isArray(field.value) ? field.value : []
-    readonly property var rows: Array.isArray(field.rows) ? field.rows : []
-    readonly property var choices: Array.isArray(field.choices) ? field.choices : []
-    readonly property var styles: Array.isArray(field.styles) ? field.styles : []
+    function toArray(v) {
+        if (!v || typeof v === "string" || v.length === undefined)
+            return []
+        const out = []
+        for (let i = 0; i < v.length; ++i)
+            out.push(v[i])
+        return out
+    }
+
+    readonly property var rawValues: toArray(field.value)
+    readonly property var rows: toArray(field.rows)
+    readonly property var choices: toArray(field.choices)
+    readonly property var styles: toArray(field.styles)
 
     objectName: "nodeTagList"
     spacing: 6
@@ -32,7 +41,9 @@ ColumnLayout {
         const out = []
         for (let i = 0; i < rawValues.length; ++i) {
             const r = rawValues[i]
-            out.push({ tag: r.tag, value: Array.isArray(r.value) ? r.value.slice() : r.value, input: r.input === true })
+            const v = r.value
+            const copied = v && typeof v !== "string" && v.length !== undefined ? toArray(v) : v
+            out.push({ tag: r.tag, value: copied, input: r.input === true })
         }
         return out
     }
@@ -354,7 +365,10 @@ ColumnLayout {
                 id: rowPoint
                 RowLayout {
                     id: ptRow
-                    readonly property var pt: Array.isArray(rowItem.row.value) && rowItem.row.value.length === 2 ? rowItem.row.value : [0, 0]
+                    readonly property var pt: {
+                        const a = tagList.toArray(rowItem.row.value)
+                        return a.length === 2 ? a : [0, 0]
+                    }
                     spacing: 4
                     Repeater {
                         model: 2
@@ -393,7 +407,10 @@ ColumnLayout {
                 ColumnLayout {
                     id: clipCol
                     readonly property bool isDrawing: typeof rowItem.row.value === "string"
-                    readonly property var rect: Array.isArray(rowItem.row.value) && rowItem.row.value.length === 4 ? rowItem.row.value : [0, 0, 0, 0]
+                    readonly property var rect: {
+                        const a = tagList.toArray(rowItem.row.value)
+                        return a.length === 4 ? a : [0, 0, 0, 0]
+                    }
                     spacing: 4
                     RowLayout {
                         Layout.fillWidth: true
@@ -464,8 +481,10 @@ ColumnLayout {
                 id: rowFade7
                 ColumnLayout {
                     id: fadeCol
-                    readonly property var vals: Array.isArray(rowItem.row.value) && rowItem.row.value.length === 7
-                                                ? rowItem.row.value : [255, 0, 255, 0, 300, 700, 1000]
+                    readonly property var vals: {
+                        const a = tagList.toArray(rowItem.row.value)
+                        return a.length === 7 ? a : [255, 0, 255, 0, 300, 700, 1000]
+                    }
                     spacing: 4
                     RowLayout {
                         Layout.fillWidth: true
@@ -493,28 +512,34 @@ ColumnLayout {
                             }
                         }
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-                        Repeater {
-                            model: 4
-                            delegate: ScrubField {
-                                required property int index
-                                Layout.fillWidth: true
-                                implicitHeight: tagList.controlHeight
-                                enabled: tagList.editable
-                                value: Number(fadeCol.vals[index + 3] ?? 0)
-                                step: 10
-                                decimals: 0
-                                unit: "t" + (index + 1)
-                                valueFont: tagList.valueFont
-                                Accessible.name: qsTr("Time %1").arg(index + 1)
-                                onEdited: v => {
-                                    const next = fadeCol.vals.slice()
-                                    next[index + 3] = Math.round(v)
-                                    tagList.setValue(rowItem.index, next)
+                    Repeater {
+                        model: 2
+                        delegate: RowLayout {
+                            id: timeRow
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Repeater {
+                                model: 2
+                                delegate: ScrubField {
+                                    required property int index
+                                    readonly property int slot: timeRow.index * 2 + index
+                                    Layout.fillWidth: true
+                                    implicitHeight: tagList.controlHeight
+                                    enabled: tagList.editable
+                                    value: Number(fadeCol.vals[slot + 3] ?? 0)
+                                    step: 10
+                                    decimals: 0
+                                    unit: "t" + (slot + 1)
+                                    valueFont: tagList.valueFont
+                                    Accessible.name: qsTr("Time %1").arg(slot + 1)
+                                    onEdited: v => {
+                                        const next = fadeCol.vals.slice()
+                                        next[slot + 3] = Math.round(v)
+                                        tagList.setValue(rowItem.index, next)
+                                    }
+                                    onFinished: tagList.committed()
                                 }
-                                onFinished: tagList.committed()
                             }
                         }
                     }

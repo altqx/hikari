@@ -539,7 +539,7 @@ ColumnLayout {
             families: Qt.fontFamilies()
             text: editor.mixed ? "" : String(editor.field.value ?? "")
             placeholderText: editor.mixed ? editor.mixedText : ""
-            Accessible.name: editor.label(editor.name)
+            Accessible.name: editor.title
             Accessible.description: editor.spokenState
             onPicked: family => {
                 if (editor.apply(family))
@@ -563,7 +563,7 @@ ColumnLayout {
             font: editor.valueFont
             model: editor.field.choices ?? []
             editText: editor.mixed ? "" : String(editor.field.value ?? "")
-            Accessible.name: editor.label(editor.name)
+            Accessible.name: editor.title
             Accessible.description: editor.spokenState
             onActivated: index => {
                 if (editor.apply(editor.field.choices[index]))
@@ -579,8 +579,12 @@ ColumnLayout {
         id: fade7Editor
         ColumnLayout {
             id: fade7
-            readonly property var vals: Array.isArray(editor.field.value) && editor.field.value.length === 7
-                                        ? editor.field.value : [255, 0, 255, 0, 300, 700, 1000]
+            readonly property var vals: {
+                const v = editor.field.value
+                if (v && typeof v !== "string" && v.length === 7)
+                    return [v[0], v[1], v[2], v[3], v[4], v[5], v[6]]
+                return [255, 0, 255, 0, 300, 700, 1000]
+            }
             spacing: 4
             RowLayout {
                 Layout.fillWidth: true
@@ -611,31 +615,37 @@ ColumnLayout {
                     }
                 }
             }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 4
-                Repeater {
-                    model: 4
-                    delegate: ScrubField {
-                        required property int index
-                        objectName: "nodeFieldFade_t" + (index + 1)
-                        Layout.fillWidth: true
-                        implicitHeight: editor.controlHeight
-                        enabled: editor.editable
-                        value: Number(fade7.vals[index + 3] ?? 0)
-                        placeholder: editor.mixed ? editor.mixedText : ""
-                        step: 10
-                        decimals: 0
-                        unit: "t" + (index + 1)
-                        valueFont: editor.valueFont
-                        Accessible.name: qsTr("Time %1").arg(index + 1)
-                        stateText: editor.spokenState
-                        onEdited: v => {
-                            const next = fade7.vals.slice()
-                            next[index + 3] = Math.round(v)
-                            editor.apply(next)
+            Repeater {
+                model: 2
+                delegate: RowLayout {
+                    id: fadeTimeRow
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: 2
+                        delegate: ScrubField {
+                            required property int index
+                            readonly property int slot: fadeTimeRow.index * 2 + index
+                            objectName: "nodeFieldFade_t" + (slot + 1)
+                            Layout.fillWidth: true
+                            implicitHeight: editor.controlHeight
+                            enabled: editor.editable
+                            value: Number(fade7.vals[slot + 3] ?? 0)
+                            placeholder: editor.mixed ? editor.mixedText : ""
+                            step: 10
+                            decimals: 0
+                            unit: "t" + (slot + 1)
+                            valueFont: editor.valueFont
+                            Accessible.name: qsTr("Time %1").arg(slot + 1)
+                            stateText: editor.spokenState
+                            onEdited: v => {
+                                const next = fade7.vals.slice()
+                                next[slot + 3] = Math.round(v)
+                                editor.apply(next)
+                            }
+                            onFinished: editor.commit()
                         }
-                        onFinished: editor.commit()
                     }
                 }
             }

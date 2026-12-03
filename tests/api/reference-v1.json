@@ -3921,7 +3921,7 @@
     {
       "name": "effects.apply",
       "access": "write",
-      "summary": "Runs a graph Line and writes its Lines as one undo step, replacing those it wrote before; the karaoke Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor.",
+      "summary": "Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor.",
       "since": 1,
       "params": {
         "type": "object",
@@ -3941,7 +3941,7 @@
             "items": {
               "$ref": "#/$defs/LineId"
             },
-            "description": "Only these karaoke Lines; all of them when omitted."
+            "description": "Only these Lines. Without it, the graph's chosen Lines: a typesetting graph's sources, or a karaoke graph's karaoke Lines but those it skips."
           }
         },
         "required": [
@@ -8147,7 +8147,7 @@
     {
       "id": "math.calculate",
       "category": "math",
-      "summary": "Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); sine and cosine take a in degrees and round to millionths. One-input operations use a.",
+      "summary": "Works out a number from its inputs. Op picks how.",
       "inputs": [
         {
           "name": "a",
@@ -8156,6 +8156,26 @@
         {
           "name": "b",
           "type": "Number"
+        },
+        {
+          "name": "c",
+          "type": "Number"
+        },
+        {
+          "name": "d",
+          "type": "Number"
+        },
+        {
+          "name": "e",
+          "type": "Number"
+        },
+        {
+          "name": "p",
+          "type": "Point"
+        },
+        {
+          "name": "q",
+          "type": "Point"
         }
       ],
       "outputs": [
@@ -8183,7 +8203,25 @@
               "absolute",
               "negate",
               "sine",
-              "cosine"
+              "cosine",
+              "clamp",
+              "lerp",
+              "map_range",
+              "snap",
+              "sign",
+              "fraction",
+              "square_root",
+              "log",
+              "exp",
+              "tangent",
+              "atan2",
+              "distance",
+              "angle",
+              "wave_sine",
+              "wave_triangle",
+              "wave_square",
+              "wave_saw",
+              "ease"
             ],
             "description": "The operation.",
             "default": "add"
@@ -8197,6 +8235,57 @@
             "type": "number",
             "description": "The second operand.",
             "default": 0
+          },
+          "c": {
+            "type": "number",
+            "description": "The third operand.",
+            "default": 0
+          },
+          "d": {
+            "type": "number",
+            "description": "The fourth operand.",
+            "default": 0
+          },
+          "e": {
+            "type": "number",
+            "description": "The fifth operand.",
+            "default": 0
+          },
+          "p": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The first point.",
+            "default": [
+              0,
+              0
+            ]
+          },
+          "q": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The second point.",
+            "default": [
+              0,
+              0
+            ]
+          },
+          "ease": {
+            "enum": [
+              "linear",
+              "in",
+              "out",
+              "in_out"
+            ],
+            "description": "The easing (quadratic), for ease.",
+            "default": "linear"
           }
         },
         "additionalProperties": false
@@ -8480,7 +8569,7 @@
     {
       "id": "tags.tag",
       "category": "tags",
-      "summary": "One override tag after `before`. pos and org take point, clip and iclip take point and point2 (or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text as it is, and the others take value.",
+      "summary": "One override tag after `before`. pos and org take point, clip and iclip take point and point2 (or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text as it is, fade takes seven values, and the others take value.",
       "inputs": [
         {
           "name": "before",
@@ -8569,7 +8658,14 @@
               "K",
               "fn",
               "r",
-              "raw"
+              "raw",
+              "kt",
+              "fe",
+              "pbo",
+              "a",
+              "fr",
+              "c",
+              "fade"
             ],
             "description": "The tag, without its backslash.",
             "default": "an"
@@ -8622,6 +8718,53 @@
             "type": "string",
             "description": "Its text.",
             "default": ""
+          },
+          "drawing": {
+            "type": "string",
+            "description": "Vector drawing commands for clip or iclip.",
+            "default": ""
+          },
+          "fade": {
+            "type": "array",
+            "description": "Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).",
+            "default": [
+              255,
+              0,
+              255,
+              0,
+              300,
+              700,
+              1000
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "tags.tags",
+      "category": "tags",
+      "summary": "Several override tags after `before`, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.",
+      "inputs": [
+        {
+          "name": "before",
+          "type": "Tags"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tags",
+          "type": "Tags"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "description": "The tag rows, each a tag, its value and an optional input flag.",
+            "default": []
           }
         },
         "additionalProperties": false
