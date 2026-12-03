@@ -430,6 +430,7 @@ TEST(NodeGraphEditing, LayoutLeavesNoRoomForFoldedOutputs)
     graph.nodes.push_back({"info", "units.info"});
     graph.nodes.push_back({"place", "values.number"});
     ASSERT_TRUE(foldsUnwiredOutputs(graph.nodes.front()));
+    EXPECT_TRUE(foldsUnwiredOutputs(GraphNode{"src", "units.source_tags"}));
     const NodeGraph laid = laidOutGraph(graph);
     EXPECT_LT(laid.nodes.back().at->second - laid.nodes.front().at->second, 150.0);
 }
