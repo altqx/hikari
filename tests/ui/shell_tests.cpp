@@ -33889,21 +33889,33 @@ private slots:
         if (size.value(0) == QLatin1String("1366")) {
             QQuickItem *badge = item("videoNodeBadge");
             QVERIFY(badge);
+            auto *badgeTip = QQmlProperty(badge, QStringLiteral("ToolTip.toolTip"), qmlContext(badge)).read().value<QObject *>();
+            QVERIFY(badgeTip);
             const QPoint badgeCenter = badge->mapToScene(QPointF(badge->width() / 2, badge->height() / 2)).toPoint();
             for (const auto code : {ui::theme::Code::Dark, ui::theme::Code::HighContrastBlack}) {
+                item("nodeCanvas")->forceActiveFocus();
+                QTRY_VERIFY(!badgeTip->property("visible").toBool());
                 theme(code);
                 badge->forceActiveFocus(Qt::TabFocusReason);
                 QTRY_VERIFY(badge->property("visualFocus").toBool());
-                QTest::qWait(250);
+                QTRY_VERIFY(badgeTip->property("opened").toBool());
+                QCOMPARE(badgeTip->property("text").toString(), QStringLiteral("Compare with the source (\\)"));
+                QQuickTest::qWaitForPolish(window);
+                QTest::qWait(100);
                 QVERIFY(save(QStringLiteral("focus"), code));
             }
             item("nodeCanvas")->forceActiveFocus();
+            QTRY_VERIFY(!badgeTip->property("visible").toBool());
             theme(ui::theme::Code::Light);
             QTest::mouseMove(window, badgeCenter);
             QTRY_VERIFY(badge->property("hovered").toBool());
-            QTest::qWait(250);
+            QTRY_VERIFY(badgeTip->property("opened").toBool());
+            QCOMPARE(badgeTip->property("text").toString(), QStringLiteral("Compare with the source (\\)"));
+            QQuickTest::qWaitForPolish(window);
+            QTest::qWait(100);
             QVERIFY(save(QStringLiteral("hover"), ui::theme::Code::Light));
             QTest::mouseMove(window, QPoint(2, 2));
+            QTRY_VERIFY(!badgeTip->property("visible").toBool());
 
             theme(ui::theme::Code::Dark);
             application::PluginNode plugin{"example.longport", "LongPort", "LongPort", "return {}", {}};
@@ -33917,9 +33929,21 @@ private slots:
             QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeOutputName_very_long_output_port_name_over_cap")));
             QQuickItem *longOut = visualChild(inspector, QStringLiteral("nodeOutputName_very_long_output_port_name_over_cap"));
             QTRY_VERIFY(longOut->property("truncated").toBool());
+            QVERIFY(QQuickTest::qWaitForPolish(window));
+            auto *outTip = QQmlProperty(longOut, QStringLiteral("ToolTip.toolTip"), qmlContext(longOut)).read().value<QObject *>();
+            QVERIFY(outTip);
             const QPoint outCenter = longOut->mapToScene(QPointF(longOut->width() / 2, longOut->height() / 2)).toPoint();
             QTest::mouseMove(window, outCenter);
-            QTest::qWait(350);
+            QTRY_VERIFY2(outTip->property("opened").toBool(),
+                         qPrintable(QStringLiteral("center=%1,%2 rect=%3,%4 %5x%6 tipVis=%7 popupVis=%8")
+                                        .arg(outCenter.x()).arg(outCenter.y())
+                                        .arg(longOut->mapToScene(QPointF(0, 0)).x()).arg(longOut->mapToScene(QPointF(0, 0)).y())
+                                        .arg(longOut->width()).arg(longOut->height())
+                                        .arg(QQmlProperty::read(longOut, QStringLiteral("ToolTip.visible"), qmlContext(longOut)).toBool())
+                                        .arg(outTip->property("visible").toBool())));
+            QCOMPARE(outTip->property("text").toString(), QStringLiteral("very_long_output_port_name_over_cap"));
+            QQuickTest::qWaitForPolish(window);
+            QTest::qWait(100);
             QVERIFY(save(QStringLiteral("elide"), ui::theme::Code::Dark));
         }
     }
