@@ -8,6 +8,7 @@
 #include "hikari/application/macro_transaction.h"
 #include "hikari/application/node_effects.h"
 #include "hikari/application/node_graph_editing.h"
+#include "hikari/backends/lua_node_helper.h"
 #include "hikari/backends/lua_script_host.h"
 #include "hikari/core/ass_load.h"
 #include "hikari/core/ass_save.h"
@@ -864,6 +865,247 @@ TEST_F(KaraokePresets, Part6c1ExportsGiveTheEngineLines)
         std::ranges::find(presets, std::string_view("particle-burst"), &hikari::application::NodeGraphPreset::example);
     ASSERT_NE(burst, presets.end());
     checkGraph("particle-burst", std::string(burst->graph));
+}
+
+TEST_F(KaraokePresets, BuildExportsGiveTheEngineLines)
+{
+    const std::string extraKaraoke =
+        R"(Dialogue: 0,0:00:13.00,0:00:16.00,Romaji,,0,0,0,,{\k40}夜|よ{\k40}空|ぞら{\k30}に{\k0} {\k50}星|ほし{\k40}を)"
+        "\n"
+        R"(Dialogue: 0,0:00:17.00,0:00:19.00,Romaji,,0,0,0,,{\k33}ha{\k17}#{\k29}na)"
+        "\n";
+
+    hikari::backends::LuaNodeHelper luaHelper({.helper = QStringLiteral(HIKARI_LUA_HELPER)});
+
+    const auto checkGraph = [&](const std::string &label, const std::string &graphJson, bool trustLua = false) {
+        SCOPED_TRACE(label);
+        const auto graph = hikari::application::parseGraph(graphJson);
+        ASSERT_TRUE(graph.has_value()) << label;
+
+        for (const bool karaOK : {false, true}) {
+            SCOPED_TRACE(karaOK ? "karaOK" : "stock");
+            const auto format = karaOK ? hikari::application::TemplateFormat::KaraOK
+                                       : hikari::application::TemplateFormat::Stock;
+            const auto exported = hikari::application::exportTemplateLines(*graph, u8"p6c2", format, trustLua);
+            ASSERT_TRUE(exported.has_value())
+                << (exported ? "" : exported.error().front().node + ": " + exported.error().front().message);
+
+            const QString baseFixture = karaOK ? QStringLiteral("fixture-karaok.ass") : QStringLiteral("fixture.ass");
+            const auto extraFor = [&](const std::string &base) {
+                return karaOK ? base + R"(Dialogue: 0,0:00:17.00,0:00:19.00,Romaji,,0,0,0,,{\k33}ha{\k17}#{\k29}na)" "\n"
+                              : base + extraKaraoke;
+            };
+
+            KaraokePreset graphLine;
+            const std::string json = hikari::application::graphText(*graph);
+            graphLine.lines.push_back({0, u8"graph p6c2", std::u8string(json.begin(), json.end())});
+            const std::string docText = extraFor(textOf(fixtureWith(graphLine, baseFixture)));
+            const auto doc = hikari::core::loadAss(bytesOf(docText)).document;
+            FakeMeasure measure;
+            hikari::application::NodeEffectOptions options;
+            options.measure = &measure;
+            options.trustLua = trustLua;
+            options.lua = trustLua ? &luaHelper : nullptr;
+            const auto run =
+                hikari::application::runDocumentGraph(doc, hikari::application::documentGraphs(doc).front().line, options);
+            ASSERT_TRUE(run.has_value());
+            ASSERT_TRUE(run->problems.empty())
+                << (run->problems.empty() ? "" : run->problems.front().node + ": " + run->problems.front().message);
+            std::vector<std::string> engineLines;
+            for (const auto &line : run->lines) {
+                std::string text = narrow(hikari::core::legacy::assLineText(line));
+                const auto pos = text.find(",fx p6c2,");
+                ASSERT_NE(pos, std::string::npos) << text;
+                text.replace(pos, 9, ",fx,");
+                engineLines.push_back(std::move(text));
+            }
+            ASSERT_FALSE(engineLines.empty());
+
+            KaraokePreset round;
+            for (const auto &l : *exported)
+                round.lines.push_back({l.layer, l.effect, l.text});
+            const std::string expInput = extraFor(textOf(fixtureWith(round, baseFixture)));
+            if (!karaOK)
+                EXPECT_EQ(generatedLines(templated(bytesOf(expInput), pristineScript())), engineLines)
+                    << "pristine 3.2.2";
+            EXPECT_EQ(generatedLines(templated(bytesOf(expInput), bundledScript())), engineLines) << "built-in";
+        }
+    };
+
+    checkGraph("build-per-line-and-per-unit-text-drawing", R"json({"format": 1, "seed": 11, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "skip_blank": true}},
+        {"id": "c1", "type": "tags.tag", "fields": {"tag": "1c", "colour": "#FF5522"}},
+        {"id": "tr", "type": "tags.transform"},
+        {"id": "bline", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "el", "type": "output.emit", "fields": {"order": 0}},
+        {"id": "rep", "type": "units.repeat", "fields": {"count": 2}},
+        {"id": "sh", "type": "drawings.shape", "fields": {"shape": "m 0 0 l 12 0 12 12 0 12", "scale": 1}},
+        {"id": "c2", "type": "tags.tag", "fields": {"tag": "3c", "colour": "#22AAFF"}},
+        {"id": "et", "type": "tags.tag", "fields": {"tag": "an", "value": 5}},
+        {"id": "bunit", "type": "output.build", "fields": {"per": "unit"}},
+        {"id": "eu", "type": "output.emit", "fields": {"order": 1}}],
+      "wires": [
+        {"from": "syl.units", "to": "bline.units"},
+        {"from": "c1.tags", "to": "tr.tags"},
+        {"from": "bline.piece_start", "to": "tr.t1"},
+        {"from": "bline.piece_end", "to": "tr.t2"},
+        {"from": "tr.tags", "to": "bline.tags"},
+        {"from": "bline.units", "to": "el.units"},
+        {"from": "syl.units", "to": "rep.units"},
+        {"from": "rep.units", "to": "bunit.units"},
+        {"from": "sh.drawing", "to": "bunit.drawing"},
+        {"from": "c2.tags", "to": "bunit.tags"},
+        {"from": "et.tags", "to": "eu.tags"},
+        {"from": "bunit.units", "to": "eu.units"}]})json");
+
+    checkGraph("build-move-pieces-path-and-timing", R"json({"format": 1, "seed": 17, "nodes": [
+        {"id": "ln", "type": "units.for_each", "fields": {"unit": "line", "skip_blank": false}},
+        {"id": "rep", "type": "units.repeat", "fields": {"count": 2}},
+        {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 7}},
+        {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos", "point": [120, 220]}},
+        {"id": "col", "type": "tags.tag", "fields": {"tag": "1c", "colour": "#33EE66"}},
+        {"id": "a1", "type": "tags.tag", "fields": {"tag": "1a", "alpha": 48}},
+        {"id": "mv_len", "type": "tags.move", "fields": {
+            "mode": "pieces", "path": "120, 220, 140, 220, 260, 220",
+            "timing": "by_length", "timed": true, "t1": 150, "t2": 1150}},
+        {"id": "txt", "type": "values.text", "fields": {"value": "AB"}},
+        {"id": "b1", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "e1", "type": "output.emit", "fields": {"order": 0}},
+        {"id": "mv_even", "type": "tags.move", "fields": {
+            "mode": "pieces", "path": "0, 0, 20, 0, 120, 40",
+            "relative": true, "rotation": 30, "scale": 1.25,
+            "timing": "even", "timed": true, "t1": 100, "t2": 900}},
+        {"id": "sh", "type": "drawings.shape", "fields": {"shape": "m 4 8 l 24 8 24 28 4 28", "scale": 1}},
+        {"id": "b2", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "e2", "type": "output.emit", "fields": {"order": 1}}],
+      "wires": [
+        {"from": "ln.units", "to": "rep.units"},
+        {"from": "rep.units", "to": "b1.units"},
+        {"from": "col.tags", "to": "a1.before"},
+        {"from": "a1.tags", "to": "mv_len.before"},
+        {"from": "mv_len.tags", "to": "b1.tags"},
+        {"from": "txt.value", "to": "b1.text"},
+        {"from": "an.tags", "to": "pos.before"},
+        {"from": "pos.tags", "to": "e1.tags"},
+        {"from": "b1.units", "to": "e1.units"},
+        {"from": "ln.units", "to": "b2.units"},
+        {"from": "mv_even.tags", "to": "b2.tags"},
+        {"from": "sh.drawing", "to": "b2.drawing"},
+        {"from": "pos.tags", "to": "e2.tags"},
+        {"from": "b2.units", "to": "e2.units"}]})json");
+
+    checkGraph("build-move-pieces-lua-path-expression", R"json({"format": 1, "seed": 23, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "skip_blank": true}},
+        {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 5}},
+        {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos", "point": [300, 180]}},
+        {"id": "mv", "type": "tags.move", "fields": {
+            "mode": "pieces",
+            "path_expression": "u.x + t * (u.width + 20) + index * 3, u.y - math.sin(t * math.pi) * (count * 2)",
+            "timing": "by_length",
+            "timed": true, "t1": 50, "t2": 450}},
+        {"id": "build", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "emit", "type": "output.emit", "fields": {"order": 0}}],
+      "wires": [
+        {"from": "syl.units", "to": "build.units"},
+        {"from": "mv.tags", "to": "build.tags"},
+        {"from": "an.tags", "to": "pos.before"},
+        {"from": "pos.tags", "to": "emit.tags"},
+        {"from": "build.units", "to": "emit.units"}]})json", true);
+
+    checkGraph("build-random-scopes-seed-and-particles", R"json({"format": 1, "seed": 42, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "skip_blank": true}},
+        {"id": "info", "type": "units.info"},
+        {"id": "cnt", "type": "math.calculate", "fields": {"op": "clamp", "b": 1, "c": 3}},
+        {"id": "pt", "type": "units.particles", "fields": {"count": 2, "area": "ellipse", "width": 60, "height": 30, "scope": "element", "seed": 5}},
+        {"id": "rg", "type": "math.random", "fields": {"min": 10, "max": 80, "step": 2, "scope": "graph", "seed": 3}},
+        {"id": "rl", "type": "math.random", "fields": {"min": -20, "max": 20, "step": 1, "scope": "line", "seed": -4}},
+        {"id": "ru", "type": "math.random", "fields": {"min": 50, "max": 150, "step": 5, "scope": "unit", "seed": 9}},
+        {"id": "re", "type": "math.random", "fields": {"min": 0, "max": 200, "step": 1, "scope": "element", "seed": 17}},
+        {"id": "tags", "type": "tags.tags", "fields": {"tags": [
+            {"tag": "fs", "value": 40, "input": true},
+            {"tag": "frz", "value": 0, "input": true},
+            {"tag": "fscx", "value": 100, "input": true},
+            {"tag": "alpha", "value": 0, "input": true}]}},
+        {"id": "bline", "type": "output.build", "fields": {"per": "line", "scope": "line", "seed": 13}},
+        {"id": "el", "type": "output.emit", "fields": {"order": 0}},
+        {"id": "bunit", "type": "output.build", "fields": {"per": "unit", "scope": "line", "seed": -7}},
+        {"id": "eu", "type": "output.emit", "fields": {"order": 1}}],
+      "wires": [
+        {"from": "syl.units", "to": "pt.units"},
+        {"from": "info.i", "to": "cnt.a"},
+        {"from": "cnt.result", "to": "pt.count"},
+        {"from": "pt.units", "to": "bline.units"},
+        {"from": "rg.value", "to": "tags.fs"},
+        {"from": "rl.value", "to": "tags.frz"},
+        {"from": "ru.value", "to": "tags.fscx"},
+        {"from": "re.value", "to": "tags.alpha"},
+        {"from": "tags.tags", "to": "bline.tags"},
+        {"from": "bline.units", "to": "el.units"},
+        {"from": "pt.units", "to": "bunit.units"},
+        {"from": "tags.tags", "to": "bunit.tags"},
+        {"from": "bunit.units", "to": "eu.units"}]})json");
+
+    checkGraph("build-char-furi-highlights-inline-fx-retime", R"json({"format": 1, "seed": 99, "nodes": [
+        {"id": "ch", "type": "units.for_each", "fields": {"unit": "char", "skip_blank": true}},
+        {"id": "bc", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "ret", "type": "time.retime", "fields": {"mode": "line", "start_offset": -50, "end_offset": 100}},
+        {"id": "ec", "type": "output.emit", "fields": {"order": 0}},
+        {"id": "fu", "type": "units.for_each", "fields": {"unit": "furi", "skip_blank": true}},
+        {"id": "bf", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "ef", "type": "output.emit", "fields": {"order": 1}},
+        {"id": "sy", "type": "units.for_each", "fields": {"unit": "syl", "skip_blank": true}},
+        {"id": "hl", "type": "units.highlights", "fields": {"skip_blank": true}},
+        {"id": "bh", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "eh", "type": "output.emit", "fields": {"order": 2}},
+        {"id": "fx", "type": "units.inline_fx", "fields": {"fx": "lead"}},
+        {"id": "bfx", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "cmp", "type": "math.compare", "fields": {"op": "greater", "b": 0}},
+        {"id": "info", "type": "units.info"},
+        {"id": "efx", "type": "output.emit", "fields": {"order": 3}}],
+      "wires": [
+        {"from": "ch.units", "to": "bc.units"},
+        {"from": "bc.units", "to": "ec.units"},
+        {"from": "ret.start", "to": "ec.start"},
+        {"from": "ret.end", "to": "ec.end"},
+        {"from": "fu.units", "to": "bf.units"},
+        {"from": "bf.units", "to": "ef.units"},
+        {"from": "sy.units", "to": "hl.units"},
+        {"from": "hl.units", "to": "bh.units"},
+        {"from": "bh.units", "to": "eh.units"},
+        {"from": "sy.units", "to": "fx.units"},
+        {"from": "fx.units", "to": "bfx.units"},
+        {"from": "info.duration", "to": "cmp.a"},
+        {"from": "cmp.result", "to": "efx.when"},
+        {"from": "bfx.units", "to": "efx.units"}]})json");
+
+    checkGraph("build-multi-emit-per-unit-untimed-move-and-layer", R"json({"format": 1, "seed": 31, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "skip_blank": true}},
+        {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 7}},
+        {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos", "point": [80, 140]}},
+        {"id": "mv", "type": "tags.move", "fields": {
+            "mode": "pieces", "path": "80, 140, 180, 140", "timing": "by_length", "timed": false}},
+        {"id": "bu0", "type": "output.build", "fields": {"per": "unit"}},
+        {"id": "eu0", "type": "output.emit", "fields": {"order": 0, "layer": 0}},
+        {"id": "info", "type": "units.info"},
+        {"id": "lay", "type": "math.calculate", "fields": {"op": "add", "b": 1}},
+        {"id": "c1", "type": "tags.tag", "fields": {"tag": "1c", "colour": "#FFEE33"}},
+        {"id": "bu1", "type": "output.build", "fields": {"per": "unit"}},
+        {"id": "eu1", "type": "output.emit", "fields": {"order": 1}},
+        {"id": "bl", "type": "output.build", "fields": {"per": "line"}},
+        {"id": "el", "type": "output.emit", "fields": {"order": 2, "layer": 3}}],
+      "wires": [
+        {"from": "syl.units", "to": "bu0.units"},
+        {"from": "mv.tags", "to": "bu0.tags"},
+        {"from": "an.tags", "to": "pos.before"},
+        {"from": "pos.tags", "to": "eu0.tags"},
+        {"from": "bu0.units", "to": "eu0.units"},
+        {"from": "syl.units", "to": "bu1.units"},
+        {"from": "c1.tags", "to": "bu1.tags"},
+        {"from": "info.i", "to": "lay.a"},
+        {"from": "lay.result", "to": "eu1.layer"},
+        {"from": "bu1.units", "to": "eu1.units"},
+        {"from": "syl.units", "to": "bl.units"},
+        {"from": "bl.units", "to": "el.units"}]})json");
 }
 
 }

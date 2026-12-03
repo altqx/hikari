@@ -24,15 +24,29 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}"
         "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/node_export_runtime.lua"
         "-DDST=${hikari_node_export_runtime_h}"
+        "-DVAR=kNodeExportRuntimeLua"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_lua_runtime.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/node_export_runtime.lua"
         "${CMAKE_CURRENT_SOURCE_DIR}/embed_lua_runtime.cmake"
     COMMENT "Embedding node_export_runtime.lua"
 )
+set(hikari_node_export_build_runtime_h "${CMAKE_CURRENT_BINARY_DIR}/node_export_build_runtime.h")
+add_custom_command(
+    OUTPUT "${hikari_node_export_build_runtime_h}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/node_export_build_runtime.lua"
+        "-DDST=${hikari_node_export_build_runtime_h}"
+        "-DVAR=kNodeExportBuildRuntimeLua"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_lua_runtime.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/node_export_build_runtime.lua"
+        "${CMAKE_CURRENT_SOURCE_DIR}/embed_lua_runtime.cmake"
+    COMMENT "Embedding node_export_build_runtime.lua"
+)
 target_sources(hikari_application PRIVATE node_catalogue.cpp node_tags.cpp node_graph.cpp node_graph_library.cpp node_validation.cpp karaoke_layout.cpp node_graph_editing.cpp node_graph_presets.cpp
     include/hikari/application/karaoke_layout.h node_effects.cpp node_export.cpp node_effects_internal.h
-    "${hikari_node_export_runtime_h}"
+    "${hikari_node_export_runtime_h}" "${hikari_node_export_build_runtime_h}"
     include/hikari/application/node_catalogue.h
     include/hikari/application/node_tags.h
     include/hikari/application/node_graph.h include/hikari/application/node_graph_library.h
