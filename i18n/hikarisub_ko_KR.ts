@@ -14794,6 +14794,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <extracomment>A refused path list in the Node panel&apos;s Move node</extracomment>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>≈ %n frame(s)</source>
+        <extracomment>Approximate smoothing window in video frames beside Audio peaks&apos; Smoothing field: &quot;≈ 2 frames&quot;</extracomment>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+        </translation>
+    </message>
     <message>
         <source>Enter a name</source>
         <translation>이름을 입력하십시오</translation>
@@ -15121,6 +15128,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
         <translation>
             <numerusform>문제 %n개 · 고칠 때까지 적용을 기다립니다</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s)</source>
+        <extracomment>Heads the node effects&apos; problems list when there are only non-blocking warnings; %n is how many</extracomment>
+        <translation type="unfinished">
+            <numerusform></numerusform>
         </translation>
     </message>
     <message>
@@ -15678,6 +15692,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from 0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The units of the current line joined: each one’s tags as an override block, then its text (unwired, the unit’s own).</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15834,10 +15852,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The audio’s level over the unit’s span, or from start to end (absolute ms), read as the Hikari API’s audio.peaks reads it. level is the loudest sample from 0 to 1; low and high are the lowest and highest from -1 to 1. Without audio it gives 0 and the graph shows a problem.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Shape</source>
         <translation type="unfinished">도형</translation>
     </message>
@@ -15946,6 +15960,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Rotate and scale the copies’ offsets around the unit’s position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Degrees counter-clockwise to rotate the offsets and add to angle.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Scale the offsets, in percent.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>How many particles.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15971,6 +15997,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>The span’s end; null: the unit’s end.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The window, in ms, the level is averaged over; 0: no smoothing.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Whether to read the whole span or a moment in it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16147,6 +16181,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>When it ends.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Read from and to as offsets from the unit’s position, rotated and scaled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Degrees counter-clockwise to rotate the offsets.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16420,6 +16462,26 @@ A Build node&apos;s scope choice in the Node panel: one value per unit (syllable
 A Particles node&apos;s scope choice in the Node panel: one layout per generated piece
 ----------
 A Build node&apos;s scope choice in the Node panel: one value per generated piece</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Span</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read across the whole span</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read around the span&apos;s start</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Middle</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read around the span&apos;s midpoint</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>End</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read around the span&apos;s end</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>

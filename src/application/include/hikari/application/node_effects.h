@@ -4,6 +4,7 @@
 #include "hikari/application/automation_services.h"
 #include "hikari/application/edit_session.h"
 #include "hikari/application/node_graph.h"
+#include "hikari/application/problems.h"
 #include "hikari/application/resample.h"
 #include "hikari/application/shape_kernel.h"
 #include "hikari/core/document.h"
@@ -123,6 +124,7 @@ struct NodeEffectProblem {
     std::string node; // empty: the graph as a whole
     std::optional<core::LineId> line;
     std::string message;
+    ProblemSeverity severity = ProblemSeverity::Error;
     friend bool operator==(const NodeEffectProblem &, const NodeEffectProblem &) = default;
 };
 
@@ -150,6 +152,13 @@ struct NodeEffectRun {
     std::optional<Resolution> resolution;
     double seconds = 0;
     bool ok() const { return problems.empty(); }
+    bool hasErrors() const
+    {
+        for (const NodeEffectProblem &p : problems)
+            if (p.severity == ProblemSeverity::Error)
+                return true;
+        return false;
+    }
 };
 
 // A Line a typesetting graph may run on: not a graph, template, code or generated Line.

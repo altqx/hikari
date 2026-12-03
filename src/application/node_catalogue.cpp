@@ -136,7 +136,8 @@ std::vector<NodeSpec> makeCatalogue()
     c.push_back({"units.array", "units",
                  "Each unit once per copy: on a grid centred on it, on a circle around it, or spread evenly along "
                  "a path drawn from its position. angle is in degrees, as \\frz takes it.",
-                 {port("units", Units), port("path", Drawing), port("count", Number), port("radius", Number)},
+                 {port("units", Units), port("path", Drawing), port("count", Number), port("radius", Number),
+                  port("rotation", Number), port("scale", Number)},
                  domainPorts({port("index", Number), port("count", Number), port("offset", Point),
                               port("position", Point), port("angle", Number)}),
                  {choice("shape", {"grid", "circle", "path"}, "Where the copies go."),
@@ -148,7 +149,15 @@ std::vector<NodeSpec> makeCatalogue()
                   field("radius", FieldKind::Number, Json(50), "Circle: its radius."),
                   in(field("start_angle", FieldKind::Number, Json(90), "Circle: the first copy's angle, in degrees "
                                                                        "counter-clockwise from the right."),
-                     "°")}});
+                     "°"),
+                  field("relative", FieldKind::Bool, Json(false),
+                        "Rotate and scale the copies' offsets around the unit's position."),
+                  when(in(field("rotation", FieldKind::Number, Json(0),
+                                "Degrees counter-clockwise to rotate the offsets and add to angle."),
+                          "°"),
+                       "relative", {Json(true)}),
+                  when(in(field("scale", FieldKind::Number, Json(100), "Scale the offsets, in percent."), "%"),
+                       "relative", {Json(true)})}});
     c.push_back({"units.particles", "units",
                  "Each unit once per particle, spread at random over a rectangle or an ellipse centred on it. The "
                  "same graph seed, node seed and Line give the same particles on every run and platform.",
@@ -303,7 +312,8 @@ std::vector<NodeSpec> makeCatalogue()
     c.push_back(std::move(tagsSpec));
     c.push_back({"tags.move", "tags",
                  "\\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.",
-                 {port("before", Tags), port("from", Point), port("to", Point), port("t1", Time), port("t2", Time)},
+                 {port("before", Tags), port("from", Point), port("to", Point), port("t1", Time), port("t2", Time),
+                  port("rotation", Number), port("scale", Number)},
                  {port("tags", Tags)},
                  {when(field("from", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it starts, as [x, y]."),
                        "mode", {Json("line")}),
@@ -312,6 +322,14 @@ std::vector<NodeSpec> makeCatalogue()
                   field("timed", FieldKind::Bool, Json(false), "Write t1 and t2."),
                   field("t1", FieldKind::Time, Json(0), "When it starts, from the Line's start."),
                   field("t2", FieldKind::Time, Json(0), "When it ends."),
+                  field("relative", FieldKind::Bool, Json(false),
+                        "Read from and to as offsets from the unit's position, rotated and scaled."),
+                  when(in(field("rotation", FieldKind::Number, Json(0),
+                                "Degrees counter-clockwise to rotate the offsets."),
+                          "°"),
+                       "relative", {Json(true)}),
+                  when(in(field("scale", FieldKind::Number, Json(100), "Scale the offsets, in percent."), "%"),
+                       "relative", {Json(true)}),
                   choice("mode", {"line", "pieces"},
                          "Move the whole Line with \\move, or each piece inside a Build through its shadow."),
                   when(field("path", FieldKind::Text, Json(""), "Points along the path, as x1, y1, x2, y2…"),
@@ -343,11 +361,17 @@ std::vector<NodeSpec> makeCatalogue()
                         "The stops, as #RRGGBB, at least one."),
                   field("progress", FieldKind::Number, Json(0), "How far along.")}});
     c.push_back({"audio.peaks", "audio",
-                 "The audio's level over the unit's span, or from start to end (absolute ms), read as the Hikari API's audio.peaks reads it. level is the loudest sample from 0 to 1; low and high are the lowest and highest from -1 to 1. Without audio it gives 0 and the graph shows a problem.",
+                 "How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from "
+                 "0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.",
                  {port("start", Time), port("end", Time)},
                  {port("level", Number), port("low", Number), port("high", Number)},
                  {field("start", FieldKind::Time, Json(), "The span's start; null: the unit's start."),
-                  field("end", FieldKind::Time, Json(), "The span's end; null: the unit's end.")}});
+                  field("end", FieldKind::Time, Json(), "The span's end; null: the unit's end."),
+                  atLeast(field("smoothing", FieldKind::Time, Json(0),
+                                "The window, in ms, the level is averaged over; 0: no smoothing."),
+                          0),
+                  choice("anchor", {"span", "start", "middle", "end"},
+                         "Whether to read the whole span or a moment in it.")}});
     c.push_back({"drawings.shape", "drawings", "A vector drawing.", {}, {port("drawing", Drawing)},
                  {field("shape", FieldKind::Text, Json("m 0 0 l 10 0 10 10 0 10"), "The drawing commands."),
                   atLeast(field("scale", FieldKind::Integer, Json(1), "The \\p scale."), 1)}});

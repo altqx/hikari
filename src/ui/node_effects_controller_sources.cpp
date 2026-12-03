@@ -120,9 +120,17 @@ void NodeEffectsController::useGridSelection()
     changeChoice([&](std::set<core::LineId> &set) { set.insert(m_gridSelection.begin(), m_gridSelection.end()); });
 }
 
+bool NodeEffectsController::hasRunErrors() const
+{
+    return m_runFailed || std::ranges::any_of(m_runProblems, [](const application::NodeEffectProblem &p) {
+               return p.severity == application::ProblemSeverity::Error;
+           });
+}
+
 bool NodeEffectsController::canRun() const
 {
-    return m_editable && m_graph && !m_newerFormat && trusted() && application::validateGraph(*m_graph).empty();
+    return m_editable && m_graph && !m_newerFormat && trusted() && application::validateGraph(*m_graph).empty()
+           && !hasRunErrors();
 }
 
 bool NodeEffectsController::applyToEvery()
@@ -194,7 +202,7 @@ void NodeEffectsController::finishApply(const ApplyJob &job, application::NodeEf
     } else if (!s || s->serial() != job.session || s->revision() != job.revision) {
         m_lastApply = {{QStringLiteral("failed"), true}, {QStringLiteral("changedMeanwhile"), true}};
         m_droppedApply = job.lines;
-    } else if (!run.ran || !run.ok()) {
+    } else if (!run.ran || run.hasErrors()) {
         m_lastApply = {{QStringLiteral("failed"), true}};
     } else if (application::applyNodeEffect(*s, run, owners ? &*owners : nullptr)) {
         m_lastApply = {{QStringLiteral("lines"), qulonglong(run.lines.size())},

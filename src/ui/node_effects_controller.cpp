@@ -310,6 +310,22 @@ void NodeEffectsController::setDelays(int previewMs, int commitMs)
     m_commitTimer.setInterval(commitMs);
 }
 
+void NodeEffectsController::setVideoFps(VideoFpsSource source)
+{
+    m_videoFps = std::move(source);
+    m_lastVideoFps = m_videoFps ? m_videoFps() : 0.0;
+    emit inspectorChanged();
+}
+
+void NodeEffectsController::videoFpsChanged()
+{
+    const double fps = m_videoFps ? m_videoFps() : 0.0;
+    if (fps == m_lastVideoFps)
+        return;
+    m_lastVideoFps = fps;
+    emit inspectorChanged();
+}
+
 application::EditSession *NodeEffectsController::session() const
 {
     return m_sessionSource ? m_sessionSource() : nullptr;
@@ -594,9 +610,18 @@ QVariantList NodeEffectsController::nodes() const
     const std::optional<NodeGraph> v = view();
     if (!v)
         return out;
-    QSet<QString> broken;
-    for (const QVariant &p : problems())
-        broken.insert(p.toMap().value(QStringLiteral("viewNode")).toString());
+    const auto rank = [](const QString &s) {
+        return s == QStringLiteral("error") ? 3 : s == QStringLiteral("info") ? 1 : 2;
+    };
+    QHash<QString, QString> problemSeverity;
+    for (const QVariant &p : problems()) {
+        const QVariantMap row = p.toMap();
+        const QString nodeId = row.value(QStringLiteral("viewNode")).toString();
+        const QString raw = row.value(QStringLiteral("severity")).toString();
+        const QString sev = raw.isEmpty() ? QStringLiteral("warning") : raw;
+        if (!problemSeverity.contains(nodeId) || rank(sev) > rank(problemSeverity.value(nodeId)))
+            problemSeverity.insert(nodeId, sev);
+    }
     for (const GraphNode &n : v->nodes) {
         const application::NodeSpec *spec = application::nodeSpec(n.type);
         const auto ports = application::nodePorts(n);
@@ -663,6 +688,7 @@ QVariantList NodeEffectsController::nodes() const
         if (n.type == "tags.tag")
             title += QStringLiteral(" \\") + constantText(application::nodeField(n, "tag"));
         const auto [x, y] = n.at.value_or(std::pair(0.0, 0.0));
+        const QString sev = problemSeverity.value(qstr(n.id));
         out << QVariantMap{{QStringLiteral("id"), qstr(n.id)},
                            {QStringLiteral("type"), qstr(n.type)},
                            {QStringLiteral("title"), title},
@@ -678,7 +704,8 @@ QVariantList NodeEffectsController::nodes() const
                            {QStringLiteral("folds"), application::foldsUnwiredOutputs(n)},
                            {QStringLiteral("x"), x},
                            {QStringLiteral("y"), y},
-                           {QStringLiteral("problem"), broken.contains(qstr(n.id))},
+                           {QStringLiteral("problem"), !sev.isEmpty()},
+                           {QStringLiteral("problemSeverity"), sev},
                            {QStringLiteral("bypass"), n.bypass},
                            {QStringLiteral("collapsed"), n.collapsed},
                            {QStringLiteral("inputs"), inputs},
@@ -711,7 +738,7 @@ QVariantList NodeEffectsController::wires() const
 }
 
 QVariantMap NodeEffectsController::problemRow(const std::string &node, const std::string &port,
-                                              const std::string &message) const
+                                              const std::string &message, const QString &severity) const
 {
     std::string prefix;
     for (const std::string &id : m_path)
@@ -724,7 +751,8 @@ QVariantMap NodeEffectsController::problemRow(const std::string &node, const std
     return {{QStringLiteral("node"), qstr(node)},
             {QStringLiteral("viewNode"), viewNode},
             {QStringLiteral("port"), qstr(port)},
-            {QStringLiteral("message"), qstr(message)}};
+            {QStringLiteral("message"), qstr(message)},
+            {QStringLiteral("severity"), severity}};
 }
 
 QVariantList NodeEffectsController::problems() const
@@ -732,15 +760,26 @@ QVariantList NodeEffectsController::problems() const
     QVariantList out;
     if (!m_graph)
         return out;
-    const auto add = [&](const std::string &node, const std::string &port, const std::string &message) {
-        out << problemRow(node, port, message);
+    const auto add = [&](const std::string &node, const std::string &port, const std::string &message,
+                         const QString &severity) {
+        out << problemRow(node, port, message, severity);
     };
     const std::vector<application::GraphProblem> found = application::validateGraph(*m_graph);
     for (const application::GraphProblem &p : found)
-        add(p.node, p.port, p.message);
-    if (found.empty())
+        add(p.node, p.port, p.message, QStringLiteral("error"));
+    if (found.empty()) {
+        const auto severityName = [](application::ProblemSeverity s) {
+            switch (s) {
+            case application::ProblemSeverity::Error: return QStringLiteral("error");
+            case application::ProblemSeverity::Warning: return QStringLiteral("warning");
+            case application::ProblemSeverity::Info:
+            case application::ProblemSeverity::Hint: return QStringLiteral("info");
+            }
+            return QStringLiteral("warning");
+        };
         for (const application::NodeEffectProblem &p : m_runProblems)
-            add(p.node, {}, p.message);
+            add(p.node, {}, p.message, m_runFailed ? QStringLiteral("error") : severityName(p.severity));
+    }
     return out;
 }
 
@@ -1149,7 +1188,7 @@ QString NodeEffectsController::previewBlocked() const
         return QStringLiteral("noSource");
     if (!trusted())
         return QStringLiteral("untrusted");
-    if (!m_preview && (!m_runProblems.empty() || !application::validateGraph(*m_graph).empty()))
+    if (!m_preview && (hasRunErrors() || !application::validateGraph(*m_graph).empty()))
         return QStringLiteral("problems");
     if (m_sources.empty())
         return QStringLiteral("noSource");
@@ -1301,6 +1340,7 @@ void NodeEffectsController::runPreview()
         m_preview.reset();
         m_trace = {};
         m_runProblems.clear();
+        m_runFailed = false;
         m_compareHeld = false;
         setComparingSource(false);
         emit previewChanged();
@@ -1325,7 +1365,7 @@ void NodeEffectsController::runPreview()
         o.progress = &job->progress;
         application::NodeEffectRun run = application::runNodeEffect(document, name, style, graph, o);
         application::NodeValueTrace trace;
-        if (!job->progress.stop && run.ran && run.ok()) {
+        if (!job->progress.stop && run.ran && !run.hasErrors()) {
             o.cache = nullptr;
             o.trace = &trace;
             application::runNodeEffect(document, name, style, graph, o);
@@ -1345,9 +1385,11 @@ void NodeEffectsController::finishPreview(const PreviewJob &job, application::No
         m_previewJob.reset();
     const bool stale = job.generation != m_previewGeneration || job.progress.stop || m_applying || !m_shown;
     if (!stale) {
-        const bool problemsChanged = m_runProblems != run.problems;
+        const bool runFailed = !run.ran;
+        const bool problemsChanged = m_runProblems != run.problems || m_runFailed != runFailed;
         m_runProblems = std::move(run.problems);
-        if (run.ran && run.ok()) {
+        m_runFailed = runFailed;
+        if (run.ran && !hasRunErrors()) {
             m_trace = std::move(trace);
             m_previewSeconds = run.seconds;
             m_preview = std::move(run);
@@ -1360,8 +1402,10 @@ void NodeEffectsController::finishPreview(const PreviewJob &job, application::No
             }
         }
         emit previewChanged();
-        if (problemsChanged)
+        if (problemsChanged) {
             emit graphChanged();
+            emit changed();
+        }
         emit inspectorChanged();
         emit videoChanged();
     }
@@ -1875,7 +1919,7 @@ QVariantList NodeEffectsController::exportAsTemplate(bool karaOK)
     });
     QVariantList out;
     for (const application::NodeEffectProblem &p : blockers)
-        out << problemRow(p.node, {}, p.message);
+        out << problemRow(p.node, {}, p.message, QStringLiteral("error"));
     return out;
 }
 

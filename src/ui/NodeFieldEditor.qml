@@ -204,7 +204,7 @@ ColumnLayout {
                 objectName: editor.objectName + "Range"
                 anchors.verticalCenter: parent.verticalCenter
                 visible: shows && editor.refusal === ""
-                text: editor.field.range ?? ""
+                text: editor.field.suffix ?? editor.field.range ?? ""
                 font: editor.labelFont
                 color: Theme.muted
             }

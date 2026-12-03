@@ -1075,6 +1075,79 @@ private slots:
         QVERIFY(controller().luaNodes().isEmpty());
         QVERIFY(controller().trusted());
     }
+
+    void audioPeaksWithoutAudioIsAWarningAndStillPreviews()
+    {
+        const auto presets = controller().presets();
+        const auto pulse = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Audio pulse");
+        });
+        QVERIFY(pulse != presets.end());
+        QVERIFY(controller().addPreset(pulse->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(!controller().problems().isEmpty());
+        const QVariantMap problem = controller().problems().first().toMap();
+        QCOMPARE(problem.value(QStringLiteral("severity")).toString(), QStringLiteral("warning"));
+        QCOMPARE(problem.value(QStringLiteral("message")).toString(), QStringLiteral("No audio to read, so the levels are 0."));
+        QVERIFY(controller().canApply());
+        QVERIFY(controller().previewBlocked().isEmpty());
+        QTRY_VERIFY(!controller().previewLines().isEmpty());
+        const QVariantMap peak = nodeNamed(controller(), QStringLiteral("peak"));
+        QVERIFY(peak.value(QStringLiteral("problem")).toBool());
+        QCOMPARE(peak.value(QStringLiteral("problemSeverity")).toString(), QStringLiteral("warning"));
+        QVERIFY(controller().apply(false));
+        waitForApply();
+        QVERIFY(!controller().lastApply().value(QStringLiteral("failed")).toBool());
+        QVERIFY(controller().lastApply().value(QStringLiteral("lines")).toInt() > 0);
+    }
+
+    void errorAndWarningBlockApplyAndPreview()
+    {
+        controller().setShown(false);
+        const auto presets = controller().presets();
+        const auto pulse = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Audio pulse");
+        });
+        QVERIFY(pulse != presets.end());
+        QVERIFY(controller().addPreset(pulse->toMap().value(QStringLiteral("index")).toInt()));
+        const QString bad = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        QVERIFY(!bad.isEmpty());
+        controller().setField(bad, QStringLiteral("op"), QStringLiteral("square_root"));
+        controller().setField(bad, QStringLiteral("a"), -1.0);
+        QCOMPARE(controller().connectPorts(bad, QStringLiteral("result"), QStringLiteral("grow"), QStringLiteral("b")), QString());
+        controller().setShown(true);
+        QTRY_COMPARE(controller().problems().size(), 2);
+        QStringList severities;
+        for (const QVariant &p : controller().problems())
+            severities << p.toMap().value(QStringLiteral("severity")).toString();
+        QVERIFY(severities.contains(QStringLiteral("error")));
+        QVERIFY(severities.contains(QStringLiteral("warning")));
+        QTRY_VERIFY(!controller().canApply());
+        QCOMPARE(controller().previewBlocked(), QStringLiteral("problems"));
+        QVERIFY(controller().previewLines().isEmpty());
+        QCOMPARE(nodeNamed(controller(), bad).value(QStringLiteral("problemSeverity")).toString(), QStringLiteral("error"));
+        QCOMPARE(nodeNamed(controller(), QStringLiteral("peak")).value(QStringLiteral("problemSeverity")).toString(),
+                 QStringLiteral("warning"));
+    }
+
+    void bypassedNodeDoesNotBlockApplyOrPreview()
+    {
+        QVERIFY(controller().addPreset(0));
+        QString tagNode;
+        for (const QVariant &n : controller().nodes()) {
+            const QVariantMap m = n.toMap();
+            if (m.value(QStringLiteral("type")).toString().startsWith(QStringLiteral("tags."))) {
+                tagNode = m.value(QStringLiteral("id")).toString();
+                break;
+            }
+        }
+        QVERIFY(!tagNode.isEmpty());
+        controller().setBypassed({tagNode}, true);
+        QTRY_VERIFY(nodeNamed(controller(), tagNode).value(QStringLiteral("bypass")).toBool());
+        QTRY_VERIFY(!controller().previewLines().isEmpty());
+        QVERIFY(controller().problems().isEmpty());
+        QVERIFY(controller().canApply());
+        QVERIFY(controller().previewBlocked().isEmpty());
+    }
 };
 
 QTEST_MAIN(NodeEffectsControllerTests)

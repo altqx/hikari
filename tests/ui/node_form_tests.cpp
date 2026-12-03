@@ -12,6 +12,8 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QPalette>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickView>
@@ -703,6 +705,124 @@ private slots:
             controller().setSelection({many});
             grab(label + QStringLiteral("-tags-several"));
         }
+    }
+
+    void audioPeaksShowsAnchorAndVideoFrameHint()
+    {
+        const QString peaks = controller().addNode(QStringLiteral("audio.peaks"), 0, 0);
+        controller().setSelection({peaks});
+        showPanel();
+        QQuickItem *combo = item(QStringLiteral("nodeFieldChoice_anchor"));
+        QVERIFY(combo);
+        QCOMPARE(combo->property("model").toStringList(),
+                 (QStringList{QStringLiteral("Span"), QStringLiteral("Start"), QStringLiteral("Middle"), QStringLiteral("End")}));
+        QCOMPARE(combo->property("currentText").toString(), QStringLiteral("Span"));
+
+        m_view->resize(420, 640);
+        QTRY_VERIFY(item(QStringLiteral("nodeFieldChoice_anchor_middle")) != nullptr);
+        QQuickItem *middle = item(QStringLiteral("nodeFieldChoice_anchor_middle"));
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, middle->mapToScene(QPointF(middle->width() / 2, middle->height() / 2)).toPoint());
+        QTRY_COMPARE(stored(controller(), peaks, QStringLiteral("anchor")).toString(), QStringLiteral("middle"));
+        QCOMPARE(item(QStringLiteral("nodeField_smoothingRange"))->property("text").toString(), QStringLiteral("At least 0"));
+
+        double fps = 25.0;
+        controller().setVideoFps([&] { return fps; });
+        QVERIFY(controller().setSelectedField(QStringLiteral("smoothing"), 80));
+        QTRY_COMPARE(item(QStringLiteral("nodeField_smoothingRange"))->property("text").toString(), QStringLiteral("≈ 2 frame(s)"));
+        QVERIFY(controller().setSelectedField(QStringLiteral("smoothing"), 40));
+        QTRY_COMPARE(item(QStringLiteral("nodeField_smoothingRange"))->property("text").toString(), QStringLiteral("≈ 1 frame(s)"));
+        fps = 0.0;
+        controller().videoFpsChanged();
+        QTRY_COMPARE(item(QStringLiteral("nodeField_smoothingRange"))->property("text").toString(), QStringLiteral("At least 0"));
+        controller().setVideoFps({});
+    }
+
+    void relativePlacementShowsRotationAndScaleOnlyWhenChecked()
+    {
+        for (const char *type : {"units.array", "tags.move"}) {
+            const QString node = controller().addNode(QString::fromLatin1(type), 0, 0);
+            controller().setSelection({node});
+            showPanel();
+            QVERIFY(!item(QStringLiteral("nodeField_rotation")));
+            QVERIFY(!item(QStringLiteral("nodeField_scale")));
+            QQuickItem *check = item(QStringLiteral("nodeFieldBool_relative"));
+            QVERIFY(check);
+            QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, check->mapToScene(QPointF(check->width() / 2, check->height() / 2)).toPoint());
+            QTRY_VERIFY(item(QStringLiteral("nodeField_rotation")) != nullptr);
+            QTRY_VERIFY(item(QStringLiteral("nodeField_scale")) != nullptr);
+            const QVariantList fields = controller().form().value(QStringLiteral("fields")).toList();
+            QStringList names;
+            for (const QVariant &f : fields)
+                names << f.toMap().value(QStringLiteral("name")).toString();
+            const qsizetype relIndex = names.indexOf(QStringLiteral("relative"));
+            QVERIFY(relIndex >= 0);
+            QCOMPARE(names.value(relIndex + 1), QStringLiteral("rotation"));
+            QCOMPARE(names.value(relIndex + 2), QStringLiteral("scale"));
+        }
+    }
+
+    void problemsPillUsesWorstSeverityAndBlocksOnlyOnError()
+    {
+        const auto presets = controller().presets();
+        const auto pulse = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Audio pulse");
+        });
+        QVERIFY(pulse != presets.end());
+        QVERIFY(controller().addPreset(pulse->toMap().value(QStringLiteral("index")).toInt()));
+
+        m_view = std::make_unique<QQuickView>();
+        QQmlComponent component(m_view->engine());
+        component.setData(R"qml(
+            import QtQuick
+            import Hikari.Ui
+            Item {
+                required property NodeEffectsController controller
+                width: 1100
+                height: 600
+                MessageHost { id: host }
+                NodeModeBar { anchors.left: parent.left; anchors.right: parent.right; controller: parent.controller; messages: host }
+            }
+        )qml", QUrl(QStringLiteral("qrc:/test/NodeModeBarHost.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> host(component.createWithInitialProperties(
+            {{QStringLiteral("controller"), QVariant::fromValue(m_controller.get())}}));
+        QVERIFY(host);
+        auto *rootItem = qobject_cast<QQuickItem *>(host.get());
+        QVERIFY(rootItem);
+        rootItem->setParentItem(m_view->contentItem());
+        m_view->resize(1100, 600);
+        m_view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_view.get()));
+        const auto find = [&](const QString &name) { return named(m_view->contentItem(), name); };
+        auto *theme = m_view->engine()->singletonInstance<ui::Theme *>("Hikari.Ui", "Theme");
+        QVERIFY(theme);
+
+        QTRY_COMPARE(controller().problems().size(), 1);
+        QTRY_COMPARE(find(QStringLiteral("nodeProblemsText"))->property("text").toString(), QStringLiteral("1 problem"));
+        QCOMPARE(find(QStringLiteral("nodeProblemsText"))->property("color").value<QColor>(), theme->warning());
+        QVERIFY(find(QStringLiteral("nodeApply"))->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(find(QStringLiteral("nodeProblems")), "clicked"));
+        auto *popup = host->findChild<QObject *>(QStringLiteral("nodeProblemsPopup"));
+        QVERIFY(popup);
+        QTRY_VERIFY(popup->property("visible").toBool());
+        auto *popupContent = popup->property("contentItem").value<QQuickItem *>();
+        QQuickItem *heading = named(popupContent, QStringLiteral("nodeProblemsHeading"));
+        QVERIFY(heading);
+        QVERIFY(heading->property("text").toString().startsWith(QStringLiteral("1 problem")));
+        QVERIFY(!heading->property("text").toString().contains(QStringLiteral("Apply waits")));
+
+        const QString bad = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        QVERIFY(!bad.isEmpty());
+        controller().setField(bad, QStringLiteral("op"), QStringLiteral("square_root"));
+        controller().setField(bad, QStringLiteral("a"), -1.0);
+        QCOMPARE(controller().connectPorts(bad, QStringLiteral("result"), QStringLiteral("grow"), QStringLiteral("b")), QString());
+        QTRY_COMPARE(controller().problems().size(), 2);
+        QTRY_COMPARE(find(QStringLiteral("nodeProblemsText"))->property("text").toString(), QStringLiteral("2 problems"));
+        QCOMPARE(find(QStringLiteral("nodeProblemsText"))->property("color").value<QColor>(), theme->danger());
+        QTRY_VERIFY(!find(QStringLiteral("nodeApply"))->isEnabled());
+        QTRY_VERIFY(heading->property("text").toString().startsWith(QStringLiteral("2 problem")));
+        QVERIFY(heading->property("text").toString().endsWith(QStringLiteral(" · Apply waits until they’re fixed")));
+        host.reset();
     }
 };
 
