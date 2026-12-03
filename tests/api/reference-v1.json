@@ -7718,6 +7718,16 @@
             "description": "The area's height.",
             "default": 100
           },
+          "scope": {
+            "enum": [
+              "graph",
+              "line",
+              "unit",
+              "element"
+            ],
+            "description": "One layout for the whole run, per Line, per unit (the same across repeats and frames) or per piece.",
+            "default": "element"
+          },
           "seed": {
             "type": "integer",
             "description": "Added to the graph's seed.",
@@ -8435,11 +8445,12 @@
           },
           "scope": {
             "enum": [
-              "element",
+              "graph",
+              "line",
               "unit",
-              "line"
+              "element"
             ],
-            "description": "One number per output Line, per unit (the same across repeats and frames) or per Line.",
+            "description": "One number for the whole run, per Line, per unit (the same across repeats and frames) or per piece.",
             "default": "element"
           },
           "seed": {

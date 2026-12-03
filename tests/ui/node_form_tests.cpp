@@ -1,4 +1,5 @@
 #include "node_effects_controller.h"
+#include "settings_store.h"
 #include "theme.h"
 
 #include "hikari/application/edit_session.h"
@@ -560,8 +561,12 @@ private slots:
         if (out.isEmpty())
             QSKIP("HIKARI_TAG_SHOT_DIR is not set");
         QVERIFY(QDir().mkpath(out));
+        ui::SettingsStore settings;
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+        ui::theme::useSettings(&settings);
         auto restore = qScopeGuard([] {
-            ui::theme::endPreview();
+            ui::theme::useSettings(nullptr);
             QGuiApplication::setPalette(QPalette());
         });
 
@@ -578,18 +583,16 @@ private slots:
         QVERIFY(controller().setSelectedField(QStringLiteral("tags"), rows));
         QVERIFY(controller().connectPorts(num, QStringLiteral("value"), many, QStringLiteral("frz")).isEmpty());
 
+        showPanel();
         const auto grab = [&](const QString &name) {
             QTest::qWait(150);
             QVERIFY(m_view->grabWindow().save(out + QLatin1Char('/') + name + QStringLiteral(".png")));
         };
         for (const auto &[label, themeId] : {std::pair{QStringLiteral("light"), QStringLiteral("light")},
                                              std::pair{QStringLiteral("hc-black"), QStringLiteral("highContrastBlack")}}) {
-            ui::theme::preview({{QStringLiteral("appearance.followSystem"), false}, {QStringLiteral("appearance.theme"), themeId}});
-            QGuiApplication::setPalette(QPalette());
-            QGuiApplication::setPalette(ui::theme::palette(ui::theme::current().roles));
-            showPanel();
+            settings.setValue(QStringLiteral("appearance.theme"), themeId);
             m_view->setColor(ui::theme::current().roles.panel);
-            QTest::qWait(100);
+            QTest::qWait(150);
             controller().setSelection({tag});
             QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("frz")));
             QVERIFY(controller().setSelectedField(QStringLiteral("value"), 15.0));

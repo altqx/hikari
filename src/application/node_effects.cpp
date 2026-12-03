@@ -1391,9 +1391,7 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
             }
             case TagValueKind::Clip:
                 if (fromPort) {
-                    const NodeDrawing d = get<NodeDrawing>(node, row.tag, e, memo);
-                    const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
-                    out += "\\" + row.tag + "(" + scale + d.commands + ")";
+                    out += clipTagOf(row.tag, get<NodeDrawing>(node, row.tag, e, memo));
                 } else if (row.value.isString()) {
                     out += "\\" + row.tag + "(" + row.value.asString() + ")";
                 } else {
@@ -2453,8 +2451,7 @@ private:
             case TagValueKind::Clip:
                 if (fromPort) {
                     if (auto d = get<NodeDrawing>(i, row.tag, ctx))
-                        part = "\\" + row.tag + "(" + (d->scale != 1 ? std::to_string(d->scale) + "," : std::string()) +
-                               d->commands + ")";
+                        part = clipTagOf(row.tag, *d);
                 } else if (row.value.isString()) {
                     if (!templateSafe(row.value.asString()))
                         return refuse(i, "writes a ! or $, which the templater reads as code");
