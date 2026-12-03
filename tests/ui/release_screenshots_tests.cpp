@@ -836,6 +836,7 @@ private slots:
         QTRY_VERIFY(item("visualOption_plane"));
         QTest::mouseMove(window, QPoint(1, 1));
         shoot(QStringLiteral("home"), QStringLiteral("typesetting"), "videoPanel");
+        shoot(QStringLiteral("typesetting"), QStringLiteral("perspective"), "videoPanel");
     }
 
     void homeNodeEffectsOnRayMv()
@@ -892,6 +893,37 @@ private slots:
         shoot(QStringLiteral("home"), QStringLiteral("karaoke"), "audioPanel");
     }
 
+    void customizeLayoutsStillOnRayMv()
+    {
+        openKaraokeSong();
+        applyLayout("Editing");
+        QTest::qWait(500);
+        QTest::mouseMove(window, QPoint(1, 1));
+        shoot(QStringLiteral("customize"), QStringLiteral("layouts-still"));
+    }
+
+    void karaokeRenderCostOnRayMv()
+    {
+        openKaraokeSong();
+        QVERIFY(application->videoView().toggleRenderCost());
+        QTRY_VERIFY(item("videoRenderCost") && item("videoRenderCost")->property("drawn").toBool());
+        QTest::qWait(500);
+        QTest::mouseMove(window, QPoint(1, 1));
+        shoot(QStringLiteral("karaoke"), QStringLiteral("render-cost"), "videoPanel");
+    }
+
+    void translationReference()
+    {
+        openCommonsDialogue(kEditingFrame);
+        const QString german = QFileInfo(qEnvironmentVariable("HIKARI_SHOT_SUBTITLES")).dir().filePath(QStringLiteral("sprite-fright.de.srt"));
+        QVERIFY(application->openReference(german));
+        application->setReferenceLinked(true);
+        application->showNearestReferenceLine();
+        QTest::qWait(800);
+        QTest::mouseMove(window, QPoint(1, 1));
+        shoot(QStringLiteral("translation"), QStringLiteral("reference"));
+    }
+
     void customizeKaraokeLayoutOnRayMv()
     {
         openKaraokeSong();
@@ -945,6 +977,11 @@ private slots:
         QVERIFY(templates.insertPreset(kColourSweepPreset));
         templates.trustDocument();
         QTRY_VERIFY_WITH_TIMEOUT(templates.canApply(), 20000);
+        selectAt(kKaraokeFrame);
+        QTRY_VERIFY_WITH_TIMEOUT(templates.videoPreview(), 20000);
+        QTest::qWait(1500);
+        QTest::mouseMove(window, QPoint(1, 1));
+        shoot(QStringLiteral("karaoke"), QStringLiteral("template-video"), "videoPanel");
         QVERIFY(templates.apply(false));
         QTRY_VERIFY_WITH_TIMEOUT(!templates.lastApply().isEmpty(), 20000);
         selectAt(kKaraokeFrame);

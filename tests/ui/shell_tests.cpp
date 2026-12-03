@@ -16203,7 +16203,12 @@ private slots:
         };
         main->resize(1280, 800);
         const QString path = writeFile(dir, "episode-03.ass",
-                                       "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[Events]\n"
+                                       "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n"
+                                       "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+                                       "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, "
+                                       "Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                                       "Style: Default,Noto Sans,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,"
+                                       "100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\n"
                                        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
                                        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello Mei world\n"
                                        "Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,The good {\\i1}text{\\i0}\n"
@@ -16235,6 +16240,7 @@ private slots:
             collector.changeOptions(0, false);
             QVERIFY(QMetaObject::invokeMethod(root, "openFontCollector"));
             auto *fonts = shown("fontCollectorDialog");
+            dialogItem("fontCollectorDialog", "fontCollectorPath")->setProperty("text", QString());
             QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
             QVERIFY(collector.waitIdle());
             save(fonts, QStringLiteral("font-collector-check-") + code);
@@ -25868,6 +25874,37 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(named("settingsDialog"), "close"));
     }
 
+    void gettingStartedNewUserScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        const LegacyHere noLegacy({});
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        restartWithSpelling(home.path(), false, {}, true);
+        QTRY_VERIFY(gettingStarted()->property("visible").toBool());
+        auto *dialog = qobject_cast<QQuickWindow *>(gettingStarted());
+        QVERIFY(dialog);
+        const QStringList pages = gettingStarted()->property("pages").toStringList();
+        QVERIFY(!pages.contains(QStringLiteral("import")));
+        dialog->resize(860, 600);
+        for (const QString &theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
+            setupPut("appearance.followSystem", false);
+            setupPut("appearance.theme", theme);
+            for (const QString &page : {QStringLiteral("look"), QStringLiteral("media"), QStringLiteral("updates")}) {
+                QVERIFY(QMetaObject::invokeMethod(gettingStarted(), "goTo", Q_ARG(QVariant, int(pages.indexOf(page)))));
+                QTRY_COMPARE(setupPage(), page);
+                QTest::qWait(400);
+                QVERIFY(dialog->grabWindow().save(out + QStringLiteral("/getting-started-new-%1-%2.png").arg(page, theme)));
+            }
+        }
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QTRY_VERIFY(!gettingStarted()->property("visible").toBool());
+        restartWith(app::Application::Options());
+    }
+
     void gettingStartedScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
@@ -34184,7 +34221,7 @@ private slots:
         auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
         QVERIFY(action);
         QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
-        QVERIFY(application->openFile(visualDocument("nodeadd.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
+        QVERIFY(application->openFile(styledDocument("nodeadd.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
         application->settingsStore()->set("video.openAtActiveLine", true);
         application->video().openVideo(nativeFixture("cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
@@ -34196,7 +34233,13 @@ private slots:
         const QString random = effects.addNode(QStringLiteral("math.random"), 0, 320);
         const QString transform = effects.addNode(QStringLiteral("tags.transform"), 260, 320);
         QVERIFY(effects.connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
+        const QString blur = effects.addNode(QStringLiteral("tags.tag"), 0, 480);
+        effects.setField(blur, QStringLiteral("tag"), QStringLiteral("blur"));
+        effects.setField(blur, QStringLiteral("value"), 3);
+        QVERIFY(effects.connectPorts(blur, QStringLiteral("tags"), transform, QStringLiteral("tags")).isEmpty());
+        QVERIFY(effects.connectPorts(transform, QStringLiteral("tags"), QStringLiteral("emit"), QStringLiteral("tags")).isEmpty());
         effects.commit();
+        QTRY_VERIFY(effects.problems().isEmpty());
         effects.setProjectFolder(std::filesystem::path(dir.filePath(QStringLiteral("nodeproject")).toStdU16String()));
         for (const auto &[name, tiers] : {std::pair{QStringLiteral("Sparkle"), QStringList{QStringLiteral("user"), QStringLiteral("project")}},
                                           std::pair{QStringLiteral("Rain"), QStringList{QStringLiteral("user")}},
@@ -34213,6 +34256,15 @@ private slots:
         QVERIFY(popup);
         auto *toasts = root->findChild<QObject *>(QStringLiteral("toastStack"));
         QVERIFY(QMetaObject::invokeMethod(toasts, "clear"));
+        const auto problemText = [&] {
+            QStringList out;
+            for (const QVariant &p : effects.problems())
+                out << p.toMap().value(QStringLiteral("node")).toString() + QStringLiteral(": ")
+                           + p.toMap().value(QStringLiteral("message")).toString();
+            return out.join(QStringLiteral("; "));
+        };
+        QTest::qWait(1000);
+        QTRY_VERIFY2(effects.problems().isEmpty(), qPrintable(problemText()));
         const auto themed = [&](const std::function<void(const QString &)> &each) {
             for (const auto code : ui::theme::kCodes) {
                 settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
@@ -38080,14 +38132,14 @@ private slots:
                     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
                     "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
                     "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-                    "Style: Default,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
-                    "Style: Default - Italic,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,-1,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
-                    "Style: Flashback,DejaVu Sans,60,&H00E2F0F4,&H000000FF,&H00402010,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
-                    "Style: Note,DejaVu Sans,44,&H00FFFFFF,&H000000FF,&H00804020,&H80000000,0,-1,0,0,100,100,0,0,1,2,0,8,40,40,40,1\n"
-                    "Style: Sign - Station,DejaVu Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
-                    "Style: Sign - Title,DejaVu Serif,72,&H0080D0FF,&H000000FF,&H00203040,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,8,40,40,40,1\n"
-                    "Style: OP Romaji,DejaVu Sans,52,&H00FFE0FF,&H000000FF,&H00602060,&H80000000,0,0,0,0,100,100,0,0,1,3,1,8,40,40,40,1\n"
-                    "Style: Credits,DejaVu Sans,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,1,40,40,40,1\n"
+                    "Style: Default,Noto Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Default - Italic,Noto Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,-1,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Flashback,Noto Sans,60,&H00E2F0F4,&H000000FF,&H00402010,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Note,Noto Sans,44,&H00FFFFFF,&H000000FF,&H00804020,&H80000000,0,-1,0,0,100,100,0,0,1,2,0,8,40,40,40,1\n"
+                    "Style: Sign - Station,Noto Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
+                    "Style: Sign - Title,Noto Serif,72,&H0080D0FF,&H000000FF,&H00203040,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,8,40,40,40,1\n"
+                    "Style: OP Romaji,Noto Sans,52,&H00FFE0FF,&H000000FF,&H00602060,&H80000000,0,0,0,0,100,100,0,0,1,3,1,8,40,40,40,1\n"
+                    "Style: Credits,Noto Sans,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,1,40,40,40,1\n"
                     "Style: Karaoke,Hikari Missing Sans,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,8,40,40,40,1\n"
                     "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
                     "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n"
