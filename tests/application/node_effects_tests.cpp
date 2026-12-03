@@ -1772,12 +1772,12 @@ TEST(NodeEffectExport, NodesWithoutATemplateFormBlockTheExportByName)
 {
     EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
         {"id": "syl", "type": "units.for_each"},
-        {"id": "dice", "type": "math.random", "fields": {"max": 10}},
-        {"id": "blur", "type": "tags.tag", "fields": {"tag": "blur"}},
+        {"id": "grad", "type": "colours.gradient"},
+        {"id": "c", "type": "tags.tag", "fields": {"tag": "1c"}},
         {"id": "emit", "type": "output.emit"}],
-      "wires": [{"from": "dice.value", "to": "blur.value"}, {"from": "blur.tags", "to": "emit.tags"},
+      "wires": [{"from": "grad.colour", "to": "c.colour"}, {"from": "c.tags", "to": "emit.tags"},
                 {"from": "syl.units", "to": "emit.units"}]})"),
-              std::vector<std::string>{"dice"});
+              std::vector<std::string>{"grad"});
     EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
         {"id": "syl", "type": "units.for_each"},
         {"id": "info", "type": "units.info"},
@@ -1806,9 +1806,9 @@ TEST(NodeEffectExport, AudioPeaksBlockTheExport)
     EXPECT_EQ(lines.error().front().message, "reads the audio, which the templater can't");
 }
 
-TEST(NodeEffectExport, StripsCopiesAndParticlesBlockTheExport)
+TEST(NodeEffectExport, StripsCopiesAndDynamicParticlesBlockTheExport)
 {
-    for (const std::string type : {"units.clip_gradient", "units.array", "units.particles"}) {
+    for (const std::string type : {"units.clip_gradient", "units.array"}) {
         SCOPED_TRACE(type);
         const auto lines = exportTemplateLines(graphOf(R"({"format": 1, "nodes": [
             {"id": "syl", "type": "units.for_each"},
@@ -1821,6 +1821,18 @@ TEST(NodeEffectExport, StripsCopiesAndParticlesBlockTheExport)
         EXPECT_EQ(lines.error().front().node, "many");
         EXPECT_NE(lines.error().front().message.find("which"), std::string::npos);
     }
+    const auto dynamicParticles = exportTemplateLines(graphOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "info", "type": "units.info"},
+        {"id": "many", "type": "units.particles"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "many.units"}, {"from": "info.i", "to": "many.count"},
+                {"from": "many.units", "to": "emit.units"}]})"),
+                                                      u8"g");
+    ASSERT_FALSE(dynamicParticles.has_value());
+    ASSERT_EQ(dynamicParticles.error().size(), 1u);
+    EXPECT_EQ(dynamicParticles.error().front().node, "many");
+    EXPECT_NE(dynamicParticles.error().front().message.find("constant whole number"), std::string::npos);
 }
 
 TEST(NodeEffectExport, ExportAddsTheTemplateLinesAfterTheGraphInOneStep)
@@ -2457,7 +2469,10 @@ TEST(NodeEffects, RandomGraphScopeMatchesAcrossLinesAndChangesWithSeed)
     EXPECT_EQ(sizes.size(), 1u);
     const auto differentSeed = runOn(graphWith(8, "graph"));
     EXPECT_NE(sizeOf(differentSeed.front()), *sizes.begin());
-    EXPECT_FALSE(exportTemplateLines(graphOf(graphWith(7, "graph")), u8"g").has_value());
+    const auto exported = exportTemplateLines(graphOf(graphWith(7, "graph")), u8"g");
+    ASSERT_TRUE(exported.has_value());
+    ASSERT_EQ(exported->size(), 2u);
+    EXPECT_EQ(exported->front().effect, u8"code once");
 }
 
 TEST(NodeEffectsParticles, ScopeControlsWhetherLinesUnitsAndRepeatsShareParticles)
@@ -2563,6 +2578,162 @@ TEST(NodeEffects, RectangleClipDrawingsWriteAsRectanglesInEngineAndExport)
     checkBoth("clip", "m 0 0 b 5 0 10 5 10 10 l 0 10", 1, "\\clip(m 0 0 b 5 0 10 5 10 10 l 0 10)");
     checkBoth("clip", "m 0 0 l 10 0 10 10 0 10 m 20 0 l 30 0 30 10 20 10", 1,
               "\\clip(m 0 0 l 10 0 10 10 0 10 m 20 0 l 30 0 30 10 20 10)");
+}
+
+TEST(NodeEffects, ConstantRectangleClipDrawingsWriteAsRectangles)
+{
+    const std::string tagGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "c", "type": "tags.tag", "fields": {"tag": "clip", "drawing": "m 4 8 l 40 8 40 28 4 28"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "emit.units"}, {"from": "c.tags", "to": "emit.tags"}]})";
+    const auto tagLines = runOn(tagGraph);
+    ASSERT_FALSE(tagLines.empty());
+    EXPECT_TRUE(tagLines.front().contains("\\clip(4,8,40,28)")) << tagLines.front();
+    const auto tagExp = exportTemplateLines(graphOf(tagGraph), u8"g");
+    ASSERT_TRUE(tagExp.has_value());
+    EXPECT_TRUE(narrow(tagExp->back().text).contains("\\clip(4,8,40,28)")) << narrow(tagExp->back().text);
+
+    const std::string manyGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "m", "type": "tags.tags", "fields": {"tags": [
+            {"tag": "iclip", "value": "m 2 6 l 32 6 32 26 2 26", "input": false}]}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "emit.units"}, {"from": "m.tags", "to": "emit.tags"}]})";
+    const auto manyLines = runOn(manyGraph);
+    ASSERT_FALSE(manyLines.empty());
+    EXPECT_TRUE(manyLines.front().contains("\\iclip(2,6,32,26)")) << manyLines.front();
+    const auto manyExp = exportTemplateLines(graphOf(manyGraph), u8"g");
+    ASSERT_TRUE(manyExp.has_value());
+    EXPECT_TRUE(narrow(manyExp->back().text).contains("\\iclip(2,6,32,26)")) << narrow(manyExp->back().text);
+}
+
+TEST(NodeEffectExport, RandomAndParticlesEmitOneSingleLineCodeOnce)
+{
+    const std::string g = R"({"format": 1, "seed": 11, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "r", "type": "math.random", "fields": {"min": 1, "max": 9, "step": 1}},
+        {"id": "t1", "type": "tags.tag", "fields": {"tag": "blur"}},
+        {"id": "e1", "type": "output.emit", "fields": {"order": 0}},
+        {"id": "p", "type": "units.particles", "fields": {"count": 4, "area": "ellipse", "width": 50, "height": 30}},
+        {"id": "t2", "type": "tags.tag", "fields": {"tag": "pos"}},
+        {"id": "e2", "type": "output.emit", "fields": {"order": 1}}],
+      "wires": [
+        {"from": "syl.units", "to": "e1.units"}, {"from": "r.value", "to": "t1.value"}, {"from": "t1.tags", "to": "e1.tags"},
+        {"from": "syl.units", "to": "p.units"}, {"from": "p.units", "to": "e2.units"},
+        {"from": "p.position", "to": "t2.point"}, {"from": "t2.tags", "to": "e2.tags"}]})";
+    const auto exported = exportTemplateLines(graphOf(g), u8"g");
+    ASSERT_TRUE(exported.has_value());
+    ASSERT_EQ(exported->size(), 3u);
+    EXPECT_EQ((*exported)[0].effect, u8"code once");
+    const std::string code = narrow((*exported)[0].text);
+    EXPECT_FALSE(code.empty());
+    EXPECT_EQ(code.find('\n'), std::string::npos);
+    EXPECT_EQ(code.find('\r'), std::string::npos);
+    EXPECT_TRUE(narrow((*exported)[1].text).contains("hk_rand("));
+    EXPECT_EQ((*exported)[2].effect, u8"template syl noblank loop 4");
+    EXPECT_TRUE(narrow((*exported)[2].text).contains("hk_particle("));
+}
+
+TEST(NodeEffectExport, ParticlesRefusesUnsupportedShapes)
+{
+    EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "p", "type": "units.particles", "fields": {"count": 0}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "p.units"}, {"from": "p.units", "to": "emit.units"}]})"),
+              std::vector<std::string>{"p"});
+    EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "p", "type": "units.particles", "fields": {"count": 2.5}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "p.units"}, {"from": "p.units", "to": "emit.units"}]})"),
+              std::vector<std::string>{"p"});
+    EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "p", "type": "units.particles", "fields": {"count": 3}},
+        {"id": "hl", "type": "units.highlights"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "p.units"}, {"from": "p.units", "to": "hl.units"},
+                {"from": "hl.units", "to": "emit.units"}]})"),
+              std::vector<std::string>{"p"});
+    EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "p1", "type": "units.particles", "fields": {"count": 2}},
+        {"id": "p2", "type": "units.particles", "fields": {"count": 3}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "p1.units"}, {"from": "p1.units", "to": "p2.units"},
+                {"from": "p2.units", "to": "emit.units"}]})"),
+              std::vector<std::string>{"p1"});
+    EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "p", "type": "units.particles", "fields": {"count": 2}},
+        {"id": "t", "type": "tags.tag", "fields": {"tag": "blur"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "p.units"}, {"from": "syl.units", "to": "emit.units"},
+                {"from": "p.random", "to": "t.value"}, {"from": "t.tags", "to": "emit.tags"}]})"),
+              std::vector<std::string>{"t"});
+}
+
+TEST(NodeEffectExport, TenPresetExportsStayByteIdentical)
+{
+    std::string dump;
+    int count = 0;
+    for (const NodeGraphPreset &p : nodeGraphPresets()) {
+        if (p.templateFile.empty())
+            continue;
+        ++count;
+        for (const auto format : {TemplateFormat::Stock, TemplateFormat::KaraOK}) {
+            const auto exported = exportTemplateLines(graphOf(p.graph), u8"preset", format);
+            ASSERT_TRUE(exported.has_value()) << p.templateFile;
+            for (const TemplateLine &l : *exported) {
+                EXPECT_NE(l.effect, u8"code once") << p.templateFile;
+                dump += std::string(p.templateFile) + "|" + (format == TemplateFormat::KaraOK ? "K" : "S") + "|" +
+                        std::to_string(l.layer) + "|" + narrow(l.effect) + "|" + narrow(l.text) + "\n";
+            }
+        }
+    }
+    EXPECT_EQ(count, 10);
+    const std::string expected =
+        "01-classic-fill.ass|S|0|template pre-line preset_emit|!retime(\"line\", (-300), 300)!{\\fad(300,300)\\k30}\n"
+        "01-classic-fill.ass|S|0|template line preset_emit|{\\kf$kdur}\n"
+        "01-classic-fill.ass|K|0|template line preset_emit|!retime(\"line\", (-300), 300)!{\\fad(300,300)\\k30}\n"
+        "01-classic-fill.ass|K|0|template lsyl preset_emit|{\\kf$kdur}\n"
+        "02-staggered-fade.ass|S|0|template syl noblank|!retime(\"line\", (-600), 400)!{\\an5\\pos($center,$middle)\\alpha&HFF&\\t(!(($i) * 40)!,!((($i) * 40) + 300)!,\\alpha&H00&)\\t(!(($start) + 600)!,!(($end) + 600)!,\\1c&H3CC8FF&)\\t(!(($ldur) + 600)!,!(($ldur) + 1000)!,\\alpha&HFF&)}\n"
+        "02-staggered-fade.ass|K|0|template syl noblank|!retime(\"line\", (-600), 400)!{\\an5\\pos($center,$middle)\\alpha&HFF&\\t(!(($i) * 40)!,!((($i) * 40) + 300)!,\\alpha&H00&)\\t(!(($start) + 600)!,!(($end) + 600)!,\\1c&H3CC8FF&)\\t(!(($ldur) + 600)!,!(($ldur) + 1000)!,\\alpha&HFF&)}\n"
+        "03-colour-sweep.ass|S|0|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)}\n"
+        "03-colour-sweep.ass|S|1|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\1c&H40A0FF&\\3c&H10306A&\\clip($left,!(($top) - 20)!,$left,!(($bottom) + 20)!)\\t(!(($start) + 300)!,!(($end) + 300)!,\\clip($left,!(($top) - 20)!,$right,!(($bottom) + 20)!))}\n"
+        "03-colour-sweep.ass|K|0|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)}\n"
+        "03-colour-sweep.ass|K|1|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\1c&H40A0FF&\\3c&H10306A&\\clip($left,!(($top) - 20)!,$left,!(($bottom) + 20)!)\\t(!(($start) + 300)!,!(($end) + 300)!,\\clip($left,!(($top) - 20)!,$right,!(($bottom) + 20)!))}\n"
+        "04-scale-pop.ass|S|0|template syl noblank|!retime(\"line\", (-200), 200)!{\\an5\\pos($center,$middle)\\fad(200,200)\\t(!(($start) + 200)!,!((($start) + 200) + math.floor((($dur) * 0.35)))!,\\fscx!math.floor(((orgline.styleref.scale_x * 13) / 10))!\\fscy!math.floor(((orgline.styleref.scale_y * 13) / 10))!\\1c&H80F0FF&)\\t(!((($start) + 200) + math.floor((($dur) * 0.35)))!,!(($end) + 200)!,\\fscx!orgline.styleref.scale_x!\\fscy!orgline.styleref.scale_y!)}\n"
+        "04-scale-pop.ass|K|0|template syl noblank|!retime(\"line\", (-200), 200)!{\\an5\\pos($center,$middle)\\fad(200,200)\\t(!(($start) + 200)!,!((($start) + 200) + math.floor((($dur) * 0.35)))!,\\fscx!math.floor(((orgline.styleref.scale_x * 13) / 10))!\\fscy!math.floor(((orgline.styleref.scale_y * 13) / 10))!\\1c&H80F0FF&)\\t(!((($start) + 200) + math.floor((($dur) * 0.35)))!,!(($end) + 200)!,\\fscx!orgline.styleref.scale_x!\\fscy!orgline.styleref.scale_y!)}\n"
+        "05-bounce.ass|S|0|template syl noblank|!retime(\"start2syl\", (-300), 0)!{\\an5\\pos($center,$middle)\\fad(300,0)}\n"
+        "05-bounce.ass|S|0|template syl noblank|!retime(\"sylpct\", 0, 50)!{\\an5\\move($center,$middle,$center,!(($middle) - 16)!)\\1c&H70E8FF&}\n"
+        "05-bounce.ass|S|0|template syl noblank|!retime(\"sylpct\", 50, 100)!{\\an5\\move($center,!(($middle) - 16)!,$center,$middle)\\1c&H70E8FF&}\n"
+        "05-bounce.ass|S|0|template syl noblank|!retime(\"syl2end\", 0, 300)!{\\an5\\pos($center,$middle)\\1c&H70E8FF&\\fad(0,300)}\n"
+        "05-bounce.ass|K|0|template syl noblank|!retime(\"start2syl\", (-300), 0)!{\\an5\\pos($center,$middle)\\fad(300,0)}\n"
+        "05-bounce.ass|K|0|template syl noblank|!retime(\"sylpct\", 0, 50)!{\\an5\\move($center,$middle,$center,!(($middle) - 16)!)\\1c&H70E8FF&}\n"
+        "05-bounce.ass|K|0|template syl noblank|!retime(\"sylpct\", 50, 100)!{\\an5\\move($center,!(($middle) - 16)!,$center,$middle)\\1c&H70E8FF&}\n"
+        "05-bounce.ass|K|0|template syl noblank|!retime(\"syl2end\", 0, 300)!{\\an5\\pos($center,$middle)\\1c&H70E8FF&\\fad(0,300)}\n"
+        "06-glow.ass|S|0|template syl noblank|!retime(\"syl\", 0, 400)!{\\an5\\pos($center,$middle)\\1a&HFF&\\bord5\\blur8\\3c&HFFB050&\\shad0\\fad(80,400)}\n"
+        "06-glow.ass|S|1|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\t(!(($start) + 300)!,!(($end) + 300)!,\\1c&HFFE6B4&)}\n"
+        "06-glow.ass|K|0|template syl noblank|!retime(\"syl\", 0, 400)!{\\an5\\pos($center,$middle)\\1a&HFF&\\bord5\\blur8\\3c&HFFB050&\\shad0\\fad(80,400)}\n"
+        "06-glow.ass|K|1|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\t(!(($start) + 300)!,!(($end) + 300)!,\\1c&HFFE6B4&)}\n"
+        "07-sparkles.ass|S|0|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\t(!(($start) + 300)!,!(($end) + 300)!,\\1c&HC0F8FF&)}\n"
+        "07-sparkles.ass|S|1|template syl noblank notext loop 8|!retime(\"syl\", 0, 600)!{\\an5\\move($center,$middle,!(($center) + math.floor(((({42, 30, 0, (-30), (-42), (-30), 0, 30})[(math.floor(j) - 1) % 8 + 1] * ((((($i) * 3) + (j * 2)) % 5) + 6)) / 10)))!,!(($middle) + math.floor(((({0, (-30), (-42), (-30), 0, 30, 42, 30})[(math.floor(j) - 1) % 8 + 1] * ((((($i) * 3) + (j * 2)) % 5) + 6)) / 10)))!)\\bord0\\shad0\\blur0.6\\1c&HC0F8FF&\\fad(0,450)\\p1}m 0 -5 l 5 0 0 5 -5 0\n"
+        "07-sparkles.ass|K|0|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\t(!(($start) + 300)!,!(($end) + 300)!,\\1c&HC0F8FF&)}\n"
+        "07-sparkles.ass|K|1|template syl noblank notext loop 8|!retime(\"syl\", 0, 600)!{\\an5\\move($center,$middle,!(($center) + math.floor(((({42, 30, 0, (-30), (-42), (-30), 0, 30})[(math.floor(j) - 1) % 8 + 1] * ((((($i) * 3) + (j * 2)) % 5) + 6)) / 10)))!,!(($middle) + math.floor(((({0, (-30), (-42), (-30), 0, 30, 42, 30})[(math.floor(j) - 1) % 8 + 1] * ((((($i) * 3) + (j * 2)) % 5) + 6)) / 10)))!)\\bord0\\shad0\\blur0.6\\1c&HC0F8FF&\\fad(0,450)\\p1}m 0 -5 l 5 0 0 5 -5 0\n"
+        "08-echo.ass|S|0|template syl noblank|!retime(\"syl\", 0, 500)!{\\an5\\pos($center,$middle)\\1c&HFFFFFF&\\3c&HFFB050&\\t(0,!(($dur) + 500)!,\\fscx!math.floor(((orgline.styleref.scale_x * 18) / 10))!\\fscy!math.floor(((orgline.styleref.scale_y * 18) / 10))!\\alpha&HFF&)}\n"
+        "08-echo.ass|S|1|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\t(!(($start) + 300)!,!(($end) + 300)!,\\1c&HFFE6B4&)}\n"
+        "08-echo.ass|K|0|template syl noblank|!retime(\"syl\", 0, 500)!{\\an5\\pos($center,$middle)\\1c&HFFFFFF&\\3c&HFFB050&\\t(0,!(($dur) + 500)!,\\fscx!math.floor(((orgline.styleref.scale_x * 18) / 10))!\\fscy!math.floor(((orgline.styleref.scale_y * 18) / 10))!\\alpha&HFF&)}\n"
+        "08-echo.ass|K|1|template syl noblank|!retime(\"line\", (-300), 300)!{\\an5\\pos($center,$middle)\\fad(300,300)\\t(!(($start) + 300)!,!(($end) + 300)!,\\1c&HFFE6B4&)}\n"
+        "09-falling-letters.ass|S|0|template syl noblank char|!retime(\"line\", (-800), 300)!{\\an5\\move($center,!(($middle) - 40)!,$center,$middle,!(($left) - ($lleft))!,!((($left) - ($lleft)) + 250)!)\\alpha&HFF&\\t(!(($left) - ($lleft))!,!((($left) - ($lleft)) + 250)!,\\alpha&H00&)\\t(!(($start) + 800)!,!(($end) + 800)!,\\1c&H90E0A0&)\\fad(0,300)}\n"
+        "09-falling-letters.ass|K|0|template char noblank|!retime(\"line\", (-800), 300)!{\\an5\\move($center,!(($middle) - 40)!,$center,$middle,!(($left) - ($lleft))!,!((($left) - ($lleft)) + 250)!)\\alpha&HFF&\\t(!(($left) - ($lleft))!,!((($left) - ($lleft)) + 250)!,\\alpha&H00&)\\t(!(($start) + 800)!,!(($end) + 800)!,\\1c&H90E0A0&)\\fad(0,300)}\n"
+        "10-palette.ass|S|0|template pre-line preset_emit|!retime(\"line\", (-300), 300)!{\\fad(300,300)\\1c!({\"&H3CB4FF&\", \"&HFF8C50&\", \"&H78DC64&\", \"&HC878FF&\"})[(math.floor((($li) + 1)) - 1) % 4 + 1]!\\k30}\n"
+        "10-palette.ass|S|0|template line preset_emit|{\\kf$kdur}\n"
+        "10-palette.ass|K|0|template line preset_emit|!retime(\"line\", (-300), 300)!{\\fad(300,300)\\1c!({\"&H3CB4FF&\", \"&HFF8C50&\", \"&H78DC64&\", \"&HC878FF&\"})[(math.floor((($li) + 1)) - 1) % 4 + 1]!\\k30}\n"
+        "10-palette.ass|K|0|template lsyl preset_emit|{\\kf$kdur}\n";
+    EXPECT_EQ(dump, expected);
 }
 
 TEST(NodeEffects, GraphsWithoutBuildKeepTheirOutput)
