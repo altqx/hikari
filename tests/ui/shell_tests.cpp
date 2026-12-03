@@ -19982,6 +19982,98 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphPeaksAndRelativeScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_PEAKS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_PEAKS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] {
+            settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+            application->video().unloadVideo();
+        });
+        const auto fullyShown = [&](QQuickItem *field) {
+            auto *panel = visualItem("nodeInspector");
+            const QRectF shown = panel->mapRectToScene(panel->boundingRect());
+            return field->isVisible() && shown.contains(field->mapRectToScene(field->boundingRect()));
+        };
+        const auto save = [&](const QString &name) {
+            QTest::qWait(400);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne6a4-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1400, 1080);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-6a4.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\k40}ki{\\k35}ra{\\k45}ki{\\k30}ra\n")));
+        application->video().openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
+        QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
+        closeMismatchQuestion();
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        const auto presets = effects.presets();
+        const auto pulse = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Audio pulse");
+        });
+        QVERIFY(pulse != presets.end());
+        QVERIFY(effects.addPreset(pulse->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(visualItem("node_peak") != nullptr);
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QTRY_VERIFY(canvas->property("zoom").toDouble() < 1.0);
+        canvas->setProperty("zoom", 0.8);
+        QPointF peakAt;
+        for (const QVariant &n : effects.nodes())
+            if (n.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("peak"))
+                peakAt = {n.toMap().value(QStringLiteral("x")).toDouble(), n.toMap().value(QStringLiteral("y")).toDouble()};
+        effects.setSelection({QStringLiteral("peak")});
+        QVERIFY(effects.setSelectedField(QStringLiteral("smoothing"), 80));
+        QVERIFY(effects.setSelectedField(QStringLiteral("anchor"), QStringLiteral("middle")));
+        const QString move = effects.addNode(QStringLiteral("tags.move"), peakAt.x() - 260, peakAt.y());
+        QVERIFY(!move.isEmpty());
+        effects.setSelection({move});
+        QVERIFY(effects.setSelectedField(QStringLiteral("relative"), true));
+        QVERIFY(effects.setSelectedField(QStringLiteral("rotation"), 45));
+        QVERIFY(effects.setSelectedField(QStringLiteral("scale"), 120));
+        effects.commit();
+        QVERIFY(QMetaObject::invokeMethod(canvas, "centreOn", Q_ARG(QVariant, QStringLiteral("peak"))));
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({QStringLiteral("peak")});
+            QTRY_VERIFY(visualItem("nodeField_anchor") && fullyShown(visualItem("nodeField_anchor")));
+            QTRY_VERIFY(visualItem("nodeField_smoothingRange") &&
+                        visualItem("nodeField_smoothingRange")->property("text").toString().startsWith(QStringLiteral("≈ ")));
+            save(QStringLiteral("peaks-") + code);
+            if (code == QStringLiteral("light")) {
+                QVERIFY(QMetaObject::invokeMethod(item("nodeProblems"), "clicked"));
+                QTRY_VERIFY(item<QObject>("nodeProblemsPopup")->property("visible").toBool());
+                save(QStringLiteral("peaks-problems-light"));
+                QVERIFY(QMetaObject::invokeMethod(item<QObject>("nodeProblemsPopup"), "close"));
+                QTRY_VERIFY(!item<QObject>("nodeProblemsPopup")->property("visible").toBool());
+            }
+            effects.setSelection({move});
+            QTRY_VERIFY(visualItem("nodeField_scale") && fullyShown(visualItem("nodeField_scale")));
+            save(QStringLiteral("move-relative-") + code);
+        }
+        settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+        auto *controls = root->property("palette").value<QObject *>();
+        QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+        QVERIFY(ui::Docking().resizeInLayout(item("nodeInspectorPanel")->property("dockName").toString(), 120, 0, 0, 0));
+        QTRY_VERIFY(visualItem("nodeInspector")->width() >= 420);
+        effects.setSelection({QStringLiteral("peak")});
+        QTRY_VERIFY(visualItem("nodeFieldChoice_anchor_middle") && fullyShown(visualItem("nodeFieldChoice_anchor_middle")));
+        save(QStringLiteral("peaks-segmented-light"));
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void nodeGraphFramesAndReroutesScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_NODE_FRAMES_SHOT_DIR");

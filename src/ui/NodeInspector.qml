@@ -367,7 +367,7 @@ Pane {
                 wrapMode: Text.Wrap
                 font: root.labelFont
                 color: Theme.muted
-                text: root.controller.problems.length > 0 ? qsTr("Not run: the graph has problems.")
+                text: root.controller.problems.some(p => p.severity === "error") ? qsTr("Not run: the graph has problems.")
                       : root.node.lua && !root.controller.trusted ? qsTr("Not run: the file’s Lua is not trusted.")
                       : qsTr("No values: this node didn’t run on the line.")
             }
