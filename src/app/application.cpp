@@ -2426,6 +2426,13 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
             return std::nullopt;
         return audio->box().audio();
     });
+    effects->setVideoFps([this] {
+        const auto &video = activeMedia().video->session();
+        const float frameMs =
+            video.state() == application::VideoSession::State::Ready ? video.legacyTimebase().frameDuration() : 0.f;
+        return frameMs > 0.f ? 1000.0 / frameMs : 0.0;
+    });
+    connect(v.media->video.get(), &ui::VideoController::changed, effects, &ui::NodeEffectsController::videoFpsChanged);
 }
 
 void Application::makeKanjiTimer(WindowViews &v, int shellWindow)

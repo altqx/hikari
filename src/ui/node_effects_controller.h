@@ -114,6 +114,7 @@ public:
     using LuaNodesSource = std::function<application::LuaNodePort *()>;
     using GlyphsSource = std::function<application::shape::GlyphOutlinePort *()>;
     using AudioSource = std::function<std::optional<const application::DisplayAudio *>()>;
+    using VideoFpsSource = std::function<double()>;
 
     explicit NodeEffectsController(QObject *parent = nullptr);
     ~NodeEffectsController() override;
@@ -124,6 +125,8 @@ public:
     // Called only when a graph with a Lua node runs, so the helper starts then.
     void setLuaNodes(LuaNodesSource source);
     void setAudio(AudioSource source) { m_audio = std::move(source); }
+    void setVideoFps(VideoFpsSource source);
+    void videoFpsChanged();
     void setGlyphs(GlyphsSource source) { m_glyphs = std::move(source); }
     using UrlOpener = std::function<bool(const QUrl &url)>;
     void setUrlOpener(UrlOpener open) { m_openUrl = std::move(open); }
@@ -380,7 +383,8 @@ private:
     std::filesystem::path libraryFolderOf(const QString &tier) const;
     std::expected<application::NodeGraph, application::GraphProblem> snippetGraph(const QString &tier,
                                                                                   const QString &name) const;
-    QVariantMap problemRow(const std::string &node, const std::string &port, const std::string &message) const;
+    QVariantMap problemRow(const std::string &node, const std::string &port, const std::string &message,
+                           const QString &severity) const;
     void reload();
     std::optional<std::u8string> graphLineText() const;
     bool pendingOverwritten() const;
@@ -399,6 +403,7 @@ private:
     void changeChoice(const std::function<void(std::set<core::LineId> &)> &change);
     application::NodeGraph withChoice(application::NodeGraph graph) const;
     bool canRun() const;
+    bool hasRunErrors() const;
     bool applyOn(const std::set<core::LineId> &lines);
     struct ApplyJob {
         application::NodeEffectProgress run, owners;
@@ -464,6 +469,7 @@ private:
     std::optional<application::NodeEffectRun> m_preview;
     application::NodeValueTrace m_trace;
     std::vector<application::NodeEffectProblem> m_runProblems;
+    bool m_runFailed = false;
     bool m_previewKept = false;
     double m_previewSeconds = 0;
     application::NodeEffectCache m_cache;
@@ -482,6 +488,8 @@ private:
     bool m_compareWasOn = false;
     qint64 m_comparePressedMs = 0;
     std::function<qint64()> m_compareClock;
+    VideoFpsSource m_videoFps;
+    double m_lastVideoFps = 0.0;
 };
 
 }

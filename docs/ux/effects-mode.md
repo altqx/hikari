@@ -40,9 +40,9 @@ Apply is disabled with no graph and while a run is applying.
 
 Q732.
 
-- **The pill.** "No problems" on `raised` when the graph validates; "2 problems" with the `notice-warning` glyph, `danger` text and a 1-unit `danger` edge when it doesn't.
-- **The list.** The pill opens a popover (`panel`, radius 6, the popup shadow) headed in `muted` "2 problems · Apply waits until they're fixed". Each row starts with the glyph of its severity: `notice-error` in `danger` for an error, `notice-warning` in `warning` for a warning (a problem with no severity is a warning), and `notice-info` in `accent` for information. Then come the node id in semibold and its port or field ("sweep · at"), and under it in `muted` what's wrong. Choosing a row selects and centres the node.
-- **On the canvas.** A node with a problem has a 2-unit `danger` edge and the `notice-warning` glyph in `danger` before its title.
+- **The pill.** "No problems" on `raised` when there are none; "%n problem(s)" (counting all problems) in the **worst** severity present when there are any: error → `danger` + `notice-error`, warning → `warning` + `notice-warning`, info → `accent` + `notice-info` (a problem with no severity stays a warning), with text and a 1-unit edge in that role.
+- **The list.** The pill opens a popover (`panel`, radius 6, the popup shadow) headed in `muted` "%n problem(s)" (counting all problems), adding " · Apply waits until they're fixed" only when an error is present. Only errors hold Apply back and stop the preview. Each row starts with the glyph of its severity: `notice-error` in `danger` for an error, `notice-warning` in `warning` for a warning (a problem with no severity stays a warning), and `notice-info` in `accent` for information. Then come the node id in semibold and its port or field ("sweep · at"), and under it in `muted` what's wrong. Choosing a row selects and centres the node.
+- **On the canvas.** A node with a problem has a 2-unit edge and a glyph before its title in the worst severity on that node: error → `danger` + `notice-error`, warning → `warning` + `notice-warning`, info → `accent` + `notice-info`.
 - **In the Node panel.** A Problems section lists the node's own problems the same way.
 
 ## The preview badge

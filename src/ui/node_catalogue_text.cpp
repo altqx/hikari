@@ -83,7 +83,7 @@ constexpr NodeText kNodes[] = {
     {"colours.gradient", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Gradient"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "The colour at progress (0 to 1) along evenly spaced stops.")},
     {"audio.peaks", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Audio peaks"),
-     QT_TRANSLATE_NOOP("HikariSub.Nodes", "The audio’s level over the unit’s span, or from start to end (absolute ms), read as the Hikari API’s audio.peaks reads it. level is the loudest sample from 0 to 1; low and high are the lowest and highest from -1 to 1. Without audio it gives 0 and the graph shows a problem.")},
+     QT_TRANSLATE_NOOP("HikariSub.Nodes", "How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from 0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.")},
     {"drawings.shape", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Shape"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "A vector drawing.")},
     {"drawings.text", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Text to drawing"),
@@ -124,6 +124,9 @@ constexpr FieldText kFields[] = {
     {"units.array", "count", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Circle and path: how many copies.")},
     {"units.array", "radius", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Circle: its radius.")},
     {"units.array", "start_angle", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Circle: the first copy’s angle, in degrees counter-clockwise from the right.")},
+    {"units.array", "relative", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rotate and scale the copies’ offsets around the unit’s position.")},
+    {"units.array", "rotation", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Degrees counter-clockwise to rotate the offsets and add to angle.")},
+    {"units.array", "scale", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Scale the offsets, in percent.")},
     {"units.particles", "count", QT_TRANSLATE_NOOP("HikariSub.Nodes", "How many particles.")},
     {"units.particles", "area", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area they spread over.")},
     {"units.particles", "width", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area’s width.")},
@@ -132,6 +135,8 @@ constexpr FieldText kFields[] = {
     {"units.particles", "seed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the graph’s seed.")},
     {"audio.peaks", "start", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The span’s start; null: the unit’s start.")},
     {"audio.peaks", "end", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The span’s end; null: the unit’s end.")},
+    {"audio.peaks", "smoothing", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The window, in ms, the level is averaged over; 0: no smoothing.")},
+    {"audio.peaks", "anchor", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Whether to read the whole span or a moment in it.")},
     {"units.highlights", "skip_blank", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Leave out highlights with no duration.")},
     {"units.inline_fx", "fx", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The inline-fx name; empty: units without one.")},
     {"values.number", "value", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The number.")},
@@ -184,6 +189,9 @@ constexpr FieldText kFields[] = {
     {"tags.move", "timed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Write t1 and t2.")},
     {"tags.move", "t1", QT_TRANSLATE_NOOP("HikariSub.Nodes", "When it starts, from the line’s start.")},
     {"tags.move", "t2", QT_TRANSLATE_NOOP("HikariSub.Nodes", "When it ends.")},
+    {"tags.move", "relative", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Read from and to as offsets from the unit’s position, rotated and scaled.")},
+    {"tags.move", "rotation", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Degrees counter-clockwise to rotate the offsets.")},
+    {"tags.move", "scale", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Scale the offsets, in percent.")},
     {"tags.fade", "fade_in", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The fade in, in ms.")},
     {"tags.fade", "fade_out", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The fade out, in ms.")},
     {"tags.transform", "timed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Write t1 and t2.")},
@@ -320,6 +328,14 @@ constexpr ChoiceText kChoices[] = {
     {"output.build", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
     //: A Build node's scope choice in the Node panel: one value per generated piece
     {"output.build", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
+    //: An Audio peaks anchor choice in the Node panel: read across the whole span
+    {"audio.peaks", "anchor", "span", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Span")},
+    //: An Audio peaks anchor choice in the Node panel: read around the span's start
+    {"audio.peaks", "anchor", "start", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Start")},
+    //: An Audio peaks anchor choice in the Node panel: read around the span's midpoint
+    {"audio.peaks", "anchor", "middle", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Middle")},
+    //: An Audio peaks anchor choice in the Node panel: read around the span's end
+    {"audio.peaks", "anchor", "end", QT_TRANSLATE_NOOP("HikariSub.Nodes", "End")},
 };
 
 QString translated(const char *text)
