@@ -210,4 +210,52 @@ void placeTypesettingLine(karaoke_layout::Line &line)
             shift(u, dx, dy, align);
 }
 
+std::vector<PiecePlace> builtPiecePlaces(std::span<const PieceMetrics> pieces, const karaoke_layout::Line &line,
+                                         std::string_view emitTags, double playResX, double playResY)
+{
+    std::vector<PiecePlace> out;
+    out.reserve(pieces.size());
+    if (pieces.empty())
+        return out;
+    const int styleAlign = line.style ? line.style->align : 2;
+    const LinePlacement placement = linePlacement("{" + std::string(emitTags) + "}", styleAlign);
+    const int align = (placement.align >= 1 && placement.align <= 9) ? placement.align : 2;
+    const int column = (align - 1) % 3;
+    double totalWidth = 0, maxHeight = 0;
+    for (const PieceMetrics &p : pieces) {
+        totalWidth += p.width;
+        maxHeight = std::max(maxHeight, p.height);
+    }
+    double lineLeft = 0, lineTop = 0;
+    if (placement.pos) {
+        lineLeft = placement.pos->first - (column == 0 ? 0.0 : column == 1 ? totalWidth / 2.0 : totalWidth);
+        lineTop = placement.pos->second - (align >= 7 ? 0.0 : align >= 4 ? maxHeight / 2.0 : maxHeight);
+    } else {
+        const int marginL = line.macro.marginL > 0 ? line.macro.marginL : (line.style ? line.style->marginL : 0);
+        const int marginR = line.macro.marginR > 0 ? line.macro.marginR : (line.style ? line.style->marginR : 0);
+        const int marginV = line.macro.marginV > 0 ? line.macro.marginV : (line.style ? line.style->marginV : 0);
+        if (column == 0)
+            lineLeft = marginL;
+        else if (column == 1)
+            lineLeft = (playResX - marginL - marginR - totalWidth) / 2.0 + marginL;
+        else
+            lineLeft = playResX - marginR - totalWidth;
+        if (align <= 3)
+            lineTop = playResY - marginV - maxHeight;
+        else if (align <= 6)
+            lineTop = (playResY - marginV - marginV - maxHeight) / 2.0 + marginV;
+        else
+            lineTop = marginV;
+    }
+    double cursorX = lineLeft;
+    for (const PieceMetrics &p : pieces) {
+        const double pieceTop = lineTop + (maxHeight - p.height);
+        const double px = (column == 0 ? cursorX : column == 1 ? cursorX + p.width / 2.0 : cursorX + p.width) + p.originX;
+        const double py = (align >= 7 ? pieceTop : align >= 4 ? pieceTop + p.height / 2.0 : pieceTop + p.height) + p.originY;
+        out.push_back({px, py});
+        cursorX += p.width;
+    }
+    return out;
+}
+
 }

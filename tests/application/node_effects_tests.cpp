@@ -2870,6 +2870,192 @@ TEST(NodeEffects, BuildRunsLuaNodeUpstreamPerPiece)
     EXPECT_EQ(lines[0], "Dialogue: 0,0:00:01.00,0:00:04.00,Romaji,,0,0,0,fx g,0:400:750:1200:1500:2100:2600:");
 }
 
+TEST(NodeEffects, MovePiecesPointPathTimingColourAndLayoutOffset)
+{
+    const auto graphWith = [](std::string_view timing, bool timed = false) {
+        return R"json({"format": 1, "nodes": [
+            {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+            {"id": "rep", "type": "units.repeat", "fields": {"count": 2}},
+            {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 7}},
+            {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos", "point": [100, 200]}},
+            {"id": "col", "type": "tags.tag", "fields": {"tag": "1c", "colour": "#00FF00"}},
+            {"id": "alpha", "type": "tags.tag", "fields": {"tag": "1a", "alpha": 64}},
+            {"id": "mv", "type": "tags.move", "fields": {
+                "mode": "pieces",
+                "path": "100, 200, 110, 200, 200, 200",
+                "timing": ")json" + std::string(timing) + R"json(",
+                "timed": )json" + std::string(timed ? "true" : "false") + R"json(,
+                "t1": 200, "t2": 1200}},
+            {"id": "txt", "type": "values.text", "fields": {"value": "AB"}},
+            {"id": "build", "type": "output.build"},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "line.units", "to": "rep.units"},
+            {"from": "rep.units", "to": "build.units"},
+            {"from": "col.tags", "to": "alpha.before"},
+            {"from": "alpha.tags", "to": "mv.before"},
+            {"from": "mv.tags", "to": "build.tags"},
+            {"from": "txt.value", "to": "build.text"},
+            {"from": "an.tags", "to": "pos.before"},
+            {"from": "pos.tags", "to": "emit.tags"},
+            {"from": "build.units", "to": "emit.units"}]})json";
+    };
+
+    const auto byLength = runOn(graphWith("by_length", true));
+    ASSERT_EQ(byLength.size(), 3u);
+    EXPECT_NE(byLength[0].find("\\1a&HFF&\\3a&HFF&\\bord0\\4c&H00FF00&\\4a&H40&"), std::string::npos) << byLength[0];
+    EXPECT_NE(byLength[0].find("\\t(200,300,\\xshad"), std::string::npos) << byLength[0];
+    EXPECT_NE(byLength[0].find("\\t(300,1200,\\xshad"), std::string::npos) << byLength[0];
+
+    const auto even = runOn(graphWith("even", true));
+    ASSERT_EQ(even.size(), 3u);
+    EXPECT_NE(even[0].find("\\t(200,700,\\xshad"), std::string::npos) << even[0];
+    EXPECT_NE(even[0].find("\\t(700,1200,\\xshad"), std::string::npos) << even[0];
+
+    const std::size_t firstX = byLength[0].find("\\xshad");
+    const std::size_t secondPiece = byLength[0].find("}AB{", firstX);
+    ASSERT_NE(secondPiece, std::string::npos) << byLength[0];
+    const std::size_t secondX = byLength[0].find("\\xshad", secondPiece);
+    ASSERT_NE(secondX, std::string::npos) << byLength[0];
+    const double x0 = std::stod(byLength[0].substr(firstX + 6));
+    const double x1 = std::stod(byLength[0].substr(secondX + 6));
+    EXPECT_DOUBLE_EQ(x0, 0.0);
+    EXPECT_LT(x1, x0);
+
+    const std::string drawingGraph = R"json({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+        {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 7}},
+        {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos", "point": [100, 200]}},
+        {"id": "shape", "type": "drawings.shape", "fields": {"shape": "m 10 20 l 30 20 30 40 10 40", "scale": 1}},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "110, 220, 210, 220"}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "line.units", "to": "build.units"},
+        {"from": "mv.tags", "to": "build.tags"},
+        {"from": "shape.drawing", "to": "build.drawing"},
+        {"from": "an.tags", "to": "pos.before"},
+        {"from": "pos.tags", "to": "emit.tags"},
+        {"from": "build.units", "to": "emit.units"}]})json";
+    const auto drawingLines = runOn(drawingGraph);
+    ASSERT_EQ(drawingLines.size(), 3u);
+    EXPECT_NE(drawingLines[0].find("\\xshad0\\yshad0\\t(0,3000,\\xshad100\\yshad0)\\p1}m 10 20"), std::string::npos)
+        << drawingLines[0];
+}
+
+TEST(NodeEffects, MovePiecesConflictsOutsideBuildValidationAndExport)
+{
+    const auto hasProblem = [](const std::vector<NodeEffectProblem> &problems, std::string_view sub) {
+        return std::ranges::any_of(problems, [&](const NodeEffectProblem &p) { return p.message.contains(sub); });
+    };
+    const core::Document doc = fixtureWith(commentLine("graph g", graphText(graphOf(R"json({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+        {"id": "bord", "type": "tags.tag", "fields": {"tag": "bord", "value": 2}},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "10, 20, 30, 40"}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "line.units", "to": "build.units"},
+        {"from": "bord.tags", "to": "mv.before"},
+        {"from": "mv.tags", "to": "build.tags"},
+        {"from": "build.units", "to": "emit.units"}]})json"))));
+    static FakeMeasure measure;
+    NodeEffectOptions options;
+    options.measure = &measure;
+    const auto conflictRun = runDocumentGraph(doc, graphLineOf(doc, u8"g"), options);
+    ASSERT_TRUE(conflictRun);
+    EXPECT_TRUE(hasProblem(conflictRun->problems, "moves pieces through their shadow, so a piece can't have its own border or shadow"));
+
+    const core::Document outsideDoc = fixtureWith(commentLine("graph g", graphText(graphOf(R"json({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "10, 20, 30, 40"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "line.units", "to": "emit.units"},
+        {"from": "mv.tags", "to": "emit.tags"}]})json"))));
+    const auto outsideRun = runDocumentGraph(outsideDoc, graphLineOf(outsideDoc, u8"g"), options);
+    ASSERT_TRUE(outsideRun);
+    EXPECT_TRUE(hasProblem(outsideRun->problems, "moves pieces only inside a Build"));
+
+    const NodeGraph badPath = graphOf(R"json({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "10, 20"}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "line.units", "to": "build.units"},
+        {"from": "mv.tags", "to": "build.tags"},
+        {"from": "build.units", "to": "emit.units"}]})json");
+    EXPECT_FALSE(validateGraph(badPath).empty());
+
+    const NodeGraph goodPath = graphOf(R"json({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "10, 20, 30, 40"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "line.units", "to": "emit.units"},
+        {"from": "mv.tags", "to": "emit.tags"}]})json");
+    EXPECT_TRUE(validateGraph(goodPath).empty());
+    const auto exported = exportTemplateLines(goodPath, u8"g");
+    EXPECT_FALSE(exported.has_value());
+}
+
+TEST(NodeEffects, MovePiecesLuaPathRespectsTrustAndBatchesPerBuild)
+{
+    struct MoveLua : LuaNodePort {
+        int batchCalls = 0;
+        std::expected<std::vector<std::vector<NodeValue>>, Failure> run(const Call &call) override
+        {
+            if (call.rows.empty())
+                return std::vector<std::vector<NodeValue>>{};
+            ++batchCalls;
+            std::vector<std::vector<NodeValue>> out;
+            out.reserve(call.rows.size());
+            for (const auto &row : call.rows) {
+                const double t = std::get<double>(row[0]);
+                const double idx = std::get<double>(row[1]);
+                out.push_back({100.0 + t * 50.0 + idx * 10.0, 200.0});
+            }
+            return out;
+        }
+    };
+    const std::string graph = R"json({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path_expression": "u.x + t * 50, u.y"}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "build.units"},
+        {"from": "mv.tags", "to": "build.tags"},
+        {"from": "build.units", "to": "emit.units"}]})json";
+    const core::Document doc = fixtureWith(commentLine("graph g", graphText(graphOf(graph))));
+
+    MoveLua lua;
+    static FakeMeasure measure;
+    NodeEffectOptions untrusted;
+    untrusted.measure = &measure;
+    untrusted.trustLua = false;
+    untrusted.lua = &lua;
+    const auto blocked = runDocumentGraph(doc, graphLineOf(doc, u8"g"), untrusted);
+    ASSERT_TRUE(blocked);
+    EXPECT_FALSE(blocked->ran);
+    ASSERT_EQ(blocked->problems.size(), 1u);
+    EXPECT_EQ(blocked->problems[0].node, "mv");
+    EXPECT_EQ(blocked->problems[0].message, "runs only once you trust this Document's Lua");
+    EXPECT_EQ(lua.batchCalls, 0);
+
+    NodeEffectOptions trusted;
+    trusted.trustLua = true;
+    trusted.lua = &lua;
+    const NodeEffectRun ok = runGraph(doc, u8"g", trusted);
+    EXPECT_TRUE(ok.ran);
+    EXPECT_TRUE(ok.problems.empty());
+    ASSERT_EQ(ok.lines.size(), 3u);
+    EXPECT_EQ(lua.batchCalls, 3);
+    EXPECT_NE(narrow(ok.lines[0].text).find("\\1a&HFF&\\3a&HFF&\\bord0\\4c"), std::string::npos);
+    EXPECT_NE(narrow(ok.lines[0].text).find("\\t("), std::string::npos);
+}
+
 TEST(NodeEffectsArray, RelativeRotatesAndScalesOffsetsAndAddsRotationToAngle)
 {
     const auto arrayGraph = [](std::string_view extra) {

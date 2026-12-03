@@ -278,6 +278,7 @@ void NodeEffectsController::retranslate()
 void NodeEffectsController::setLuaNodes(LuaNodesSource source)
 {
     m_luaNodes = std::move(source);
+    m_checkedMoveExpr.reset();
 }
 
 void NodeEffectsController::shareTrustWith(TemplateEditorController *editor)
@@ -692,10 +693,14 @@ QVariantList NodeEffectsController::nodes() const
                            {QStringLiteral("type"), qstr(n.type)},
                            {QStringLiteral("title"), title},
                            {QStringLiteral("fields"), fieldRows},
-                           {QStringLiteral("code"), n.type == kLua ? constantText(application::nodeField(n, "code")) : QString()},
+                           {QStringLiteral("code"), n.type == kLua
+                                                        ? constantText(application::nodeField(n, "code"))
+                                                        : application::isLuaNode(n)
+                                                              ? constantText(application::nodeField(n, "path_expression"))
+                                                              : QString()},
                            {QStringLiteral("known"), spec != nullptr},
                            {QStringLiteral("group"), n.type == kGroup},
-                           {QStringLiteral("lua"), n.type == kLua},
+                           {QStringLiteral("lua"), application::isLuaNode(n)},
                            {QStringLiteral("folds"), application::foldsUnwiredOutputs(n)},
                            {QStringLiteral("x"), x},
                            {QStringLiteral("y"), y},
@@ -855,7 +860,7 @@ QVariantMap NodeEffectsController::inspector() const
             {QStringLiteral("known"), spec != nullptr},
             {QStringLiteral("category"), spec ? nodeCategoryTitle(spec->category) : QString()},
             {QStringLiteral("group"), n->type == kGroup},
-            {QStringLiteral("lua"), n->type == kLua},
+            {QStringLiteral("lua"), application::isLuaNode(*n)},
             {QStringLiteral("random"), spec && application::fieldSpec(*spec, "seed") != nullptr},
             {QStringLiteral("graphSeed"), m_graph ? qint64(m_graph->seed) : 0},
             {QStringLiteral("fields"), fields},
@@ -1234,7 +1239,7 @@ bool NodeEffectsController::hasLua() const
     if (!m_graph)
         return false;
     const auto flat = application::flattenGraph(*m_graph);
-    return flat && std::ranges::any_of(flat->nodes, [](const GraphNode &n) { return n.type == kLua; });
+    return flat && std::ranges::any_of(flat->nodes, [](const GraphNode &n) { return application::isLuaNode(n); });
 }
 
 bool NodeEffectsController::hasPluginNodes() const

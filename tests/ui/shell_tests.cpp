@@ -34339,6 +34339,65 @@ private slots:
         }
     }
 
+    void nodeMovePiecesScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("move-pieces.ass",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.newGraph());
+        const QString mv = effects.addNode(QStringLiteral("tags.move"), 0, 260);
+        const QString build = effects.addNode(QStringLiteral("output.build"), 280, 0);
+        QVERIFY(!mv.isEmpty() && !build.isEmpty());
+        effects.moveNodes({QStringLiteral("emit")}, 280, 0);
+        QCOMPARE(effects.connectPorts(QStringLiteral("syl"), QStringLiteral("units"), build, QStringLiteral("units")), QString());
+        QCOMPARE(effects.connectPorts(mv, QStringLiteral("tags"), build, QStringLiteral("tags")), QString());
+        QCOMPARE(effects.connectPorts(build, QStringLiteral("units"), QStringLiteral("emit"), QStringLiteral("units")), QString());
+        effects.setSelection({mv});
+        QVERIFY(effects.setSelectedField(QStringLiteral("mode"), QStringLiteral("pieces")));
+        QVERIFY(effects.setSelectedField(QStringLiteral("path"), QStringLiteral("100, 200, 180, 160, 260, 200")));
+        effects.commit();
+        QTRY_VERIFY(visualItem("nodeField_mode") && visualItem("nodeField_path") && visualItem("nodeField_path_expression"));
+        QTRY_VERIFY(!effects.previewLines().isEmpty());
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QVERIFY(QMetaObject::invokeMethod(canvas, "fit"));
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        auto *root = engine->rootObjects().first();
+        const auto grabThemes = [&](const QString &prefix) {
+            for (const auto code : ui::theme::kCodes) {
+                settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+                QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+                QQuickTest::qWaitForPolish(window);
+                QTest::qWait(250);
+                QVERIFY(window->grabWindow().save(out + QStringLiteral("/%1-%2x%3-%4.png")
+                                                      .arg(prefix, size.value(0), size.value(1), ui::theme::codeName(code))));
+            }
+        };
+        grabThemes(QStringLiteral("move-pieces-path"));
+
+        QVERIFY(effects.setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x + t * 80, u.y +")));
+        effects.commit();
+        QTRY_VERIFY(visualItem("nodeField_path_expressionRefusal") && visualItem("nodeField_path_expressionRefusal")->isVisible());
+        QTRY_VERIFY(visualItem("nodeField_path_expressionTrust") && visualItem("nodeField_path_expressionTrust")->isVisible());
+        grabThemes(QStringLiteral("move-pieces-lua"));
+    }
+
     void vectorClipCommandsChooseTheRowsButtons()
     {
         const QString path = dir.filePath(QStringLiteral("vclipkeys.ass"));

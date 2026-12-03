@@ -112,6 +112,12 @@ std::vector<GraphProblem> validateGraph(const NodeGraph &graph);
 // treating output.build in two stages (units -> piece_start/piece_end -> tags/text/drawing -> units).
 bool wireMakesLoop(const NodeGraph &graph, const GraphWire &wire);
 
+// Whether `node` runs user Lua code (lua.code, or tags.move in pieces mode with a path_expression).
+bool isLuaNode(const GraphNode &node);
+
+// Parses a tags.move `path` field ("x1, y1, x2, y2, ..."): at least two finite (x, y) points.
+std::expected<std::vector<std::pair<double, double>>, std::string> parseMovePath(std::string_view text);
+
 // A graph is stored as a Comment whose Effect is "graph <name>" and whose text is its JSON.
 // Its Style picks the karaoke Lines it applies to, as a template Line's does.
 std::optional<std::u8string> graphNameOf(const core::LineRecord &line);

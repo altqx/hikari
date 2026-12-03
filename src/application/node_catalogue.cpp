@@ -324,12 +324,15 @@ std::vector<NodeSpec> makeCatalogue()
                              "The tag rows, each a tag, its value and an optional input flag.")}};
     tagsSpec.dynamicPorts = true;
     c.push_back(std::move(tagsSpec));
-    c.push_back({"tags.move", "tags", "\\move after `before`, with its times when timed.",
+    c.push_back({"tags.move", "tags",
+                 "\\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.",
                  {port("before", Tags), port("from", Point), port("to", Point), port("t1", Time), port("t2", Time),
                   port("rotation", Number), port("scale", Number)},
                  {port("tags", Tags)},
-                 {field("from", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it starts, as [x, y]."),
-                  field("to", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it ends."),
+                 {when(field("from", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it starts, as [x, y]."),
+                       "mode", {Json("line")}),
+                  when(field("to", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it ends."),
+                       "mode", {Json("line")}),
                   field("timed", FieldKind::Bool, Json(false), "Write t1 and t2."),
                   field("t1", FieldKind::Time, Json(0), "When it starts, from the Line's start."),
                   field("t2", FieldKind::Time, Json(0), "When it ends."),
@@ -340,7 +343,17 @@ std::vector<NodeSpec> makeCatalogue()
                           "°"),
                        "relative", {Json(true)}),
                   when(in(field("scale", FieldKind::Number, Json(100), "Scale the offsets, in percent."), "%"),
-                       "relative", {Json(true)})}});
+                       "relative", {Json(true)}),
+                  choice("mode", {"line", "pieces"},
+                         "Move the whole Line with \\move, or each piece inside a Build through its shadow."),
+                  when(field("path", FieldKind::Text, Json(""), "Points along the path, as x1, y1, x2, y2…"),
+                       "mode", {Json("pieces")}),
+                  when(field("path_expression", FieldKind::Text, Json(""),
+                             "Lua expression giving x, y from t (0 to 1), index, count and u."),
+                       "mode", {Json("pieces")}),
+                  when(choice("timing", {"by_length", "even"},
+                              "How steps share the piece's time: by distance or evenly."),
+                       "mode", {Json("pieces")})}});
     c.push_back({"tags.fade", "tags", "\\fad after `before`.",
                  {port("before", Tags), port("fade_in", Time), port("fade_out", Time)},
                  {port("tags", Tags)},

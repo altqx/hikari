@@ -33,7 +33,8 @@ ColumnLayout {
     readonly property bool port: kind === "Port"
     readonly property bool wired: (field.from ?? "") !== ""
     readonly property bool mixed: field.mixed === true
-    readonly property bool code: kind === "Text" && name === "code" && editor.lua
+    readonly property bool code: field.code === true
+    readonly property string shownRefusal: editor.refusal !== "" ? editor.refusal : String(editor.field.problem ?? "")
     property bool lua: false
     property string listType: ""
     readonly property bool scrubbed: kind === "Number" || kind === "Integer" || kind === "Time" || kind === "Alpha"
@@ -46,7 +47,7 @@ ColumnLayout {
     readonly property string mixedText: qsTr("Mixed")
     //: Read out by screen readers for a Node panel field whose value isn't the node's default
     readonly property string changedText: editor.field.changed === true ? qsTr("Changed from the default") : ""
-    readonly property string spokenState: [changedText, refusal].filter(t => t !== "").join(", ")
+    readonly property string spokenState: [changedText, shownRefusal].filter(t => t !== "").join(", ")
 
     objectName: "nodeField_" + name
     spacing: 4
@@ -239,12 +240,22 @@ ColumnLayout {
     }
     Label {
         objectName: editor.objectName + "Refusal"
-        visible: editor.refusal !== "" && !editor.onCard
+        visible: editor.shownRefusal !== "" && !editor.onCard
         Layout.fillWidth: true
         Layout.leftMargin: editor.labelWidth + 8
-        text: editor.refusal
+        text: editor.shownRefusal
         font: editor.labelFont
         color: Theme.danger
+        wrapMode: Text.Wrap
+    }
+    Label {
+        objectName: editor.objectName + "Trust"
+        visible: editor.code && !editor.controller.trusted && !editor.onCard
+        Layout.fillWidth: true
+        Layout.leftMargin: editor.labelWidth + 8
+        text: qsTr("Nothing runs until you trust the file’s Lua: choose Preview in the notice above.")
+        font: editor.labelFont
+        color: Theme.muted
         wrapMode: Text.Wrap
     }
     Label {
@@ -526,6 +537,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 font: editor.field.mono === true ? editor.monoFont : editor.valueFont
                 text: editor.mixed || editor.field.value === undefined || editor.field.value === null ? "" : String(editor.field.value)
+                placeholderText: editor.mixed ? editor.mixedText : String(editor.field.placeholder ?? "")
                 Accessible.name: editor.title
                 Accessible.description: editor.spokenState
                 onTextEdited: editor.apply(text)
@@ -676,34 +688,28 @@ ColumnLayout {
     }
     Component {
         id: codeEditor
-        Rectangle {
-            implicitHeight: Math.max(120, codeArea.implicitHeight + 2)
-            radius: Theme.radius
-            color: Theme.field
-            border.width: 1
-            border.color: !codeArea.enabled ? Theme.disabled
-                          : codeArea.activeFocus ? Theme.accent
-                          : codeHover.hovered ? Theme.text
-                          : Theme.control
-            HoverHandler {
-                id: codeHover
-            }
-            FocusRing {
-                control: codeArea
-            }
-            TextArea {
-                id: codeArea
-                objectName: "nodeLuaCode"
-                anchors.fill: parent
-                anchors.margins: 1
-                background: null
+        TextArea {
+            id: codeArea
+            objectName: "nodeLuaCode"
+            readonly property bool compact: editor.name === "path_expression"
+            readonly property real minHeight: compact ? Math.ceil(codeMetrics.lineSpacing * 3 + topPadding + bottomPadding) : 120
+            implicitHeight: compact
+                            ? Math.max(minHeight, Math.min(120, Math.ceil(contentHeight + topPadding + bottomPadding)))
+                            : Math.max(120, Math.ceil(contentHeight + topPadding + bottomPadding))
+            topPadding: 6
+            bottomPadding: 6
+            font: editor.monoFont
+            wrapMode: TextEdit.NoWrap
+            enabled: editor.editable
+            text: String(editor.field.value ?? "")
+            placeholderText: String(editor.field.placeholder ?? "")
+            Accessible.name: editor.name === "code" ? qsTr("Lua code") : editor.title
+            Accessible.description: editor.spokenState
+            onTextChanged: if (activeFocus && text !== String(editor.field.value ?? "")) editor.apply(text)
+            onActiveFocusChanged: if (!activeFocus) editor.commit()
+            FontMetrics {
+                id: codeMetrics
                 font: editor.monoFont
-                wrapMode: TextEdit.NoWrap
-                enabled: editor.editable
-                text: String(editor.field.value ?? "")
-                Accessible.name: qsTr("Lua code")
-                onTextChanged: if (activeFocus && text !== String(editor.field.value ?? "")) editor.apply(text)
-                onActiveFocusChanged: if (!activeFocus) editor.commit()
             }
         }
     }

@@ -84,7 +84,7 @@ std::size_t shownOutputs(const NodeGraph &graph, const GraphNode &node, const No
 double heightOf(const NodeGraph &graph, const GraphNode &node)
 {
     const auto ports = nodePorts(node);
-    std::size_t rows = cardFields(node).size() + (node.type == "lua.code" ? 1 : 0);
+    std::size_t rows = cardFields(node).size() + (isLuaNode(node) ? 1 : 0);
     if (ports) {
         const std::size_t outputs = shownOutputs(graph, node, *ports);
         const auto inputs = std::ranges::count_if(ports->inputs, [&](const PortSpec &p) {
@@ -619,7 +619,9 @@ std::vector<const FieldSpec *> cardFields(const GraphNode &node)
     const auto ports = nodePorts(node);
     for (const FieldSpec &f : spec->fields) {
         const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const PortSpec &p) { return p.name == f.name; });
-        const bool inTitle = (node.type == "lua.code" && f.name == "code") || (node.type == "tags.tag" && f.name == "tag");
+        const bool inTitle = (node.type == "lua.code" && f.name == "code") ||
+                             (node.type == "tags.move" && f.name == "path_expression") ||
+                             (node.type == "tags.tag" && f.name == "tag");
         if (!isPort && !inTitle && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports && readsInput(node, f.name))
             shown.push_back(&f);
     }

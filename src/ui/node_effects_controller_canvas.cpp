@@ -166,7 +166,7 @@ QStringList NodeEffectsController::luaNodes() const
         return ids;
     if (const auto flat = application::flattenGraph(*m_graph))
         for (const GraphNode &n : flat->nodes)
-            if (n.type == "lua.code")
+            if (application::isLuaNode(n))
                 ids.append(QString::fromStdString(n.id));
     return ids;
 }
