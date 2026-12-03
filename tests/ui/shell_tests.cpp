@@ -34221,7 +34221,7 @@ private slots:
         auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
         QVERIFY(action);
         QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
-        QVERIFY(application->openFile(visualDocument("nodeadd.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
+        QVERIFY(application->openFile(styledDocument("nodeadd.ass", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(100,80)}Sign\n")));
         application->settingsStore()->set("video.openAtActiveLine", true);
         application->video().openVideo(nativeFixture("cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
@@ -34256,6 +34256,15 @@ private slots:
         QVERIFY(popup);
         auto *toasts = root->findChild<QObject *>(QStringLiteral("toastStack"));
         QVERIFY(QMetaObject::invokeMethod(toasts, "clear"));
+        const auto problemText = [&] {
+            QStringList out;
+            for (const QVariant &p : effects.problems())
+                out << p.toMap().value(QStringLiteral("node")).toString() + QStringLiteral(": ")
+                           + p.toMap().value(QStringLiteral("message")).toString();
+            return out.join(QStringLiteral("; "));
+        };
+        QTest::qWait(1000);
+        QTRY_VERIFY2(effects.problems().isEmpty(), qPrintable(problemText()));
         const auto themed = [&](const std::function<void(const QString &)> &each) {
             for (const auto code : ui::theme::kCodes) {
                 settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
