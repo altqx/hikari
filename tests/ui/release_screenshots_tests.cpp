@@ -659,6 +659,7 @@ private slots:
         shootFourThemesTiled(QStringLiteral("customize"), QStringLiteral("themes"));
         application->audio().setSpectrumOn(true);
         shoot(QStringLiteral("basics"), QStringLiteral("audio-spectrum"), "audioPanel");
+        shoot(QStringLiteral("readme"), QStringLiteral("audio"), "audioPanel");
     }
 
     void getStartedTypesetting()
@@ -809,6 +810,66 @@ private slots:
         shoot(QStringLiteral("karaoke"), QStringLiteral("ne-preview"), "videoPanel");
     }
 
+    void homeNodeEffectsMode()
+    {
+        const QString file = writeFile(
+            QStringLiteral("Sprite Fright signs.ass"),
+            signsScript("Dialogue: 0,0:00:59.50,0:01:00.50,Sign,,0,0,0,,{\\pos(1180,150)\\frz-4\\blur1}Brambleden Woods\n"));
+        QVERIFY(!file.isEmpty());
+        QVERIFY(application->openFile(file));
+        showVideoAt(kSignFrame);
+        QVERIFY(QMetaObject::invokeMethod(root(), "setNodeEffects", Q_ARG(QVariant, true)));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addTypesettingGraph(0));
+        QVERIFY(effects.renameGraph(QStringLiteral("Sign glow")));
+        for (const QVariant &node : effects.nodes())
+            effects.removeNode(node.toMap().value(QStringLiteral("id")).toString());
+        const QString chars = effects.addNode(QStringLiteral("units.for_each"), 0, 0);
+        const QString source = effects.addNode(QStringLiteral("units.source_tags"), 0, 220);
+        const QString peaks = effects.addNode(QStringLiteral("audio.peaks"), 0, 520);
+        const QString glow = effects.addNode(QStringLiteral("tags.tags"), 300, 180);
+        const QString build = effects.addNode(QStringLiteral("output.build"), 600, 0);
+        const QString output = effects.addNode(QStringLiteral("output.emit"), 900, 0);
+        QVERIFY(!chars.isEmpty() && !source.isEmpty() && !peaks.isEmpty() && !glow.isEmpty() && !build.isEmpty()
+                && !output.isEmpty());
+        effects.setField(chars, QStringLiteral("unit"), QStringLiteral("char"));
+        effects.setField(chars, QStringLiteral("skip_blank"), false);
+        const auto row = [](const char *tag, const QVariant &value, bool input) {
+            return QVariantMap{{QStringLiteral("tag"), QLatin1String(tag)}, {QStringLiteral("value"), value},
+                               {QStringLiteral("input"), input}};
+        };
+        effects.setField(glow, QStringLiteral("tags"),
+                         QVariantList{row("pos", QVariantList{0, 0}, true), row("c", QStringLiteral("#FFFFFF"), true), row("blur", 2, false),
+                                      row("bord", 4, false), row("shad", 0, true)});
+        QVERIFY(effects.connectPorts(chars, QStringLiteral("units"), build, QStringLiteral("units")).isEmpty());
+        QVERIFY(effects.connectPorts(source, QStringLiteral("position"), glow, QStringLiteral("pos")).isEmpty());
+        QVERIFY(effects.connectPorts(source, QStringLiteral("primary"), glow, QStringLiteral("c")).isEmpty());
+        QVERIFY(effects.connectPorts(peaks, QStringLiteral("level"), glow, QStringLiteral("shad")).isEmpty());
+        QVERIFY(effects.connectPorts(glow, QStringLiteral("tags"), build, QStringLiteral("tags")).isEmpty());
+        QVERIFY(effects.connectPorts(build, QStringLiteral("units"), output, QStringLiteral("units")).isEmpty());
+        effects.commit();
+        effects.useGridSelection();
+        effects.setPreviewOnVideo(true);
+        QTRY_VERIFY_WITH_TIMEOUT(effects.videoPreview(), 20000);
+        effects.setSelection({glow});
+        QTest::qWait(1500);
+        QTest::mouseMove(window, QPoint(1, 1));
+        shoot(QStringLiteral("readme"), QStringLiteral("node-effects"));
+        shoot(QStringLiteral("node-effects"), QStringLiteral("several-tags"), "nodeInspectorPanel");
+        effects.setComparingSource(true);
+        QTest::qWait(1000);
+        shoot(QStringLiteral("node-effects"), QStringLiteral("compare"), "videoPanel");
+        effects.setComparingSource(false);
+        application->audio().closeAudio();
+        QTRY_VERIFY(!application->audio().hasAudio());
+        effects.setField(peaks, QStringLiteral("smoothing"), 10);
+        effects.commit();
+        QTRY_VERIFY_WITH_TIMEOUT(item("nodeProblems") && item("nodeProblems")->property("hasWarning").toBool(), 60000);
+        QTest::mouseMove(window, QPoint(1, 1));
+        shoot(QStringLiteral("node-effects"), QStringLiteral("warnings"), "nodeModeBar");
+    }
+
     void karaokeKaraokeModeOnRayMv()
     {
         openKaraokeSong();
@@ -816,8 +877,6 @@ private slots:
         QTest::qWait(500);
         shoot(QStringLiteral("karaoke"), QStringLiteral("karaoke-mode"));
         shoot(QStringLiteral("home"), QStringLiteral("karaoke"), "audioPanel");
-        application->audio().setSpectrumOn(true);
-        shoot(QStringLiteral("readme"), QStringLiteral("audio"));
     }
 
     void customizeKaraokeLayoutOnRayMv()
