@@ -144,6 +144,17 @@ TEST(KanjiTimer, KanjiTextDropsItsKaraokeTagsOnly)
     EXPECT_EQ(s(kanjiText(u("{\\kt5}a")).text), "{\\kt5}a");
 }
 
+TEST(KanjiTimer, ARowKeepsTheSpacesBetweenWords)
+{
+    EXPECT_EQ(s(kanjiRowText(u("{\\k30}yu{\\k30}me {\\k20}wo {\\k30}mi{\\k20}te {\\k30}i{\\k40}ta"))), "yume wo mite ita");
+    EXPECT_EQ(s(kanjiRowText(u("{\\kf30}ho{\\kf25}shi{\\i1} {\\kf30}wo"))), "hoshi wo");
+    EXPECT_EQ(s(kanjiRowText(u("{\\k10}la\\N{\\k10}la\\h{\\k10}la"))), "la la la");
+    EXPECT_EQ(s(kanjiRowText(u("{\\k10}la  　{\\k10}la"))), "la la");
+    EXPECT_EQ(s(kanjiRowText(u("{\\i1}星を\\N数えて"))), "星を 数えて");
+    EXPECT_EQ(s(kanjiRowText(u("夢を見ていた"))), "夢を見ていた");
+    EXPECT_EQ(s(kanjiRowText(u(" {\\k10}la "))), "la");
+}
+
 TEST(KanjiTimer, SuggestsTheWholeLineAsAegisubWould)
 {
     const auto syls = kanjiSyllables(u(kKimi), 0, 0);

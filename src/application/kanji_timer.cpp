@@ -238,6 +238,33 @@ std::optional<std::vector<u16>> splitOver(const std::vector<KanjiText::Unit> &un
 
 }
 
+u16 kanjiRowText(u16v text)
+{
+    const KanjiText kanji = kanjiText(text);
+    const u16v written = kanji.text;
+    const auto separated = [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) {
+            if (written[i] == u'{') {
+                const std::size_t close = written.find(u'}', i);
+                if (close == u16v::npos || close >= to)
+                    return false;
+                i = close;
+            } else if (whitespace(written[i]) || (written[i] == u'\\' && i + 1 < to &&
+                                                   (written[i + 1] == u'N' || written[i + 1] == u'n' || written[i + 1] == u'h'))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    u16 out;
+    for (std::size_t u = 0; u < kanji.units.size(); ++u) {
+        if (u > 0 && separated(kanji.units[u - 1].end, kanji.units[u].begin))
+            out += u' ';
+        out += kanji.units[u].text;
+    }
+    return out;
+}
+
 KanjiText kanjiText(u16v text)
 {
     KanjiText out;
