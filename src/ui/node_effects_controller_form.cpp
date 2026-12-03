@@ -269,6 +269,10 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
                     {QStringLiteral("summary"), nodeFieldSummary(nodes.front()->type, f.name)}};
     if (nodes.front()->type == "tags.move" && f.name == "path")
         row.insert(QStringLiteral("placeholder"), nodeFieldSummary(nodes.front()->type, f.name));
+    if (nodes.front()->type == "tags.move" && f.name == "path_expression")
+        //: Placeholder in Move's optional Lua path expression field
+        row.insert(QStringLiteral("placeholder"),
+                   QCoreApplication::translate("HikariSub.NodeEffects", "Lua, e.g. u.x + t * 80, u.y"));
     if (nodes.front()->type == "tags.tags" && f.name == "tags") {
         row.insert(QStringLiteral("kind"), QStringLiteral("TagList"));
         QStringList tagChoices;

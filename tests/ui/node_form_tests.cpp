@@ -595,7 +595,7 @@ private slots:
             std::expected<std::vector<std::vector<application::NodeValue>>, Failure> run(const Call &call) override
             {
                 if (call.code.find("u.x +") != std::string::npos && call.code.find("u.x + 1") == std::string::npos)
-                    return std::unexpected(Failure{"[string \"tags.move\"]:1: unexpected symbol near '<eof>'", false});
+                    return std::unexpected(Failure{"code:1: unexpected symbol near '<eof>'", false});
                 return std::vector<std::vector<application::NodeValue>>{};
             }
         };
@@ -620,7 +620,9 @@ private slots:
                  QStringLiteral("Enter at least two points as x1, y1, x2, y2…"));
         QVERIFY(controller().fieldRefusal(QStringLiteral("path"), QStringLiteral("10, 20, 30, 40")).isEmpty());
 
-        QVERIFY(formField(controller(), QStringLiteral("path_expression")).value(QStringLiteral("code")).toBool());
+        const QVariantMap exprRow = formField(controller(), QStringLiteral("path_expression"));
+        QVERIFY(exprRow.value(QStringLiteral("code")).toBool());
+        QCOMPARE(exprRow.value(QStringLiteral("placeholder")).toString(), QStringLiteral("Lua, e.g. u.x + t * 80, u.y"));
         QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x +")));
         QVERIFY(controller().hasLua());
         QVERIFY(!controller().trusted());
@@ -634,7 +636,7 @@ private slots:
         QVERIFY(refusal && trust);
         QTRY_VERIFY(refusal->isVisible());
         QTRY_VERIFY(trust->isVisible());
-        QVERIFY(refusal->property("text").toString().contains(QStringLiteral("unexpected symbol")));
+        QVERIFY(refusal->property("text").toString().startsWith(QStringLiteral("Path expression:1:")));
         QCOMPARE(trust->property("text").toString(),
                  QStringLiteral("Nothing runs until you trust the file’s Lua: choose Preview in the notice above."));
         QVERIFY(trust->mapToScene(QPointF(0, 0)).y() > refusal->mapToScene(QPointF(0, 0)).y());

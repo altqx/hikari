@@ -688,35 +688,28 @@ ColumnLayout {
     }
     Component {
         id: codeEditor
-        Rectangle {
-            implicitHeight: Math.max(120, codeArea.implicitHeight + 2)
-            radius: Theme.radius
-            color: Theme.field
-            border.width: 1
-            border.color: !codeArea.enabled ? Theme.disabled
-                          : codeArea.activeFocus ? Theme.accent
-                          : codeHover.hovered ? Theme.text
-                          : Theme.control
-            HoverHandler {
-                id: codeHover
-            }
-            FocusRing {
-                control: codeArea
-            }
-            TextArea {
-                id: codeArea
-                objectName: "nodeLuaCode"
-                anchors.fill: parent
-                anchors.margins: 1
-                background: null
+        TextArea {
+            id: codeArea
+            objectName: "nodeLuaCode"
+            readonly property bool compact: editor.name === "path_expression"
+            readonly property real minHeight: compact ? Math.ceil(codeMetrics.lineSpacing * 3 + topPadding + bottomPadding) : 120
+            implicitHeight: compact
+                            ? Math.max(minHeight, Math.min(120, Math.ceil(contentHeight + topPadding + bottomPadding)))
+                            : Math.max(120, Math.ceil(contentHeight + topPadding + bottomPadding))
+            topPadding: 6
+            bottomPadding: 6
+            font: editor.monoFont
+            wrapMode: TextEdit.NoWrap
+            enabled: editor.editable
+            text: String(editor.field.value ?? "")
+            placeholderText: String(editor.field.placeholder ?? "")
+            Accessible.name: editor.name === "code" ? qsTr("Lua code") : editor.title
+            Accessible.description: editor.spokenState
+            onTextChanged: if (activeFocus && text !== String(editor.field.value ?? "")) editor.apply(text)
+            onActiveFocusChanged: if (!activeFocus) editor.commit()
+            FontMetrics {
+                id: codeMetrics
                 font: editor.monoFont
-                wrapMode: TextEdit.NoWrap
-                enabled: editor.editable
-                text: String(editor.field.value ?? "")
-                Accessible.name: editor.name === "code" ? qsTr("Lua code") : editor.title
-                Accessible.description: editor.spokenState
-                onTextChanged: if (activeFocus && text !== String(editor.field.value ?? "")) editor.apply(text)
-                onActiveFocusChanged: if (!activeFocus) editor.commit()
             }
         }
     }

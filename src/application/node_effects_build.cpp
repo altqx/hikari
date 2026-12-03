@@ -12,6 +12,19 @@
 
 namespace hikari::application {
 
+namespace {
+
+std::string nameMoveChunk(std::string message)
+{
+    if (message.starts_with("code:"))
+        return "Path expression:" + message.substr(5);
+    if (message.starts_with("[string \"code\"]:"))
+        return "Path expression:" + message.substr(16);
+    return message;
+}
+
+}
+
 std::optional<std::string> checkMovePathExpression(LuaNodePort *lua, std::string_view expression)
 {
     if (!lua)
@@ -24,7 +37,7 @@ std::optional<std::string> checkMovePathExpression(LuaNodePort *lua, std::string
     call.code = "return " + std::string(expression);
     auto res = lua->run(call);
     if (!res)
-        return res.error().message;
+        return nameMoveChunk(res.error().message);
     return std::nullopt;
 }
 
@@ -535,7 +548,7 @@ evalMovePathExpression(LuaNodePort *lua, std::string_view nodeId, std::string_vi
     if (!res) {
         if (res.error().stopsRun)
             stopsRun = true;
-        return std::unexpected(res.error().message);
+        return std::unexpected(nameMoveChunk(res.error().message));
     }
     if (res->size() != call.rows.size())
         return std::unexpected("gave a wrong number of rows");

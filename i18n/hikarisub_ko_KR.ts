@@ -14765,6 +14765,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">ms</translation>
     </message>
     <message>
+        <source>Lua, e.g. u.x + t * 80, u.y</source>
+        <extracomment>Placeholder in Move&apos;s optional Lua path expression field</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Enter a number</source>
         <translation>숫자를 입력하십시오</translation>
     </message>
