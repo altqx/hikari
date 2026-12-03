@@ -908,6 +908,8 @@ private slots:
             QVERIFY(dialog);
             QTRY_VERIFY(dialog->isVisible());
             QTRY_VERIFY(item("setting_grammar.group.properNouns") && item("setting_grammar.group.properNouns")->isEnabled());
+            dialog->resize(dialog->width(), 900);
+            QTest::qWait(300);
             save(dialog, QStringLiteral("settings-") + code);
             QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
             QTRY_VERIFY(!dialog->isVisible());

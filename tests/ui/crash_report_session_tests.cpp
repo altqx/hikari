@@ -279,6 +279,23 @@ private slots:
         QVERIFY(!application->crashReports().freezeOffered());
     }
 
+    void settingsUpdatesScreenshots()
+    {
+        if (qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR").isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        start();
+        QVERIFY(QMetaObject::invokeMethod(window(), "openSettings", Q_ARG(QVariant, QStringLiteral("updates.privacy")),
+                                          Q_ARG(QVariant, QVariant())));
+        QQuickWindow *settings = dialog("settingsDialog");
+        QVERIFY(settings);
+        QTRY_VERIFY(settings->isVisible());
+        settings->resize(960, 1000);
+        QTRY_VERIFY(in(settings, "setting_privacy.alwaysSendCrashReports")
+                    && in(settings, "setting_privacy.alwaysSendCrashReports")->isVisible());
+        QTest::qWait(400);
+        shoot(settings, QStringLiteral("settings-updates"));
+    }
+
     void reportIssueOpensTheFilledForm()
     {
         start();

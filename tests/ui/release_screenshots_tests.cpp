@@ -98,6 +98,7 @@ class ReleaseScreenshotsTests : public QObject {
     static constexpr int kFuriganaRisePreset = 14;
     static constexpr int kBetweenLinesFrame = 2000;
     static constexpr int kDialogueOnlyFrame = 204;
+    static constexpr int kReferenceFrame = 1752;
     static constexpr const char *kSignHelpers = R"lua(script_name = "Sign helpers"
 script_description = "Small edits for signs"
 script_version = "1.0"
@@ -918,7 +919,7 @@ private slots:
 
     void translationReference()
     {
-        openCommonsDialogue(kEditingFrame);
+        openCommonsDialogue(kReferenceFrame);
         const QString german = QFileInfo(qEnvironmentVariable("HIKARI_SHOT_SUBTITLES")).dir().filePath(QStringLiteral("sprite-fright.de.srt"));
         QVERIFY(application->openReference(german));
         application->setReferenceLinked(true);
@@ -931,7 +932,11 @@ private slots:
     void customizeKaraokeLayoutOnRayMv()
     {
         openKaraokeSong();
+        QVERIFY(loadTemplater());
         applyLayout("Karaoke");
+        QTRY_VERIFY_WITH_TIMEOUT(application->templateEditor().available(), 20000);
+        QVERIFY(application->templateEditor().insertPreset(kColourSweepPreset));
+        QTRY_VERIFY(!application->templateEditor().templates().isEmpty());
         QTest::qWait(500);
         shoot(QStringLiteral("customize"), QStringLiteral("karaoke-layout"));
     }
@@ -981,11 +986,6 @@ private slots:
         QVERIFY(templates.insertPreset(kColourSweepPreset));
         templates.trustDocument();
         QTRY_VERIFY_WITH_TIMEOUT(templates.canApply(), 20000);
-        selectAt(kKaraokeFrame);
-        QTRY_VERIFY_WITH_TIMEOUT(templates.videoPreview(), 20000);
-        QTest::qWait(1500);
-        QTest::mouseMove(window, QPoint(1, 1));
-        shoot(QStringLiteral("karaoke"), QStringLiteral("template-video"), "videoPanel");
         QVERIFY(templates.apply(false));
         QTRY_VERIFY_WITH_TIMEOUT(!templates.lastApply().isEmpty(), 20000);
         selectAt(kKaraokeFrame);

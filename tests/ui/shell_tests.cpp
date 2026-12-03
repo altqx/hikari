@@ -25889,7 +25889,8 @@ private slots:
         QVERIFY(dialog);
         const QStringList pages = gettingStarted()->property("pages").toStringList();
         QVERIFY(!pages.contains(QStringLiteral("import")));
-        dialog->resize(860, 600);
+        dialog->resize(860, 720);
+        setupPut("updater.checkForStable", true);
         for (const QString &theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
             setupPut("appearance.followSystem", false);
             setupPut("appearance.theme", theme);
@@ -29500,7 +29501,7 @@ private slots:
         auto *panel = item("automationPanel");
         QTRY_VERIFY(panel && panel->window() != window);
         QQuickWindow *floating = panel->window();
-        floating->resize(460, 760);
+        floating->resize(560, 760);
         QTRY_VERIFY(floating->isExposed());
         floating->requestActivate();
         QTRY_COMPARE(QGuiApplication::focusWindow(), floating);
@@ -29686,7 +29687,7 @@ private slots:
         auto *panel = item("automationPanel");
         QTRY_VERIFY(panel && panel->window() != window);
         QQuickWindow *floating = panel->window();
-        floating->resize(460, 760);
+        floating->resize(560, 760);
         auto *lines = item<QObject>("runLines");
         QTRY_COMPARE(lines->property("run").toInt(), retimed);
         lines->setProperty("levelLimit", 2);
@@ -41381,6 +41382,12 @@ private slots:
                 showSettingsPage(qPrintable(id));
                 shoot(window, QStringLiteral("pf1-%1-%2.png").arg(id, code));
             }
+            const int height = window->height();
+            showSettingsPage("updates");
+            window->resize(window->width(), 1000);
+            showSettingsPage("updates.privacy");
+            shoot(window, QStringLiteral("pf1-updates-tall-%1.png").arg(code));
+            window->resize(window->width(), height);
             auto *search = dialogItem("settingsDialog", "hotkeySearch");
             search->setProperty("text", QStringLiteral("save"));
             shoot(window, QStringLiteral("pf1-hotkeys-search-%1.png").arg(code));
