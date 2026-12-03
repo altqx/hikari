@@ -628,7 +628,7 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
         const QString chars = effects.addNode(QStringLiteral("units.for_each"), 0, 0);
         const QString source = effects.addNode(QStringLiteral("units.source_tags"), 0, 220);
         peaks = effects.addNode(QStringLiteral("audio.peaks"), 0, 520);
-        const QString round = effects.addNode(QStringLiteral("math.calculate"), 150, 520);
+        const QString round = effects.addNode(QStringLiteral("math.calculate"), 300, 560);
         glow = effects.addNode(QStringLiteral("tags.tags"), 300, 180);
         const QString build = effects.addNode(QStringLiteral("output.build"), 600, 0);
         const QString output = effects.addNode(QStringLiteral("output.emit"), 900, 0);
