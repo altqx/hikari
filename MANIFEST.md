@@ -100,7 +100,7 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 | home/windows | release_screenshots_tests | home* | the README tile, same crop (out/w9ds/readme.py) |
 | home/node-effects | release_screenshots_tests | homeNodeEffectsMode | readme/node-effects crop 0,62–1600,731 → 1200×502 (Sprite Fright) |
 
-**Cropped like beta.4** (temp paths and toasts left out): customize/layout-menu 700×400, automation/help-open-user-folder 640×290, automation/automation-menu 860×316 (above the fixture's empty-name macros), automation/repeat-menu 700×330, all from the top left; customize/hotkey-capture cropped to the dialog (20,6–332,252).
+**Cropped like beta.4** (temp paths and toasts left out): customize/layout-menu 700×400, automation/help-open-user-folder 640×290, automation/automation-menu 860×316 (above the fixture's empty-name macros), automation/repeat-menu 700×330, all from the top left; customize/hotkey-capture cropped to the dialog (20,6–332,252); automation/automation-card cropped to 408×232, above the status bar.
 
 **Not taken:** automation/dependencycontrol-update keeps its beta.4 picture: DependencyControl installs only from its GitHub feed, and the shot runner has no network (#1640).
 

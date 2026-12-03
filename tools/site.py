@@ -125,7 +125,7 @@ for theme in ("light", "dark"):
         (1200, 502), Image.LANCZOS).save(dest / f"home/node-effects-{theme}.png")
 CROPS = {"customize/layout-menu": (700, 400), "automation/help-open-user-folder": (640, 290),
          "automation/automation-menu": (860, 316), "automation/repeat-menu": (700, 330),
-         "customize/hotkey-capture": (20, 6, 332, 252)}
+         "customize/hotkey-capture": (20, 6, 332, 252), "automation/automation-card": (408, 232)}
 for site, size in CROPS.items():
     for theme in ("light", "dark"):
         path = dest / f"{site}-{theme}.png"
