@@ -905,6 +905,9 @@ private slots:
     void karaokeRenderCostOnRayMv()
     {
         openKaraokeSong();
+        auto &controller = application->video();
+        QVERIFY(controller.session().seekFrame(kBetweenLinesFrame));
+        QTRY_VERIFY_WITH_TIMEOUT(controller.session().shownFrame() == std::optional<int>(kBetweenLinesFrame), 60000);
         QVERIFY(application->videoView().toggleRenderCost());
         QTRY_VERIFY(item("videoRenderCost") && item("videoRenderCost")->property("drawn").toBool());
         QTest::qWait(500);

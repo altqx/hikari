@@ -34230,9 +34230,10 @@ private slots:
         window->resize(size.value(0).toInt(), size.value(1).toInt());
         auto &effects = application->nodeEffects();
         QVERIFY(effects.newGraph());
-        const QString random = effects.addNode(QStringLiteral("math.random"), 0, 320);
+        const QString accel = effects.addNode(QStringLiteral("values.number"), 0, 320);
+        effects.setField(accel, QStringLiteral("value"), 2);
         const QString transform = effects.addNode(QStringLiteral("tags.transform"), 260, 320);
-        QVERIFY(effects.connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
+        QVERIFY(effects.connectPorts(accel, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
         const QString blur = effects.addNode(QStringLiteral("tags.tag"), 0, 480);
         effects.setField(blur, QStringLiteral("tag"), QStringLiteral("blur"));
         effects.setField(blur, QStringLiteral("value"), 3);
