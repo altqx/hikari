@@ -7,6 +7,7 @@
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/application/node_graph_library.h"
 #include "hikari/application/node_math.h"
+#include "hikari/application/node_random.h"
 #include "hikari/application/plugin_content.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/typesetting_graphs.h"
@@ -2209,4 +2210,154 @@ TEST(NodeEffectExport, TheMathSetExportsAsLuaAndFoldsConstants)
     const auto folded = exportTemplateLines(graphOf(calculateGraph(R"({"op": "wave_triangle", "a": 0.75, "c": 10})")), u8"g");
     ASSERT_TRUE(folded.has_value());
     EXPECT_TRUE(folded->back().text.contains(u8"\\fs5")) << narrow(folded->back().text);
+}
+
+TEST(NodeEffects, RandomGraphScopeMatchesAcrossLinesAndChangesWithSeed)
+{
+    using namespace node_random;
+    EXPECT_EQ(scope("graph"), Scope::Graph);
+    EXPECT_EQ(scope("line"), Scope::Line);
+    EXPECT_EQ(scope("unit"), Scope::Unit);
+    EXPECT_EQ(scope("element"), Scope::Element);
+    EXPECT_EQ(scope("other"), std::nullopt);
+    const std::pair<int, int> loopA{1, 1}, loopB{1, 2};
+    const Place a{1000, "line one", 1, 0, -1, -1, {&loopA, 1}};
+    const Place b{5000, "line two", 1, 3, -1, -1, {&loopB, 1}};
+    EXPECT_EQ(seed(Scope::Graph, a, 7, 2, "r"), seed(Scope::Graph, b, 7, 2, "r"));
+    EXPECT_NE(seed(Scope::Graph, a, 7, 2, "r"), seed(Scope::Graph, a, 8, 2, "r"));
+    EXPECT_NE(seed(Scope::Graph, a, 7, 2, "r"), seed(Scope::Graph, a, 7, 3, "r"));
+    EXPECT_NE(seed(Scope::Graph, a, 7, 2, "r"), seed(Scope::Graph, a, 7, 2, "r2"));
+    EXPECT_NE(seed(Scope::Line, a, 7, 2, "r"), seed(Scope::Line, b, 7, 2, "r"));
+    const Place a2{1000, "line one", 1, 1, -1, -1, {&loopA, 1}};
+    EXPECT_EQ(seed(Scope::Line, a, 7, 2, "r"), seed(Scope::Line, a2, 7, 2, "r"));
+    EXPECT_NE(seed(Scope::Unit, a, 7, 2, "r"), seed(Scope::Unit, a2, 7, 2, "r"));
+    const Place aLoop2{1000, "line one", 1, 0, -1, -1, {&loopB, 1}};
+    EXPECT_EQ(seed(Scope::Unit, a, 7, 2, "r"), seed(Scope::Unit, aLoop2, 7, 2, "r"));
+    EXPECT_NE(seed(Scope::Element, a, 7, 2, "r"), seed(Scope::Element, aLoop2, 7, 2, "r"));
+
+    const auto graphWith = [](std::int64_t graphSeed, std::string_view scopeName) {
+        return R"({"format": 1, "seed": )" + std::to_string(graphSeed) + R"(, "nodes": [
+            {"id": "syl", "type": "units.for_each"},
+            {"id": "r", "type": "math.random", "fields": {"min": 10, "max": 90, "scope": ")" +
+               std::string(scopeName) + R"("}},
+            {"id": "fs", "type": "tags.tag", "fields": {"tag": "fs"}},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "syl.units", "to": "emit.units"}, {"from": "r.value", "to": "fs.value"},
+            {"from": "fs.tags", "to": "emit.tags"}]})";
+    };
+    const auto graphLines = runOn(graphWith(7, "graph"));
+    ASSERT_GT(graphLines.size(), 10u);
+    std::set<double> sizes;
+    for (const std::string &l : graphLines)
+        sizes.insert(sizeOf(l));
+    EXPECT_EQ(sizes.size(), 1u);
+    const auto differentSeed = runOn(graphWith(8, "graph"));
+    EXPECT_NE(sizeOf(differentSeed.front()), *sizes.begin());
+    EXPECT_FALSE(exportTemplateLines(graphOf(graphWith(7, "graph")), u8"g").has_value());
+}
+
+TEST(NodeEffectsParticles, ScopeControlsWhetherLinesUnitsAndRepeatsShareParticles)
+{
+    const auto graphWith = [](std::string_view scopeName) {
+        return R"({"format": 1, "seed": 5, "nodes": [
+            {"id": "syl", "type": "units.for_each"},
+            {"id": "rep", "type": "units.repeat", "fields": {"count": 2}},
+            {"id": "spark", "type": "units.particles", "fields": {"count": 3, "width": 40, "height": 20, "scope": ")" +
+               std::string(scopeName) + R"("}},
+            {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos"}},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "syl.units", "to": "rep.units"}, {"from": "rep.units", "to": "spark.units"},
+            {"from": "spark.offset", "to": "pos.point"}, {"from": "spark.units", "to": "emit.units"},
+            {"from": "pos.tags", "to": "emit.tags"}]})";
+    };
+    const auto offsetsOf = [](const std::vector<std::string> &lines) {
+        std::set<std::string> unique;
+        for (const std::string &l : lines)
+            unique.insert(between(l, "\\pos(", ')'));
+        return unique;
+    };
+    const auto graphRun = runOn(graphWith("graph"));
+    const auto lineRun = runOn(graphWith("line"));
+    const auto unitRun = runOn(graphWith("unit"));
+    const auto elementRun = runOn(graphWith("element"));
+    ASSERT_EQ(graphRun.size(), 17u * 2u * 3u);
+    EXPECT_EQ(offsetsOf(graphRun).size(), 3u);
+    EXPECT_EQ(offsetsOf(lineRun).size(), 3u * 3u);
+    EXPECT_EQ(offsetsOf(unitRun).size(), 17u * 3u);
+    EXPECT_EQ(offsetsOf(elementRun).size(), 17u * 2u * 3u);
+    EXPECT_FALSE(exportTemplateLines(graphOf(graphWith("element")), u8"g").has_value());
+}
+
+TEST(NodeEffects, PiecesOfOneUnitShareTheirFrames)
+{
+    static FakeMeasure measure;
+    NodeEffectOptions options;
+    options.measure = &measure;
+    const std::string graph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "frames", "type": "units.frames", "fields": {"step": 33.333}},
+        {"id": "rep", "type": "units.repeat", "fields": {"count": 2}},
+        {"id": "t", "type": "time.retime", "fields": {"mode": "sylpct", "start_offset": 0, "end_offset": 50}},
+        {"id": "e1", "type": "output.emit", "fields": {"layer": 0}},
+        {"id": "e2", "type": "output.emit", "fields": {"layer": 1}}],
+      "wires": [
+        {"from": "syl.units", "to": "frames.units"}, {"from": "frames.units", "to": "rep.units"},
+        {"from": "rep.units", "to": "e1.units"}, {"from": "frames.start", "to": "e1.start"},
+        {"from": "frames.end", "to": "e1.end"},
+        {"from": "syl.units", "to": "e2.units"}, {"from": "t.start", "to": "e2.start"},
+        {"from": "t.end", "to": "e2.end"}]})";
+    const core::Document doc = fixtureWith(commentLine("graph g", graphText(graphOf(graph))));
+    const auto run = runDocumentGraph(doc, graphLineOf(doc, u8"g"), options);
+    ASSERT_TRUE(run);
+    ASSERT_FALSE(run->lines.empty());
+    std::vector<const core::LineRecord *> frameLines;
+    for (const core::LineRecord &l : run->lines) {
+        EXPECT_EQ(l.start.value.microseconds() % 10000, 0);
+        EXPECT_EQ(l.end.value.microseconds() % 10000, 0);
+        EXPECT_EQ(l.start.lexeme, core::legacy::assTimeText(l.start.value.microseconds() / 1000));
+        EXPECT_EQ(l.end.lexeme, core::legacy::assTimeText(l.end.value.microseconds() / 1000));
+        if (l.layer.value == 0)
+            frameLines.push_back(&l);
+    }
+    ASSERT_GE(frameLines.size(), 4u);
+    for (std::size_t i = 0; i + 1 < frameLines.size(); i += 2) {
+        EXPECT_EQ(frameLines[i]->start.value, frameLines[i + 1]->start.value);
+        EXPECT_EQ(frameLines[i]->end.value, frameLines[i + 1]->end.value);
+    }
+    EXPECT_EQ(frameLines[0]->end.value, frameLines[2]->start.value);
+}
+
+TEST(NodeEffects, RectangleClipDrawingsWriteAsRectanglesInEngineAndExport)
+{
+    const auto clipGraph = [](std::string_view tag, std::string_view shape, int scale = 1) {
+        return R"({"format": 1, "nodes": [
+            {"id": "syl", "type": "units.for_each"},
+            {"id": "s", "type": "drawings.shape", "fields": {"shape": ")" +
+               std::string(shape) + R"(", "scale": )" + std::to_string(scale) + R"(}},
+            {"id": "c", "type": "tags.tag", "fields": {"tag": ")" +
+               std::string(tag) + R"("}},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "syl.units", "to": "emit.units"}, {"from": "s.drawing", "to": "c.drawing"},
+            {"from": "c.tags", "to": "emit.tags"}]})";
+    };
+    const auto checkBoth = [&](std::string_view tag, std::string_view shape, int scale, std::string_view expected) {
+        const std::string g = clipGraph(tag, shape, scale);
+        const auto lines = runOn(g);
+        ASSERT_FALSE(lines.empty());
+        EXPECT_TRUE(lines.front().contains(expected)) << lines.front();
+        const auto exported = exportTemplateLines(graphOf(g), u8"g");
+        ASSERT_TRUE(exported.has_value());
+        EXPECT_TRUE(narrow(exported->back().text).contains(expected)) << narrow(exported->back().text);
+    };
+    checkBoth("clip", "m 0 0 l 10 0 10 20 0 20", 1, "\\clip(0,0,10,20)");
+    checkBoth("iclip", "m 10 20 l 5 20 0 20 0 0 10 0 10 20", 1, "\\iclip(0,0,10,20)");
+    checkBoth("clip", "m 0 0 l 20 0 20 40 0 40", 2, "\\clip(0,0,10,20)");
+    checkBoth("clip", "m 0 0 l 21 0 21 40 0 40", 2, "\\clip(2,m 0 0 l 21 0 21 40 0 40)");
+    checkBoth("clip", "m 0 0 l 10 0 5 10", 1, "\\clip(m 0 0 l 10 0 5 10)");
+    checkBoth("clip", "m 0 0 b 5 0 10 5 10 10 l 0 10", 1, "\\clip(m 0 0 b 5 0 10 5 10 10 l 0 10)");
+    checkBoth("clip", "m 0 0 l 10 0 10 10 0 10 m 20 0 l 30 0 30 10 20 10", 1,
+              "\\clip(m 0 0 l 10 0 10 10 0 10 m 20 0 l 30 0 30 10 20 10)");
 }

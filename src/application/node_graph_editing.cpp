@@ -649,11 +649,14 @@ const node_math::Operation *calculation(const GraphNode &node)
 
 bool readsInput(const GraphNode &node, std::string_view name)
 {
-    const node_math::Operation *operation = calculation(node);
-    if (!operation || name == "op")
+    const NodeSpec *spec = nodeSpec(node.type);
+    const FieldSpec *f = spec ? fieldSpec(*spec, name) : nullptr;
+    if (!f || !f->shownWhen)
         return true;
-    return (name == "ease" && operation->eased) ||
-           std::ranges::any_of(operation->inputs, [&](const node_math::OperationInput &i) { return i.port == name; });
+    const json::Json value = nodeField(node, f->shownWhen->field);
+    return std::ranges::any_of(f->shownWhen->values, [&](const json::Json &v) {
+        return v.isNumber() && value.isNumber() ? v.asNumber() == value.asNumber() : v == value;
+    });
 }
 
 std::string_view inputLabel(const GraphNode &node, std::string_view name)
