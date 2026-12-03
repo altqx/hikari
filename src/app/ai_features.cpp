@@ -177,11 +177,12 @@ AiFeatures::Ports AiFeatures::defaultPorts(const QString &userFolder, api::Api *
     ports.localSidecar = backends::ai::SidecarInstall{QStringLiteral("0.0.0-dev"), QStringLiteral(HIKARI_AI_LOCAL_RUNTIME),
                                                       QStringLiteral(HIKARI_AI_LOCAL_BUNDLE), {}};
 #else
-    ports.sidecarUpdater = [ai] {
-        return std::make_unique<backends::ai::AiSidecarUpdater>(
-            ai + QStringLiteral("/sidecar"),
-            backends::ai::SidecarCompat{backends::ai::kSidecarProtocolVersion, api::kApiVersion});
-    };
+    if (!userFolder.isEmpty())
+        ports.sidecarUpdater = [ai] {
+            return std::make_unique<backends::ai::AiSidecarUpdater>(
+                ai + QStringLiteral("/sidecar"),
+                backends::ai::SidecarCompat{backends::ai::kSidecarProtocolVersion, api::kApiVersion});
+        };
 #endif
     ports.autoUpdateOffByPolicy = [] {
         return aiAutoUpdateOffByPolicy(qEnvironmentVariable("HIKARI_AI_AUTO_UPDATE"),

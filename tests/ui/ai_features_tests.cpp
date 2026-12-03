@@ -204,6 +204,11 @@ TEST_F(AiFeaturesTest, AProfileThatNeverSetAiOffKeepsItOnOnlyWithTheComponentOrA
     EXPECT_TRUE(settings.boolean(app::AiFeatures::kOffSetting));
 }
 
+TEST_F(AiFeaturesTest, WithoutAUserFolderNoComponentIsKeptOrFetched)
+{
+    EXPECT_FALSE(app::AiFeatures::defaultPorts({}, nullptr, {}).sidecarUpdater);
+}
+
 TEST_F(AiFeaturesTest, ResettingAiOffTurnsAiOffAtOnceAndTheNextStartSettlesItAgain)
 {
     publish(QStringLiteral("1.1.0"));
