@@ -90,6 +90,8 @@ constexpr NodeText kNodes[] = {
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "a and b combined, each filled as libass fills it: unite, subtract (b taken away from a), intersect, or exclude (what only one of them covers). Each one’s \\p scale is kept; the result is at \\p1.")},
     {"text.join", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Join"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "The units of the current line joined: each one’s tags as an override block, then its text (unwired, the unit’s own).")},
+    {"output.build", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Build"),
+     QT_TRANSLATE_NOOP("HikariSub.Nodes", "Gathers pieces into one line, spanning from the earliest piece start to the latest piece end. Unwired piece text uses the Emit’s unit text.")},
     {"output.emit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Emit"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "One line per unit: the source line with these times, Layer, tags and text (or drawing), Effect “fx <graph name>”. Unwired times are the source line’s. Lines come in the templater’s order: Line units first, then by syllable, then by `order`.")},
     {"groups.group", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Group"),
@@ -189,6 +191,9 @@ constexpr FieldText kFields[] = {
     {"drawings.shape", "scale", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The \\p scale.")},
     {"drawings.combine", "op", QT_TRANSLATE_NOOP("HikariSub.Nodes", "How to combine them.")},
     {"text.join", "unit_text", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The unit’s text while no text is wired: without tags, with them, or none.")},
+    {"output.build", "per", QT_TRANSLATE_NOOP("HikariSub.Nodes", "What one built line holds: every piece from the source line, or one unit’s pieces.")},
+    {"output.build", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "What “Each piece” means for Random and Particles under this Build.")},
+    {"output.build", "seed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the graph’s seed for nodes under this Build.")},
     {"output.emit", "when", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Write the line.")},
     {"output.emit", "layer", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Its layer.")},
     {"output.emit", "order", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Its place among the emits for one unit; ties keep graph order.")},
@@ -302,6 +307,14 @@ constexpr ChoiceText kChoices[] = {
     {"units.particles", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
     //: A Particles node's scope choice in the Node panel: one layout per generated piece
     {"units.particles", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
+    //: A Build node's scope choice in the Node panel: one value for the whole graph run
+    {"output.build", "scope", "graph", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The graph’s seed")},
+    //: A Build node's scope choice in the Node panel: one value per built line
+    {"output.build", "scope", "line", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each line")},
+    //: A Build node's scope choice in the Node panel: one value per unit (syllable, character or furigana)
+    {"output.build", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
+    //: A Build node's scope choice in the Node panel: one value per generated piece
+    {"output.build", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
 };
 
 QString translated(const char *text)

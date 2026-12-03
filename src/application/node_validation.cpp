@@ -124,7 +124,17 @@ bool isLoopNode(std::string_view type)
 
 bool needsUnits(std::string_view type)
 {
-    return isLoopNode(type) || type == "text.join" || type == "output.emit";
+    return isLoopNode(type) || type == "text.join" || type == "output.build" || type == "output.emit";
+}
+
+int sourceStage(const GraphNode &node, std::string_view port)
+{
+    return node.type == "output.build" && port == "units" ? 1 : 0;
+}
+
+int targetStage(const GraphNode &node, std::string_view port)
+{
+    return node.type == "output.build" && port != "units" ? 1 : 0;
 }
 constexpr std::string_view kLuaTypes[] = {"Number", "Text", "Colour", "Alpha", "Time", "Point", "Bool", "Tags"};
 
@@ -283,33 +293,55 @@ struct Flow {
 
     std::set<std::string> chainFrom(const std::string &node) const
     {
-        std::set<std::string> chain;
-        for (std::optional<GraphEnd> at = feeding(node, "units"); at && chain.insert(at->node).second;)
-            at = feeding(at->node, "units");
+        std::set<std::string> chain, seen;
+        bool collapsed = false;
+        for (std::optional<GraphEnd> at = feeding(node, "units"); at && seen.insert(at->node).second;
+             at = feeding(at->node, "units")) {
+            const GraphNode *src = byId.at(at->node);
+            if (src->type == "output.build") {
+                if (nodeField(*src, "per") != Json("unit"))
+                    break;
+                collapsed = true;
+                continue;
+            }
+            if (!collapsed || src->type == "units.for_each")
+                chain.insert(at->node);
+        }
         return chain;
     }
 
     bool cycles()
     {
-        std::map<std::string, int> state;
-        std::function<bool(const std::string &)> visit = [&](const std::string &id) {
-            int &s = state[id];
+        using Vertex = std::pair<std::string, int>;
+        std::map<Vertex, int> state;
+        std::function<bool(const Vertex &)> visit = [&](const Vertex &v) {
+            int &s = state[v];
             if (s == 1) {
-                problems.push_back({id, {}, "is wired into a loop"});
+                problems.push_back({v.first, {}, "is wired into a loop"});
                 return true;
             }
             if (s == 2)
                 return false;
             s = 1;
-            for (const GraphWire &w : graph.wires)
-                if (w.to.node == id && visit(w.from.node))
+            const GraphNode *node = byId.at(v.first);
+            if (v.second == 1 && node->type == "output.build" && visit({v.first, 0}))
+                return true;
+            for (const GraphWire &w : graph.wires) {
+                if (w.to.node != v.first || targetStage(*node, w.to.port) != v.second)
+                    continue;
+                const GraphNode *from = byId.at(w.from.node);
+                if (visit({w.from.node, sourceStage(*from, w.from.port)}))
                     return true;
-            state[id] = 2;
+            }
+            state[v] = 2;
             return false;
         };
-        for (const GraphNode &node : graph.nodes)
-            if (visit(node.id))
+        for (const GraphNode &node : graph.nodes) {
+            if (visit({node.id, 0}))
                 return true;
+            if (node.type == "output.build" && visit({node.id, 1}))
+                return true;
+        }
         return false;
     }
 
@@ -320,7 +352,7 @@ struct Flow {
         if (!from || from->port == "units" || !seen.emplace(consumer, std::string(port)).second)
             return;
         const GraphNode *source = byId.at(from->node);
-        if (isDomainNode(*source)) {
+        if (isDomainNode(*source) || source->type == "output.build") {
             if (!domain.contains(source->id))
                 problems.push_back({consumer, std::string(port),
                                     "reads " + source->id + "." + from->port + " outside its units"});
@@ -336,10 +368,12 @@ struct Flow {
     void scopes()
     {
         for (const GraphNode &node : graph.nodes) {
-            const bool own = node.type == "output.emit" || node.type == "text.join";
+            const bool own = node.type == "output.emit" || node.type == "output.build" || node.type == "text.join";
             if (!own && !isLoopNode(node.type))
                 continue;
             std::set<std::string> domain = chainFrom(node.id);
+            if (node.type == "output.build")
+                domain.insert(node.id);
             const auto ports = nodePorts(node);
             std::set<std::pair<std::string, std::string>> seen;
             for (const PortSpec &in : ports->inputs)
@@ -349,6 +383,44 @@ struct Flow {
     }
 };
 
+}
+
+bool wireMakesLoop(const NodeGraph &graph, const GraphWire &wire)
+{
+    std::map<std::string, const GraphNode *, std::less<>> byId;
+    for (const GraphNode &n : graph.nodes)
+        byId.emplace(n.id, &n);
+    const auto fromIt = byId.find(wire.from.node), toIt = byId.find(wire.to.node);
+    if (fromIt == byId.end() || toIt == byId.end())
+        return false;
+    using Vertex = std::pair<std::string, int>;
+    const Vertex goal{wire.from.node, sourceStage(*fromIt->second, wire.from.port)};
+    const Vertex start{wire.to.node, targetStage(*toIt->second, wire.to.port)};
+    std::set<Vertex> reached;
+    std::function<bool(const Vertex &)> downstream = [&](const Vertex &v) {
+        if (v == goal)
+            return true;
+        if (!reached.insert(v).second)
+            return false;
+        const auto cur = byId.find(v.first);
+        if (cur == byId.end())
+            return false;
+        if (v.second == 0 && cur->second->type == "output.build" && downstream({v.first, 1}))
+            return true;
+        for (const GraphWire &w : graph.wires) {
+            if (w.from.node != v.first)
+                continue;
+            if (w.to.node == wire.to.node && w.to.port == wire.to.port)
+                continue;
+            if (sourceStage(*cur->second, w.from.port) != v.second)
+                continue;
+            const auto next = byId.find(w.to.node);
+            if (next != byId.end() && downstream({w.to.node, targetStage(*next->second, w.to.port)}))
+                return true;
+        }
+        return false;
+    };
+    return downstream(start);
 }
 
 std::vector<GraphProblem> validateGraph(const NodeGraph &graph)

@@ -476,7 +476,7 @@ private slots:
     {
         const QStringList expected{QStringLiteral("The graph\u2019s seed"), QStringLiteral("Each line"),
                                    QStringLiteral("Each unit"), QStringLiteral("Each piece")};
-        for (const char *type : {"math.random", "units.particles"}) {
+        for (const char *type : {"math.random", "units.particles", "output.build"}) {
             const QString node = controller().addNode(QString::fromLatin1(type), 0, 0);
             controller().setSelection({node});
             showPanel();

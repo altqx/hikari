@@ -15,8 +15,9 @@ ColumnLayout {
     readonly property int controlHeight: onCard ? Theme.smallControlHeight : Theme.controlHeight
     property real labelWidth: 80
     property real trailWidth: 0
+    readonly property bool showsNewSeed: editor.random && editor.name === "seed" && !editor.wired
     readonly property real naturalTrailWidth: Math.max(rangeLabel.shows ? rangeLabel.implicitWidth : 0,
-                                                       newSeed.visible ? newSeed.implicitWidth : 0)
+                                                       showsNewSeed ? newSeed.implicitWidth : 0)
     property font labelFont: Qt.application.font
     property font valueFont: Qt.application.font
     property font monoFont: Qt.application.font
@@ -186,7 +187,7 @@ ColumnLayout {
                 id: newSeed
                 objectName: "nodeNewSeed"
                 anchors.verticalCenter: parent.verticalCenter
-                visible: editor.random && editor.name === "seed" && !editor.wired
+                visible: editor.showsNewSeed
                 iconRole: "refresh"
                 text: qsTr("New seed")
                 enabled: editor.editable

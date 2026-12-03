@@ -15775,6 +15775,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">병합</translation>
     </message>
     <message>
+        <source>Build</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Gathers pieces into one line, spanning from the earliest piece start to the latest piece end. Unwired piece text uses the Emit’s unit text.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Emit</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16083,6 +16091,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>What one built line holds: every piece from the source line, or one unit’s pieces.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What “Each piece” means for Random and Particles under this Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added to the graph’s seed for nodes under this Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Its place among the emits for one unit; ties keep graph order.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16267,28 +16287,36 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>The graph’s seed</source>
         <extracomment>A Random node&apos;s scope choice in the Node panel: one value for the whole graph run
 ----------
-A Particles node&apos;s scope choice in the Node panel: one layout for the whole graph run</extracomment>
+A Particles node&apos;s scope choice in the Node panel: one layout for the whole graph run
+----------
+A Build node&apos;s scope choice in the Node panel: one value for the whole graph run</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Each line</source>
         <extracomment>A Random node&apos;s scope choice in the Node panel: one value per subtitle line
 ----------
-A Particles node&apos;s scope choice in the Node panel: one layout per subtitle line</extracomment>
+A Particles node&apos;s scope choice in the Node panel: one layout per subtitle line
+----------
+A Build node&apos;s scope choice in the Node panel: one value per built line</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Each unit</source>
         <extracomment>A Random node&apos;s scope choice in the Node panel: one value per unit (syllable, character or furigana)
 ----------
-A Particles node&apos;s scope choice in the Node panel: one layout per unit (syllable, character or furigana)</extracomment>
+A Particles node&apos;s scope choice in the Node panel: one layout per unit (syllable, character or furigana)
+----------
+A Build node&apos;s scope choice in the Node panel: one value per unit (syllable, character or furigana)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Each piece</source>
         <extracomment>A Random node&apos;s scope choice in the Node panel: one value per generated piece
 ----------
-A Particles node&apos;s scope choice in the Node panel: one layout per generated piece</extracomment>
+A Particles node&apos;s scope choice in the Node panel: one layout per generated piece
+----------
+A Build node&apos;s scope choice in the Node panel: one value per generated piece</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>

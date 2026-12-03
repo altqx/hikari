@@ -353,6 +353,17 @@ std::vector<NodeSpec> makeCatalogue()
                  {port("text", Text)},
                  {choice("unit_text", {"stripped", "raw", "none"},
                          "The unit's text while no text is wired: without tags, with them, or none.")}});
+    c.push_back({"output.build", "output",
+                 "Gathers pieces into one Line, spanning from the earliest piece start to the latest piece end. "
+                 "Unwired piece text uses the Emit's unit text.",
+                 {port("units", Units), port("tags", Tags), port("text", Text), port("drawing", Drawing)},
+                 {port("units", Units), port("piece_start", Time), port("piece_end", Time)},
+                 {choice("per", {"line", "unit"},
+                         "What one built Line holds: every piece from the source Line, or one unit's pieces."),
+                  choice("scope", {"graph", "line", "unit", "element"},
+                         "What \"Each piece\" means for Random and Particles under this Build.",
+                         "element"),
+                  field("seed", FieldKind::Integer, Json(0), "Added to the graph's seed for nodes under this Build.")}});
     c.push_back({"output.emit", "output",
                  "One Line per unit: the source Line with these times, Layer, tags and text (or drawing), Effect "
                  "\"fx <graph name>\". Unwired times are the source Line's. Lines come in the templater's order: "
