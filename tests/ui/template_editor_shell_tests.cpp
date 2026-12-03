@@ -697,6 +697,17 @@ private slots:
         shoot(QStringLiteral("trust"));
         editor().trustDocument();
         QTRY_VERIFY_WITH_TIMEOUT(editor().videoPreview(), 20'000);
+        QTest::qWait(800);
+        for (const char *code : {"light", "dark"}) {
+            settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
+            QTest::qWait(400);
+            QQuickItem *video = item(QStringLiteral("videoPanel"));
+            QVERIFY(video);
+            const qreal dpr = window->effectiveDevicePixelRatio();
+            const QRectF r = video->mapRectToScene(QRectF(0, 0, video->width(), video->height()));
+            QVERIFY(window->grabWindow().copy(QRectF(r.topLeft() * dpr, r.size() * dpr).toRect())
+                        .save(out + QStringLiteral("/template-video-") + QLatin1String(code) + QStringLiteral(".png")));
+        }
         for (const QVariant &v : editor().templates())
             if (v.toMap().value(QStringLiteral("effect")).toString().startsWith(QStringLiteral("template syl"))) {
                 editor().setCurrent(v.toMap().value(QStringLiteral("id")).toULongLong());
@@ -937,10 +948,7 @@ private slots:
         auto *sparkles = item(QStringLiteral("templatePreset_6"));
         QVERIFY(sparkles);
         QTRY_VERIFY(sparkles->isVisible() && sparkles->width() > 0);
-        QTest::mouseMove(sparkles->window(), sparkles->mapToScene(QPointF(sparkles->width() / 2, sparkles->height() / 2))
-                                                 .toPoint());
-        // MUST KILL: fixed 1500 ms wait for the description's tooltip
-        QTest::qWait(1500);
+        QTest::qWait(500);
         shoot(QStringLiteral("presets-menu"));
         QVERIFY(QMetaObject::invokeMethod(sparkles, "triggered"));
         QTRY_VERIFY(!menu->property("opened").toBool() || QMetaObject::invokeMethod(menu, "close"));
