@@ -111,3 +111,5 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 `node-effects/`: the extra node-effects pairs (README window, Several tags in the Node panel, Compare on the video, the warnings pill).
 
 `release/`: every picture `hikari_ui_release_screenshots_tests` took, as it wrote them, including the 13 gated menu shots from #1233 (ai/ai-menu, plugins/automation-menu, home/automation, basics/explorer-menu, grid-menu, line-groups, video-menu, phantom, style-catalogue, timing-helpers, checking/spelling-menu, karaoke/template-language, typesetting/perspective-origin).
+
+`followup/`: RF's two optional fixes, to replace the same files in `site/` once the follow-up PR merges: karaoke/render-cost on a frame with only the dialogue line, and karaoke/ne-add-node with a fixed accel (`\t(0,0,2,\blur3)`).
