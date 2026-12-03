@@ -330,6 +330,7 @@ public:
     // Why the selected nodes refuse `value` for `field`, such as "Between 10 and 400", or empty.
     Q_INVOKABLE QString fieldRefusal(const QString &field, const QVariant &value) const;
     Q_INVOKABLE QString nodeFieldRefusal(const QString &node, const QString &field, const QVariant &value) const;
+    Q_INVOKABLE QVariantMap tagFieldMeta(const QString &tag) const;
     // Sets the field on every selected node as one edit, unless fieldRefusal refuses it.
     Q_INVOKABLE bool setSelectedField(const QString &field, const QVariant &value);
     // Takes the field off every selected node, so each node's default applies.

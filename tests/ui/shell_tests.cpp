@@ -33487,6 +33487,7 @@ private:
             return std::nullopt;
         out.tag = effects.addNode(QStringLiteral("tags.tag"), 0, 0);
         effects.setSelection({out.tag});
+        effects.setSelectedField(QStringLiteral("tag"), QStringLiteral("pos"));
         effects.commit();
         return out;
     }

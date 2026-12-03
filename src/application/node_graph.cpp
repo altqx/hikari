@@ -1,4 +1,5 @@
 #include "hikari/application/node_graph.h"
+#include "hikari/application/node_tags.h"
 
 #include "hikari/core/ass_save.h"
 
@@ -446,6 +447,27 @@ std::expected<NodePorts, GraphProblem> nodePorts(const GraphNode &node)
         if (it == kTypes.end())
             return std::unexpected(problem(node.id, "type", "is not a type Choose offers"));
         ports.outputs = {{"value", it->second}};
+    } else if (node.type == "tags.tags") {
+        const Json rows = nodeField(node, "tags");
+        if (!rows.isArray())
+            return std::unexpected(problem(node.id, "tags", "is not a list"));
+        std::set<std::string> seen{"before"};
+        for (const Json &row : rows.asArray()) {
+            if (!row.isObject())
+                return std::unexpected(problem(node.id, "tags", "holds a row that is not an object"));
+            const Json *tag = row.find("tag");
+            const Json *asInput = row.find("input");
+            if (!tag || !tag->isString() || !nodeTagSpec(tag->asString()))
+                return std::unexpected(problem(node.id, "tags", "holds an unknown tag"));
+            if (asInput && !asInput->isBool())
+                return std::unexpected(problem(node.id, "tags", "has an input flag that is not true or false"));
+            if (asInput && asInput->asBool()) {
+                const std::string &name = tag->asString();
+                if (!seen.insert(name).second)
+                    return std::unexpected(problem(node.id, name, "is shown as an input twice"));
+                ports.inputs.push_back({name, nodeTagPortType(name)});
+            }
+        }
     } else if (node.type == "lua.code") {
         auto in = portsOf(node, "inputs");
         if (!in)

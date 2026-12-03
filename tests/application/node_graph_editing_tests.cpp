@@ -135,9 +135,21 @@ TEST(NodeGraphEditing, CalculateShowsOnlyTheInputsItsOperationReads)
     calc.fields["op"] = json::Json("ease");
     EXPECT_EQ(inputLabel(calc, "a"), "t");
     EXPECT_EQ(fieldNames(), (std::vector<std::string>{"op", "ease"}));
-    const GraphNode tag{"t", "tags.tag"};
+    const GraphNode fade{"f", "tags.fade"};
+    EXPECT_TRUE(readsInput(fade, "in"));
+    EXPECT_EQ(inputLabel(fade, "in"), "in");
+    GraphNode tag{"t", "tags.tag"};
+    EXPECT_TRUE(readsInput(tag, "value"));
+    EXPECT_FALSE(readsInput(tag, "point"));
+    tag.fields["tag"] = json::Json("pos");
     EXPECT_TRUE(readsInput(tag, "point"));
+    EXPECT_FALSE(readsInput(tag, "value"));
     EXPECT_EQ(inputLabel(tag, "point"), "point");
+    tag.fields["tag"] = json::Json("clip");
+    EXPECT_TRUE(readsInput(tag, "point") && readsInput(tag, "point2") && readsInput(tag, "drawing"));
+    tag.fields["tag"] = json::Json("fade");
+    EXPECT_TRUE(readsInput(tag, "fade"));
+    EXPECT_FALSE(readsInput(tag, "value"));
 
     PluginNode plugin{"example.cond", "Example", "Conditional", "", {}};
     plugin.spec.id = pluginNodeType("example.cond", "cond");

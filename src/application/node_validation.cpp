@@ -1,4 +1,5 @@
 #include "hikari/application/node_graph.h"
+#include "hikari/application/node_tags.h"
 
 #include <algorithm>
 #include <cmath>
@@ -96,6 +97,39 @@ std::optional<std::string> listProblem(const GraphNode &node)
                 return "holds a value that is not a colour as #RRGGBB";
         return std::nullopt;
     }
+    if (node.type == "tags.tag") {
+        if (const Json *fade = node.fields.find("fade"))
+            return nodeTagValueProblem(*nodeTagSpec("fade"), *fade);
+        return std::nullopt;
+    }
+    if (node.type == "tags.tags") {
+        const Json rows = nodeField(node, "tags");
+        for (const Json &row : rows.asArray()) {
+            if (!row.isObject())
+                return "holds a row that is not an object";
+            for (const Json::Member &m : row.asObject())
+                if (m.key != "tag" && m.key != "value" && m.key != "input")
+                    return "has an unknown key \"" + m.key + "\"";
+            const Json *tag = row.find("tag");
+            if (!tag || !tag->isString())
+                return "holds a row without a tag";
+            const TagSpec *spec = nodeTagSpec(tag->asString());
+            if (!spec)
+                return "holds an unknown tag \"" + tag->asString() + "\"";
+            if (const Json *asInput = row.find("input"); asInput && !asInput->isBool())
+                return "has an input flag that is not true or false";
+            const Json *val = row.find("value");
+            if (!val) {
+                const Json *asInput = row.find("input");
+                if (asInput && asInput->isBool() && asInput->asBool())
+                    continue;
+                return "holds a row without a value";
+            }
+            if (auto why = nodeTagValueProblem(*spec, *val))
+                return tag->asString() + " " + *why;
+        }
+        return std::nullopt;
+    }
     if (node.type != "values.choose")
         return std::nullopt;
     const Json values = nodeField(node, "values");
@@ -177,7 +211,12 @@ struct Level {
             if (!fieldsOk)
                 continue;
             if (auto why = listProblem(node))
-                add(id, node.type == "values.choose" ? "values" : "colours", *why);
+                add(id,
+                    node.type == "values.choose" ? "values"
+                    : node.type == "tags.tag"    ? "fade"
+                    : node.type == "tags.tags"   ? "tags"
+                                                 : "colours",
+                    *why);
             if (node.type == "groups.input" || node.type == "groups.output") {
                 if (!inGroup)
                     add(id, {}, "belongs inside a group");
