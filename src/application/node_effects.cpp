@@ -2,6 +2,7 @@
 #include "hikari/application/node_tags.h"
 
 #include "node_effects_build.h"
+#include "node_source_tags.h"
 
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
@@ -76,7 +77,7 @@ int lineAlignment(const karaoke_layout::Line &line, const karaoke_layout::StyleI
 }
 
 enum class Kind {
-    ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, Number, Text, Colour, Point, Choose, Calculate, Compare, Progress, Random,
+    ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, SourceTags, Number, Text, Colour, Point, Choose, Calculate, Compare, Progress, Random,
     Retime, Stagger, Tag, Tags, Move, Fade, Transform, Gradient, Shape, TextShape, CombineShapes, AudioPeaks, Join, Build, Emit, Lua
 };
 
@@ -84,7 +85,7 @@ const std::map<std::string, Kind, std::less<>> kKinds{
     {"units.for_each", Kind::ForEach}, {"units.repeat", Kind::Repeat},     {"units.frames", Kind::Frames},
     {"units.clip_gradient", Kind::ClipGradient}, {"units.array", Kind::Array}, {"units.particles", Kind::Particles},
     {"units.highlights", Kind::Highlights}, {"units.inline_fx", Kind::InlineFx},
-    {"units.info", Kind::Info},        {"values.number", Kind::Number},    {"values.text", Kind::Text},
+    {"units.info", Kind::Info},        {"units.source_tags", Kind::SourceTags}, {"values.number", Kind::Number},    {"values.text", Kind::Text},
     {"values.colour", Kind::Colour},   {"values.point", Kind::Point},      {"values.choose", Kind::Choose},
     {"math.calculate", Kind::Calculate}, {"math.compare", Kind::Compare},  {"math.progress", Kind::Progress},
     {"math.random", Kind::Random},     {"time.retime", Kind::Retime},      {"time.stagger", Kind::Stagger},
@@ -406,6 +407,7 @@ struct CNode {
     std::string mode;
     bool flag = false;
     bool relative = false;
+    bool keepTags = false;
     double number = 0;
     std::string text;
     struct TagRow {
@@ -491,6 +493,7 @@ Compiled compile(const NodeGraph &flat)
         case Kind::ForEach:
             n.mode = text("unit");
             n.flag = nodeField(g, "skip_blank").asBool();
+            n.keepTags = nodeField(g, "keep_tags").asBool();
             c.chars = c.chars || n.mode == "char";
             c.furi = c.furi || n.mode == "furi";
             break;
@@ -641,6 +644,7 @@ Compiled compile(const NodeGraph &flat)
         case Kind::Highlights:
         case Kind::InlineFx:
         case Kind::Info:
+        case Kind::SourceTags:
         case Kind::AudioPeaks:
         case Kind::Retime:
         case Kind::Lua:
@@ -723,6 +727,7 @@ struct Element {
     const node_build::BuiltLine *built = nullptr;
     int pieceOwner = kUnwired;
     std::optional<std::pair<double, double>> pieceSpan;
+    bool keepTags = false;
 };
 
 using Memo = std::vector<std::optional<NodeValue>>;
@@ -805,6 +810,7 @@ private:
             for (std::size_t i = 0; i < all.size(); ++i) {
                 all[i].index = static_cast<int>(i) + 1;
                 all[i].count = static_cast<int>(all.size());
+                all[i].keepTags = n.keepTags;
             }
             return all;
         }
@@ -1139,7 +1145,7 @@ private:
         if (cache[slot])
             return *cache[slot];
         NodeValue v = compute(node, port, e, memo);
-        if (n.kind != Kind::Info)
+        if (n.kind != Kind::Info && n.kind != Kind::SourceTags)
             cache[slot] = v;
         if (m_trace && port < static_cast<int>(n.ports.outputs.size()))
             m_trace->values[n.graph->id].try_emplace(n.ports.outputs[static_cast<std::size_t>(port)].name, v);
@@ -1148,6 +1154,8 @@ private:
 
     NodeValue compute(int node, int port, const Element &e, Memo &memo);
     NodeValue info(std::string_view port, const Element &e) const;
+    std::string sourceTagsOf(const Element &e) const;
+    NodeValue sourceTag(std::string_view port, const Element &e) const;
     NodeValue join(int node, const Element &e);
     std::vector<Element> build(int node);
     NodeValue lua(int node, int port, const Element &e, Memo &memo);
@@ -1232,13 +1240,68 @@ NodeValue Evaluator::info(std::string_view port, const Element &e) const
     return kFields.at(port)(u, l, s, m_line);
 }
 
+std::string Evaluator::sourceTagsOf(const Element &e) const
+{
+    const auto unit = e.kind == UnitKind::Line ? node_source_tags::SourceUnit::Line
+                    : e.kind == UnitKind::Char ? node_source_tags::SourceUnit::Char
+                    : e.kind == UnitKind::Furi ? node_source_tags::SourceUnit::Furi
+                                               : node_source_tags::SourceUnit::Syl;
+    const std::string_view sylRaw =
+        e.syl >= 0 && static_cast<std::size_t>(e.syl) < m_line.syls.size() ? m_line.syls[e.syl].raw : std::string_view();
+    std::size_t charOffset = 0;
+    if (e.kind == UnitKind::Char && e.syl >= 0 && static_cast<std::size_t>(e.syl) < m_line.chars.size())
+        for (int i = 0; i < e.ch && static_cast<std::size_t>(i) < m_line.chars[e.syl].size(); ++i)
+            charOffset += m_line.chars[e.syl][i].text.size();
+    return node_source_tags::unitSourceTags(m_line.macro.text, unit, e.syl, sylRaw, charOffset);
+}
+
+NodeValue Evaluator::sourceTag(std::string_view port, const Element &e) const
+{
+    const Unit &u = unitOf(e);
+    const node_source_tags::SourceTagValues v =
+        node_source_tags::readSourceTags(sourceTagsOf(e), *m_line.style, u.x, u.y);
+    if (port == "position")
+        return v.position;
+    if (port == "origin")
+        return v.origin;
+    if (port == "primary")
+        return v.primary;
+    if (port == "secondary")
+        return v.secondary;
+    if (port == "outline")
+        return v.outline;
+    if (port == "back")
+        return v.back;
+    if (port == "primary_alpha")
+        return v.primaryAlpha;
+    if (port == "secondary_alpha")
+        return v.secondaryAlpha;
+    if (port == "outline_alpha")
+        return v.outlineAlpha;
+    if (port == "back_alpha")
+        return v.backAlpha;
+    if (port == "size")
+        return v.size;
+    if (port == "scale_x")
+        return v.scaleX;
+    if (port == "scale_y")
+        return v.scaleY;
+    if (port == "rotation")
+        return v.rotation;
+    if (port == "alignment")
+        return v.alignment;
+    return v.hasPosition;
+}
+
 NodeValue Evaluator::join(int node, const Element &)
 {
     const CNode &n = m_c.nodes[node];
     std::string out;
     for (const Element &sub : expand(n.inputs[n.in("units")].node)) {
         Memo memo(static_cast<std::size_t>(m_c.slots));
-        const std::string tags = get<NodeTags>(node, "tags", sub, memo).text;
+        std::string tags = get<NodeTags>(node, "tags", sub, memo).text;
+        if (sub.keepTags)
+            tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(sub), tags);
         if (!tags.empty())
             out += "{" + tags + "}";
         if (wired(node, "text"))
@@ -1326,6 +1389,8 @@ std::vector<Element> Evaluator::build(int node)
             Memo &memo = memos[k];
             node_build::BuiltPiece bp;
             bp.tags = get<NodeTags>(node, "tags", pe, memo).text;
+            if (pe.keepTags)
+                bp.tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(pe), bp.tags);
             if (wired(node, "text")) {
                 bp.hasExplicitText = true;
                 bp.text = get<std::string>(node, "text", pe, memo);
@@ -1426,6 +1491,8 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
     }
     case Kind::Info:
         return info(n.ports.outputs[port].name, e);
+    case Kind::SourceTags:
+        return sourceTag(n.ports.outputs[port].name, e);
     case Kind::Number:
     case Kind::Text:
     case Kind::Colour:
@@ -1854,6 +1921,8 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
         } else if (n.mode != "none") {
             text = n.mode == "raw" ? unitOf(e).raw : unitOf(e).text;
         }
+        if (e.keepTags && !formattedBuilt)
+            tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(e), tags);
         MacroDialogueLine d = m_line.macro;
         d.id = 0;
         d.generatedFrom = m_line.macro.id;
@@ -2452,6 +2521,8 @@ private:
             return refuse(i, "gives its units only to an Emit");
         case Kind::Info:
             return info(i, name, ctx);
+        case Kind::SourceTags:
+            return refuse(i, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
         case Kind::Number:
         case Kind::Text:
         case Kind::Colour:
@@ -2900,6 +2971,8 @@ private:
         u.forEach = at;
         u.unit = node(at).mode;
         u.skipBlank = node(at).flag;
+        if (node(at).keepTags)
+            return refuse(at, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
         if (u.unit == "line" && highlights != kUnwired)
             return refuse(highlights, "gives a Line's highlights, which a line template can't");
         if (u.unit == "line" && inlineFx != kUnwired)
@@ -2982,6 +3055,8 @@ private:
                 const int syls = wire(j, "units").node;
                 if (syls == kUnwired || node(syls).kind != Kind::ForEach || node(syls).mode != "syl" || node(syls).flag)
                     return refuse(j, "joins something other than every syllable of the Line");
+                if (node(syls).keepTags)
+                    return refuse(syls, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
                 if (wired(j, "text"))
                     return refuse(j, "joins text of its own, which a line template can't");
                 auto jtags = get<NodeTags>(j, "tags", Context{Scope::Unit, units->loop});
