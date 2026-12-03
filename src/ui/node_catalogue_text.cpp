@@ -21,6 +21,14 @@ struct CategoryText {
     const char *category, *title;
 };
 
+struct OperationNote {
+    const char *op, *note;
+};
+
+struct ChoiceText {
+    const char *type, *field, *value, *title;
+};
+
 constexpr NodeText kNodes[] = {
     {"units.for_each", QT_TRANSLATE_NOOP("HikariSub.Nodes", "For each"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit of every karaoke line the graph applies to: the line itself, its syllables, their characters or the furigana. Blank units (no duration or only spaces) can be skipped.")},
@@ -51,7 +59,7 @@ constexpr NodeText kNodes[] = {
     {"values.choose", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Choose"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "One of a list of values by its place (from 1); places past the end wrap around.")},
     {"math.calculate", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Calculate"),
-     QT_TRANSLATE_NOOP("HikariSub.Nodes", "Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); sine and cosine take a in degrees and round to millionths. One-input operations use a.")},
+     QT_TRANSLATE_NOOP("HikariSub.Nodes", "Works out a number from its inputs. Op picks how.")},
     {"math.compare", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Compare"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "Whether a stands in that relation to b.")},
     {"math.progress", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Progress"),
@@ -116,6 +124,7 @@ constexpr FieldText kFields[] = {
     {"units.particles", "area", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area they spread over.")},
     {"units.particles", "width", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area’s width.")},
     {"units.particles", "height", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area’s height.")},
+    {"units.particles", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "One layout for the whole run, per line, per unit (the same across repeats and frames) or per piece.")},
     {"units.particles", "seed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the graph’s seed.")},
     {"audio.peaks", "start", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The span’s start; null: the unit’s start.")},
     {"audio.peaks", "end", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The span’s end; null: the unit’s end.")},
@@ -132,6 +141,12 @@ constexpr FieldText kFields[] = {
     {"math.calculate", "op", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The operation.")},
     {"math.calculate", "a", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The first operand.")},
     {"math.calculate", "b", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The second operand.")},
+    {"math.calculate", "c", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The third operand.")},
+    {"math.calculate", "d", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The fourth operand.")},
+    {"math.calculate", "e", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The fifth operand.")},
+    {"math.calculate", "p", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The first point.")},
+    {"math.calculate", "q", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The second point.")},
+    {"math.calculate", "ease", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The easing (quadratic), for ease.")},
     {"math.compare", "op", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The relation.")},
     {"math.compare", "a", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The first operand.")},
     {"math.compare", "b", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The second operand.")},
@@ -141,7 +156,7 @@ constexpr FieldText kFields[] = {
     {"math.random", "min", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The smallest value.")},
     {"math.random", "max", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The largest value.")},
     {"math.random", "step", QT_TRANSLATE_NOOP("HikariSub.Nodes", "0: any value.")},
-    {"math.random", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "One number per output line, per unit (the same across repeats and frames) or per line.")},
+    {"math.random", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "One number for the whole run, per line, per unit (the same across repeats and frames) or per piece.")},
     {"math.random", "seed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the graph’s seed.")},
     {"time.retime", "mode", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The templater’s retime mode.")},
     {"time.retime", "start_offset", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the start (sylpct: a percentage).")},
@@ -199,6 +214,94 @@ constexpr CategoryText kCategories[] = {
     {"output", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Output")},
     {"groups", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Groups")},
     {"lua", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Lua")},
+};
+
+constexpr OperationNote kCalculateNotes[] = {
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "add" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"add", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A plus B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "subtract" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"subtract", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A minus B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "multiply" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"multiply", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A times B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "divide" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"divide", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A divided by B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "modulo" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"modulo", QT_TRANSLATE_NOOP("HikariSub.Nodes", "What is left of A after taking away whole multiples of B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "power" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"power", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A to the power of B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "minimum" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"minimum", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The smaller of A and B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "maximum" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"maximum", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The larger of A and B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "floor" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"floor", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rounds A down to a whole number.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "ceil" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"ceil", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rounds A up to a whole number.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "round" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"round", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rounds A to the nearest whole number; halves go up.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "absolute" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"absolute", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A without its sign.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "negate" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"negate", QT_TRANSLATE_NOOP("HikariSub.Nodes", "A with its sign flipped.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "sine" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"sine", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The sine of A degrees, rounded to millionths.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "cosine" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"cosine", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The cosine of A degrees, rounded to millionths.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "clamp" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"clamp", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Keeps Value between Low and High.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "lerp" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"lerp", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The point T of the way from A to B: 0 gives A, 1 gives B.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "map_range" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"map_range", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Moves Value from one range to the same place in another.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "snap" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"snap", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rounds Value to the nearest multiple of Step.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "sign" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"sign", QT_TRANSLATE_NOOP("HikariSub.Nodes", "1 when A is above 0, -1 when it is below, 0 when it is 0.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "fraction" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"fraction", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The part of A after the decimal point.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "square_root" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"square_root", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The square root of A. A below 0 gives 0 and a problem.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "log" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"log", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The natural log of A, rounded to millionths. A of 0 or less gives 0 and a problem.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "exp" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"exp", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Raises e to the power of A, rounded to millionths.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "tangent" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"tangent", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The tangent of A degrees, rounded to millionths.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "atan2" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"atan2", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The angle of the point (X, Y) in degrees, counter-clockwise from the right, rounded to millionths.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "distance" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"distance", QT_TRANSLATE_NOOP("HikariSub.Nodes", "How far it is from From to To.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "angle" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"angle", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The direction from From to To in degrees, as \\frz turns: up and right is 45.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "wave_sine" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"wave_sine", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rises smoothly from Low to High and back as Phase goes from 0 to 1, then repeats.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "wave_triangle" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"wave_triangle", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rises straight from Low to High and back as Phase goes from 0 to 1, then repeats.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "wave_square" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"wave_square", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Low for the first half as Phase goes from 0 to 1, High for the second, then repeats.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "wave_saw" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"wave_saw", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Rises straight from Low to High as Phase goes from 0 to 1, then jumps back to Low.")},
+    //: A line under the Calculate node's operation in the Node panel, on what the operation "ease" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
+    {"ease", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Keeps T between 0 and 1, then eases it by the curve.")},
+};
+
+constexpr ChoiceText kChoices[] = {
+    //: A Random node's scope choice in the Node panel: one value for the whole graph run
+    {"math.random", "scope", "graph", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The graph’s seed")},
+    //: A Random node's scope choice in the Node panel: one value per subtitle line
+    {"math.random", "scope", "line", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each line")},
+    //: A Random node's scope choice in the Node panel: one value per unit (syllable, character or furigana)
+    {"math.random", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
+    //: A Random node's scope choice in the Node panel: one value per generated piece
+    {"math.random", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
+    //: A Particles node's scope choice in the Node panel: one layout for the whole graph run
+    {"units.particles", "scope", "graph", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The graph’s seed")},
+    //: A Particles node's scope choice in the Node panel: one layout per subtitle line
+    {"units.particles", "scope", "line", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each line")},
+    //: A Particles node's scope choice in the Node panel: one layout per unit (syllable, character or furigana)
+    {"units.particles", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
+    //: A Particles node's scope choice in the Node panel: one layout per generated piece
+    {"units.particles", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
 };
 
 QString translated(const char *text)
@@ -282,6 +385,20 @@ QString nodeFieldSummary(std::string_view type, std::string_view field)
     return text ? translated(text->summary) : QString();
 }
 
+QString calculateNote(std::string_view op)
+{
+    const auto it = std::ranges::find_if(kCalculateNotes, [&](const OperationNote &n) { return std::string_view(n.op) == op; });
+    return it == std::end(kCalculateNotes) ? QString() : translated(it->note);
+}
+
+QString choiceTitle(std::string_view type, std::string_view field, std::string_view value)
+{
+    const auto it = std::ranges::find_if(kChoices, [&](const ChoiceText &c) {
+        return std::string_view(c.type) == type && std::string_view(c.field) == field && std::string_view(c.value) == value;
+    });
+    return it == std::end(kChoices) ? QString() : translated(it->title);
+}
+
 QString nodeCategoryTitle(std::string_view category)
 {
     for (const application::PluginNode &plugin : application::pluginNodes())
@@ -299,9 +416,21 @@ std::vector<std::string> untranslatedCatalogueText(const std::vector<application
             missing.push_back(spec.id);
         if (!categoryText(spec.category))
             missing.push_back(spec.category);
-        for (const application::FieldSpec &field : spec.fields)
+        for (const application::FieldSpec &field : spec.fields) {
             if (const FieldText *text = fieldText(spec.id, field.name); !text || QString::fromUtf8(text->summary) != interfaceCopy(field.summary))
                 missing.push_back(spec.id + "." + field.name);
+            const bool anyTitle = std::ranges::any_of(field.choices, [&](const std::string &c) {
+                return !choiceTitle(spec.id, field.name, c).isEmpty();
+            });
+            if (anyTitle)
+                for (const std::string &c : field.choices)
+                    if (choiceTitle(spec.id, field.name, c).isEmpty())
+                        missing.push_back(spec.id + "." + field.name + "." + c);
+        }
+        if (spec.id == "math.calculate")
+            for (const std::string &op : application::fieldSpec(spec, "op")->choices)
+                if (calculateNote(op).isEmpty())
+                    missing.push_back(spec.id + ".op." + op);
     }
     return missing;
 }

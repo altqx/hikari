@@ -10432,6 +10432,10 @@ Failed to copy %2 fonts.</source>
         <translation>이 노드 정보</translation>
     </message>
     <message>
+        <source>Compare with the source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Global</source>
         <translation>전역</translation>
     </message>
@@ -14233,6 +14237,28 @@ Failed to copy %2 fonts.</source>
         <translation>이 그래프에서는 노드 “%1”에서 Lua 코드가 실행됩니다.</translation>
     </message>
     <message>
+        <source>Applying node effect…</source>
+        <translation>노드 효과를 적용하는 중…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>노드 효과를 적용하는 중 · 줄 %n개 중 %1개</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>노드 효과를 적용하는 중 · 노래방 줄 %n개 중 %1개</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>멈춤</translation>
+    </message>
+    <message>
         <source>Has a problem</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14601,6 +14627,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Reset to %1</source>
         <extracomment>Sets an input&apos;s field back to its default: &quot;Reset to 100&quot;</extracomment>
         <translation>%1(으)로 재설정</translation>
+    </message>
+    <message>
+        <source>Show on the node</source>
+        <extracomment>A check row in an input&apos;s menu: edit the input&apos;s value on the node&apos;s card</extracomment>
+        <translation>노드에 표시</translation>
     </message>
     <message>
         <source>Search inputs</source>
@@ -15011,6 +15042,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         </translation>
     </message>
     <message>
+        <source>The file changed while applying; nothing changed.</source>
+        <translation>적용하는 동안 파일이 바뀌어서 아무것도 바꾸지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Apply again</source>
+        <translation>다시 적용</translation>
+    </message>
+    <message>
         <source>Apply to the chosen lines</source>
         <translation>고른 줄에 적용</translation>
     </message>
@@ -15045,6 +15084,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">선택한 줄에 적용</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>문제 %n개 · 고칠 때까지 적용을 기다립니다</numerusform>
+        </translation>
     </message>
     <message>
         <source>More options</source>
@@ -15086,6 +15132,24 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
         <extracomment>Over the video: the node effects&apos; preview of Line %1, %2 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
         <translation type="obsolete">&lt;b&gt;미리 보기&lt;/b&gt; · %1번 줄 · %2</translation>
+    </message>
+    <message>
+        <source>Compare with the source (%1)</source>
+        <extracomment>Tooltip on the video preview badge; %1 is the bound key, such as &quot;&quot;</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare with the source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 · line %2</source>
+        <extracomment>Over the video while comparing with the source: %1 is &quot;Source&quot;, %2 is the line number</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>%1 · no source line here</source>
@@ -15567,10 +15631,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>One number per output line, per unit (the same across repeats and frames) or per line.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Added to the graph’s seed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15647,7 +15707,7 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); sine and cosine take a in degrees and round to millionths. One-input operations use a.</source>
+        <source>Works out a number from its inputs. Op picks how.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15819,6 +15879,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>One layout for the whole run, per line, per unit (the same across repeats and frames) or per piece.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The span’s start; null: the unit’s start.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15875,6 +15939,30 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The third operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The fourth operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The fifth operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The first point.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The second point.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The easing (quadratic), for ease.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The relation.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15900,6 +15988,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>0: any value.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One number for the whole run, per line, per unit (the same across repeats and frames) or per piece.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16004,6 +16096,199 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Its inputs, each a name and a port type.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A plus B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;add&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A minus B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;subtract&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A times B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;multiply&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A divided by B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;divide&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What is left of A after taking away whole multiples of B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;modulo&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A to the power of B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;power&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The smaller of A and B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;minimum&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The larger of A and B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;maximum&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A down to a whole number.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;floor&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A up to a whole number.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ceil&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A to the nearest whole number; halves go up.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;round&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A without its sign.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;absolute&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A with its sign flipped.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;negate&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The sine of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;sine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The cosine of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;cosine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps Value between Low and High.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;clamp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The point T of the way from A to B: 0 gives A, 1 gives B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;lerp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moves Value from one range to the same place in another.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;map_range&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds Value to the nearest multiple of Step.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;snap&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>1 when A is above 0, -1 when it is below, 0 when it is 0.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;sign&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The part of A after the decimal point.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;fraction&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The square root of A. A below 0 gives 0 and a problem.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;square_root&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The natural log of A, rounded to millionths. A of 0 or less gives 0 and a problem.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;log&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Raises e to the power of A, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;exp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The tangent of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;tangent&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The angle of the point (X, Y) in degrees, counter-clockwise from the right, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;atan2&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How far it is from From to To.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;distance&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The direction from From to To in degrees, as \frz turns: up and right is 45.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;angle&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises smoothly from Low to High and back as Phase goes from 0 to 1, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_sine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises straight from Low to High and back as Phase goes from 0 to 1, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_triangle&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Low for the first half as Phase goes from 0 to 1, High for the second, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_square&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises straight from Low to High as Phase goes from 0 to 1, then jumps back to Low.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_saw&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps T between 0 and 1, then eases it by the curve.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ease&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The graph’s seed</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value for the whole graph run
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout for the whole graph run</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each line</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per subtitle line
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per subtitle line</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each unit</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per unit (syllable, character or furigana)
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per unit (syllable, character or furigana)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each piece</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per generated piece
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per generated piece</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>

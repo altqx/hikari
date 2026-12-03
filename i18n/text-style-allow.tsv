@@ -75,3 +75,7 @@ HikariSub.Discord	In the Typesetting layout, and in full-screen typesetting	titl
 HikariSub.Discord	In the Karaoke layout	title-case	names the Karaoke layout
 HikariSub.Discord	While Simple mode is open	title-case	names Simple mode (#1207)
 HikariSub.Options	Built-in Default	title-case	Default is the style’s name
+HikariSub.Nodes	Keeps Value between Low and High.	title-case	names Calculate’s inputs by their Node panel labels
+HikariSub.Nodes	Rounds Value to the nearest multiple of Step.	title-case	names Calculate’s inputs by their Node panel labels
+HikariSub.Nodes	How far it is from From to To.	title-case	names Calculate’s inputs by their Node panel labels
+HikariSub.Nodes	The graph’s seed	leading-the	choice label from docs/node-effects.md, beside Each line, Each unit and Each piece

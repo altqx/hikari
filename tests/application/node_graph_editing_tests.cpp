@@ -113,6 +113,49 @@ TEST(NodeGraphEditing, RemovingOrRenamingANodeTakesItsWiresAlong)
     EXPECT_FALSE(withNodeRenamed(graph, "k", "has space"));
 }
 
+TEST(NodeGraphEditing, CalculateShowsOnlyTheInputsItsOperationReads)
+{
+    GraphNode calc{"calc", "math.calculate"};
+    const auto fieldNames = [&] {
+        std::vector<std::string> out;
+        for (const FieldSpec *f : cardFields(calc))
+            out.push_back(f->name);
+        return out;
+    };
+    EXPECT_TRUE(readsInput(calc, "a") && readsInput(calc, "b"));
+    EXPECT_FALSE(readsInput(calc, "c") || readsInput(calc, "p") || readsInput(calc, "ease"));
+    EXPECT_EQ(fieldNames(), std::vector<std::string>{"op"});
+    calc.fields["op"] = json::Json("map_range");
+    EXPECT_TRUE(readsInput(calc, "e"));
+    EXPECT_EQ(inputLabel(calc, "a"), "value");
+    EXPECT_EQ(inputLabel(calc, "d"), "to low");
+    calc.fields["op"] = json::Json("angle");
+    EXPECT_TRUE(readsInput(calc, "p") && readsInput(calc, "q"));
+    EXPECT_FALSE(readsInput(calc, "a"));
+    calc.fields["op"] = json::Json("ease");
+    EXPECT_EQ(inputLabel(calc, "a"), "t");
+    EXPECT_EQ(fieldNames(), (std::vector<std::string>{"op", "ease"}));
+    const GraphNode tag{"t", "tags.tag"};
+    EXPECT_TRUE(readsInput(tag, "point"));
+    EXPECT_EQ(inputLabel(tag, "point"), "point");
+
+    PluginNode plugin{"example.cond", "Example", "Conditional", "", {}};
+    plugin.spec.id = pluginNodeType("example.cond", "cond");
+    plugin.spec.category = "example.cond";
+    FieldSpec flag{"relative", FieldKind::Bool, json::Json(false), "Relative."};
+    FieldSpec angle{"rotation", FieldKind::Number, json::Json(0), "Angle."};
+    angle.shownWhen = FieldCondition{"relative", {json::Json(true)}};
+    plugin.spec.fields = {flag, angle};
+    setPluginNodes({plugin}, {});
+    GraphNode cond{"c", plugin.spec.id};
+    EXPECT_FALSE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 1u);
+    cond.fields["relative"] = json::Json(true);
+    EXPECT_TRUE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 2u);
+    setPluginNodes({}, {});
+}
+
 TEST(NodeGraphEditing, ANodePutOnAWireTakesItsPlace)
 {
     NodeGraph graph = palette();
@@ -228,6 +271,19 @@ TEST(NodeGraphEditing, BypassAndCollapseAreSetOnTheChosenNodesOnly)
     EXPECT_TRUE(collapsed.nodes[1].collapsed);
     EXPECT_FALSE(collapsed.nodes[1].bypass);
     EXPECT_FALSE(withNodesCollapsed(collapsed, std::vector<std::string>{"fade2"}, false).nodes[1].collapsed);
+}
+
+TEST(NodeGraphEditing, ShowingAnInputAddsItOnceAndHidingItTakesItOff)
+{
+    NodeGraph graph;
+    graph.nodes.push_back({"pop", "tags.fade"});
+    graph.nodes.push_back({"pop2", "tags.fade"});
+    const NodeGraph shown = withInputShown(withInputShown(graph, "pop", "in", true), "pop", "out", true);
+    EXPECT_EQ(shown.nodes[0].shown, (std::vector<std::string>{"in", "out"}));
+    EXPECT_TRUE(shown.nodes[1].shown.empty());
+    EXPECT_EQ(withInputShown(shown, "pop", "in", true).nodes[0].shown, (std::vector<std::string>{"out", "in"}));
+    EXPECT_EQ(withInputShown(shown, "pop", "in", false).nodes[0].shown, (std::vector<std::string>{"out"}));
+    EXPECT_EQ(withInputShown(graph, "pop", "in", false).nodes[0].shown, std::vector<std::string>{});
 }
 
 namespace {

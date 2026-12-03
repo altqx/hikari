@@ -1,9 +1,12 @@
 #include "hikari/application/hotkeys.h"
 
+#include "hikari/application/hotkey_order.h"
+
 #include "hikari/core/ass_load.h"
 
 #include <algorithm>
 #include <limits>
+#include <set>
 #include <array>
 
 namespace hikari::application {
@@ -317,6 +320,7 @@ constexpr HotkeyAction kActions[] = {
         {"VIDEO_TOOL_GRADIENT", 2043},
         {"VIDEO_TOOL_TEXT_ON_PATH", 2044},
         {"VIDEO_VECTOR_CLIP_FREEHAND", 2045},
+        {"VIDEO_COMPARE_SOURCE", 2046},
         {"GLOBAL_CHECK_KARAOKE", 5172},
         {"GLOBAL_AUTOMATION_REPEAT_LAST_RUN", 5173},
         {"GLOBAL_KANJI_TIMER", 5174},
@@ -505,6 +509,7 @@ constexpr HotkeyAction kActions[] = {
         {"NODE_GRAPH_MOVE_UP", 6026},
         {"NODE_GRAPH_MOVE_DOWN", 6027},
         {"NODE_GRAPH_ABOUT", 6028},
+        {"NODE_GRAPH_COMPARE_SOURCE", 6029},
 };
 
 struct NameRow {
@@ -787,6 +792,7 @@ constexpr NameRow kNames[] = {
         {2043, "Gradient"},
         {2044, "Text on path"},
         {2045, "Vector clip: freehand"},
+        {2046, "Compare with the source"},
         {5172, "Check karaoke"},
         {5173, "Repeat last run"},
         {5174, "Kanji timer"},
@@ -979,6 +985,7 @@ constexpr NameRow kNames[] = {
         {6026, "Move the selection up"},
         {6027, "Move the selection down"},
         {6028, "About this node"},
+        {6029, "Compare with the source"},
 };
 
 struct DefaultRow {
@@ -1066,6 +1073,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {2032, VideoHotkey, "Hydra", "H"},
         {2033, VideoHotkey, "Perspective", "Q"},
         {2043, VideoHotkey, "Gradient", "W"},
+        {2046, VideoHotkey, "Compare with the source", "\\"},
         {3012, EditorHotkey, "Add bold", "Ctrl-B"},
         {3013, EditorHotkey, "Add italic", "Ctrl-I"},
         {3014, EditorHotkey, "Add line wrap", "Shift-Enter"},
@@ -1117,6 +1125,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {6026, NodeGraphHotkey, "Move the selection up", "Ctrl-Up"},
         {6027, NodeGraphHotkey, "Move the selection down", "Ctrl-Down"},
         {6028, NodeGraphHotkey, "About this node", "F1"},
+        {6029, NodeGraphHotkey, "Compare with the source", "\\"},
 };
 constexpr DefaultRow kAudioDefaults[] = {
         {1010, AudioHotkey, "Apply changes", "Enter"},
@@ -1675,45 +1684,50 @@ void HotkeyList::append(std::string text, std::string name, std::string accel, H
     m_filtered.push_back(row);
 }
 
-void HotkeyList::build(const HotkeyMap &live, const std::function<bool(int id)> &hidden)
+void HotkeyList::build(const HotkeyMap &live, const std::function<bool(int id)> &hidden, const Order &order)
 {
-    HotkeyMap mapped = live;
+    HotkeyMap unlisted = live;
     const auto &named = hotkeyNames();
-    std::vector<std::pair<int, std::string>> names(named.begin(), named.end());
-    std::ranges::sort(names, [](const auto &a, const auto &b) {
-        const int ta = hotkeyType(a.first), tb = hotkeyType(b.first);
-        return ta != tb ? ta < tb : a.first > b.first;
-    });
-    int lastType = -1;
-    for (auto cur = names.begin(); cur != names.end(); ++cur) {
-        const int htype = hotkeyType(cur->first);
-        auto next = cur;
-        if ((lastType != htype && lastType != -1) || ++next == names.end()) {
-            std::size_t done = 0;
-            for (auto it = mapped.begin(); it != mapped.end(); ++it) {
-                if (lastType != it->first.type)
-                    break;
-                ++done;
-                const auto found = named.find(it->first.id);
-                const std::string name = found != named.end() ? found->second : it->second.name;
-                append(std::string(hotkeyWindowName(it->first.type)) + " " + name, name, it->second.accel, it->first);
+    for (int type = 0; type < kHotkeyWindows; ++type) {
+        std::vector<int> ids;
+        std::set<int> placed;
+        const auto place = [&](int id) {
+            if (named.contains(id) && hotkeyType(id) == type && placed.insert(id).second)
+                ids.push_back(id);
+        };
+        if (type == GlobalHotkey)
+            std::ranges::for_each(order.menu, place);
+        std::ranges::for_each(hotkeyOrder(type), place);
+        for (const auto &entry : named)
+            place(entry.first);
+        for (const int id : ids) {
+            if (hidden && hidden(id))
+                continue;
+            const HotkeyId key{id, type};
+            std::string accel;
+            if (const auto it = unlisted.find(key); it != unlisted.end()) {
+                accel = it->second.accel;
+                unlisted.erase(it);
             }
-            for (std::size_t i = 0; i < done; ++i)
-                mapped.erase(mapped.begin());
+            const std::string &name = named.at(id);
+            append(std::string(hotkeyWindowName(type)) + " " + name, name, accel, key);
         }
-        if (mapped.empty())
-            break;
-        lastType = htype;
-        if (hidden && hidden(cur->first))
-            continue;
-        std::string accel;
-        const auto it = mapped.find(HotkeyId{cur->first, htype});
-        if (it != mapped.end()) {
-            accel = it->second.accel;
-            mapped.erase(it);
+        std::vector<std::pair<HotkeyId, std::string>> rest;
+        for (auto it = unlisted.begin(); it != unlisted.end();) {
+            if (it->first.type != type) {
+                ++it;
+                continue;
+            }
+            const auto found = named.find(it->first.id);
+            rest.emplace_back(it->first, found != named.end() ? found->second : it->second.name);
+            it = unlisted.erase(it);
         }
-        append(std::string(hotkeyWindowName(htype)) + " " + cur->second, cur->second, accel,
-               HotkeyId{cur->first, htype});
+        const auto less = order.nameLess ? order.nameLess : [](const std::string &a, const std::string &b) { return a < b; };
+        std::ranges::stable_sort(rest, [&](const auto &a, const auto &b) {
+            return less(a.second, b.second) || (!less(b.second, a.second) && a.first.id < b.first.id);
+        });
+        for (const auto &[key, name] : rest)
+            append(std::string(hotkeyWindowName(type)) + " " + name, name, live.at(key).accel, key);
     }
     m_history.push_back(m_rows);
     m_sel = findShown(0);

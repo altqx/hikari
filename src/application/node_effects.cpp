@@ -3,6 +3,8 @@
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
 #include "hikari/application/macro_transaction.h"
+#include "hikari/application/node_math.h"
+#include "hikari/application/node_random.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/template_preview.h"
 #include "hikari/application/typesetting_line.h"
@@ -48,6 +50,11 @@ std::size_t NodeEffectCache::size() const
 {
     std::scoped_lock lock(m_store->mutex);
     return m_store->lines.size();
+}
+
+std::int64_t toCentisecondsMs(double ms)
+{
+    return (static_cast<std::int64_t>(ms) / 10) * 10;
 }
 
 namespace {
@@ -126,25 +133,6 @@ NodeValue constantOf(const Json &value, PortType type)
     }
 }
 
-std::uint64_t mix(std::uint64_t h, std::uint64_t v)
-{
-    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
-    std::uint64_t z = h;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    return z ^ (z >> 31);
-}
-
-std::uint64_t hashText(std::string_view s)
-{
-    std::uint64_t h = 0xCBF29CE484222325ULL;
-    for (const char c : s) {
-        h ^= static_cast<unsigned char>(c);
-        h *= 0x100000001B3ULL;
-    }
-    return h;
-}
-
 std::string hexByte(int v)
 {
     constexpr char kDigits[] = "0123456789ABCDEF";
@@ -167,9 +155,120 @@ double toThousandths(double v)
     return std::floor(v * 1000 + 0.5) / 1000;
 }
 
-double unitDraw(std::uint64_t h)
+struct WholeRectangle {
+    std::int64_t x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+};
+
+std::optional<WholeRectangle> wholeRectangle(const NodeDrawing &d)
 {
-    return static_cast<double>(h >> 11) * 0x1.0p-53;
+    if (d.scale < 1)
+        return std::nullopt;
+    const double scale = std::ldexp(1.0, 1 - d.scale);
+    std::vector<std::string_view> tokens;
+    const std::string_view s = d.commands;
+    for (std::size_t pos = 0; pos < s.size();) {
+        while (pos < s.size() && std::isspace(static_cast<unsigned char>(s[pos])))
+            ++pos;
+        const std::size_t start = pos;
+        while (pos < s.size() && !std::isspace(static_cast<unsigned char>(s[pos])))
+            ++pos;
+        if (pos > start)
+            tokens.push_back(s.substr(start, pos - start));
+    }
+    const auto parseCoord = [&](std::string_view tok) -> std::optional<std::int64_t> {
+        if (tok.starts_with('+'))
+            tok.remove_prefix(1);
+        double v = 0;
+        const auto [end, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), v);
+        if (ec != std::errc{} || end != tok.data() + tok.size() || !std::isfinite(v))
+            return std::nullopt;
+        const double scaled = v * scale;
+        if (!std::isfinite(scaled) || std::trunc(scaled) != scaled || scaled < -1e15 || scaled > 1e15)
+            return std::nullopt;
+        return static_cast<std::int64_t>(scaled);
+    };
+    struct IntPoint {
+        std::int64_t x = 0, y = 0;
+        bool operator==(const IntPoint &) const = default;
+    };
+    std::vector<IntPoint> pts;
+    char cmd = 0;
+    int moves = 0;
+    for (std::size_t i = 0; i < tokens.size();) {
+        const std::string_view tok = tokens[i];
+        if (tok.size() == 1 && std::isalpha(static_cast<unsigned char>(tok[0]))) {
+            cmd = tok[0];
+            ++i;
+            if (cmd == 'm') {
+                if (++moves > 1)
+                    return std::nullopt;
+                continue;
+            }
+            if (cmd == 'l') {
+                if (moves == 0)
+                    return std::nullopt;
+                continue;
+            }
+            return std::nullopt;
+        }
+        if ((cmd != 'm' && cmd != 'l') || i + 1 >= tokens.size() || (cmd == 'm' && !pts.empty()))
+            return std::nullopt;
+        const auto x = parseCoord(tokens[i]), y = parseCoord(tokens[i + 1]);
+        if (!x || !y)
+            return std::nullopt;
+        pts.push_back({*x, *y});
+        i += 2;
+    }
+    std::vector<IntPoint> clean;
+    for (const IntPoint p : pts)
+        if (clean.empty() || !(clean.back() == p))
+            clean.push_back(p);
+    while (clean.size() > 1 && clean.back() == clean.front())
+        clean.pop_back();
+    bool changed = true;
+    while (changed && clean.size() >= 4) {
+        changed = false;
+        const std::size_t n = clean.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const IntPoint prev = clean[(i + n - 1) % n], cur = clean[i], next = clean[(i + 1) % n];
+            const bool horiz = prev.y == cur.y && cur.y == next.y &&
+                               ((prev.x < cur.x && cur.x < next.x) || (prev.x > cur.x && cur.x > next.x));
+            const bool vert = prev.x == cur.x && cur.x == next.x &&
+                              ((prev.y < cur.y && cur.y < next.y) || (prev.y > cur.y && cur.y > next.y));
+            if (horiz || vert) {
+                clean.erase(clean.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (clean.size() != 4)
+        return std::nullopt;
+    int firstAxis = -1;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const IntPoint a = clean[i], b = clean[(i + 1) % 4];
+        const bool horiz = a.y == b.y && a.x != b.x;
+        const bool vert = a.x == b.x && a.y != b.y;
+        if (!horiz && !vert)
+            return std::nullopt;
+        const int axis = horiz ? 0 : 1;
+        if (i == 0)
+            firstAxis = axis;
+        else if (axis != ((firstAxis + static_cast<int>(i)) & 1))
+            return std::nullopt;
+    }
+    const auto [minX, maxX] = std::minmax({clean[0].x, clean[1].x, clean[2].x, clean[3].x});
+    const auto [minY, maxY] = std::minmax({clean[0].y, clean[1].y, clean[2].y, clean[3].y});
+    return WholeRectangle{minX, minY, maxX, maxY};
+}
+
+std::string clipTagOf(std::string_view tag, const NodeDrawing &d)
+{
+    if (const auto rect = wholeRectangle(d))
+        return "\\" + std::string(tag) + "(" + std::to_string(rect->x1) + "," + std::to_string(rect->y1) + "," +
+               std::to_string(rect->x2) + "," + std::to_string(rect->y2) + ")";
+    const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
+    return "\\" + std::string(tag) + "(" + scale + d.commands + ")";
 }
 
 NodeColour gradientAt(const std::vector<NodeValue> &stops, double progress)
@@ -401,6 +500,7 @@ Compiled compile(const NodeGraph &flat)
             break;
         case Kind::Particles:
             n.mode = text("area");
+            n.text = text("scope");
             n.number = nodeField(g, "seed").asNumber();
             break;
         case Kind::Highlights:
@@ -410,6 +510,9 @@ Compiled compile(const NodeGraph &flat)
             n.text = text("fx");
             break;
         case Kind::Calculate:
+            n.mode = text("op");
+            n.text = text("ease");
+            break;
         case Kind::Compare:
         case Kind::CombineShapes:
             n.mode = text("op");
@@ -491,7 +594,7 @@ Compiled compile(const NodeGraph &flat)
             l = Level::Element;
             break;
         case Kind::Random:
-            l = n.mode == "line" ? std::max(l, Level::Line) : Level::Element;
+            l = (n.mode == "graph" || n.mode == "line") ? std::max(l, Level::Line) : Level::Element;
             break;
         case Kind::Join:
             l = Level::Line;
@@ -573,7 +676,7 @@ public:
               const NodeEffectOptions &options, std::atomic<bool> &luaStopped, Problems &problems,
               NodeValueTrace *trace)
         : m_c(c), m_line(line), m_name(name), m_seed(seed), m_lua(options.lua), m_audio(options.audio),
-          m_glyphs(options.glyphs),
+          m_glyphs(options.glyphs), m_stop(options.progress ? &options.progress->stop : nullptr),
           m_luaStopped(luaStopped), m_problems(problems), m_trace(trace),
           m_lineMemo(static_cast<std::size_t>(c.slots))
     {
@@ -824,10 +927,11 @@ private:
             return;
         }
         const int count = static_cast<int>(wanted);
-        const std::uint64_t base = seeded(n, p, "element");
+        const std::uint64_t base = seeded(n, p, n.text);
         for (int k = 0; k < count; ++k) {
-            const std::uint64_t h = mix(base, static_cast<std::uint64_t>(k + 1));
-            const double a = unitDraw(mix(h, 1)), b = unitDraw(mix(h, 2));
+            const std::uint64_t h = node_random::mix(base, static_cast<std::uint64_t>(k + 1));
+            const double a = node_random::unitDraw(node_random::mix(h, 1));
+            const double b = node_random::unitDraw(node_random::mix(h, 2));
             NodePoint at{(a - 0.5) * width, (b - 0.5) * height};
             if (n.mode == "ellipse") {
                 const double r = std::sqrt(a), turn = 2 * std::numbers::pi * b;
@@ -836,28 +940,25 @@ private:
             Element e = p;
             Loop l = loopAt(node, k + 1, count);
             l.from = {toThousandths(at.x), toThousandths(at.y)};
-            l.value = unitDraw(mix(h, 3));
+            l.value = node_random::unitDraw(node_random::mix(h, 3));
             e.loops.push_back(l);
             out.push_back(std::move(e));
         }
     }
 
-    std::uint64_t seeded(const CNode &n, const Element &e, std::string_view scope) const
+    std::uint64_t seeded(const CNode &n, const Element &e, std::string_view scopeName) const
     {
-        std::uint64_t h = mix(static_cast<std::uint64_t>(m_seed), static_cast<std::uint64_t>(n.number));
-        h = mix(h, hashText(n.graph->id));
-        h = mix(h, static_cast<std::uint64_t>(m_line.macro.startMs));
-        h = mix(h, hashText(m_line.macro.text));
-        if (scope != "line") {
-            h = mix(h, static_cast<std::uint64_t>(e.kind));
-            h = mix(h, static_cast<std::uint64_t>(e.syl + 1));
-            h = mix(h, static_cast<std::uint64_t>(e.ch + 1));
-            h = mix(h, static_cast<std::uint64_t>(e.furi + 1));
-        }
-        if (scope == "element")
+        const node_random::Scope scope = node_random::scope(scopeName).value_or(node_random::Scope::Element);
+        std::vector<std::pair<int, int>> loops;
+        if (scope == node_random::Scope::Element) {
+            loops.reserve(e.loops.size());
             for (const Loop &l : e.loops)
-                h = mix(mix(h, static_cast<std::uint64_t>(l.node)), static_cast<std::uint64_t>(l.index));
-        return h;
+                loops.emplace_back(l.node, l.index);
+        }
+        const node_random::Place place{m_line.macro.startMs, m_line.macro.text, static_cast<int>(e.kind),
+                                       e.syl, e.ch, e.furi, loops};
+        return node_random::seed(scope, place, static_cast<std::uint64_t>(m_seed), static_cast<int>(n.number),
+                                 n.graph->id);
     }
 
     NodeValue loopOutput(const CNode &n, const Loop &loop, std::string_view name, const Element &e) const
@@ -965,6 +1066,7 @@ private:
     LuaNodePort *m_lua;
     std::optional<const DisplayAudio *> m_audio;
     shape::GlyphOutlinePort *m_glyphs;
+    const std::atomic<bool> *m_stop;
     std::map<std::string, shape::TextOutline, std::less<>> m_outlines;
     std::atomic<bool> &m_luaStopped;
     Problems &m_problems;
@@ -1049,39 +1151,6 @@ NodeValue Evaluator::join(int node, const Element &)
     return out;
 }
 
-double calculated(std::string_view op, double a, double b)
-{
-    if (op == "add")
-        return a + b;
-    if (op == "subtract")
-        return a - b;
-    if (op == "multiply")
-        return a * b;
-    if (op == "divide")
-        return a / b;
-    if (op == "modulo")
-        return a - std::floor(a / b) * b;
-    if (op == "power")
-        return std::pow(a, b);
-    if (op == "minimum")
-        return std::min(a, b);
-    if (op == "maximum")
-        return std::max(a, b);
-    if (op == "floor")
-        return std::floor(a);
-    if (op == "ceil")
-        return std::ceil(a);
-    if (op == "round")
-        return std::floor(a + 0.5);
-    if (op == "absolute")
-        return std::fabs(a);
-    if (op == "sine" || op == "cosine") {
-        const double radians = a * std::numbers::pi / 180;
-        return std::floor((op == "sine" ? std::sin(radians) : std::cos(radians)) * 1e6 + 0.5) / 1e6;
-    }
-    return -a;
-}
-
 shape::Contours contoursAt(const NodeDrawing &d)
 {
     shape::Contours contours = shape::readDrawing(d.commands);
@@ -1126,18 +1195,6 @@ shape::GlyphStyle glyphStyleOf(const karaoke_layout::StyleInfo &s)
     return g;
 }
 
-double eased(double t, std::string_view ease)
-{
-    t = std::clamp(t, 0.0, 1.0);
-    if (ease == "in")
-        return t * t;
-    if (ease == "out")
-        return 1 - (1 - t) * (1 - t);
-    if (ease == "in_out")
-        return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
-    return t;
-}
-
 NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
 {
     const CNode &n = m_c.nodes[node];
@@ -1180,8 +1237,22 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         const auto k = static_cast<std::int64_t>(std::floor(index)) - 1;
         return n.list[static_cast<std::size_t>(((k % count) + count) % count)];
     }
-    case Kind::Calculate:
-        return calculated(n.mode, num("a"), num("b"));
+    case Kind::Calculate: {
+        node_math::Operands in{.ease = n.text};
+        const node_math::Operation *op = node_math::operation(n.mode);
+        for (const node_math::OperationInput &input : op ? op->inputs : std::span<const node_math::OperationInput>{}) {
+            if (node_math::pointInput(input.port)) {
+                const NodePoint p = get<NodePoint>(node, input.port, e, memo);
+                node_math::pointInput(in, input.port) = {p.x, p.y};
+            } else {
+                node_math::numberInput(in, input.port) = num(input.port);
+            }
+        }
+        node_math::Result r = node_math::calculated(n.mode, in);
+        if (r.problem)
+            m_problems.add(n.graph->id, std::move(*r.problem));
+        return r.value;
+    }
     case Kind::Compare: {
         const double a = num("a"), b = num("b");
         const std::string &op = n.mode;
@@ -1194,11 +1265,11 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
     }
     case Kind::Progress: {
         const double index = num("index"), count = num("count");
-        return eased(count > 1 ? (index - 1) / (count - 1) : 0.0, n.mode);
+        return node_math::eased(count > 1 ? (index - 1) / (count - 1) : 0.0, n.mode);
     }
     case Kind::Random: {
         const double lo = num("min"), hi = num("max"), step = num("step");
-        const double u = unitDraw(seeded(n, e, n.mode));
+        const double u = node_random::unitDraw(seeded(n, e, n.mode));
         if (step > 0) {
             const double steps = std::floor((hi - lo) / step);
             return lo + std::floor(u * (steps + 1)) * step;
@@ -1254,11 +1325,8 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
             return NodeTags{out + "\\" + tag + "(" + numberText(p.x) + "," + numberText(p.y) + ")"};
         }
         if (tag == "clip" || tag == "iclip") {
-            if (wired(node, "drawing")) {
-                const NodeDrawing d = get<NodeDrawing>(node, "drawing", e, memo);
-                const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
-                return NodeTags{out + "\\" + tag + "(" + scale + d.commands + ")"};
-            }
+            if (wired(node, "drawing"))
+                return NodeTags{out + clipTagOf(tag, get<NodeDrawing>(node, "drawing", e, memo))};
             const NodePoint a = get<NodePoint>(node, "point", e, memo), b = get<NodePoint>(node, "point2", e, memo);
             return NodeTags{out + "\\" + tag + "(" + numberText(a.x) + "," + numberText(a.y) + "," +
                             numberText(b.x) + "," + numberText(b.y) + ")"};
@@ -1413,6 +1481,8 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
             return false;
     const std::u8string effect = generatedEffect(m_name);
     for (std::size_t i = 0; i < elements.size(); ++i) {
+        if (m_stop && *m_stop)
+            return false;
         const Element &e = elements[i];
         Memo &memo = memos[i];
         if (!std::get<bool>(input(node, "when", e, memo)))
@@ -1440,8 +1510,8 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
         d.generatedFrom = m_line.macro.id;
         d.comment = false;
         d.layer = static_cast<int>(layer);
-        d.startMs = static_cast<std::int64_t>(start);
-        d.endMs = static_cast<std::int64_t>(end);
+        d.startMs = toCentisecondsMs(start);
+        d.endMs = toCentisecondsMs(end);
         d.style = narrow(unitOf(e).style);
         d.effect = narrow(effect);
         d.text = (tags.empty() ? std::string() : "{" + tags + "}") + text;
@@ -1486,6 +1556,53 @@ std::string cacheKey(const Compiled &c, int emitRank, const karaoke_layout::Line
 bool isTypesettingSource(const core::LineRecord &line)
 {
     return !graphNameOf(line) && !templateKindOf(line) && !isGeneratedLine(line) && !line.effect.starts_with(u8"fx ");
+}
+
+std::vector<const core::LineRecord *> graphCandidates(const core::Document &document, std::u8string_view style,
+                                                      const NodeGraph &graph)
+{
+    std::vector<const core::LineRecord *> out;
+    for (const core::LineRecord *l : document.lines())
+        if (graph.target == GraphTarget::Lines ? isTypesettingSource(*l)
+                                               : isKaraokeLine(*l) && (graph.allStyles || l->style == style))
+            out.push_back(l);
+    return out;
+}
+
+GraphChoice storedChoice(const core::Document &document, std::u8string_view name, std::u8string_view style,
+                         const NodeGraph &graph)
+{
+    const bool typesetting = graph.target == GraphTarget::Lines;
+    const auto &refs = typesetting ? graph.sources : graph.skip;
+    const ResolvedLineRefs found = resolveLineRefs(graphCandidates(document, style, graph), refs);
+    GraphChoice choice{{found.lines.begin(), found.lines.end()}, found.missing};
+    if (!typesetting || !refs.empty())
+        return choice;
+    std::optional<core::LineId> last;
+    for (const core::LineRecord *l : document.lines()) {
+        if (isGeneratedBy(*l, name)) {
+            if (const auto owner = l->generatedFrom.value != 0 ? std::optional(l->generatedFrom) : last)
+                choice.lines.insert(*owner);
+            continue;
+        }
+        last = isTypesettingSource(*l) ? std::optional(l->id) : std::nullopt;
+    }
+    return choice;
+}
+
+std::optional<std::set<core::LineId>> chosenSources(const core::Document &document, std::u8string_view name,
+                                                    std::u8string_view style, const NodeGraph &graph)
+{
+    GraphChoice choice = storedChoice(document, name, style, graph);
+    if (graph.target == GraphTarget::Lines)
+        return std::move(choice.lines);
+    if (choice.lines.empty())
+        return std::nullopt;
+    std::set<core::LineId> kept;
+    for (const core::LineRecord *l : graphCandidates(document, style, graph))
+        if (!choice.lines.contains(l->id))
+            kept.insert(l->id);
+    return kept;
 }
 
 NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view name, std::u8string_view style,
@@ -1564,8 +1681,11 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     std::vector<std::atomic<std::size_t>> counts(compiled.emits.size());
     std::atomic<bool> luaStopped = false;
     const std::string audio = compiled.audio ? audioState(options.audio) : std::string();
+    const auto stopped = [&] { return luaStopped || (options.progress && options.progress->stop); };
+    if (options.progress)
+        options.progress->total = lines.size();
     const auto work = [&](std::size_t i) {
-        if (luaStopped)
+        if (stopped())
             return;
         LineResult &r = results[i];
         Problems problems{r.problems, core::LineId{lines[i].macro.id}};
@@ -1610,6 +1730,8 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
         }
         std::stable_sort(r.lines.begin(), r.lines.end(),
                          [](const Generated &a, const Generated &b) { return a.key < b.key; });
+        if (options.progress)
+            ++options.progress->done;
     };
 
     unsigned threads = options.threads ? options.threads : std::max(1u, std::thread::hardware_concurrency());
@@ -1645,7 +1767,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     for (std::size_t k = 0; k < compiled.emits.size(); ++k)
         run.emits.push_back({compiled.nodes[compiled.emits[k]].graph->id, counts[k].load(),
                              static_cast<double>(nanos[k].load()) / 1e9});
-    if (luaStopped) {
+    if (stopped()) {
         run.ran = false;
         run.applied.clear();
         run.lines.clear();
@@ -2090,30 +2212,37 @@ private:
 
     std::optional<Sym> calculate(int i, const Context &ctx)
     {
-        static const std::map<std::string_view, std::string_view> kInfix{
-            {"add", "+"}, {"subtract", "-"}, {"multiply", "*"}, {"divide", "/"}, {"modulo", "%"}, {"power", "^"}};
-        static const std::map<std::string_view, std::string_view> kCalls{
-            {"minimum", "math.min"}, {"maximum", "math.max"}, {"floor", "math.floor"},
-            {"ceil", "math.ceil"},   {"absolute", "math.abs"}};
-        const std::string &op = node(i).mode;
-        auto a = get<Scalar>(i, "a", ctx), b = get<Scalar>(i, "b", ctx);
-        if (!a || !b)
+        const CNode &n = node(i);
+        const node_math::Operation *op = node_math::operation(n.mode);
+        if (!op)
             return std::nullopt;
-        const bool binary = kInfix.contains(op) || op == "minimum" || op == "maximum";
-        const auto ca = constantNumber(*a), cb = constantNumber(*b);
-        if (ca && (cb || !binary))
-            return Scalar{calculated(op, *ca, cb.value_or(0))};
-        const std::string x = operand(*a), y = operand(*b);
-        if (const auto infix = kInfix.find(op); infix != kInfix.end())
-            return luaScalar("(" + x + " " + std::string(infix->second) + " " + y + ")");
-        if (const auto call = kCalls.find(op); call != kCalls.end())
-            return luaScalar(std::string(call->second) + "(" + x + (binary ? ", " + y : std::string()) + ")");
-        if (op == "round")
-            return luaScalar("math.floor(" + x + " + 0.5)");
-        if (op == "sine" || op == "cosine")
-            return luaScalar("(math.floor(math." + std::string(op == "sine" ? "sin" : "cos") + "(" + x +
-                             " * math.pi / 180) * 1e6 + 0.5) / 1e6)");
-        return luaScalar("(-" + x + ")");
+        node_math::Operands constants{.ease = n.text};
+        node_math::LuaOperands lua{.ease = n.text};
+        bool constant = true;
+        const auto take = [&](const Scalar &s, double &value, std::string &text) {
+            const auto c = constantNumber(s);
+            constant = constant && c.has_value();
+            value = c.value_or(0);
+            text = operand(s);
+        };
+        for (const node_math::OperationInput &input : op->inputs) {
+            if (node_math::pointInput(input.port)) {
+                auto p = get<PointSym>(i, input.port, ctx);
+                if (!p)
+                    return std::nullopt;
+                node_math::Point &value = node_math::pointInput(constants, input.port);
+                node_math::LuaPoint &text = node_math::pointInput(lua, input.port);
+                take(p->x, value.x, text.x);
+                take(p->y, value.y, text.y);
+            } else if (auto s = get<Scalar>(i, input.port, ctx)) {
+                take(*s, node_math::numberInput(constants, input.port), node_math::numberInput(lua, input.port));
+            } else {
+                return std::nullopt;
+            }
+        }
+        if (constant)
+            return Scalar{node_math::calculated(n.mode, constants).value};
+        return luaScalar(node_math::luaOf(n.mode, lua));
     }
 
     std::optional<Sym> stagger(int i, const Context &ctx)
@@ -2137,7 +2266,7 @@ private:
             return std::nullopt;
         const std::string &ease = node(i).mode;
         if (const auto x = constantNumber(*index), n = constantNumber(*count); x && n)
-            return Scalar{eased(*n > 1 ? (*x - 1) / (*n - 1) : 0.0, ease)};
+            return Scalar{node_math::eased(*n > 1 ? (*x - 1) / (*n - 1) : 0.0, ease)};
         const std::string curve = ease == "in"       ? "t * t"
                                   : ease == "out"    ? "1 - (1 - t) * (1 - t)"
                                   : ease == "in_out" ? "(t < 0.5 and 2 * t * t or 1 - 2 * (1 - t) * (1 - t))"
@@ -2161,7 +2290,7 @@ private:
             arg = pointText(i, "point", ctx).transform([&](std::string p) { return "\\" + tag + "(" + p + ")"; });
         else if ((tag == "clip" || tag == "iclip") && wired(i, "drawing")) {
             if (auto d = get<NodeDrawing>(i, "drawing", ctx))
-                arg = "\\" + tag + "(" + (d->scale != 1 ? std::to_string(d->scale) + "," : std::string()) + d->commands + ")";
+                arg = clipTagOf(tag, *d);
         } else if (tag == "clip" || tag == "iclip") {
             auto a = pointText(i, "point", ctx), b = pointText(i, "point2", ctx);
             if (a && b)

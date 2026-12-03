@@ -137,9 +137,14 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
     const bool mixed = std::ranges::any_of(nodes, [&](const GraphNode *n) {
         return !sameValue(application::nodeField(*n, f.name), first);
     });
-    QStringList choices;
-    for (const std::string &c : f.choices)
+    QStringList choices, choiceTitles;
+    bool hasChoiceTitles = false;
+    for (const std::string &c : f.choices) {
         choices << QString::fromStdString(c);
+        const QString title = choiceTitle(nodes.front()->type, f.name, c);
+        hasChoiceTitles = hasChoiceTitles || !title.isEmpty();
+        choiceTitles << title;
+    }
     const Range range = rangeOf(f);
     QVariantMap row{{QStringLiteral("name"), QString::fromStdString(f.name)},
                     {QStringLiteral("kind"), node_fields::kindName(f.kind)},
@@ -152,9 +157,27 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
                     {QStringLiteral("unit"), unitOf(f)},
                     {QStringLiteral("changed"), std::ranges::any_of(nodes, [&](const GraphNode *n) { return changedOn(*n, f); })},
                     {QStringLiteral("summary"), nodeFieldSummary(nodes.front()->type, f.name)}};
+    if (hasChoiceTitles)
+        row.insert(QStringLiteral("choiceTitles"), choiceTitles);
     if (nodes.size() == 1)
         row.insert(wireEnd(feedOf(graph, nodes.front()->id, f.name)));
     return row;
+}
+
+QString sharedLabel(const std::vector<const GraphNode *> &nodes, const std::string &field)
+{
+    const std::string_view first = application::inputLabel(*nodes.front(), field);
+    const bool same = std::ranges::all_of(nodes, [&](const GraphNode *n) { return application::inputLabel(*n, field) == first; });
+    return QString::fromUtf8(same ? first : std::string_view(field));
+}
+
+QString sharedNote(const std::vector<const GraphNode *> &nodes, const std::string &field)
+{
+    if (nodes.front()->type != "math.calculate" || field != "op")
+        return {};
+    const Json op = application::nodeField(*nodes.front(), "op");
+    const bool same = std::ranges::all_of(nodes, [&](const GraphNode *n) { return sameValue(application::nodeField(*n, "op"), op); });
+    return same && op.isString() ? calculateNote(op.asString()) : QString();
 }
 
 QVariantList wiredRows(const NodeGraph &graph, const GraphNode &node, const application::NodeSpec &spec)
@@ -172,6 +195,26 @@ QVariantList wiredRows(const NodeGraph &graph, const GraphNode &node, const appl
         out << row;
     }
     return out;
+}
+
+QString refusalOf(const FieldSpec *f, const QVariant &value)
+{
+    if (!f)
+        return {};
+    const Json j = node_fields::fieldJson(f, value);
+    if (node_fields::numericKind(f->kind))
+        return j.isNumber() ? outOfRange(rangeOf(*f), j.asNumber()) : QCoreApplication::translate("HikariSub.NodeEffects", "Enter a number");
+    if (f->kind == FieldKind::Point) {
+        const bool numbers = j.isArray() && j.asArray().size() == 2 &&
+                             std::ranges::all_of(j.asArray(), [](const Json &e) { return e.isNumber(); });
+        return numbers ? QString() : QCoreApplication::translate("HikariSub.NodeEffects", "Enter X and Y as numbers");
+    }
+    if (f->kind == FieldKind::Colour) {
+        const QString text = value.toString();
+        static const QRegularExpression hex(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+        return hex.match(text).hasMatch() ? QString() : QCoreApplication::translate("HikariSub.NodeEffects", "Enter a colour as #RRGGBB");
+    }
+    return {};
 }
 
 }
@@ -201,7 +244,14 @@ QVariantMap NodeEffectsController::form() const
             continue;
         if (nodes.size() > 1 && (f.kind == FieldKind::List || (type == "lua.code" && f.name == "code")))
             continue;
-        fields << fieldRow(*v, nodes, f);
+        if (std::ranges::none_of(nodes, [&](const GraphNode *n) { return application::readsInput(*n, f.name); }))
+            continue;
+        QVariantMap row = fieldRow(*v, nodes, f);
+        if (const QString label = sharedLabel(nodes, f.name); label != row.value(QStringLiteral("name")).toString())
+            row.insert(QStringLiteral("label"), label);
+        if (const QString note = sharedNote(nodes, f.name); !note.isEmpty())
+            row.insert(QStringLiteral("note"), note);
+        fields << row;
     }
     out.insert(QStringLiteral("fields"), fields);
     if (nodes.size() == 1)
@@ -209,26 +259,21 @@ QVariantMap NodeEffectsController::form() const
     return out;
 }
 
+QVariantMap NodeEffectsController::shownFieldRow(const NodeGraph &graph, const GraphNode &node, const FieldSpec &field)
+{
+    return fieldRow(graph, {&node}, field);
+}
+
 QString NodeEffectsController::fieldRefusal(const QString &field, const QVariant &value) const
 {
     const std::optional<NodeGraph> v = view();
-    const FieldSpec *f = v ? fieldOf(chosenNodes(*v, m_selection), field) : nullptr;
-    if (!f)
-        return {};
-    const Json j = node_fields::fieldJson(f, value);
-    if (node_fields::numericKind(f->kind))
-        return j.isNumber() ? outOfRange(rangeOf(*f), j.asNumber()) : QCoreApplication::translate("HikariSub.NodeEffects", "Enter a number");
-    if (f->kind == FieldKind::Point) {
-        const bool numbers = j.isArray() && j.asArray().size() == 2 &&
-                             std::ranges::all_of(j.asArray(), [](const Json &e) { return e.isNumber(); });
-        return numbers ? QString() : QCoreApplication::translate("HikariSub.NodeEffects", "Enter X and Y as numbers");
-    }
-    if (f->kind == FieldKind::Colour) {
-        const QString text = value.toString();
-        static const QRegularExpression hex(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
-        return hex.match(text).hasMatch() ? QString() : QCoreApplication::translate("HikariSub.NodeEffects", "Enter a colour as #RRGGBB");
-    }
-    return {};
+    return refusalOf(v ? fieldOf(chosenNodes(*v, m_selection), field) : nullptr, value);
+}
+
+QString NodeEffectsController::nodeFieldRefusal(const QString &node, const QString &field, const QVariant &value) const
+{
+    const std::optional<NodeGraph> v = view();
+    return refusalOf(v ? fieldOf(chosenNodes(*v, {node}), field) : nullptr, value);
 }
 
 bool NodeEffectsController::setSelectedField(const QString &field, const QVariant &value)

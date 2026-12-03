@@ -1111,13 +1111,13 @@ export type EffectsSaveResult = {
     })[];
 };
 
-/** Runs a graph Line and writes its Lines as one undo step, replacing those it wrote before; the karaoke Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. */
+/** Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. */
 export type EffectsApplyParams = {
     /** Defaults to the active Document. */
     document?: DocumentId;
     /** The graph Line. */
     line: LineId;
-    /** Only these karaoke Lines; all of them when omitted. */
+    /** Only these Lines. Without it, the graph's chosen Lines: a typesetting graph's sources, or a karaoke graph's karaoke Lines but those it skips. */
     sources?: LineId[];
 };
 

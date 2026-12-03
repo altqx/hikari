@@ -27,6 +27,11 @@ struct PortSpec {
 // while no wire reaches it.
 enum class FieldKind { Number, Integer, Text, Bool, Colour, Alpha, Time, Point, Choice, List, Ports, Graph };
 
+struct FieldCondition {
+    std::string field;
+    std::vector<json::Json> values;
+};
+
 struct FieldSpec {
     std::string name;
     FieldKind kind = FieldKind::Number;
@@ -36,6 +41,8 @@ struct FieldSpec {
     std::optional<double> minimum, maximum;
     // What the number counts in, as the Node panel writes it after the value: "px", "°"; empty for none.
     std::string unit;
+    // The field (and any input port of its name) is shown only while `field` holds one of `values`.
+    std::optional<FieldCondition> shownWhen;
 };
 
 struct NodeSpec {

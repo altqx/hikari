@@ -1,5 +1,8 @@
 #include "hikari/application/node_catalogue.h"
 
+#include "hikari/application/node_math.h"
+
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <map>
@@ -41,11 +44,19 @@ FieldSpec field(std::string name, FieldKind kind, Json fallback, std::string sum
     return {std::move(name), kind, std::move(fallback), std::move(summary), {}, std::nullopt, std::nullopt};
 }
 
-FieldSpec choice(std::string name, std::vector<std::string> choices, std::string summary)
+FieldSpec choice(std::string name, std::vector<std::string> choices, std::string summary, std::string fallback = {})
 {
-    Json fallback(choices.front());
-    return {std::move(name), FieldKind::Choice, std::move(fallback), std::move(summary), std::move(choices),
+    Json def(fallback.empty() ? choices.front() : fallback);
+    return {std::move(name), FieldKind::Choice, std::move(def), std::move(summary), std::move(choices),
             std::nullopt, std::nullopt};
+}
+
+std::vector<std::string> calculateOperations()
+{
+    std::vector<std::string> out;
+    for (const node_math::Operation &op : node_math::operations())
+        out.emplace_back(op.name);
+    return out;
 }
 
 FieldSpec atLeast(FieldSpec spec, double minimum)
@@ -58,6 +69,22 @@ FieldSpec in(FieldSpec spec, std::string unit)
 {
     spec.unit = std::move(unit);
     return spec;
+}
+
+FieldSpec when(FieldSpec spec, std::string field, std::vector<Json> values)
+{
+    spec.shownWhen = FieldCondition{std::move(field), std::move(values)};
+    return spec;
+}
+
+std::vector<Json> opsReading(std::string_view port)
+{
+    std::vector<Json> out;
+    for (const node_math::Operation &op : node_math::operations())
+        if (port == "ease" ? op.eased
+                           : std::ranges::any_of(op.inputs, [&](const node_math::OperationInput &i) { return i.port == port; }))
+            out.emplace_back(op.name);
+    return out;
 }
 
 const std::vector<std::string> kRetimeModes{"line",     "syl",       "presyl",  "postsyl", "preline",
@@ -137,6 +164,9 @@ std::vector<NodeSpec> makeCatalogue()
                   choice("area", {"rectangle", "ellipse"}, "The area they spread over."),
                   atLeast(field("width", FieldKind::Number, Json(100), "The area's width."), 0),
                   atLeast(field("height", FieldKind::Number, Json(100), "The area's height."), 0),
+                  choice("scope", {"graph", "line", "unit", "element"},
+                         "One layout for the whole run, per Line, per unit (the same across repeats and frames) or per piece.",
+                         "element"),
                   field("seed", FieldKind::Integer, Json(0), "Added to the graph's seed.")}});
     c.push_back({"units.highlights", "units",
                  "Each syllable or character once per highlight, as the templater's multi gives it: the "
@@ -192,15 +222,20 @@ std::vector<NodeSpec> makeCatalogue()
     c.push_back(std::move(chooseSpec));
 
     c.push_back({"math.calculate", "math",
-                 "Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); "
-                 "sine and cosine take a in degrees and round to millionths. One-input operations use a.",
-                 {port("a", Number), port("b", Number)},
+                 "Works out a number from its inputs. Op picks how.",
+                 {port("a", Number), port("b", Number), port("c", Number), port("d", Number), port("e", Number),
+                  port("p", Point), port("q", Point)},
                  {port("result", Number)},
-                 {choice("op", {"add", "subtract", "multiply", "divide", "modulo", "power", "minimum", "maximum",
-                                "floor", "ceil", "round", "absolute", "negate", "sine", "cosine"},
-                         "The operation."),
-                  field("a", FieldKind::Number, Json(0), "The first operand."),
-                  field("b", FieldKind::Number, Json(0), "The second operand.")}});
+                 {choice("op", calculateOperations(), "The operation."),
+                  when(field("a", FieldKind::Number, Json(0), "The first operand."), "op", opsReading("a")),
+                  when(field("b", FieldKind::Number, Json(0), "The second operand."), "op", opsReading("b")),
+                  when(field("c", FieldKind::Number, Json(0), "The third operand."), "op", opsReading("c")),
+                  when(field("d", FieldKind::Number, Json(0), "The fourth operand."), "op", opsReading("d")),
+                  when(field("e", FieldKind::Number, Json(0), "The fifth operand."), "op", opsReading("e")),
+                  when(field("p", FieldKind::Point, Json::array({Json(0), Json(0)}), "The first point."), "op", opsReading("p")),
+                  when(field("q", FieldKind::Point, Json::array({Json(0), Json(0)}), "The second point."), "op", opsReading("q")),
+                  when(choice("ease", {"linear", "in", "out", "in_out"}, "The easing (quadratic), for ease."), "op",
+                       opsReading("ease"))}});
     c.push_back({"math.compare", "math", "Whether a stands in that relation to b.",
                  {port("a", Number), port("b", Number)},
                  {port("result", Bool)},
@@ -223,8 +258,9 @@ std::vector<NodeSpec> makeCatalogue()
                  {field("min", FieldKind::Number, Json(0), "The smallest value."),
                   field("max", FieldKind::Number, Json(1), "The largest value."),
                   atLeast(field("step", FieldKind::Number, Json(0), "0: any value."), 0),
-                  choice("scope", {"element", "unit", "line"},
-                         "One number per output Line, per unit (the same across repeats and frames) or per Line."),
+                  choice("scope", {"graph", "line", "unit", "element"},
+                         "One number for the whole run, per Line, per unit (the same across repeats and frames) or per piece.",
+                         "element"),
                   field("seed", FieldKind::Integer, Json(0), "Added to the graph's seed.")}});
 
     c.push_back({"time.retime", "time",

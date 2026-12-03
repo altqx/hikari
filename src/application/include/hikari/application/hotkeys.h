@@ -186,9 +186,15 @@ public:
     HotkeyList(const HotkeyList &) = delete;
     HotkeyList &operator=(const HotkeyList &) = delete;
 
+    // Each context lists its rows in hotkeyOrder() (docs/ux/shortcut-order.md), Global's menu commands first in `menu`'s
+    // order, then the bindings without a named command (macros, plugin commands) by `nameLess` on their names.
+    struct Order {
+        std::vector<int> menu;
+        std::function<bool(const std::string &, const std::string &)> nameLess;
+    };
     // Selects the first row; a named command `hidden` takes gets no row.
     // clear() keeps the history and the modified flag.
-    void build(const HotkeyMap &live, const std::function<bool(int id)> &hidden = {});
+    void build(const HotkeyMap &live, const std::function<bool(int id)> &hidden = {}, const Order &order = {});
     void clear();
     // Rows added while the page is open (a macro registered meanwhile),
     // at the end and in every step of the history, shown as the filter shows

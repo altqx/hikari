@@ -21,10 +21,12 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -89,6 +91,7 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(double previewMs READ previewMs NOTIFY previewChanged)
     Q_PROPERTY(bool previewOnVideo READ previewOnVideo WRITE setPreviewOnVideo NOTIFY changed)
     Q_PROPERTY(bool videoPreview READ videoPreview NOTIFY previewChanged)
+    Q_PROPERTY(bool comparingSource READ comparingSource WRITE setComparingSource NOTIFY compareChanged)
     // Why the video shows no new preview: "noSource", "problems", "untrusted", or empty.
     Q_PROPERTY(QString previewBlocked READ previewBlocked NOTIFY previewChanged)
     // The PlayRes Apply writes into a file that has none; empty when the file has one.
@@ -99,6 +102,7 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(bool canApply READ canApply NOTIFY changed)
     Q_PROPERTY(bool canApplySelected READ canApplySelected NOTIFY changed)
     Q_PROPERTY(QVariantMap lastApply READ lastApply NOTIFY changed)
+    Q_PROPERTY(QVariantMap applying READ applying NOTIFY applyingChanged)
     Q_PROPERTY(bool exportKaraOK READ exportKaraOK NOTIFY exportFormatChanged)
     // The Node panel's form for the selection: one node, or several of one type.
     Q_PROPERTY(QVariantMap form READ form NOTIFY inspectorChanged)
@@ -126,7 +130,8 @@ public:
     void setLibraryFolder(std::filesystem::path folder);
     void setSettings(application::Settings *settings);
     void setEditable(bool editable);
-    void setMeasure(application::TextMeasurePort *measure) { m_measure = measure; }
+    void setMeasure(application::TextMeasurePort *measure);
+    void setCompareClock(std::function<qint64()> clock) { m_compareClock = std::move(clock); }
     void setDelays(int previewMs, int commitMs);
     void refresh();
     void retranslate();
@@ -187,6 +192,12 @@ public:
     bool previewOnVideo() const { return m_previewOnVideo; }
     void setPreviewOnVideo(bool on);
     bool videoPreview() const;
+    bool comparingSource() const { return m_comparingSource; }
+    void setComparingSource(bool on);
+    Q_INVOKABLE void compareKeyPressed(bool autoRepeat = false);
+    Q_INVOKABLE void compareKeyReleased(bool autoRepeat = false);
+    Q_INVOKABLE void cancelCompareHold();
+    Q_INVOKABLE void videoTimeChanged(qint64 ms);
     QString previewBlocked() const;
     QSize previewResolution() const;
     Q_INVOKABLE void setScriptResolution();
@@ -210,6 +221,12 @@ public:
     Q_INVOKABLE bool applyToEvery();
     Q_INVOKABLE bool applyAt(int ms);
     QVariantMap lastApply() const { return m_lastApply; }
+    // While Apply runs: {done, total} source Lines, total 0 until the run has counted them. Empty otherwise.
+    QVariantMap applying() const;
+    // Ends the run; nothing is applied.
+    Q_INVOKABLE void stopApplying();
+    // Runs again on the Lines of an Apply the file changed under.
+    Q_INVOKABLE bool applyAgain();
 
     // Canvas edits, each merged into one "Edit graph" step with those that follow within the commit delay.
     Q_INVOKABLE QString addNode(const QString &type, double x, double y, const QString &fromNode = {},
@@ -253,6 +270,7 @@ public:
     Q_INVOKABLE void moveNodes(const QStringList &nodes, double dx, double dy);
     Q_INVOKABLE void setBypassed(const QStringList &nodes, bool bypass);
     Q_INVOKABLE void setCollapsed(const QStringList &nodes, bool collapsed);
+    Q_INVOKABLE void setShown(const QString &node, const QString &input, bool shown);
     Q_INVOKABLE void addFrame(double x, double y, double width, double height, const QString &title);
     Q_INVOKABLE void moveFrame(int frame, double dx, double dy);
     Q_INVOKABLE void reshapeFrame(int frame, double x, double y, double width, double height);
@@ -311,6 +329,7 @@ public:
     QVariantMap form() const;
     // Why the selected nodes refuse `value` for `field`, such as "Between 10 and 400", or empty.
     Q_INVOKABLE QString fieldRefusal(const QString &field, const QVariant &value) const;
+    Q_INVOKABLE QString nodeFieldRefusal(const QString &node, const QString &field, const QVariant &value) const;
     // Sets the field on every selected node as one edit, unless fieldRefusal refuses it.
     Q_INVOKABLE bool setSelectedField(const QString &field, const QVariant &value);
     // Takes the field off every selected node, so each node's default applies.
@@ -329,6 +348,7 @@ signals:
     void clipboardChanged();
     void inspectorChanged();
     void previewChanged();
+    void compareChanged();
     void recentChanged();
     void exportFormatChanged();
     void libraryChanged();
@@ -336,6 +356,7 @@ signals:
     void videoChanged();
     void textsChanged();
     void pickingPointChanged();
+    void applyingChanged();
     // A toast's text after deleting or saving; `undoable` when the edit's own Undo step takes it back.
     void confirmed(const QString &text, bool undoable);
 
@@ -347,6 +368,8 @@ private:
     void edit(const application::NodeGraph &root);
     void editView(const application::NodeGraph &view);
     void editViewIfChanged(const application::NodeGraph &from, const application::NodeGraph &to);
+    static QVariantMap shownFieldRow(const application::NodeGraph &graph, const application::GraphNode &node,
+                                     const application::FieldSpec &field);
     void watchClipboard();
     QStringList placed(application::NodeGraph view, const application::NodeGraph &clip, double x, double y);
     bool runGraphCommand(const std::function<bool(application::EditSession &)> &command);
@@ -376,8 +399,23 @@ private:
     application::NodeGraph withChoice(application::NodeGraph graph) const;
     bool canRun() const;
     bool applyOn(const std::set<core::LineId> &lines);
+    struct ApplyJob {
+        application::NodeEffectProgress run, owners;
+        std::uint64_t session = 0, revision = 0;
+        std::set<core::LineId> lines;
+    };
+    void finishApply(const ApplyJob &job, application::NodeEffectRun run,
+                     std::optional<application::NodeEffectRun> owners);
+    struct PreviewJob {
+        application::NodeEffectProgress progress;
+        std::uint64_t generation = 0;
+    };
     void schedulePreview();
+    void cancelPreview();
+    void stopPreview();
     void runPreview();
+    void finishPreview(const PreviewJob &job, application::NodeEffectRun run, application::NodeValueTrace trace);
+    qint64 compareNowMs() const;
     application::NodeEffectOptions options() const;
     bool editKeepingTrust(const std::function<bool()> &edit);
     void addRecent(const QString &type);
@@ -429,7 +467,20 @@ private:
     double m_previewSeconds = 0;
     application::NodeEffectCache m_cache;
     QVariantMap m_lastApply;
+    std::set<core::LineId> m_droppedApply;
     QString m_pickingPoint;
+    std::shared_ptr<ApplyJob> m_applying;
+    QTimer m_applyingTick;
+    std::jthread m_applyThread;
+    std::shared_ptr<PreviewJob> m_previewJob;
+    std::uint64_t m_previewGeneration = 0;
+    bool m_previewPending = false;
+    std::jthread m_previewThread;
+    bool m_comparingSource = false;
+    bool m_compareHeld = false;
+    bool m_compareWasOn = false;
+    qint64 m_comparePressedMs = 0;
+    std::function<qint64()> m_compareClock;
 };
 
 }

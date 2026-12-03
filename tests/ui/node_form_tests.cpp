@@ -111,6 +111,63 @@ private slots:
         m_session.reset();
     }
 
+    void calculateShowsOnlyTheInputsItsOperationReadsUnderTheirNames()
+    {
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        controller().setSelection({calc});
+        const auto names = [&] {
+            QStringList out;
+            for (const QVariant &f : controller().form().value(QStringLiteral("fields")).toList())
+                out << f.toMap().value(QStringLiteral("name")).toString();
+            return out;
+        };
+        const auto cardInputs = [&] {
+            QStringList out;
+            for (const QVariant &n : controller().nodes())
+                if (n.toMap().value(QStringLiteral("id")).toString() == calc)
+                    for (const QVariant &i : n.toMap().value(QStringLiteral("inputs")).toList())
+                        out << i.toMap().value(QStringLiteral("name")).toString();
+            return out;
+        };
+        QCOMPARE(names(), (QStringList{QStringLiteral("op"), QStringLiteral("a"), QStringLiteral("b")}));
+        QCOMPARE(cardInputs(), (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        QVERIFY(!formField(controller(), QStringLiteral("a")).contains(QStringLiteral("label")));
+        QCOMPARE(formField(controller(), QStringLiteral("op")).value(QStringLiteral("note")).toString(), QStringLiteral("A plus B."));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("op"), QStringLiteral("map_range")));
+        QCOMPARE(names(), (QStringList{QStringLiteral("op"), QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c"),
+                                       QStringLiteral("d"), QStringLiteral("e")}));
+        QCOMPARE(formField(controller(), QStringLiteral("b")).value(QStringLiteral("label")).toString(), QStringLiteral("from low"));
+        QCOMPARE(formField(controller(), QStringLiteral("op")).value(QStringLiteral("note")).toString(),
+                 QStringLiteral("Moves Value from one range to the same place in another."));
+        showPanel();
+        QTRY_VERIFY(item(QStringLiteral("nodeField_bLabel")));
+        QTRY_COMPARE(item(QStringLiteral("nodeField_bLabel"))->property("text").toString(), QStringLiteral("From low"));
+        QTRY_VERIFY(!item(QStringLiteral("nodeField_bLabel"))->property("truncated").toBool());
+        QQuickItem *port = item(QStringLiteral("nodeField_bPort"));
+        QVERIFY(port && port->isVisible());
+        QCOMPARE(port->property("text").toString(), QStringLiteral("b"));
+        QVERIFY(item(QStringLiteral("nodeField_aPort"))->isVisible());
+        QQuickItem *note = item(QStringLiteral("nodeField_opNote"));
+        QVERIFY(note && note->isVisible());
+        QCOMPARE(note->property("text").toString(), QStringLiteral("Moves Value from one range to the same place in another."));
+        QVERIFY(!item(QStringLiteral("nodeField_aNote"))->isVisible());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("op"), QStringLiteral("add")));
+        QTRY_VERIFY(item(QStringLiteral("nodeField_aPort")) && !item(QStringLiteral("nodeField_aPort"))->isVisible());
+        const QString index = controller().addNode(QStringLiteral("units.info"), -200, 0);
+        QVERIFY(controller().connectPorts(index, QStringLiteral("i"), calc, QStringLiteral("c")).isEmpty());
+        QCOMPARE(cardInputs(), (QStringList{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
+
+        const QString other = controller().addNode(QStringLiteral("math.calculate"), 0, 200);
+        controller().setSelection({other});
+        QVERIFY(controller().setSelectedField(QStringLiteral("op"), QStringLiteral("clamp")));
+        controller().setSelection({calc, other});
+        QCOMPARE(names(), (QStringList{QStringLiteral("op"), QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
+        QVERIFY(!formField(controller(), QStringLiteral("b")).contains(QStringLiteral("label")));
+        QVERIFY(!formField(controller(), QStringLiteral("op")).contains(QStringLiteral("note")));
+    }
+
     void aFieldShowsItsRangeAndRefusesValuesOutsideIt()
     {
         const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);
@@ -362,13 +419,13 @@ private slots:
 
     void smallChoicesAreSegmented()
     {
-        const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);
-        controller().setSelection({random});
+        const QString particles = controller().addNode(QStringLiteral("units.particles"), 0, 0);
+        controller().setSelection({particles});
         showPanel();
-        QQuickItem *line = item(QStringLiteral("nodeFieldChoice_scope_line"));
-        QVERIFY(line);
-        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, line->mapToScene(QPointF(line->width() / 2, line->height() / 2)).toPoint());
-        QTRY_COMPARE(stored(controller(), random, QStringLiteral("scope")).toString(), QStringLiteral("line"));
+        QQuickItem *ellipse = item(QStringLiteral("nodeFieldChoice_area_ellipse"));
+        QVERIFY(ellipse);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, ellipse->mapToScene(QPointF(ellipse->width() / 2, ellipse->height() / 2)).toPoint());
+        QTRY_COMPARE(stored(controller(), particles, QStringLiteral("area")).toString(), QStringLiteral("ellipse"));
     }
 
     void smallChoicesTooWideForThePanelAreAList()
@@ -382,6 +439,61 @@ private slots:
         QVERIFY(list);
         QVERIFY(!list->property("choices").isValid());
         QVERIFY(!item(QStringLiteral("nodeField_scopeLabel"))->property("truncated").toBool());
+    }
+
+    void noOnLineOrOutputsLabelIsCutOffAndLongNamesGetATooltip()
+    {
+        QVERIFY(controller().addPreset(0));
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        QVERIFY(!calc.isEmpty());
+        QVERIFY(controller().connectPorts(calc, QStringLiteral("result"), QStringLiteral("emit"), QStringLiteral("layer")).isEmpty());
+        QTRY_VERIFY(!controller().previewLines().isEmpty());
+        controller().setSelection({calc});
+        showPanel();
+        QQuickItem *valuePort = item(QStringLiteral("nodeValuePort_result"));
+        QQuickItem *outputName = item(QStringLiteral("nodeOutputName_result"));
+        QVERIFY(valuePort);
+        QVERIFY(outputName);
+        QVERIFY(!valuePort->property("truncated").toBool());
+        QVERIFY(!outputName->property("truncated").toBool());
+
+        application::PluginNode plugin{"example.longport", "LongPort", "LongPort", "return {}", {}};
+        plugin.spec.id = application::pluginNodeType("example.longport", "longport");
+        plugin.spec.category = "example.longport";
+        plugin.spec.outputs.push_back({"very_long_output_port_name_that_exceeds_the_cap", application::PortType::Number});
+        application::setPluginNodes({plugin}, {});
+        const QString longNode = controller().addNode(QString::fromStdString(plugin.spec.id), 100, 0);
+        QVERIFY(!longNode.isEmpty());
+        controller().setSelection({longNode});
+        QTRY_VERIFY(item(QStringLiteral("nodeOutputName_very_long_output_port_name_that_exceeds_the_cap")));
+        QQuickItem *longOut = item(QStringLiteral("nodeOutputName_very_long_output_port_name_that_exceeds_the_cap"));
+        QVERIFY(longOut->property("truncated").toBool());
+        QVERIFY(m_view->rootObject()->property("labelWidth").toReal() <= 125.0);
+        QCOMPARE(longOut->property("text").toString(), QStringLiteral("very_long_output_port_name_that_exceeds_the_cap"));
+    }
+
+    void scopeChoicesShowTheirTitlesAsAList()
+    {
+        const QStringList expected{QStringLiteral("The graph\u2019s seed"), QStringLiteral("Each line"),
+                                   QStringLiteral("Each unit"), QStringLiteral("Each piece")};
+        for (const char *type : {"math.random", "units.particles"}) {
+            const QString node = controller().addNode(QString::fromLatin1(type), 0, 0);
+            controller().setSelection({node});
+            showPanel();
+            QTRY_VERIFY(!item(QStringLiteral("nodeFieldChoice_scope_line")));
+            QQuickItem *list = item(QStringLiteral("nodeFieldChoice_scope"));
+            QVERIFY(list);
+            QCOMPARE(list->property("model").toStringList(), expected);
+            QCOMPARE(list->property("currentText").toString(), QStringLiteral("Each piece"));
+            QVERIFY(QMetaObject::invokeMethod(list, "activated", Q_ARG(int, 0)));
+            QTRY_COMPARE(stored(controller(), node, QStringLiteral("scope")).toString(), QStringLiteral("graph"));
+            QTRY_COMPARE(list->property("currentText").toString(), QStringLiteral("The graph\u2019s seed"));
+            QVERIFY(!item(QStringLiteral("nodeField_scopeLabel"))->property("truncated").toBool());
+            QQuickItem *seedRow = item(QStringLiteral("nodeField_seed"));
+            QVERIFY(seedRow);
+            QQuickItem *newSeed = seedRow->findChild<QQuickItem *>(QStringLiteral("nodeNewSeed"));
+            QVERIFY(newSeed && newSeed->isVisible());
+        }
     }
 };
 

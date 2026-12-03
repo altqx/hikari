@@ -430,21 +430,29 @@ ApplicationWindow {
             if (dock.isOpen)
                 dock.close()
         const width = dockingArea.width
+        dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnRight, null, Qt.size(340, 0))
         dockingArea.addDockWidget(nodeGraphDock, KDDW.KDDockWidgets.Location_OnRight, videoDock,
-                                  Qt.size(Math.round(width * 0.5), 0))
-        dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnBottom, nodeGraphDock,
-                                  Qt.size(0, Math.round(dockingArea.height * 0.4)))
+                                  Qt.size(Math.max(0, width - 340 - Math.round(width * 0.3)), 0))
         dockingArea.addDockWidget(nodeSourcesDock, KDDW.KDDockWidgets.Location_OnBottom, videoDock,
                                   Qt.size(0, Math.round(dockingArea.height * 0.54)))
     }
+    property string sideBarsBeforeNodeEffects: ""
     function setNodeEffects(on) {
         if (on === root.workspaceLayout.nodeEffects)
             return
         root.nodeEffects.commit()
-        if (on)
+        if (on) {
+            root.sideBarsBeforeNodeEffects = root.sideBarsJson
+            root.setSideBars(SideBarModel.setHidden(SideBarModel.setHidden(root.sideBarsJson, false, true), true, true))
+            root.placeSideBarPanels()
             root.workspaceLayout.enterNodeEffects()
-        else
+        } else {
             root.workspaceLayout.leaveNodeEffects()
+            const before = SideBarModel.read(root.sideBarsBeforeNodeEffects || root.sideBarsJson)
+            root.setSideBars(SideBarModel.setHidden(SideBarModel.setHidden(root.sideBarsJson, false, before.first.hidden),
+                                                    true, before.second.hidden))
+            root.placeSideBarPanels()
+        }
         if (on)
             root.focusPanel(nodeGraphPanel, Qt.OtherFocusReason)
     }
@@ -6367,8 +6375,15 @@ ApplicationWindow {
                                          videoControls.implicitHeight + videoToolBar.lineHeight + videoControls.spacing + 72
                                          - (videoToolBar.visible ? videoToolBar.implicitHeight + videoControls.spacing : 0))
                 title: qsTranslate("HikariSub.Video", "Video")
+                property int compareHeldKey: 0
+                onActiveFocusChanged: if (!activeFocus && compareHeldKey !== 0) {
+                    compareHeldKey = 0
+                    root.nodeEffects.cancelCompareHold()
+                }
                 function panelAction(event) {
                     const action = root.hotkeys.actionFor(3, event.key, event.modifiers)
+                    if (action === "VIDEO_COMPARE_SOURCE")
+                        return root.nodeEffects.shown && root.nodeEffects.videoPreview ? action : ""
                     return action === "VIDEO_FULLSCREEN_BAR" ? "" : action
                 }
                 Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && root.visualTools.escapable)
@@ -6386,7 +6401,12 @@ ApplicationWindow {
                         return
                     }
                     const action = videoPanel.panelAction(event)
-                    if (action !== "") {
+                    if (action === "VIDEO_COMPARE_SOURCE") {
+                        if (!event.isAutoRepeat)
+                            videoPanel.compareHeldKey = event.key
+                        root.nodeEffects.compareKeyPressed(event.isAutoRepeat)
+                        event.accepted = true
+                    } else if (action !== "") {
                         root.runVideoHotkey(action)
                         event.accepted = true
                     } else if (root.runTimingKey(event, false)) {
@@ -6399,7 +6419,16 @@ ApplicationWindow {
                         event.accepted = true
                     }
                 }
-                Keys.onReleased: event => event.accepted = root.visualTools.key(event.key, event.modifiers, true, event.isAutoRepeat)
+                Keys.onReleased: event => {
+                    if (videoPanel.compareHeldKey !== 0 && (event.key === videoPanel.compareHeldKey || videoPanel.panelAction(event) === "VIDEO_COMPARE_SOURCE")) {
+                        if (!event.isAutoRepeat)
+                            videoPanel.compareHeldKey = 0
+                        root.nodeEffects.compareKeyReleased(event.isAutoRepeat)
+                        event.accepted = true
+                        return
+                    }
+                    event.accepted = root.visualTools.key(event.key, event.modifiers, true, event.isAutoRepeat)
+                }
                 MenuKey.onRequested: videoContextMenu.openAt(root.videoView.cursorIn(visualOverlay))
 
                 AssociationOffer {
@@ -6500,10 +6529,19 @@ ApplicationWindow {
                     visible: root.templateEditor.videoPreview && !nodeBadge.visible && root.video.hasVideo
                     controller: root.templateEditor
                 }
+                Rectangle {
+                    objectName: "videoNodeDim"
+                    x: presenter.x
+                    y: presenter.y
+                    width: presenter.width
+                    height: presenter.height
+                    visible: nodeBadge.visible && nodeBadge.dims
+                    color: Qt.rgba(0, 0, 0, 0.4)
+                }
                 VideoNodeBadge {
                     id: nodeBadge
-                    x: presenter.x + 8
-                    y: presenter.y + 8
+                    x: presenter.x + 10
+                    y: presenter.y + 10
                     visible: (root.nodeEffects.videoPreview || root.nodeEffects.previewBlocked.length > 0) && root.video.hasVideo
                     controller: root.nodeEffects
                 }
@@ -11515,6 +11553,7 @@ ApplicationWindow {
                 shellWindow: root.shellWindow
                 notices: root.notices
                 hotkeys: root.hotkeys
+                menuCommands: root.appMenuCommands
                 updates: root.updates
                 crashReports: root.crashReports
                 ai: root.aiSettings
@@ -12346,6 +12385,26 @@ ApplicationWindow {
         const built = root.buildAppMenus()
         return ShellMenus.buildAll(root) || built
     }
+    function appMenuCommands() {
+        root.buildAppMenus()
+        const symbolOf = new Map()
+        const actions = root.globalActions()
+        for (const s in actions)
+            symbolOf.set(actions[s], s)
+        const out = []
+        const walk = menu => {
+            for (let i = 0; i < menu.count; ++i) {
+                const item = menu.itemAt(i)
+                if (item?.subMenu)
+                    walk(item.subMenu)
+                else if (item && (item.command || symbolOf.has(item.action)))
+                    out.push(item.command || symbolOf.get(item.action))
+            }
+        }
+        for (let i = 0; i < appMenus.count; ++i)
+            walk(appMenus.menuAt(i))
+        return out
+    }
     Item {
         id: unplacedMenuRows
         visible: false
@@ -12711,6 +12770,11 @@ ApplicationWindow {
         case "VIDEO_SAVE_SUBTITLES_TO_PNG":
         case "VIDEO_COPY_SUBTITLES_TO_CLIPBOARD":
             root.videoView.snapshot(action)
+            return true
+        case "VIDEO_COMPARE_SOURCE":
+            if (!root.nodeEffects.shown || !root.nodeEffects.videoPreview)
+                return false
+            root.nodeEffects.comparingSource = !root.nodeEffects.comparingSource
             return true
         }
         if (action.startsWith("EDITBOX_"))

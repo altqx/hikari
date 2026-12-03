@@ -33,11 +33,18 @@ Pane {
     property real panX: 40
     property real panY: 40
     property var positions: ({})
+    property int compareHeldKey: 0
     property var unfolded: ({})
     property var pending: null
     property var target: null
     property string refusal: ""
     property real fittedFor: -1
+    Component.onCompleted: {
+        if (controller.hasGraph && controller.nodes.length > 0) {
+            fittedFor = controller.current + controller.path.length * 1e-3
+            Qt.callLater(fit)
+        }
+    }
     property var hoveredWire: null
     property var selectedWire: null
     property var landingWire: null
@@ -89,10 +96,14 @@ Pane {
         for (const f of n.fields)
             need = Math.max(need, 16 + textMetrics.advanceWidth(fieldName(f.name)) + 12 + monoMetrics.advanceWidth(f.text))
         for (const i of n.inputs)
-            need = Math.max(need, 18 + textMetrics.advanceWidth(i.name) + (i.constant !== "" ? 12 + monoMetrics.advanceWidth(i.constant) : 0))
+            need = Math.max(need, 18 + textMetrics.advanceWidth(i.name)
+                                  + (i.shown && !i.wired ? 16 + shownEditorWidth(i.field) : i.constant !== "" ? 12 + monoMetrics.advanceWidth(i.constant) : 0))
         for (const o of n.outputs)
             need = Math.max(need, 18 + textMetrics.advanceWidth(o.name))
         return Math.min(widestNode, Math.max(nodeWidth, Math.ceil(need / gridStep) * gridStep))
+    }
+    function shownEditorWidth(field) {
+        return field.kind === "Point" ? 170 : 110
     }
     function widthOf(n) {
         return widths[n.id] ?? nodeWidth
@@ -539,6 +550,7 @@ Pane {
         case "NODE_GRAPH_DUPLICATE": return editable && controller.selection.length > 0
         case "NODE_GRAPH_PASTE": return editable && controller.canPaste
         case "NODE_GRAPH_FRAME": return editable
+        case "NODE_GRAPH_COMPARE_SOURCE": return controller.videoPreview
         default: return true
         }
     }
@@ -620,6 +632,11 @@ Pane {
         case "NODE_GRAPH_MOVE_RIGHT": nudge(1, 0); break
         case "NODE_GRAPH_MOVE_UP": nudge(0, -1); break
         case "NODE_GRAPH_MOVE_DOWN": nudge(0, 1); break
+        case "NODE_GRAPH_COMPARE_SOURCE":
+            if (!controller.videoPreview)
+                return false
+            controller.comparingSource = !controller.comparingSource
+            break
         default: return false
         }
         return true
@@ -909,12 +926,61 @@ Pane {
         onGuideRequested: root.controller.openTrustGuide()
     }
 
+    ColumnLayout {
+        id: applyingBar
+        objectName: "nodeApplying"
+        readonly property var progress: root.controller.applying
+        visible: progress.done !== undefined
+        height: visible ? implicitHeight : 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: trustBar.bottom
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 8
+            Layout.preferredHeight: Theme.headerHeight
+            spacing: 8
+            Label {
+                objectName: "nodeApplyingText"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                font.features: { "tnum": 1 }
+                color: Theme.muted
+                elide: Text.ElideRight
+                text: {
+                    const p = applyingBar.progress
+                    if (!p.total)
+                        return qsTr("Applying node effect…")
+                    return root.controller.typesetting
+                        //: While Apply runs: %1 the Lines done so far, %n all the Lines it runs on
+                        ? qsTr("Applying node effect · %1 of %n line(s)", "", p.total).arg(p.done)
+                        //: While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on
+                        : qsTr("Applying node effect · %1 of %n karaoke line(s)", "", p.total).arg(p.done)
+                }
+            }
+            Button {
+                objectName: "nodeApplyingStop"
+                text: qsTr("Stop")
+                flat: true
+                onClicked: root.controller.stopApplying()
+            }
+        }
+        RunLine {
+            objectName: "nodeApplyingTrack"
+            fillName: "nodeApplyingLine"
+            Layout.fillWidth: true
+            progress: applyingBar.progress.total ? applyingBar.progress.done / applyingBar.progress.total : 0
+        }
+    }
+
     Item {
         id: viewport
         objectName: "nodeCanvas"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: trustBar.bottom
+        anchors.top: applyingBar.bottom
         anchors.bottom: parent.bottom
         clip: true
         visible: root.controller.hasGraph
@@ -1425,6 +1491,7 @@ Pane {
                             delegate: Item {
                                 id: inputRow
                                 required property var modelData
+                                readonly property bool editsHere: modelData.shown === true && !modelData.wired
                                 readonly property bool refused: root.pending !== null
                                     && !(root.pending.detachNode === card.node.id && root.pending.detachPort === modelData.name)
                                     && root.controller.wireProblem(root.pending.fromNode, root.pending.fromPort, card.node.id, modelData.name) !== ""
@@ -1449,7 +1516,7 @@ Pane {
                                 }
                                 Label {
                                     objectName: "nodeConstant_" + card.node.id + "_" + inputRow.modelData.name
-                                    visible: inputRow.modelData.constant !== ""
+                                    visible: inputRow.modelData.constant !== "" && !inputRow.editsHere
                                     x: inputName.x + inputName.width + 12
                                     width: parent.width - x - 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1460,8 +1527,31 @@ Pane {
                                     color: Theme.muted
                                     text: inputRow.modelData.constant
                                 }
+                                Loader {
+                                    id: shownEditor
+                                    objectName: "nodeShown_" + card.node.id + "_" + inputRow.modelData.name
+                                    active: inputRow.editsHere
+                                    x: inputName.x + inputName.width + 8
+                                    width: parent.width - x - 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    sourceComponent: NodeFieldEditor {
+                                        controller: root.controller
+                                        field: inputRow.modelData.field
+                                        node: card.node.id
+                                        onCard: true
+                                        editable: root.editable
+                                        monoFont: monoMetrics.font
+                                        readonly property bool tipShown: ToolTip.text !== "" && (shownHover.hovered || shownEditor.activeFocus)
+                                        ToolTip.visible: tipShown
+                                        ToolTip.text: refusal
+                                        HoverHandler {
+                                            id: shownHover
+                                        }
+                                    }
+                                }
                                 TapHandler {
                                     acceptedButtons: Qt.RightButton
+                                    gesturePolicy: TapHandler.WithinBounds
                                     onTapped: point => menus.openPort(card.node.id, inputRow.modelData, true, inputRow.mapToItem(viewport, point.position))
                                 }
                                 MouseArea {
@@ -1504,6 +1594,7 @@ Pane {
                                 }
                                 TapHandler {
                                     acceptedButtons: Qt.RightButton
+                                    gesturePolicy: TapHandler.WithinBounds
                                     onTapped: point => menus.openPort(card.node.id, outputRow.modelData, false, outputRow.mapToItem(viewport, point.position))
                                 }
                                 MouseArea {
@@ -1598,13 +1689,24 @@ Pane {
             onClicked: root.openInsert(wire, Qt.point(middle.x, middle.y + height))
         }
 
-        onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
+        onActiveFocusChanged: if (!activeFocus) {
+            root.spaceHeld = false
+            if (root.compareHeldKey !== 0) {
+                root.compareHeldKey = 0
+                root.controller.cancelCompareHold()
+            }
+        }
         Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && (root.pending !== null || root.selectedWire !== null))
                                                           || (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier)
                                                           || root.claims(root.action(event))
         Keys.onReleased: event => {
             if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
                 root.spaceHeld = false
+                event.accepted = true
+            } else if (root.compareHeldKey !== 0 && (event.key === root.compareHeldKey || root.action(event) === "NODE_GRAPH_COMPARE_SOURCE")) {
+                if (!event.isAutoRepeat)
+                    root.compareHeldKey = 0
+                root.controller.compareKeyReleased(event.isAutoRepeat)
                 event.accepted = true
             }
         }
@@ -1613,6 +1715,13 @@ Pane {
             if (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier) {
                 root.spaceHeld = true
                 event.accepted = true
+            } else if (symbol === "NODE_GRAPH_COMPARE_SOURCE") {
+                if (root.controller.videoPreview) {
+                    if (!event.isAutoRepeat)
+                        root.compareHeldKey = event.key
+                    root.controller.compareKeyPressed(event.isAutoRepeat)
+                    event.accepted = true
+                }
             } else if (symbol !== "") {
                 if (root.runHotkey(symbol))
                     event.accepted = true

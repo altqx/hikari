@@ -5,6 +5,7 @@
 
 #include "command_names.h"
 
+#include <QCollator>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QKeyEvent>
@@ -508,11 +509,27 @@ QString HotkeysController::actionFor(int window, int key, int modifiers, bool te
     return {};
 }
 
+void HotkeysController::setMenuOrder(const QStringList &symbols)
+{
+    m_menuOrder.clear();
+    for (const QString &symbol : symbols)
+        m_menuOrder.push_back(application::hotkeyIdOf(symbol.toStdString()));
+}
+
+application::HotkeyList::Order HotkeysController::listOrder() const
+{
+    auto collator = std::make_shared<QCollator>();
+    collator->setNumericMode(true);
+    return {m_menuOrder, [collator](const std::string &a, const std::string &b) {
+                return collator->compare(QString::fromStdString(a), QString::fromStdString(b)) < 0;
+            }};
+}
+
 void HotkeysController::beginOptions()
 {
     m_copy.clear();
     m_list = std::make_unique<application::HotkeyList>(m_copy);
-    m_list->build(listed(), m_hidden);
+    m_list->build(listed(), m_hidden, listOrder());
     emit rowsChanged();
 }
 
@@ -823,7 +840,7 @@ QVariantMap HotkeysController::importLegacyScripts(const QString &path)
         // MUST KILL: m_copy must be cleared, or the next edit stages from the pre-import bindings.
         m_copy.clear();
         m_list->clear();
-        m_list->build(listed(), m_hidden);
+        m_list->build(listed(), m_hidden, listOrder());
         m_list->filter(mode);
         emit rowsChanged();
     }
@@ -861,7 +878,7 @@ void HotkeysController::resetDefaults()
     split(application::defaultHotkeys());
     if (m_list) {
         m_list->clear();
-        m_list->build(listed(), m_hidden);
+        m_list->build(listed(), m_hidden, listOrder());
     }
     emit rowsChanged();
 }

@@ -83,6 +83,7 @@ NodeGraph withoutReroute(NodeGraph graph, const GraphEnd &to, std::size_t index)
 // The graph with each of `nodes` bypassed or not; collapsed or not.
 NodeGraph withNodesBypassed(NodeGraph graph, std::span<const std::string> nodes, bool bypass);
 NodeGraph withNodesCollapsed(NodeGraph graph, std::span<const std::string> nodes, bool collapsed);
+NodeGraph withInputShown(NodeGraph graph, const std::string &node, const std::string &input, bool shown);
 
 // A node id not yet in the graph, from the type's last part: "random", "random2", ...
 std::string freeNodeId(const NodeGraph &graph, std::string_view type);
@@ -107,6 +108,11 @@ bool foldsUnwiredOutputs(const GraphNode &node);
 
 // The fields the node's card shows as rows of their own, in catalogue order.
 std::vector<const FieldSpec *> cardFields(const GraphNode &node);
+
+// Whether the node reads its input or field `name` (its FieldSpec::shownWhen holds).
+bool readsInput(const GraphNode &node, std::string_view name);
+// The name the Node panel gives input `name`: Calculate's operation names its inputs ("low", "high").
+std::string_view inputLabel(const GraphNode &node, std::string_view name);
 
 // Places every node without a canvas position: in columns by how far it is from the graph's
 // inputs, top to bottom in graph order. Nodes with a position keep it.

@@ -1004,6 +1004,22 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>Applying node effect · %1 of %n line</numerusform>
+            <numerusform>Applying node effect · %1 of %n lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>Applying node effect · %1 of %n karaoke line</numerusform>
+            <numerusform>Applying node effect · %1 of %n karaoke lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n more outputs</source>
         <translation>
             <numerusform>%n more output</numerusform>
@@ -1074,6 +1090,14 @@
         <translation>
             <numerusform>%n problem</numerusform>
             <numerusform>%n problems</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>%n problem · Apply waits until it’s fixed</numerusform>
+            <numerusform>%n problems · Apply waits until they’re fixed</numerusform>
         </translation>
     </message>
     <message numerus="yes">

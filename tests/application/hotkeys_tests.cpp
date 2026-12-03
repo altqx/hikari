@@ -1,9 +1,11 @@
 #include "hikari/application/hotkeys.h"
+#include "hikari/application/hotkey_order.h"
 #include "hikari/regex/regex.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <map>
 #include <set>
@@ -71,7 +73,7 @@ constexpr ToolCommand kToolCommands[] = {
 TEST(Hotkeys, ActionTableIsLegacyIdsAndTheMigrationMap)
 {
     ASSERT_EQ(ids().size(), 243u);
-    ASSERT_EQ(hotkeyActions().size(), 491u);
+    ASSERT_EQ(hotkeyActions().size(), 493u);
     for (const auto &a : hotkeyActions().first(kLegacyHotkeyActions)) {
         EXPECT_EQ(hotkeyIdOf(a.symbol), a.id);
         EXPECT_EQ(hotkeySymbol(a.id), a.symbol);
@@ -83,7 +85,7 @@ TEST(Hotkeys, ActionTableIsLegacyIdsAndTheMigrationMap)
         const bool audio = a.id >= 1028 && a.id <= 1035;
         EXPECT_EQ(hotkeyType(a.id), editor                         ? EditorHotkey
                                     : a.id >= kNodeGraphFirst      ? NodeGraphHotkey
-                                    : a.id >= 2021 && a.id <= 2045 ? VideoHotkey
+                                    : a.id >= 2021 && a.id <= 2046 ? VideoHotkey
                                     : audio                        ? AudioHotkey
                                                                    : GlobalHotkey)
             << a.symbol;
@@ -183,6 +185,7 @@ TEST(Hotkeys, ActionTableIsLegacyIdsAndTheMigrationMap)
     EXPECT_EQ(hotkeyIdOf("VIDEO_VECTOR_CLIP_DRAG"), 2034);
     EXPECT_EQ(hotkeyIdOf("VIDEO_VECTOR_CLIP_INVERT"), 2040);
     EXPECT_EQ(hotkeyIdOf("VIDEO_VECTOR_CLIP_FREEHAND"), 2045);
+    EXPECT_EQ(hotkeyIdOf("VIDEO_COMPARE_SOURCE"), 2046);
     EXPECT_EQ(hotkeyIdOf("VIDEO_COPY_SUBTITLES_TO_CLIPBOARD"), 2041);
     EXPECT_EQ(hotkeyIdOf("VIDEO_SAVE_SUBTITLES_TO_PNG"), 2042);
     EXPECT_EQ(hotkeyIdOf("GLOBAL_RELOAD_VIDEO"), 5232);
@@ -360,7 +363,7 @@ TEST(Hotkeys, StoredLinesAreSaveHkeys)
     map[HotkeyId{ids().at("AUDIO_PLAY"), GlobalHotkey}] = Hotkey{"", "Ctrl-P"};
     const auto main = hotkeyLines(map, false);
     const auto audio = hotkeyLines(map, true);
-    EXPECT_EQ(main.size(), 62u + 2u - 1u + 1u + 12u + 9u + 1u + 1u + 4u - 4u + 1u + 1u + 2u + 2u + 1u + 1u + 5u + 2u + 28u + 1u);
+    EXPECT_EQ(main.size(), 62u + 2u - 1u + 1u + 12u + 9u + 1u + 1u + 4u - 4u + 1u + 1u + 2u + 2u + 1u + 1u + 5u + 2u + 28u + 1u + 2u);
     EXPECT_EQ(audio.size(), 23u + 3u + 2u);
     EXPECT_EQ(main.front(), "AUDIO_PLAY G=Ctrl-P");
     EXPECT_NE(std::ranges::find(main, "GLOBAL_SAVE_SUBS G=Ctrl-S"), main.end());
@@ -475,64 +478,36 @@ TEST(Hotkeys, TextFieldKeepsItsOwnKeys)
     EXPECT_FALSE(textFieldOwnsKey("Ctrl-Num 1", false));
 }
 
-TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
+TEST(Hotkeys, ListFollowsTheShortcutOrder)
 {
     HotkeyMap copy;
     HotkeyList list(copy);
     auto live = defaultHotkeys();
-    list.build(live);
-    ASSERT_EQ(list.rowCount(), 466u);
-    EXPECT_EQ(list.row(0).text, "Global Import text…");
-    EXPECT_EQ(list.row(1).text, "Global Full screen typesetting");
-    EXPECT_EQ(list.row(2).text, "Global Quick fix");
-    EXPECT_EQ(list.row(3).text, "Global Attachments…");
-    EXPECT_EQ(list.row(4).text, "Global Reopen with encoding…");
-    EXPECT_EQ(list.row(5).text, "Global Previous subtitle boundary");
-    EXPECT_EQ(list.row(6).text, "Global Next subtitle boundary");
-    EXPECT_EQ(list.row(7).text, "Global Zoom to 1:1 device pixels");
-    EXPECT_EQ(list.row(8).text, "Global Zoom to fit");
-    EXPECT_EQ(list.row(9).text, "Global Zoom out");
-    EXPECT_EQ(list.row(10).text, "Global Zoom in");
-    EXPECT_EQ(list.row(11).text, "Global Zoom 200 %");
-    EXPECT_EQ(list.row(12).text, "Global Zoom 100 %");
-    EXPECT_EQ(list.row(13).text, "Global Zoom 50 %");
-    EXPECT_EQ(list.row(14).text, "Global Jump to");
-    EXPECT_EQ(list.row(15).text, "Global Join as karaoke");
-    EXPECT_EQ(list.row(16).text, "Global Split by karaoke syllables");
-    EXPECT_EQ(list.row(17).text, "Global Mark lines on the current frame");
-    EXPECT_EQ(list.row(18).text, "Global Delete text, keep tags");
-    EXPECT_EQ(list.row(19).text, "Global Hide tags in the Grid");
-    EXPECT_EQ(list.row(20).text, "Global Replace tags in the Grid with a symbol");
-    EXPECT_EQ(list.row(21).text, "Global Show tags in the Grid");
-    EXPECT_EQ(list.row(22).text, "Global Close keyframes");
-    EXPECT_EQ(list.row(23).text, "Global Save keyframes…");
-    EXPECT_EQ(list.row(24).text, "Global Save audio of selected lines…");
-    EXPECT_EQ(list.row(25).text, "Global Shorten and shift what follows");
-    EXPECT_EQ(list.row(26).text, "Global Lengthen and shift what follows");
-    EXPECT_EQ(list.row(27).text, "Global Snap to the scene");
-    EXPECT_EQ(list.row(28).text, "Global Clear command history");
-    EXPECT_EQ(list.row(29).text, "Global Command palette…");
-    EXPECT_EQ(list.row(30).text, "Global Quick Open…");
-    EXPECT_EQ(list.row(31).text, "Global Run the last macro again");
-    EXPECT_EQ(list.row(32).text, "Global Swap side bars");
-    EXPECT_EQ(list.row(35).text, "Global Typesetting graph…");
-    EXPECT_EQ(list.row(36).text, "Global Explorer");
-    EXPECT_EQ(list.row(37).text, "Global Position to margins");
-    EXPECT_EQ(list.row(1).accel, "");
-    EXPECT_EQ(list.row(2).accel, "Alt-Enter");
-    EXPECT_EQ(list.row(3).accel, "");
-    EXPECT_EQ(list.row(4).accel, "");
-    EXPECT_EQ(list.row(5).accel, "Ctrl-Shift-Left");
-    EXPECT_EQ(list.row(6).accel, "Ctrl-Shift-Right");
-    EXPECT_EQ(list.row(7).accel, "");
-    EXPECT_EQ(list.row(9).accel, "Ctrl-Num -");
-    EXPECT_EQ(list.row(10).accel, "Ctrl-Num +");
-    EXPECT_EQ(list.row(14).accel, "Ctrl-G");
-    EXPECT_EQ(list.row(18).accel, "");
-    EXPECT_EQ(list.row(22).accel, "");
-    EXPECT_EQ(list.row(24).accel, "");
-    EXPECT_EQ(list.row(28).accel, "");
-    EXPECT_EQ(list.row(31).accel, "");
+    constexpr int open = 5100;
+    list.build(live, {}, {{kSave, open, kSave, kFirstScriptHotkey}, {}});
+    std::vector<HotkeyId> expected{{kSave, GlobalHotkey}, {open, GlobalHotkey}};
+    for (int type = 0; type < kHotkeyWindows; ++type) {
+        std::vector<int> ids = hotkeyOrder(type);
+        for (const auto &[id, name] : hotkeyNames())
+            if (hotkeyType(id) == type)
+                ids.push_back(id);
+        for (const int id : ids)
+            if (std::ranges::find(expected, HotkeyId{id, type}) == expected.end())
+                expected.push_back({id, type});
+    }
+    std::vector<HotkeyId> rows;
+    for (std::size_t i = 0; i < list.rowCount(); ++i)
+        rows.push_back(list.row(int(i)).key);
+    EXPECT_EQ(rows, expected);
+    EXPECT_EQ(list.rowCount(), 468u);
+    EXPECT_EQ(rowNamed(list, "Global Quick fix").accel, "Alt-Enter");
+    EXPECT_EQ(rowNamed(list, "Global Previous subtitle boundary").accel, "Ctrl-Shift-Left");
+    EXPECT_EQ(rowNamed(list, "Global Next subtitle boundary").accel, "Ctrl-Shift-Right");
+    EXPECT_EQ(rowNamed(list, "Global Zoom out").accel, "Ctrl-Num -");
+    EXPECT_EQ(rowNamed(list, "Global Zoom in").accel, "Ctrl-Num +");
+    EXPECT_EQ(rowNamed(list, "Global Jump to").accel, "Ctrl-G");
+    EXPECT_EQ(rowNamed(list, "Global Full screen typesetting").accel, "");
+    EXPECT_EQ(rowNamed(list, "Global Attachments…").accel, "");
     EXPECT_EQ(rowNamed(list, "Global Close tab").accel, "Ctrl-W");
     EXPECT_EQ(rowNamed(list, "Global Load session from file…").accel, "");
     EXPECT_EQ(rowNamed(list, "Global Save session to file…").accel, "");
@@ -589,7 +564,7 @@ TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
     EXPECT_EQ(rowNamed(list, "Global Timing assistant").accel, "");
     EXPECT_EQ(rowNamed(list, "Global Accept the timing assistant’s suggestion").accel, "");
     EXPECT_EQ(rowNamed(list, "Subtitles Hide line wraps").key.id, 4513);
-    EXPECT_EQ(list.row(int(list.rowCount()) - 1).text, "Node graph Add node…");
+    EXPECT_EQ(list.row(int(list.rowCount()) - 1).key, (HotkeyId{hotkeyOrder(NodeGraphHotkey).back(), NodeGraphHotkey}));
     EXPECT_EQ(rowNamed(list, "Global Exit").accel, "");
     EXPECT_EQ(list.selection(), 0);
     EXPECT_FALSE(list.modified());
@@ -607,7 +582,7 @@ TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
     live[HotkeyId{kSave, GridHotkey}] = Hotkey{"Save", "F7"};
     HotkeyList more(copy);
     more.build(live);
-    ASSERT_EQ(more.rowCount(), 468u);
+    ASSERT_EQ(more.rowCount(), 470u);
     const int script = more.find("Global Script a.lua-1");
     const int copied = more.find("Subtitles Save");
     ASSERT_GE(script, 0);
@@ -621,13 +596,50 @@ TEST(Hotkeys, ListOrderIsAddHotkeysOnList)
     fewer.erase(HotkeyId{hotkeyIdOf("NODE_GRAPH_ADD_NODE"), NodeGraphHotkey});
     HotkeyList cut(copy);
     cut.build(fewer);
-    EXPECT_EQ(cut.rowCount(), 465u);
-    EXPECT_EQ(cut.find("Node graph Add node…"), -1);
+    EXPECT_EQ(cut.rowCount(), 468u);
+    ASSERT_GE(cut.find("Node graph Add node…"), 0);
+    EXPECT_EQ(cut.row(cut.find("Node graph Add node…")).accel, "");
     auto odd = fewer;
     odd[HotkeyId{5001, -1}] = Hotkey{"", "F1"};
     HotkeyList whole(copy);
     whole.build(odd);
-    EXPECT_EQ(whole.rowCount(), 466u);
+    EXPECT_EQ(whole.rowCount(), 468u);
+}
+
+TEST(Hotkeys, EveryNamedCommandHasAPlaceInTheShortcutOrder)
+{
+    for (int type = 0; type < kHotkeyWindows; ++type) {
+        const auto &order = hotkeyOrder(type);
+        const std::set<int> placed(order.begin(), order.end());
+        EXPECT_EQ(placed.size(), order.size()) << hotkeyWindowName(type);
+        for (const int id : order)
+            EXPECT_EQ(hotkeyType(id), type) << id;
+        if (type == GlobalHotkey)
+            continue;
+        for (const auto &[id, name] : hotkeyNames())
+            if (hotkeyType(id) == type)
+                EXPECT_TRUE(placed.contains(id)) << hotkeyWindowName(type) << " " << name;
+    }
+}
+
+TEST(Hotkeys, MacroRowsFollowTheNamedRowsByName)
+{
+    HotkeyMap copy;
+    HotkeyList list(copy);
+    auto live = defaultHotkeys();
+    live[HotkeyId{kFirstScriptHotkey, GlobalHotkey}] = Hotkey{"Script b.lua-0", "Ctrl-Alt-B"};
+    live[HotkeyId{kFirstScriptHotkey + 1, GlobalHotkey}] = Hotkey{"Script a.lua-0", ""};
+    live[HotkeyId{kFirstScriptHotkey + 2, GlobalHotkey}] = Hotkey{"script A.lua-0", ""};
+    const auto caseless = [](const std::string &a, const std::string &b) {
+        return std::ranges::lexicographical_compare(a, b, {}, ::tolower, ::tolower);
+    };
+    list.build(live, {}, {{}, caseless});
+    const int first = list.find("Global Script a.lua-0");
+    ASSERT_GT(first, 0);
+    EXPECT_NE(hotkeyNames().find(list.row(first - 1).key.id), hotkeyNames().end());
+    EXPECT_EQ(list.row(first + 1).text, "Global script A.lua-0");
+    EXPECT_EQ(list.row(first + 2).text, "Global Script b.lua-0");
+    EXPECT_EQ(list.row(first + 3).key.type, GridHotkey);
 }
 
 TEST(Hotkeys, AutomationAndPluginsFiltersSplitTheScriptRows)
@@ -663,7 +675,7 @@ TEST(Hotkeys, FilterModesAndSelection)
         list.filter(mode);
         return list.shown().size();
     };
-    EXPECT_EQ(count(1), 157u);
+    EXPECT_EQ(count(1), 159u);
     EXPECT_EQ(count(3), std::size_t(std::ranges::count_if(hotkeyNames(), [](const auto &n) { return hotkeyType(n.first) == GridHotkey; })));
     EXPECT_EQ(count(6), 31u);
     list.filter(5);
@@ -673,12 +685,12 @@ TEST(Hotkeys, FilterModesAndSelection)
     list.filter(1);
     const int first = list.selection();
     list.remove(first, live);
-    EXPECT_EQ(list.shown().size(), 157u);
+    EXPECT_EQ(list.shown().size(), 159u);
     EXPECT_EQ(list.row(first).accel, "");
     list.filter(1);
-    EXPECT_EQ(list.shown().size(), 156u);
+    EXPECT_EQ(list.shown().size(), 158u);
     list.filter(0);
-    EXPECT_EQ(list.shown().size(), 466u);
+    EXPECT_EQ(list.shown().size(), 468u);
 }
 
 TEST(Hotkeys, SourceAndConflictsFilters)
@@ -959,17 +971,17 @@ TEST(Hotkeys, MapToAnotherWindowAddsOrUpdatesItsRow)
     const int save = list.find("Global Save");
     list.map(save, "F7", VideoHotkey, HotkeyAnswer::Cancel, live);
     EXPECT_EQ(list.row(save).accel, "Ctrl-S");
-    ASSERT_EQ(list.rowCount(), 467u);
-    const auto &added = list.row(466);
+    ASSERT_EQ(list.rowCount(), 469u);
+    const auto &added = list.row(468);
     EXPECT_EQ(added.text, "Video Save");
     EXPECT_EQ((added.key), (HotkeyId{kSave, VideoHotkey}));
     EXPECT_EQ(added.accel, "F7");
     EXPECT_EQ(list.selection(), -1);
     EXPECT_EQ(copy.at(HotkeyId{kSave, VideoHotkey}).accel, "F7");
     list.map(save, "F6", VideoHotkey, HotkeyAnswer::Cancel, live);
-    EXPECT_EQ(list.rowCount(), 467u);
-    EXPECT_EQ(list.row(466).accel, "F6");
-    EXPECT_EQ(list.selection(), 466);
+    EXPECT_EQ(list.rowCount(), 469u);
+    EXPECT_EQ(list.row(468).accel, "F6");
+    EXPECT_EQ(list.selection(), 468);
 }
 
 TEST(Hotkeys, ResetDeleteUndoRedo)
@@ -1050,7 +1062,7 @@ TEST(Hotkeys, TheCopyOutlivesTheDialogAndSetDefault)
     auto reset = defaultHotkeys();
     third.clear();
     third.build(reset);
-    EXPECT_EQ(third.shown().size(), 466u);
+    EXPECT_EQ(third.shown().size(), 468u);
     EXPECT_EQ(third.filterMode(), 2);
     EXPECT_EQ(rowNamed(third, "Global Open subtitles…").accel, "Ctrl-O");
     EXPECT_TRUE(third.modified());
@@ -1182,7 +1194,7 @@ TEST(Hotkeys, FilteredListShowsAndHidesBlocks)
     HotkeyMap defaults = defaultHotkeys();
     defaults.erase(HotkeyId{5369, GlobalHotkey});
     defaults.erase(HotkeyId{5370, GlobalHotkey});
-    list.build(defaults);
+    list.build(defaults, {}, {{5369, 5370}, {}});
     EXPECT_FALSE(list.filtered());
     list.filter(1);
     ASSERT_TRUE(list.filtered());
@@ -1368,6 +1380,8 @@ TEST(Hotkeys, TheNodeGraphHasItsOwnWindowAndKeys)
     EXPECT_EQ(qtKeysOfAccel("Ctrl--"), "Ctrl+-");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_RENAME"), NodeGraphHotkey}), "F2");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_ABOUT"), NodeGraphHotkey}), "F1");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_COMPARE_SOURCE"), NodeGraphHotkey}), "\\");
+    EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("VIDEO_COMPARE_SOURCE"), VideoHotkey}), "\\");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_COPY"), NodeGraphHotkey}), "Ctrl-C");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_CUT"), NodeGraphHotkey}), "Ctrl-X");
     EXPECT_EQ(defaultHotkey(HotkeyId{hotkeyIdOf("NODE_GRAPH_PASTE"), NodeGraphHotkey}), "Ctrl-V");
@@ -1406,9 +1420,9 @@ TEST(Hotkeys, NodeGraphRowsFollowTheAudioRowsAndHaveTheirOwnFilter)
     EXPECT_EQ(types, (std::vector<int>{GlobalHotkey, GridHotkey, EditorHotkey, VideoHotkey, AudioHotkey, NodeGraphHotkey}));
     list.filter(9);
     const auto shown = list.shown();
-    ASSERT_EQ(shown.size(), 28u);
-    EXPECT_EQ(list.row(shown.front()).text, "Node graph About this node");
-    EXPECT_EQ(list.row(shown.back()).text, "Node graph Add node…");
+    ASSERT_EQ(shown.size(), 29u);
+    EXPECT_EQ(list.row(shown.front()).text, "Node graph Add node…");
+    EXPECT_EQ(list.row(shown.back()).text, "Node graph Compare with the source");
     for (const int i : shown)
         EXPECT_EQ(list.row(i).key.type, NodeGraphHotkey);
 }
