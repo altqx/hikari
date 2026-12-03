@@ -415,6 +415,16 @@ QVariantMap NodeEffectsController::form() const
             row.insert(QStringLiteral("label"), label);
         if (const QString note = sharedNote(nodes, f.name); !note.isEmpty())
             row.insert(QStringLiteral("note"), note);
+        if (type == "audio.peaks" && f.name == "smoothing" && !row.value(QStringLiteral("mixed")).toBool()) {
+            const double fps = m_videoFps ? m_videoFps() : 0.0;
+            const QVariant val = row.value(QStringLiteral("value"));
+            if (fps > 0.0 && val.isValid() && !val.isNull()) {
+                const int frames = static_cast<int>(std::llround(val.toDouble() * fps / 1000.0));
+                //: Approximate smoothing window in video frames beside Audio peaks' Smoothing field: "≈ 2 frames"
+                row.insert(QStringLiteral("suffix"),
+                           QCoreApplication::translate("HikariSub.NodeEffects", "≈ %n frame(s)", "", frames));
+            }
+        }
         fields << row;
     }
     out.insert(QStringLiteral("fields"), fields);

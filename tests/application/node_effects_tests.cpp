@@ -1174,12 +1174,41 @@ TEST(NodeEffectsAudioPeaks, GivesTheLevelOverEachUnitsSpan)
     EXPECT_EQ(blursOfFirstLine(runOn(peakGraph(), options)), blursOfFirstLine(lines));
 }
 
+TEST(NodeEffectsAudioPeaks, AnchorReadsStartMiddleEndAndSmoothingAveragesTheWindow)
+{
+    const DisplayAudio early = loudAudio(1000, 1100);
+    NodeEffectOptions options;
+    options.audio = &early;
+    EXPECT_EQ(blursOfFirstLine(runOn(peakGraph(R"({"anchor": "span"})"), options)).front(), "0.5");
+    EXPECT_EQ(blursOfFirstLine(runOn(peakGraph(R"({"anchor": "start"})"), options)).front(), "0.5");
+    EXPECT_EQ(blursOfFirstLine(runOn(peakGraph(R"({"anchor": "middle"})"), options)).front(), "0");
+    EXPECT_EQ(blursOfFirstLine(runOn(peakGraph(R"({"anchor": "end"})"), options)).front(), "0");
+
+    const DisplayAudio spike = loudAudio(1190, 1210);
+    options.audio = &spike;
+    const auto numOf = [](const std::string &s) { return std::stod(s); };
+    const double sharpMid = numOf(blursOfFirstLine(runOn(peakGraph(R"({"anchor": "middle", "smoothing": 0})"), options)).front());
+    const double smoothMid = numOf(blursOfFirstLine(runOn(peakGraph(R"({"anchor": "middle", "smoothing": 100})"), options)).front());
+    EXPECT_DOUBLE_EQ(sharpMid, 0.5);
+    EXPECT_GT(smoothMid, 0.0);
+    EXPECT_LT(smoothMid, 0.25);
+
+    const double sharpSpan =
+        numOf(blursOfFirstLine(runOn(peakGraph(R"({"start": 1190, "end": 1210, "anchor": "span", "smoothing": 0})"), options)).front());
+    const double smoothSpan =
+        numOf(blursOfFirstLine(runOn(peakGraph(R"({"start": 1190, "end": 1210, "anchor": "span", "smoothing": 200})"), options)).front());
+    EXPECT_DOUBLE_EQ(sharpSpan, 0.5);
+    EXPECT_GT(smoothSpan, 0.0);
+    EXPECT_LT(smoothSpan, 0.25);
+    EXPECT_FALSE(exportTemplateLines(graphOf(peakGraph(R"({"anchor": "middle", "smoothing": 80})")), u8"g").has_value());
+}
+
 TEST(NodeEffectsAudioPeaks, WithoutAudioTheGraphShowsAProblemAndItGivesZero)
 {
     const NodeEffectRun none = peakRun(peakGraph(), {});
     ASSERT_FALSE(none.problems.empty());
     EXPECT_EQ(none.problems.front().node, "peak");
-    EXPECT_EQ(none.problems.front().message, "has no audio to read, so it gives 0");
+    EXPECT_EQ(none.problems.front().message, "No audio to read, so the levels are 0.");
     ASSERT_EQ(none.lines.size(), 17u);
     EXPECT_EQ(blursOfFirstLine(linesOf(none)), (std::vector<std::string>(7, "0")));
     NodeEffectOptions opening;
@@ -2776,4 +2805,85 @@ TEST(NodeEffects, BuildRunsLuaNodeUpstreamPerPiece)
     const auto lines = runOn(graph, options);
     ASSERT_EQ(lines.size(), 3u);
     EXPECT_EQ(lines[0], "Dialogue: 0,0:00:01.00,0:00:04.00,Romaji,,0,0,0,fx g,0:400:750:1200:1500:2100:2600:");
+}
+
+TEST(NodeEffectsArray, RelativeRotatesAndScalesOffsetsAndAddsRotationToAngle)
+{
+    const auto arrayGraph = [](std::string_view extra) {
+        return R"({"format": 1, "nodes": [
+            {"id": "syl", "type": "units.for_each"},
+            {"id": "arr", "type": "units.array", "fields": {"shape": "grid", "columns": 3, "rows": 1, "spacing": [40, 0])" +
+               std::string(extra) + R"(}},
+            {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos"}},
+            {"id": "rot", "type": "tags.tag", "fields": {"tag": "frz"}},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "syl.units", "to": "arr.units"}, {"from": "arr.offset", "to": "pos.point"},
+            {"from": "pos.tags", "to": "rot.before"}, {"from": "arr.angle", "to": "rot.value"},
+            {"from": "arr.units", "to": "emit.units"}, {"from": "rot.tags", "to": "emit.tags"}]})";
+    };
+    const auto plain = runOn(arrayGraph(""));
+    ASSERT_GE(plain.size(), 3u);
+    EXPECT_TRUE(plain[0].contains("\\pos(-40,0)\\frz0")) << plain[0];
+    EXPECT_TRUE(plain[1].contains("\\pos(0,0)\\frz0")) << plain[1];
+    EXPECT_TRUE(plain[2].contains("\\pos(40,0)\\frz0")) << plain[2];
+
+    const auto rel = runOn(arrayGraph(R"(, "relative": true, "rotation": 90, "scale": 50)"));
+    ASSERT_GE(rel.size(), 3u);
+    EXPECT_TRUE(rel[0].contains("\\pos(0,20)\\frz90")) << rel[0];
+    EXPECT_TRUE(rel[1].contains("\\pos(0,0)\\frz90")) << rel[1];
+    EXPECT_TRUE(rel[2].contains("\\pos(0,-20)\\frz90")) << rel[2];
+    EXPECT_FALSE(rel[0].contains("\\org"));
+    EXPECT_FALSE(exportTemplateLines(graphOf(arrayGraph(R"(, "relative": true)")), u8"g").has_value());
+}
+
+TEST(NodeEffects, RelativeMoveRotatesAndScalesOffsetsInEngineAndExport)
+{
+    const std::string constantGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "m", "type": "tags.move", "fields": {"from": [0, 0], "to": [10, 0], "relative": true, "rotation": 90, "scale": 200}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "emit.units"}, {"from": "m.tags", "to": "emit.tags"}]})";
+    const auto lines = runOn(constantGraph);
+    ASSERT_GE(lines.size(), 2u);
+    const auto p0 = numbersAfter(lines[0], "\\move");
+    const auto p1 = numbersAfter(lines[1], "\\move");
+    ASSERT_EQ(p0.size(), 4u);
+    ASSERT_EQ(p1.size(), 4u);
+    EXPECT_DOUBLE_EQ(p0[2], p0[0]);
+    EXPECT_DOUBLE_EQ(p0[3], p0[1] - 20);
+    EXPECT_NE(p0[0], p1[0]);
+    EXPECT_DOUBLE_EQ(p1[2], p1[0]);
+    EXPECT_DOUBLE_EQ(p1[3], p1[1] - 20);
+
+    const auto exported = exportTemplateLines(graphOf(constantGraph), u8"g");
+    ASSERT_TRUE(exported.has_value());
+    EXPECT_TRUE(narrow(exported->back().text).contains("\\move($x,$y,$x,!$y - 20!)")) << narrow(exported->back().text);
+
+    const std::string dynamicGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "info", "type": "units.info"},
+        {"id": "deg", "type": "math.calculate", "fields": {"op": "multiply", "b": 90}},
+        {"id": "m", "type": "tags.move", "fields": {"from": [0, 0], "to": [10, 0], "relative": true, "scale": 100}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "info.i", "to": "deg.a"}, {"from": "deg.result", "to": "m.rotation"},
+        {"from": "syl.units", "to": "emit.units"}, {"from": "m.tags", "to": "emit.tags"}]})";
+    const auto dynLines = runOn(dynamicGraph);
+    ASSERT_GE(dynLines.size(), 2u);
+    const auto d0 = numbersAfter(dynLines[0], "\\move");
+    const auto d1 = numbersAfter(dynLines[1], "\\move");
+    ASSERT_EQ(d0.size(), 4u);
+    ASSERT_EQ(d1.size(), 4u);
+    EXPECT_DOUBLE_EQ(d0[2], d0[0]);
+    EXPECT_DOUBLE_EQ(d0[3], d0[1] - 10);
+    EXPECT_DOUBLE_EQ(d1[2], d1[0] - 10);
+    EXPECT_DOUBLE_EQ(d1[3], d1[1]);
+
+    const auto dynExport = exportTemplateLines(graphOf(dynamicGraph), u8"g");
+    ASSERT_TRUE(dynExport.has_value());
+    const std::string dynText = narrow(dynExport->back().text);
+    EXPECT_TRUE(dynText.contains("$x") && dynText.contains("$y") && dynText.contains("math.cos") && dynText.contains("math.sin"))
+        << dynText;
 }
