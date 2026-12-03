@@ -2,7 +2,7 @@
 
 Taken on akari (hikari-runner container, xvfb 1920×1200) from `w9-ds-1253b` (main 99358d0ce plus PR 2's cases), built with `HIKARI_VERSION_SUFFIX=beta.6`, so every version reads 0.1.0-beta.6. Every function ran alone with a fresh XDG profile; each file is `<site page>/<name>-<theme>.png`, ready to convert to the site's `.webp`.
 
-Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons TimedText subtitles (CC BY-SA 4.0) where #1253's credit list says so. Ray MV is in `karaoke/*`, `customize/karaoke-layout` and `home/node-effects` only: site use only, credit "Subtitles: Jibrill".
+Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons TimedText subtitles (CC BY-SA 4.0) where #1253's credit list says so. Ray MV is in these site pictures only: karaoke/karaoke-mode, karaoke/furigana-video, karaoke/render-cost, karaoke/template-video, customize/karaoke-layout and customize/layouts-still. They are for the site only, credit "Subtitles: Jibrill". home/node-effects is Sprite Fright (the README composition). In `release/`, the raw `home/node-effects`, `karaoke/*` and `customize/karaoke-layout` pictures are Ray MV and aren't used by the site set.
 
 | Site picture | Test binary | Function | Taken as |
 |---|---|---|---|
@@ -106,7 +106,7 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 
 **Notes for the site thread:**
 - basics/style-manager shows one missing-font warning on purpose: the built-in Default catalogue's Garamond, which is the app's own default.
-- Ray MV pictures (karaoke/*, customize/karaoke-layout, customize/layouts-still) are for the site only.
+- Ray MV pictures (the six listed under Footage) are for the site only.
 
 `node-effects/`: the extra node-effects pairs (README window, Several tags in the Node panel, Compare on the video, the warnings pill).
 
