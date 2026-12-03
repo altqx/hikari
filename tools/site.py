@@ -46,7 +46,7 @@ GATED = {
     "help/freeze-report": "freeze-report",
     "help/report-issue-bug": "report-issue-bug",
     "help/report-issue-finish": "report-issue-finish",
-    "help/settings-updates": "pf1-updates",
+    "help/settings-updates": "settings-updates",
     "karaoke/furigana-kanji-timer": "ka4-furigana",
     "karaoke/kanji-timer": "ka3-window",
     "karaoke/ne-add-node": "add-empty-1366x768",
@@ -60,6 +60,7 @@ GATED = {
     "karaoke/template-problem": "template-problem",
     "karaoke/template-trust": "template-trust",
     "karaoke/template-variables": "template-variables",
+    "karaoke/template-video": "template-video",
     "plugins/plugin-manager-installed": "market-move",
     "plugins/plugin-manager-marketplace": "market-browse",
     "plugins/plugin-panel": "panel-chart",
@@ -91,7 +92,6 @@ RELEASE = {
     "translation/translation-mode": "translation/translation-mode",
     "customize/layouts-still": "customize/layouts-still",
     "karaoke/render-cost": "karaoke/render-cost",
-    "karaoke/template-video": "karaoke/template-video",
     "translation/reference": "translation/reference",
     "typesetting/perspective": "typesetting/perspective",
 }
@@ -124,7 +124,7 @@ for theme in ("light", "dark"):
     Image.open(shots / f"readme/node-effects-{theme}.png").convert("RGB").crop((0, 62, 1600, 731)).resize(
         (1200, 502), Image.LANCZOS).save(dest / f"home/node-effects-{theme}.png")
 CROPS = {"customize/layout-menu": (700, 400), "automation/help-open-user-folder": (640, 290),
-         "automation/automation-menu": (860, 480), "automation/repeat-menu": (700, 330),
+         "automation/automation-menu": (860, 316), "automation/repeat-menu": (700, 330),
          "customize/hotkey-capture": (20, 6, 332, 252)}
 for site, size in CROPS.items():
     for theme in ("light", "dark"):
