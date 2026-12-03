@@ -219,9 +219,14 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
     const bool mixed = std::ranges::any_of(nodes, [&](const GraphNode *n) {
         return !sameValue(application::nodeField(*n, f.name), first);
     });
-    QStringList choices;
-    for (const std::string &c : f.choices)
+    QStringList choices, choiceTitles;
+    bool hasChoiceTitles = false;
+    for (const std::string &c : f.choices) {
         choices << QString::fromStdString(c);
+        const QString title = choiceTitle(nodes.front()->type, f.name, c);
+        hasChoiceTitles = hasChoiceTitles || !title.isEmpty();
+        choiceTitles << title;
+    }
     Range range = rangeOf(f);
     QString kind = node_fields::kindName(f.kind);
     QString unit = unitOf(f);
@@ -239,6 +244,7 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
             } else if (ts->kind == application::TagValueKind::Style) {
                 kind = QStringLiteral("Style");
                 choices = styleNames;
+                hasChoiceTitles = false;
             } else if (ts->kind == application::TagValueKind::Raw) {
                 mono = true;
             }
@@ -288,6 +294,8 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
         }
         row.insert(QStringLiteral("rows"), tagRows);
     }
+    if (hasChoiceTitles)
+        row.insert(QStringLiteral("choiceTitles"), choiceTitles);
     if (nodes.size() == 1)
         row.insert(wireEnd(feedOf(graph, nodes.front()->id, f.name)));
     return row;

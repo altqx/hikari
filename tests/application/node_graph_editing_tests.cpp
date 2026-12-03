@@ -144,11 +144,28 @@ TEST(NodeGraphEditing, CalculateShowsOnlyTheInputsItsOperationReads)
     tag.fields["tag"] = json::Json("pos");
     EXPECT_TRUE(readsInput(tag, "point"));
     EXPECT_FALSE(readsInput(tag, "value"));
+    EXPECT_EQ(inputLabel(tag, "point"), "point");
     tag.fields["tag"] = json::Json("clip");
     EXPECT_TRUE(readsInput(tag, "point") && readsInput(tag, "point2") && readsInput(tag, "drawing"));
     tag.fields["tag"] = json::Json("fade");
     EXPECT_TRUE(readsInput(tag, "fade"));
     EXPECT_FALSE(readsInput(tag, "value"));
+
+    PluginNode plugin{"example.cond", "Example", "Conditional", "", {}};
+    plugin.spec.id = pluginNodeType("example.cond", "cond");
+    plugin.spec.category = "example.cond";
+    FieldSpec flag{"relative", FieldKind::Bool, json::Json(false), "Relative."};
+    FieldSpec angle{"rotation", FieldKind::Number, json::Json(0), "Angle."};
+    angle.shownWhen = FieldCondition{"relative", {json::Json(true)}};
+    plugin.spec.fields = {flag, angle};
+    setPluginNodes({plugin}, {});
+    GraphNode cond{"c", plugin.spec.id};
+    EXPECT_FALSE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 1u);
+    cond.fields["relative"] = json::Json(true);
+    EXPECT_TRUE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 2u);
+    setPluginNodes({}, {});
 }
 
 TEST(NodeGraphEditing, ANodePutOnAWireTakesItsPlace)

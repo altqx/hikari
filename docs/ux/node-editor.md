@@ -293,3 +293,14 @@ The owner answered the part 6 questions on 2026-12-01 ([More for the graph](../n
 | Q825 | A: Several tags rows are constants, each of which can be shown as an input port |
 | Q826 | A: every generated time is rounded once, to centiseconds, half up, at the Emit or Build |
 | Q827 | Build has its own scope and seed |
+
+## Procedural textures in the Node panel
+
+[#1623](https://github.com/altqx/hikari/issues/1623) ([Procedural textures](../node-effects.md#procedural-textures)). The texture nodes use the [Node panel](#the-node-panel)'s controls:
+
+- **Choices.** `kind`, `output`, `mode` and `layers` are segmented controls. `shape`, `region` and `op` are combos, and `scope` is the combo Random uses.
+- **Numbers.** `size`, `cell`, `tolerance` and `padding` are scrub fields in px. `octaves` and `levels` are whole-number scrub fields, and `seed` is one as Random's is. `roughness`, `jitter`, `amount`, `low`, `high`, `ratio` and `threshold` are sliders from 0 to 1. `period` is a scrub field in ms. `octaves` dims `roughness` and `detail` while it is 1.
+- **`colours`** is Clip gradient's gradient editor.
+- **The swatch.** Under the fields, a texture node shows its texture as a greyscale swatch over the current source Line's region, 64 px high and the panel's width. Texture levels and Trace draw their thresholds on it as bands, in the level colours. The swatch is redrawn after each run; while the graph has a problem it keeps the last run that worked, dimmed.
+- **The size readout** sits under `levels`, in `muted`: “4 levels · 5.3 KB per Line”. Past 256 KB per Line it is the node's problem line instead.
+- **The Texture port** on the canvas is a circle in a colour of its own (`Theme.ports`), with the high-contrast shapes rule as the other types.

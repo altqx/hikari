@@ -25,6 +25,10 @@ struct OperationNote {
     const char *op, *note;
 };
 
+struct ChoiceText {
+    const char *type, *field, *value, *title;
+};
+
 constexpr NodeText kNodes[] = {
     {"units.for_each", QT_TRANSLATE_NOOP("HikariSub.Nodes", "For each"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit of every karaoke line the graph applies to: the line itself, its syllables, their characters or the furigana. Blank units (no duration or only spaces) can be skipped.")},
@@ -122,6 +126,7 @@ constexpr FieldText kFields[] = {
     {"units.particles", "area", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area they spread over.")},
     {"units.particles", "width", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area’s width.")},
     {"units.particles", "height", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The area’s height.")},
+    {"units.particles", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "One layout for the whole run, per line, per unit (the same across repeats and frames) or per piece.")},
     {"units.particles", "seed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the graph’s seed.")},
     {"audio.peaks", "start", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The span’s start; null: the unit’s start.")},
     {"audio.peaks", "end", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The span’s end; null: the unit’s end.")},
@@ -153,7 +158,7 @@ constexpr FieldText kFields[] = {
     {"math.random", "min", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The smallest value.")},
     {"math.random", "max", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The largest value.")},
     {"math.random", "step", QT_TRANSLATE_NOOP("HikariSub.Nodes", "0: any value.")},
-    {"math.random", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "One number per output line, per unit (the same across repeats and frames) or per line.")},
+    {"math.random", "scope", QT_TRANSLATE_NOOP("HikariSub.Nodes", "One number for the whole run, per line, per unit (the same across repeats and frames) or per piece.")},
     {"math.random", "seed", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the graph’s seed.")},
     {"time.retime", "mode", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The templater’s retime mode.")},
     {"time.retime", "start_offset", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Added to the start (sylpct: a percentage).")},
@@ -285,6 +290,25 @@ constexpr OperationNote kCalculateNotes[] = {
     {"ease", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Keeps T between 0 and 1, then eases it by the curve.")},
 };
 
+constexpr ChoiceText kChoices[] = {
+    //: A Random node's scope choice in the Node panel: one value for the whole graph run
+    {"math.random", "scope", "graph", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The graph’s seed")},
+    //: A Random node's scope choice in the Node panel: one value per subtitle line
+    {"math.random", "scope", "line", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each line")},
+    //: A Random node's scope choice in the Node panel: one value per unit (syllable, character or furigana)
+    {"math.random", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
+    //: A Random node's scope choice in the Node panel: one value per generated piece
+    {"math.random", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
+    //: A Particles node's scope choice in the Node panel: one layout for the whole graph run
+    {"units.particles", "scope", "graph", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The graph’s seed")},
+    //: A Particles node's scope choice in the Node panel: one layout per subtitle line
+    {"units.particles", "scope", "line", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each line")},
+    //: A Particles node's scope choice in the Node panel: one layout per unit (syllable, character or furigana)
+    {"units.particles", "scope", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each unit")},
+    //: A Particles node's scope choice in the Node panel: one layout per generated piece
+    {"units.particles", "scope", "element", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Each piece")},
+};
+
 QString translated(const char *text)
 {
     return QCoreApplication::translate("HikariSub.Nodes", text);
@@ -372,6 +396,14 @@ QString calculateNote(std::string_view op)
     return it == std::end(kCalculateNotes) ? QString() : translated(it->note);
 }
 
+QString choiceTitle(std::string_view type, std::string_view field, std::string_view value)
+{
+    const auto it = std::ranges::find_if(kChoices, [&](const ChoiceText &c) {
+        return std::string_view(c.type) == type && std::string_view(c.field) == field && std::string_view(c.value) == value;
+    });
+    return it == std::end(kChoices) ? QString() : translated(it->title);
+}
+
 QString nodeCategoryTitle(std::string_view category)
 {
     for (const application::PluginNode &plugin : application::pluginNodes())
@@ -389,9 +421,17 @@ std::vector<std::string> untranslatedCatalogueText(const std::vector<application
             missing.push_back(spec.id);
         if (!categoryText(spec.category))
             missing.push_back(spec.category);
-        for (const application::FieldSpec &field : spec.fields)
+        for (const application::FieldSpec &field : spec.fields) {
             if (const FieldText *text = fieldText(spec.id, field.name); !text || QString::fromUtf8(text->summary) != interfaceCopy(field.summary))
                 missing.push_back(spec.id + "." + field.name);
+            const bool anyTitle = std::ranges::any_of(field.choices, [&](const std::string &c) {
+                return !choiceTitle(spec.id, field.name, c).isEmpty();
+            });
+            if (anyTitle)
+                for (const std::string &c : field.choices)
+                    if (choiceTitle(spec.id, field.name, c).isEmpty())
+                        missing.push_back(spec.id + "." + field.name + "." + c);
+        }
         if (spec.id == "math.calculate")
             for (const std::string &op : application::fieldSpec(spec, "op")->choices)
                 if (calculateNote(op).isEmpty())
