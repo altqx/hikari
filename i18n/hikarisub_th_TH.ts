@@ -15782,6 +15782,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Source tags</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The unit’s values from the source line’s override tags, falling back to its Style.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Works out a number from its inputs. Op picks how.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15891,6 +15899,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave out units with no duration or only spaces.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep the source line’s first override block and inline tags on each unit; the graph’s tags win on conflicts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

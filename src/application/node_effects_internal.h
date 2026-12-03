@@ -12,7 +12,7 @@
 namespace hikari::application::node_effects_detail {
 
 enum class Kind {
-    ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, Number, Text, Colour, Point,
+    ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, SourceTags, Number, Text, Colour, Point,
     Choose, Calculate, Compare, Progress, Random, Retime, Stagger, Tag, Tags, Move, Fade, Transform, Gradient, Shape,
     TextShape, CombineShapes, AudioPeaks, Join, Build, Emit, Lua
 };
@@ -39,6 +39,7 @@ struct CNode {
     std::string mode;
     bool flag = false;
     bool relative = false;
+    bool keepTags = false;
     double number = 0;
     std::string text;
     struct TagRow {

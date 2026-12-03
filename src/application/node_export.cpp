@@ -298,6 +298,8 @@ private:
         }
         case Kind::Info:
             return info(i, name, ctx);
+        case Kind::SourceTags:
+            return refuse(i, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
         case Kind::Number:
         case Kind::Text:
         case Kind::Colour:
@@ -758,6 +760,8 @@ private:
         u.forEach = at;
         u.unit = node(at).mode;
         u.skipBlank = node(at).flag;
+        if (node(at).keepTags)
+            return refuse(at, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
         if (u.unit == "line" && highlights != kUnwired)
             return refuse(highlights, "gives a Line's highlights, which a line template can't");
         if (u.unit == "line" && inlineFx != kUnwired)
@@ -842,6 +846,8 @@ private:
                 const int syls = wire(j, "units").node;
                 if (syls == kUnwired || node(syls).kind != Kind::ForEach || node(syls).mode != "syl" || node(syls).flag)
                     return refuse(j, "joins something other than every syllable of the Line");
+                if (node(syls).keepTags)
+                    return refuse(syls, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
                 if (wired(j, "text"))
                     return refuse(j, "joins text of its own, which a line template can't");
                 auto jtags = get<NodeTags>(j, "tags", Context{Scope::Unit, UnitKind::Syl, kUnwired, units->loop});
