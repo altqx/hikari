@@ -1,6 +1,7 @@
 #include "hikari/application/node_graph_editing.h"
 
 #include "hikari/application/node_math.h"
+#include "hikari/application/node_tags.h"
 
 #include <algorithm>
 #include <functional>
@@ -639,6 +640,35 @@ const node_math::Operation *calculation(const GraphNode &node)
 
 bool readsInput(const GraphNode &node, std::string_view name)
 {
+    if (node.type == "tags.tag") {
+        if (name == "tag" || name == "before")
+            return true;
+        const json::Json tag = nodeField(node, "tag");
+        const TagSpec *spec = tag.isString() ? nodeTagSpec(tag.asString()) : nullptr;
+        if (!spec)
+            return false;
+        using enum TagValueKind;
+        switch (spec->kind) {
+        case Number:
+        case Integer:
+            return name == "value";
+        case Alpha:
+            return name == "alpha";
+        case Colour:
+            return name == "colour";
+        case Point:
+            return name == "point";
+        case Clip:
+            return name == "point" || name == "point2" || name == "drawing";
+        case Font:
+        case Style:
+        case Raw:
+            return name == "text";
+        case Fade7:
+            return name == "fade";
+        }
+        return false;
+    }
     const NodeSpec *spec = nodeSpec(node.type);
     const FieldSpec *f = spec ? fieldSpec(*spec, name) : nullptr;
     if (!f || !f->shownWhen)

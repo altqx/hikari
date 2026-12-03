@@ -1,4 +1,6 @@
 #include "node_effects_controller.h"
+#include "settings_store.h"
+#include "theme.h"
 
 #include "hikari/application/edit_session.h"
 #include "hikari/application/node_catalogue.h"
@@ -6,6 +8,9 @@
 #include "hikari/core/ass_load.h"
 
 #include <QAccessible>
+#include <QDir>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickView>
@@ -91,6 +96,8 @@ class NodeFormTests : public QObject {
     }
 
 private slots:
+    void initTestCase() { ui::theme::chooseControlsStyle(); }
+
     void init()
     {
         m_session.emplace(fixture());
@@ -186,8 +193,10 @@ private slots:
     {
         const QString tag = controller().addNode(QStringLiteral("tags.tag"), 0, 0);
         controller().setSelection({tag});
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("alpha")));
         QCOMPARE(formField(controller(), QStringLiteral("alpha")).value(QStringLiteral("range")).toString(), QStringLiteral("0 – 255"));
         QCOMPARE(controller().fieldRefusal(QStringLiteral("alpha"), 300), QStringLiteral("Between 0 and 255"));
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("1c")));
         QCOMPARE(controller().fieldRefusal(QStringLiteral("colour"), QStringLiteral("red")), QStringLiteral("Enter a colour as #RRGGBB"));
         QVERIFY(controller().fieldRefusal(QStringLiteral("colour"), QStringLiteral("#A6E3E9")).isEmpty());
         const QString fade = controller().addNode(QStringLiteral("tags.fade"), 0, 100);
@@ -279,6 +288,7 @@ private slots:
     {
         const QString tag = controller().addNode(QStringLiteral("tags.tag"), 0, 0);
         controller().setSelection({tag});
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("pos")));
         controller().pickPoint(QStringLiteral("value"));
         QVERIFY(controller().pickingPoint().isEmpty());
         controller().pickPoint(QStringLiteral("point"));
@@ -493,6 +503,144 @@ private slots:
             QVERIFY(seedRow);
             QQuickItem *newSeed = seedRow->findChild<QQuickItem *>(QStringLiteral("nodeNewSeed"));
             QVERIFY(newSeed && newSeed->isVisible());
+        }
+    }
+
+    void tagShowsOnlyTheChosenTagsEditorWithItsUnitAndRange()
+    {
+        const QString tag = controller().addNode(QStringLiteral("tags.tag"), 0, 0);
+        controller().setSelection({tag});
+        const auto fieldNames = [&] {
+            QStringList out;
+            for (const QVariant &f : controller().form().value(QStringLiteral("fields")).toList())
+                out << f.toMap().value(QStringLiteral("name")).toString();
+            return out;
+        };
+        QCOMPARE(fieldNames(), (QStringList{QStringLiteral("tag"), QStringLiteral("value")}));
+        QVERIFY(formField(controller(), QStringLiteral("tag")).value(QStringLiteral("mono")).toBool());
+        QCOMPARE(formField(controller(), QStringLiteral("value")).value(QStringLiteral("range")).toString(), QStringLiteral("1 – 9"));
+        QCOMPARE(controller().fieldRefusal(QStringLiteral("value"), 10), QStringLiteral("Between 1 and 9"));
+        QCOMPARE(controller().fieldRefusal(QStringLiteral("value"), 1.5), QStringLiteral("Enter a whole number"));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fscx")));
+        QCOMPARE(formField(controller(), QStringLiteral("value")).value(QStringLiteral("unit")).toString(), QStringLiteral("%"));
+        QCOMPARE(formField(controller(), QStringLiteral("value")).value(QStringLiteral("range")).toString(), QStringLiteral("At least 0"));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fr")));
+        QCOMPARE(formField(controller(), QStringLiteral("value")).value(QStringLiteral("unit")).toString(), QStringLiteral("°"));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("c")));
+        QCOMPARE(fieldNames(), (QStringList{QStringLiteral("tag"), QStringLiteral("colour")}));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("clip")));
+        QCOMPARE(fieldNames(), (QStringList{QStringLiteral("tag"), QStringLiteral("point"), QStringLiteral("point2"), QStringLiteral("drawing")}));
+        QVERIFY(formField(controller(), QStringLiteral("drawing")).value(QStringLiteral("mono")).toBool());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fn")));
+        QCOMPARE(fieldNames(), (QStringList{QStringLiteral("tag"), QStringLiteral("text")}));
+        QCOMPARE(formField(controller(), QStringLiteral("text")).value(QStringLiteral("kind")).toString(), QStringLiteral("Font"));
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("r")));
+        QCOMPARE(formField(controller(), QStringLiteral("text")).value(QStringLiteral("kind")).toString(), QStringLiteral("Style"));
+        QVERIFY(!formField(controller(), QStringLiteral("text")).value(QStringLiteral("choices")).toStringList().isEmpty());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fade")));
+        QCOMPARE(fieldNames(), (QStringList{QStringLiteral("tag"), QStringLiteral("fade")}));
+        QCOMPARE(formField(controller(), QStringLiteral("fade")).value(QStringLiteral("kind")).toString(), QStringLiteral("Fade7"));
+        showPanel();
+        QVERIFY(item(QStringLiteral("nodeFieldFade_a1")));
+        QVERIFY(item(QStringLiteral("nodeFieldFade_t4")));
+
+        const QString shape = controller().addNode(QStringLiteral("drawings.shape"), 100, 0);
+        controller().setSelection({shape});
+        QVERIFY(formField(controller(), QStringLiteral("shape")).value(QStringLiteral("mono")).toBool());
+    }
+
+    void severalTagsAddsRowsTogglesInputPortsAndWires()
+    {
+        const QString num = controller().addNode(QStringLiteral("values.number"), 0, 0);
+        const QString many = controller().addNode(QStringLiteral("tags.tags"), 200, 0);
+        controller().setSelection({many});
+        showPanel();
+        QQuickItem *add = item(QStringLiteral("nodeTagListAdd"));
+        QVERIFY(add);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, add->mapToScene(QPointF(add->width() / 2, add->height() / 2)).toPoint());
+        QTRY_COMPARE(formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList().size(), 1);
+        QQuickItem *showInput = item(QStringLiteral("nodeTagRowInput_0"));
+        QVERIFY(showInput);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, showInput->mapToScene(QPointF(showInput->width() / 2, showInput->height() / 2)).toPoint());
+        QTRY_VERIFY(formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList().front().toMap().value(QStringLiteral("input")).toBool());
+        QTRY_VERIFY(showInput->property("checked").toBool());
+
+        QVERIFY(controller().connectPorts(num, QStringLiteral("value"), many, QStringLiteral("frz")).isEmpty());
+        QTRY_VERIFY(item(QStringLiteral("nodeTagRowChip_0")));
+
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, showInput->mapToScene(QPointF(showInput->width() / 2, showInput->height() / 2)).toPoint());
+        QTRY_VERIFY(!item(QStringLiteral("nodeTagRowChip_0")));
+        const bool wiredToMany = std::ranges::any_of(controller().wires(), [&](const QVariant &w) {
+            return w.toMap().value(QStringLiteral("toNode")).toString() == many;
+        });
+        QVERIFY(!wiredToMany);
+
+        QQuickItem *remove = item(QStringLiteral("nodeTagRowRemove_0"));
+        QVERIFY(remove);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, remove->mapToScene(QPointF(remove->width() / 2, remove->height() / 2)).toPoint());
+        QTRY_COMPARE(formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList().size(), 0);
+    }
+
+    void tagEditorScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_TAG_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_TAG_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        ui::SettingsStore settings;
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+        ui::theme::useSettings(&settings);
+        auto restore = qScopeGuard([] {
+            ui::theme::useSettings(nullptr);
+            QGuiApplication::setPalette(QPalette());
+        });
+
+        const QString num = controller().addNode(QStringLiteral("values.number"), 0, 0);
+        const QString tag = controller().addNode(QStringLiteral("tags.tag"), 0, 100);
+        const QString many = controller().addNode(QStringLiteral("tags.tags"), 200, 100);
+        controller().setSelection({many});
+        const QVariantList rows{
+            QVariantMap{{QStringLiteral("tag"), QStringLiteral("frz")}, {QStringLiteral("value"), 15.0}, {QStringLiteral("input"), true}},
+            QVariantMap{{QStringLiteral("tag"), QStringLiteral("1c")}, {QStringLiteral("value"), QStringLiteral("#40A0FF")}, {QStringLiteral("input"), false}},
+            QVariantMap{{QStringLiteral("tag"), QStringLiteral("pos")}, {QStringLiteral("value"), QVariantList{640.0, 360.0}}, {QStringLiteral("input"), false}},
+            QVariantMap{{QStringLiteral("tag"), QStringLiteral("fn")}, {QStringLiteral("value"), QStringLiteral("Sans")}, {QStringLiteral("input"), false}},
+        };
+        QVERIFY(controller().setSelectedField(QStringLiteral("tags"), rows));
+        QVERIFY(controller().connectPorts(num, QStringLiteral("value"), many, QStringLiteral("frz")).isEmpty());
+
+        showPanel();
+        const auto grab = [&](const QString &name) {
+            QTest::qWait(150);
+            QVERIFY(m_view->grabWindow().save(out + QLatin1Char('/') + name + QStringLiteral(".png")));
+        };
+        for (const auto &[label, themeId] : {std::pair{QStringLiteral("light"), QStringLiteral("light")},
+                                             std::pair{QStringLiteral("dark"), QStringLiteral("dark")},
+                                             std::pair{QStringLiteral("hc-black"), QStringLiteral("highContrastBlack")}}) {
+            settings.setValue(QStringLiteral("appearance.theme"), themeId);
+            m_view->setColor(ui::theme::current().roles.panel);
+            QTest::qWait(150);
+            controller().setSelection({tag});
+            QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("frz")));
+            QVERIFY(controller().setSelectedField(QStringLiteral("value"), 15.0));
+            grab(label + QStringLiteral("-tag-frz"));
+            QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("clip")));
+            QVERIFY(controller().setSelectedField(QStringLiteral("drawing"), QStringLiteral("m 0 0 l 120 0 120 40 0 40")));
+            grab(label + QStringLiteral("-tag-clip"));
+            QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fade")));
+            grab(label + QStringLiteral("-tag-fade"));
+            QVERIFY(controller().setSelectedField(QStringLiteral("tag"), QStringLiteral("fn")));
+            QVERIFY(controller().setSelectedField(QStringLiteral("text"), QStringLiteral("Sans")));
+            grab(label + QStringLiteral("-tag-fn"));
+            controller().setSelection({many});
+            grab(label + QStringLiteral("-tags-several"));
         }
     }
 };

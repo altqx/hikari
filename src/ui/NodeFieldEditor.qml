@@ -111,12 +111,12 @@ ColumnLayout {
 
         RowLayout {
             id: labelColumn
-            visible: !editor.onCard
+            visible: !editor.onCard && editor.kind !== "TagList"
             Layout.minimumWidth: editor.labelWidth
             Layout.preferredWidth: editor.labelWidth
             Layout.maximumWidth: editor.labelWidth
-            Layout.alignment: editor.code || editor.kind === "List" ? Qt.AlignTop : Qt.AlignVCenter
-            Layout.topMargin: editor.code || editor.kind === "List" ? 4 : 0
+            Layout.alignment: editor.code || editor.kind === "List" || editor.kind === "Fade7" ? Qt.AlignTop : Qt.AlignVCenter
+            Layout.topMargin: editor.code || editor.kind === "List" || editor.kind === "Fade7" ? 4 : 0
             spacing: 4
             Rectangle {
                 objectName: editor.objectName + "Changed"
@@ -168,7 +168,9 @@ ColumnLayout {
             Layout.fillWidth: true
             sourceComponent: editor.wired || editor.port ? wiredChip
                              : editor.code ? codeEditor
+                             : editor.kind === "TagList" ? tagListEditor
                              : editor.kind === "List" ? listEditor
+                             : editor.kind === "Fade7" ? fade7Editor
                              : editor.slid ? sliderEditor
                              : editor.scrubbed ? scrubEditor
                              : editor.kind === "Bool" ? boolEditor
@@ -176,11 +178,13 @@ ColumnLayout {
                              : editor.kind === "Choice" ? choiceEditor
                              : editor.kind === "Colour" ? colourEditor
                              : editor.kind === "Point" ? pointEditor
+                             : editor.kind === "Font" ? fontEditor
+                             : editor.kind === "Style" ? styleEditor
                              : textEditor
         }
 
         Item {
-            visible: !editor.port && !editor.onCard && editor.trailWidth > 0 && !(editor.segmented && editor.segmentsFit && !editor.segmentsFitBesideTrail)
+            visible: !editor.port && !editor.onCard && editor.kind !== "TagList" && editor.trailWidth > 0 && !(editor.segmented && editor.segmentsFit && !editor.segmentsFitBesideTrail)
             implicitWidth: editor.trailWidth
             implicitHeight: editor.controlHeight
             IconToolButton {
@@ -207,7 +211,7 @@ ColumnLayout {
 
         Item {
             id: resetSlot
-            visible: !editor.port && !editor.onCard
+            visible: !editor.port && !editor.onCard && editor.kind !== "TagList"
             implicitWidth: editor.controlHeight
             implicitHeight: editor.controlHeight
             IconToolButton {
@@ -417,7 +421,7 @@ ColumnLayout {
             implicitHeight: editor.controlHeight
             topPadding: 0
             bottomPadding: 0
-            font: editor.labelFont
+            font: editor.field.mono === true ? editor.monoFont : editor.labelFont
             model: editor.field.choiceTitles ?? editor.field.choices
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
             displayText: editor.mixed ? editor.mixedText : currentText
@@ -520,12 +524,154 @@ ColumnLayout {
             ValueField {
                 objectName: "nodeFieldText_" + editor.name
                 Layout.fillWidth: true
+                font: editor.field.mono === true ? editor.monoFont : editor.valueFont
                 text: editor.mixed || editor.field.value === undefined || editor.field.value === null ? "" : String(editor.field.value)
                 Accessible.name: editor.title
                 Accessible.description: editor.spokenState
                 onTextEdited: editor.apply(text)
                 onEditingFinished: editor.commit()
             }
+        }
+    }
+    Component {
+        id: fontEditor
+        FontFamilyBox {
+            objectName: "nodeFieldFont_" + editor.name
+            implicitHeight: editor.controlHeight
+            topPadding: 0
+            bottomPadding: 0
+            enabled: editor.editable
+            font: editor.valueFont
+            families: Qt.fontFamilies()
+            text: editor.mixed ? "" : String(editor.field.value ?? "")
+            placeholderText: editor.mixed ? editor.mixedText : ""
+            Accessible.name: editor.title
+            Accessible.description: editor.spokenState
+            onPicked: family => {
+                if (editor.apply(family))
+                    editor.commit()
+            }
+            onEditingFinished: {
+                if (text !== String(editor.field.value ?? "") && editor.apply(text))
+                    editor.commit()
+            }
+        }
+    }
+    Component {
+        id: styleEditor
+        ComboBox {
+            objectName: "nodeFieldStyle_" + editor.name
+            implicitHeight: editor.controlHeight
+            topPadding: 0
+            bottomPadding: 0
+            editable: true
+            enabled: editor.editable
+            font: editor.valueFont
+            model: editor.field.choices ?? []
+            editText: editor.mixed ? "" : String(editor.field.value ?? "")
+            Accessible.name: editor.title
+            Accessible.description: editor.spokenState
+            onActivated: index => {
+                if (editor.apply(editor.field.choices[index]))
+                    editor.commit()
+            }
+            onAccepted: {
+                if (editor.apply(editText))
+                    editor.commit()
+            }
+        }
+    }
+    Component {
+        id: fade7Editor
+        ColumnLayout {
+            id: fade7
+            readonly property var vals: {
+                const v = editor.field.value
+                if (v && typeof v !== "string" && v.length === 7)
+                    return [v[0], v[1], v[2], v[3], v[4], v[5], v[6]]
+                return [255, 0, 255, 0, 300, 700, 1000]
+            }
+            spacing: 4
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Repeater {
+                    model: 3
+                    delegate: ScrubField {
+                        required property int index
+                        objectName: "nodeFieldFade_a" + (index + 1)
+                        Layout.fillWidth: true
+                        implicitHeight: editor.controlHeight
+                        enabled: editor.editable
+                        value: Number(fade7.vals[index] ?? 0)
+                        placeholder: editor.mixed ? editor.mixedText : ""
+                        minimum: 0
+                        maximum: 255
+                        decimals: 0
+                        unit: "a" + (index + 1)
+                        valueFont: editor.valueFont
+                        Accessible.name: qsTr("Alpha %1").arg(index + 1)
+                        stateText: editor.spokenState
+                        onEdited: v => {
+                            const next = fade7.vals.slice()
+                            next[index] = Math.round(v)
+                            editor.apply(next)
+                        }
+                        onFinished: editor.commit()
+                    }
+                }
+            }
+            Repeater {
+                model: 2
+                delegate: RowLayout {
+                    id: fadeTimeRow
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: 2
+                        delegate: ScrubField {
+                            required property int index
+                            readonly property int slot: fadeTimeRow.index * 2 + index
+                            objectName: "nodeFieldFade_t" + (slot + 1)
+                            Layout.fillWidth: true
+                            implicitHeight: editor.controlHeight
+                            enabled: editor.editable
+                            value: Number(fade7.vals[slot + 3] ?? 0)
+                            placeholder: editor.mixed ? editor.mixedText : ""
+                            step: 10
+                            decimals: 0
+                            unit: "t" + (slot + 1)
+                            valueFont: editor.valueFont
+                            Accessible.name: qsTr("Time %1").arg(slot + 1)
+                            stateText: editor.spokenState
+                            onEdited: v => {
+                                const next = fade7.vals.slice()
+                                next[slot + 3] = Math.round(v)
+                                editor.apply(next)
+                            }
+                            onFinished: editor.commit()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Component {
+        id: tagListEditor
+        NodeTagListEditor {
+            controller: editor.controller
+            field: editor.field
+            node: editor.node
+            editable: editor.editable
+            controlHeight: editor.controlHeight
+            labelFont: editor.labelFont
+            valueFont: editor.valueFont
+            monoFont: editor.monoFont
+            openColour: editor.openColour
+            onGoTo: target => editor.goTo(target)
+            onApplied: next => editor.apply(next)
+            onCommitted: editor.commit()
         }
     }
     Component {

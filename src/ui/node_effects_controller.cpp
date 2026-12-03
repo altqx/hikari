@@ -645,9 +645,17 @@ QVariantList NodeEffectsController::nodes() const
         QVariantList fieldRows;
         for (const application::FieldSpec *f : application::cardFields(n)) {
             const Json value = application::nodeField(n, f->name);
+            QString text = constantText(value);
+            if (n.type == "tags.tags" && f->name == "tags" && value.isArray()) {
+                QStringList names;
+                for (const Json &row : value.asArray())
+                    if (const Json *tag = row.isObject() ? row.find("tag") : nullptr; tag && tag->isString())
+                        names << QLatin1Char('\\') + qstr(tag->asString());
+                text = names.join(QStringLiteral(" "));
+            }
             fieldRows << QVariantMap{{QStringLiteral("name"), qstr(f->name)},
                                      {QStringLiteral("kind"), kindName(f->kind)},
-                                     {QStringLiteral("text"), constantText(value)},
+                                     {QStringLiteral("text"), text},
                                      {QStringLiteral("value"), variantOf(value)}};
         }
         QString title = nodeTitle(n.type);

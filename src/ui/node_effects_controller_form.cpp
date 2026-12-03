@@ -4,11 +4,13 @@
 
 #include "hikari/application/node_catalogue.h"
 #include "hikari/application/node_graph_editing.h"
+#include "hikari/application/node_tags.h"
 
 #include <QCoreApplication>
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <cmath>
 
 namespace hikari::ui {
 
@@ -101,16 +103,95 @@ QString outOfRange(const Range &r, double v)
 constexpr const char *kUnits[] = {
     //: A unit after a number in the Node panel: pixels
     QT_TRANSLATE_NOOP("HikariSub.NodeEffects", "px"),
+    //: A unit after a karaoke time in the Node panel: centiseconds
+    QT_TRANSLATE_NOOP("HikariSub.NodeEffects", "cs"),
 };
+
+QString unitText(std::string_view unit)
+{
+    if (std::ranges::find(kUnits, unit) != std::end(kUnits))
+        return QCoreApplication::translate("HikariSub.NodeEffects", std::string(unit).c_str());
+    return QString::fromUtf8(unit.data(), int(unit.size()));
+}
 
 QString unitOf(const FieldSpec &f)
 {
     if (f.kind == FieldKind::Time)
         //: The unit after a time in the Node panel: milliseconds
         return QCoreApplication::translate("HikariSub.NodeEffects", "ms");
-    if (std::ranges::find(kUnits, f.unit) != std::end(kUnits))
-        return QCoreApplication::translate("HikariSub.NodeEffects", f.unit.c_str());
-    return QString::fromStdString(f.unit);
+    return unitText(f.unit);
+}
+
+QString tagKindName(application::TagValueKind kind)
+{
+    using enum application::TagValueKind;
+    switch (kind) {
+    case Number: return QStringLiteral("Number");
+    case Integer: return QStringLiteral("Integer");
+    case Alpha: return QStringLiteral("Alpha");
+    case Colour: return QStringLiteral("Colour");
+    case Point: return QStringLiteral("Point");
+    case Clip: return QStringLiteral("Clip");
+    case Font: return QStringLiteral("Font");
+    case Style: return QStringLiteral("Style");
+    case Raw: return QStringLiteral("Text");
+    case Fade7: return QStringLiteral("Fade7");
+    }
+    return QStringLiteral("Number");
+}
+
+const application::TagSpec *activeTagSpec(const std::vector<const GraphNode *> &nodes)
+{
+    if (!oneType(nodes) || nodes.front()->type != "tags.tag")
+        return nullptr;
+    const Json first = application::nodeField(*nodes.front(), "tag");
+    if (!first.isString())
+        return nullptr;
+    for (const GraphNode *n : nodes)
+        if (application::nodeField(*n, "tag") != first)
+            return nullptr;
+    return application::nodeTagSpec(first.asString());
+}
+
+bool tagUsesField(const application::TagSpec &spec, std::string_view name)
+{
+    if (name == "tag")
+        return true;
+    using enum application::TagValueKind;
+    switch (spec.kind) {
+    case Number:
+    case Integer:
+        return name == "value";
+    case Alpha:
+        return name == "alpha";
+    case Colour:
+        return name == "colour";
+    case Point:
+        return name == "point";
+    case Clip:
+        return name == "point" || name == "point2" || name == "drawing";
+    case Font:
+    case Style:
+    case Raw:
+        return name == "text";
+    case Fade7:
+        return name == "fade";
+    }
+    return false;
+}
+
+QVariantMap metaForTag(const application::TagSpec &spec)
+{
+    const Range range{spec.minimum, spec.maximum};
+    return {{QStringLiteral("tag"), QString::fromUtf8(spec.name.data(), int(spec.name.size()))},
+            {QStringLiteral("kind"), tagKindName(spec.kind)},
+            {QStringLiteral("value"), node_fields::variantOf(application::nodeTagDefaultValue(spec.name))},
+            {QStringLiteral("unit"), unitText(spec.unit)},
+            {QStringLiteral("minimum"), range.minimum ? QVariant(*range.minimum) : QVariant()},
+            {QStringLiteral("maximum"), range.maximum ? QVariant(*range.maximum) : QVariant()},
+            {QStringLiteral("range"), rangeText(range)},
+            {QStringLiteral("mono"), spec.kind == application::TagValueKind::Raw},
+            {QStringLiteral("portType"), QString::fromUtf8(application::portTypeName(application::nodeTagPortType(spec.name)))}};
 }
 
 QVariantMap wireEnd(const std::optional<application::GraphEnd> &from)
@@ -131,7 +212,8 @@ std::optional<application::GraphEnd> feedOf(const NodeGraph &graph, const std::s
     return std::nullopt;
 }
 
-QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *> &nodes, const FieldSpec &f)
+QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *> &nodes, const FieldSpec &f,
+                     const QStringList &styleNames = {})
 {
     const Json first = application::nodeField(*nodes.front(), f.name);
     const bool mixed = std::ranges::any_of(nodes, [&](const GraphNode *n) {
@@ -145,18 +227,73 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
         hasChoiceTitles = hasChoiceTitles || !title.isEmpty();
         choiceTitles << title;
     }
-    const Range range = rangeOf(f);
+    Range range = rangeOf(f);
+    QString kind = node_fields::kindName(f.kind);
+    QString unit = unitOf(f);
+    bool mono = (nodes.front()->type == "drawings.shape" && f.name == "shape") ||
+                (nodes.front()->type == "tags.tag" && (f.name == "tag" || f.name == "drawing"));
+    if (const application::TagSpec *ts = activeTagSpec(nodes)) {
+        if (f.name == "value" &&
+            (ts->kind == application::TagValueKind::Number || ts->kind == application::TagValueKind::Integer)) {
+            kind = tagKindName(ts->kind);
+            unit = unitText(ts->unit);
+            range = {ts->minimum, ts->maximum};
+        } else if (f.name == "text") {
+            if (ts->kind == application::TagValueKind::Font) {
+                kind = QStringLiteral("Font");
+            } else if (ts->kind == application::TagValueKind::Style) {
+                kind = QStringLiteral("Style");
+                choices = styleNames;
+                hasChoiceTitles = false;
+            } else if (ts->kind == application::TagValueKind::Raw) {
+                mono = true;
+            }
+        } else if (f.name == "fade") {
+            kind = QStringLiteral("Fade7");
+        }
+    }
     QVariantMap row{{QStringLiteral("name"), QString::fromStdString(f.name)},
-                    {QStringLiteral("kind"), node_fields::kindName(f.kind)},
+                    {QStringLiteral("kind"), kind},
                     {QStringLiteral("value"), mixed ? QVariant() : node_fields::variantOf(first)},
                     {QStringLiteral("mixed"), mixed},
                     {QStringLiteral("choices"), choices},
                     {QStringLiteral("minimum"), range.minimum ? QVariant(*range.minimum) : QVariant()},
                     {QStringLiteral("maximum"), range.maximum ? QVariant(*range.maximum) : QVariant()},
                     {QStringLiteral("range"), rangeText(range)},
-                    {QStringLiteral("unit"), unitOf(f)},
+                    {QStringLiteral("unit"), unit},
+                    {QStringLiteral("mono"), mono},
                     {QStringLiteral("changed"), std::ranges::any_of(nodes, [&](const GraphNode *n) { return changedOn(*n, f); })},
                     {QStringLiteral("summary"), nodeFieldSummary(nodes.front()->type, f.name)}};
+    if (nodes.front()->type == "tags.tags" && f.name == "tags") {
+        row.insert(QStringLiteral("kind"), QStringLiteral("TagList"));
+        QStringList tagChoices;
+        for (const std::string &name : application::nodeTagNames())
+            tagChoices << QString::fromStdString(name);
+        row.insert(QStringLiteral("choices"), tagChoices);
+        row.insert(QStringLiteral("styles"), styleNames);
+        QVariantList tagRows;
+        if (!mixed && first.isArray()) {
+            for (const Json &entry : first.asArray()) {
+                if (!entry.isObject())
+                    continue;
+                const Json *t = entry.find("tag");
+                const std::string tagName = t && t->isString() ? t->asString() : std::string("an");
+                const application::TagSpec *ts = application::nodeTagSpec(tagName);
+                QVariantMap item = ts ? metaForTag(*ts) : QVariantMap{{QStringLiteral("tag"), QString::fromStdString(tagName)}};
+                if (const Json *v = entry.find("value"))
+                    item.insert(QStringLiteral("value"), node_fields::variantOf(*v));
+                const Json *inp = entry.find("input");
+                const bool asInput = inp && inp->isBool() && inp->asBool();
+                item.insert(QStringLiteral("input"), asInput);
+                if (nodes.size() == 1 && asInput)
+                    item.insert(wireEnd(feedOf(graph, nodes.front()->id, tagName)));
+                else
+                    item.insert(QStringLiteral("from"), QString());
+                tagRows << item;
+            }
+        }
+        row.insert(QStringLiteral("rows"), tagRows);
+    }
     if (hasChoiceTitles)
         row.insert(QStringLiteral("choiceTitles"), choiceTitles);
     if (nodes.size() == 1)
@@ -189,6 +326,8 @@ QVariantList wiredRows(const NodeGraph &graph, const GraphNode &node, const appl
     for (const application::PortSpec &p : ports->inputs) {
         if (application::fieldSpec(spec, p.name))
             continue;
+        if (node.type == "tags.tags" && p.name != "before")
+            continue;
         QVariantMap row = wireEnd(feedOf(graph, node.id, p.name));
         row.insert(QStringLiteral("name"), QString::fromStdString(p.name));
         row.insert(QStringLiteral("type"), QString::fromStdString(std::string(application::portTypeName(p.type))));
@@ -197,10 +336,27 @@ QVariantList wiredRows(const NodeGraph &graph, const GraphNode &node, const appl
     return out;
 }
 
-QString refusalOf(const FieldSpec *f, const QVariant &value)
+QString refusalOf(const std::vector<const GraphNode *> &nodes, const FieldSpec *f, const QVariant &value)
 {
     if (!f)
         return {};
+    if (const application::TagSpec *ts = activeTagSpec(nodes)) {
+        if (f->name == "value" &&
+            (ts->kind == application::TagValueKind::Number || ts->kind == application::TagValueKind::Integer)) {
+            const Json j = node_fields::fieldJson(f, value);
+            if (!j.isNumber())
+                return QCoreApplication::translate("HikariSub.NodeEffects", "Enter a number");
+            if (ts->kind == application::TagValueKind::Integer && j.asNumber() != std::floor(j.asNumber()))
+                return QCoreApplication::translate("HikariSub.NodeEffects", "Enter a whole number");
+            return outOfRange({ts->minimum, ts->maximum}, j.asNumber());
+        }
+        if (f->name == "fade") {
+            const Json j = node_fields::fieldJson(f, value);
+            if (application::nodeTagValueProblem(*ts, j))
+                return QCoreApplication::translate("HikariSub.NodeEffects", "Enter alpha values 0–255 and times in ms");
+            return {};
+        }
+    }
     const Json j = node_fields::fieldJson(f, value);
     if (node_fields::numericKind(f->kind))
         return j.isNumber() ? outOfRange(rangeOf(*f), j.asNumber()) : QCoreApplication::translate("HikariSub.NodeEffects", "Enter a number");
@@ -239,14 +395,22 @@ QVariantMap NodeEffectsController::form() const
     if (!spec)
         return out;
     QVariantList fields;
+    const QStringList styleNames = styles();
+    const application::TagSpec *tagSpec = activeTagSpec(nodes);
     for (const FieldSpec &f : spec->fields) {
         if (f.kind == FieldKind::Ports || f.kind == FieldKind::Graph)
             continue;
         if (nodes.size() > 1 && (f.kind == FieldKind::List || (type == "lua.code" && f.name == "code")))
             continue;
+        if (type == "tags.tag") {
+            if (!tagSpec && f.name != "tag")
+                continue;
+            if (tagSpec && !tagUsesField(*tagSpec, f.name))
+                continue;
+        }
         if (std::ranges::none_of(nodes, [&](const GraphNode *n) { return application::readsInput(*n, f.name); }))
             continue;
-        QVariantMap row = fieldRow(*v, nodes, f);
+        QVariantMap row = fieldRow(*v, nodes, f, styleNames);
         if (const QString label = sharedLabel(nodes, f.name); label != row.value(QStringLiteral("name")).toString())
             row.insert(QStringLiteral("label"), label);
         if (const QString note = sharedNote(nodes, f.name); !note.isEmpty())
@@ -267,13 +431,21 @@ QVariantMap NodeEffectsController::shownFieldRow(const NodeGraph &graph, const G
 QString NodeEffectsController::fieldRefusal(const QString &field, const QVariant &value) const
 {
     const std::optional<NodeGraph> v = view();
-    return refusalOf(v ? fieldOf(chosenNodes(*v, m_selection), field) : nullptr, value);
+    const std::vector<const GraphNode *> nodes = v ? chosenNodes(*v, m_selection) : std::vector<const GraphNode *>{};
+    return refusalOf(nodes, fieldOf(nodes, field), value);
 }
 
 QString NodeEffectsController::nodeFieldRefusal(const QString &node, const QString &field, const QVariant &value) const
 {
     const std::optional<NodeGraph> v = view();
-    return refusalOf(v ? fieldOf(chosenNodes(*v, {node}), field) : nullptr, value);
+    const std::vector<const GraphNode *> nodes = v ? chosenNodes(*v, {node}) : std::vector<const GraphNode *>{};
+    return refusalOf(nodes, fieldOf(nodes, field), value);
+}
+
+QVariantMap NodeEffectsController::tagFieldMeta(const QString &tag) const
+{
+    const application::TagSpec *spec = application::nodeTagSpec(tag.toStdString());
+    return spec ? metaForTag(*spec) : QVariantMap{};
 }
 
 bool NodeEffectsController::setSelectedField(const QString &field, const QVariant &value)
@@ -283,7 +455,10 @@ bool NodeEffectsController::setSelectedField(const QString &field, const QVarian
     const FieldSpec *f = fieldOf(nodes, field);
     if (!f || !fieldRefusal(field, value).isEmpty())
         return false;
-    const Json j = node_fields::fieldJson(f, value);
+    Json j = node_fields::fieldJson(f, value);
+    if (const application::TagSpec *ts = activeTagSpec(nodes);
+        ts && f->name == "value" && ts->kind == application::TagValueKind::Integer && j.isNumber())
+        j = Json(static_cast<std::int64_t>(std::llround(j.asNumber())));
     if (std::ranges::all_of(nodes, [&](const GraphNode *n) {
             const Json *had = n->fields.isObject() ? n->fields.find(f->name) : nullptr;
             return had && *had == j;
@@ -292,7 +467,22 @@ bool NodeEffectsController::setSelectedField(const QString &field, const QVarian
     std::vector<std::string> ids;
     for (const GraphNode *n : nodes)
         ids.push_back(n->id);
-    editView(application::withFieldOnNodes(*v, ids, f->name, j));
+    NodeGraph next = application::withFieldOnNodes(*v, ids, f->name, j);
+    if (nodes.front()->type == "tags.tags" && f->name == "tags") {
+        for (const std::string &id : ids) {
+            const auto it = std::ranges::find(next.nodes, id, &GraphNode::id);
+            if (it == next.nodes.end())
+                continue;
+            const auto ports = application::nodePorts(*it);
+            if (!ports)
+                return false;
+            std::erase_if(next.wires, [&](const application::GraphWire &w) {
+                return w.to.node == id &&
+                       std::ranges::none_of(ports->inputs, [&](const application::PortSpec &p) { return p.name == w.to.port; });
+            });
+        }
+    }
+    editView(std::move(next));
     return true;
 }
 

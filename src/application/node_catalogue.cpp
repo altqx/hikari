@@ -1,4 +1,5 @@
 #include "hikari/application/node_catalogue.h"
+#include "hikari/application/node_tags.h"
 
 #include "hikari/application/node_math.h"
 
@@ -89,12 +90,6 @@ std::vector<Json> opsReading(std::string_view port)
 
 const std::vector<std::string> kRetimeModes{"line",     "syl",       "presyl",  "postsyl", "preline",
                                             "postline", "start2syl", "syl2end", "sylpct",  "set"};
-
-const std::vector<std::string> kTagNames{
-    "an",   "pos",  "org",  "clip", "iclip", "1c",   "2c",   "3c",  "4c",   "1a",   "2a",  "3a",
-    "4a",   "alpha", "bord", "xbord", "ybord", "shad", "xshad", "yshad", "be", "blur", "fs",   "fscx", "fscy",
-    "fsp",  "frx",  "fry",  "frz",  "fax",  "fay",   "b",    "i",    "u",   "s",    "q",    "p",   "k",
-    "kf",   "ko",   "K",    "fn",   "r",    "raw"};
 
 std::vector<NodeSpec> makeCatalogue()
 {
@@ -282,20 +277,30 @@ std::vector<NodeSpec> makeCatalogue()
                   field("step", FieldKind::Time, Json(0), "The time between places.")}});
 
     c.push_back({"tags.tag", "tags",
-                 "One override tag after `before`. pos and org take point, clip and iclip take point and point2 "
-                 "(or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text "
-                 "as it is, and the others take value.",
+                 "One override tag after Before. Pick a tag; its value fields follow.",
                  {port("before", Tags), port("value", Number), port("point", Point), port("point2", Point),
                   port("colour", Colour), port("alpha", Alpha), port("drawing", Drawing), port("text", Text)},
                  {port("tags", Tags)},
-                 {{"tag", FieldKind::Choice, Json("an"), "The tag, without its backslash.", kTagNames, std::nullopt,
+                 {{"tag", FieldKind::Choice, Json("an"), "The tag, without its backslash.", nodeTagNames(), std::nullopt,
                    std::nullopt},
                   field("value", FieldKind::Number, Json(0), "Its number."),
                   field("point", FieldKind::Point, Json::array({Json(0), Json(0)}), "Its point, as [x, y]."),
                   field("point2", FieldKind::Point, Json::array({Json(0), Json(0)}), "Its second point."),
                   field("colour", FieldKind::Colour, Json("#FFFFFF"), "Its colour, as #RRGGBB."),
                   field("alpha", FieldKind::Alpha, Json(0), "Its alpha, 0 (opaque) to 255."),
-                  field("text", FieldKind::Text, Json(""), "Its text.")}});
+                  field("text", FieldKind::Text, Json(""), "Its text."),
+                  field("drawing", FieldKind::Text, Json(""), "Vector drawing commands for clip or iclip."),
+                  field("fade", FieldKind::List, nodeTagDefaultValue("fade"),
+                        "Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).")}});
+    NodeSpec tagsSpec{"tags.tags", "tags",
+                      "Several override tags after Before, in order. Each row holds a tag and its constant value, "
+                      "and any row can be shown as an input port named after the tag.",
+                      {port("before", Tags)},
+                      {port("tags", Tags)},
+                      {field("tags", FieldKind::List, Json::array(),
+                             "The tag rows, each a tag, its value and an optional input flag.")}};
+    tagsSpec.dynamicPorts = true;
+    c.push_back(std::move(tagsSpec));
     c.push_back({"tags.move", "tags", "\\move after `before`, with its times when timed.",
                  {port("before", Tags), port("from", Point), port("to", Point), port("t1", Time), port("t2", Time)},
                  {port("tags", Tags)},

@@ -18,8 +18,9 @@ target_sources(hikari_application PRIVATE karaoke_presets.cpp include/hikari/app
     plugin_content.cpp include/hikari/application/plugin_content.h)
 target_sources(hikari_application PRIVATE karaoke_templates.cpp include/hikari/application/karaoke_templates.h)
 target_sources(hikari_application PRIVATE karaoke_syllables.cpp include/hikari/application/karaoke_syllables.h)
-target_sources(hikari_application PRIVATE node_catalogue.cpp node_graph.cpp node_graph_library.cpp node_validation.cpp karaoke_layout.cpp node_graph_editing.cpp node_graph_presets.cpp
+target_sources(hikari_application PRIVATE node_catalogue.cpp node_tags.cpp node_graph.cpp node_graph_library.cpp node_validation.cpp karaoke_layout.cpp node_graph_editing.cpp node_graph_presets.cpp
     include/hikari/application/karaoke_layout.h node_effects.cpp include/hikari/application/node_catalogue.h
+    include/hikari/application/node_tags.h
     include/hikari/application/node_graph.h include/hikari/application/node_graph_library.h
     include/hikari/application/node_effects.h include/hikari/application/node_graph_editing.h node_math.cpp include/hikari/application/node_math.h
     node_random.cpp include/hikari/application/node_random.h node_effects_build.cpp node_effects_build.h)
