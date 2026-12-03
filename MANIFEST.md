@@ -105,3 +105,5 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 - typesetting/font-collector reports 0 fonts found: the test's fixture has no fonts installed.
 
 `node-effects/`: the extra node-effects pairs (README window, Several tags in the Node panel, Compare on the video, the warnings pill).
+
+`release/`: every picture `hikari_ui_release_screenshots_tests` took, as it wrote them, including the 13 gated menu shots from #1233 (ai/ai-menu, plugins/automation-menu, home/automation, basics/explorer-menu, grid-menu, line-groups, video-menu, phantom, style-catalogue, timing-helpers, checking/spelling-menu, karaoke/template-language, typesetting/perspective-origin).
