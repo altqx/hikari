@@ -33885,6 +33885,43 @@ private slots:
         QTRY_VERIFY(item("videoNodeBadgeText")->property("text").toString().contains(QStringLiteral("Source")));
         shoot(QStringLiteral("source"));
         effects.setComparingSource(false);
+
+        if (size.value(0) == QLatin1String("1366")) {
+            QQuickItem *badge = item("videoNodeBadge");
+            QVERIFY(badge);
+            const QPoint badgeCenter = badge->mapToScene(QPointF(badge->width() / 2, badge->height() / 2)).toPoint();
+            for (const auto code : {ui::theme::Code::Dark, ui::theme::Code::HighContrastBlack}) {
+                theme(code);
+                badge->forceActiveFocus(Qt::TabFocusReason);
+                QTRY_VERIFY(badge->property("visualFocus").toBool());
+                QTest::qWait(250);
+                QVERIFY(save(QStringLiteral("focus"), code));
+            }
+            item("nodeCanvas")->forceActiveFocus();
+            theme(ui::theme::Code::Light);
+            QTest::mouseMove(window, badgeCenter);
+            QTRY_VERIFY(badge->property("hovered").toBool());
+            QTest::qWait(250);
+            QVERIFY(save(QStringLiteral("hover"), ui::theme::Code::Light));
+            QTest::mouseMove(window, QPoint(2, 2));
+
+            theme(ui::theme::Code::Dark);
+            application::PluginNode plugin{"example.longport", "LongPort", "LongPort", "return {}", {}};
+            plugin.spec.id = application::pluginNodeType("example.longport", "longport");
+            plugin.spec.category = "example.longport";
+            plugin.spec.outputs.push_back({"very_long_output_port_name_over_cap", application::PortType::Number});
+            application::setPluginNodes({plugin}, {});
+            auto clearPlugins = qScopeGuard([] { application::setPluginNodes({}, {}); });
+            const QString longNode = effects.addNode(QString::fromStdString(plugin.spec.id), 320, 220);
+            effects.setSelection({longNode});
+            QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeOutputName_very_long_output_port_name_over_cap")));
+            QQuickItem *longOut = visualChild(inspector, QStringLiteral("nodeOutputName_very_long_output_port_name_over_cap"));
+            QTRY_VERIFY(longOut->property("truncated").toBool());
+            const QPoint outCenter = longOut->mapToScene(QPointF(longOut->width() / 2, longOut->height() / 2)).toPoint();
+            QTest::mouseMove(window, outCenter);
+            QTest::qWait(350);
+            QVERIFY(save(QStringLiteral("elide"), ui::theme::Code::Dark));
+        }
     }
 
     void nodeAddScreenshots()

@@ -36,7 +36,7 @@ T.Button {
         controller.comparingSource = checked
         checked = Qt.binding(() => badge.comparing)
     }
-    ToolTip.visible: hovered && canCompare
+    ToolTip.visible: (hovered || visualFocus) && canCompare
     ToolTip.text: compareTip
     Accessible.role: Accessible.Button
     Accessible.checkable: canCompare
