@@ -152,6 +152,16 @@ ColumnLayout {
                     checked: rowItem.isInput
                     enabled: tagList.editable && (rowItem.isInput || !tagList.duplicateInput(rowItem.index))
                     text: qsTr("Show as input")
+                    Accessible.checkable: true
+                    Accessible.checked: checked
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.radius
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Theme.accent
+                        visible: parent.checked
+                    }
                     onClicked: tagList.toggleInput(rowItem.index)
                 }
 

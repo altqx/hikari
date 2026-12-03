@@ -231,7 +231,7 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
     QString kind = node_fields::kindName(f.kind);
     QString unit = unitOf(f);
     bool mono = (nodes.front()->type == "drawings.shape" && f.name == "shape") ||
-                (nodes.front()->type == "tags.tag" && f.name == "drawing");
+                (nodes.front()->type == "tags.tag" && (f.name == "tag" || f.name == "drawing"));
     if (const application::TagSpec *ts = activeTagSpec(nodes)) {
         if (f.name == "value" &&
             (ts->kind == application::TagValueKind::Number || ts->kind == application::TagValueKind::Integer)) {

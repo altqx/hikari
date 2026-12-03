@@ -420,7 +420,7 @@ ColumnLayout {
             implicitHeight: editor.controlHeight
             topPadding: 0
             bottomPadding: 0
-            font: editor.labelFont
+            font: editor.field.mono === true ? editor.monoFont : editor.labelFont
             model: editor.field.choiceTitles ?? editor.field.choices
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
             displayText: editor.mixed ? editor.mixedText : currentText

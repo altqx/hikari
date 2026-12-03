@@ -486,6 +486,7 @@ private slots:
             return out;
         };
         QCOMPARE(fieldNames(), (QStringList{QStringLiteral("tag"), QStringLiteral("value")}));
+        QVERIFY(formField(controller(), QStringLiteral("tag")).value(QStringLiteral("mono")).toBool());
         QCOMPARE(formField(controller(), QStringLiteral("value")).value(QStringLiteral("range")).toString(), QStringLiteral("1 – 9"));
         QCOMPARE(controller().fieldRefusal(QStringLiteral("value"), 10), QStringLiteral("Between 1 and 9"));
         QCOMPARE(controller().fieldRefusal(QStringLiteral("value"), 1.5), QStringLiteral("Enter a whole number"));
@@ -538,6 +539,7 @@ private slots:
         QVERIFY(showInput);
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, showInput->mapToScene(QPointF(showInput->width() / 2, showInput->height() / 2)).toPoint());
         QTRY_VERIFY(formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList().front().toMap().value(QStringLiteral("input")).toBool());
+        QTRY_VERIFY(showInput->property("checked").toBool());
 
         QVERIFY(controller().connectPorts(num, QStringLiteral("value"), many, QStringLiteral("frz")).isEmpty());
         QTRY_VERIFY(item(QStringLiteral("nodeTagRowChip_0")));
@@ -589,6 +591,7 @@ private slots:
             QVERIFY(m_view->grabWindow().save(out + QLatin1Char('/') + name + QStringLiteral(".png")));
         };
         for (const auto &[label, themeId] : {std::pair{QStringLiteral("light"), QStringLiteral("light")},
+                                             std::pair{QStringLiteral("dark"), QStringLiteral("dark")},
                                              std::pair{QStringLiteral("hc-black"), QStringLiteral("highContrastBlack")}}) {
             settings.setValue(QStringLiteral("appearance.theme"), themeId);
             m_view->setColor(ui::theme::current().roles.panel);

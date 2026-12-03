@@ -8580,7 +8580,7 @@
     {
       "id": "tags.tag",
       "category": "tags",
-      "summary": "One override tag after `before`. pos and org take point, clip and iclip take point and point2 (or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text as it is, fade takes seven values, and the others take value.",
+      "summary": "One override tag after Before. Pick a tag; its value fields follow.",
       "inputs": [
         {
           "name": "before",
@@ -8756,7 +8756,7 @@
     {
       "id": "tags.tags",
       "category": "tags",
-      "summary": "Several override tags after `before`, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.",
+      "summary": "Several override tags after Before, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.",
       "inputs": [
         {
           "name": "before",

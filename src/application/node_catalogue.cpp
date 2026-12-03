@@ -277,9 +277,7 @@ std::vector<NodeSpec> makeCatalogue()
                   field("step", FieldKind::Time, Json(0), "The time between places.")}});
 
     c.push_back({"tags.tag", "tags",
-                 "One override tag after `before`. pos and org take point, clip and iclip take point and point2 "
-                 "(or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text "
-                 "as it is, fade takes seven values, and the others take value.",
+                 "One override tag after Before. Pick a tag; its value fields follow.",
                  {port("before", Tags), port("value", Number), port("point", Point), port("point2", Point),
                   port("colour", Colour), port("alpha", Alpha), port("drawing", Drawing), port("text", Text)},
                  {port("tags", Tags)},
@@ -295,7 +293,7 @@ std::vector<NodeSpec> makeCatalogue()
                   field("fade", FieldKind::List, nodeTagDefaultValue("fade"),
                         "Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).")}});
     NodeSpec tagsSpec{"tags.tags", "tags",
-                      "Several override tags after `before`, in order. Each row holds a tag and its constant value, "
+                      "Several override tags after Before, in order. Each row holds a tag and its constant value, "
                       "and any row can be shown as an input port named after the tag.",
                       {port("before", Tags)},
                       {port("tags", Tags)},
