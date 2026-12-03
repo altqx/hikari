@@ -42,6 +42,7 @@ struct CNode {
     bool keepTags = false;
     double number = 0;
     std::string text;
+    std::string movePath, moveTiming;
     struct TagRow {
         std::string tag;
         json::Json value;
@@ -63,6 +64,7 @@ struct Compiled {
     std::vector<int> lua;
     std::vector<std::vector<int>> emitLua;
     std::map<int, std::vector<int>> buildLua;
+    std::map<int, std::vector<int>> buildMoveLua;
     bool chars = false, furi = false, audio = false;
     std::vector<std::string> emitSignature;
     std::vector<NodeEffectProblem> problems;

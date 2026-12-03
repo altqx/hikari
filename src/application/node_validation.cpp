@@ -2,6 +2,7 @@
 #include "hikari/application/node_tags.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -235,6 +236,17 @@ struct Level {
             }
             if (node.type == "lua.code" && nodeField(node, "code").asString().empty())
                 add(id, "code", "is empty");
+            if (node.type == "tags.move" && nodeField(node, "mode") == Json("pieces")) {
+                const Json expr = nodeField(node, "path_expression");
+                const bool hasExpr = expr.isString() &&
+                                     expr.asString().find_first_not_of(" \t\r\n") != std::string::npos;
+                if (!hasExpr) {
+                    const Json path = nodeField(node, "path");
+                    if (auto parsed = parseMovePath(path.isString() ? std::string_view(path.asString()) : std::string_view{});
+                        !parsed)
+                        add(id, "path", parsed.error());
+                }
+            }
             auto resolved = nodePorts(node);
             if (!resolved) {
                 GraphProblem p = resolved.error();
@@ -422,6 +434,55 @@ struct Flow {
     }
 };
 
+}
+
+bool isLuaNode(const GraphNode &node)
+{
+    if (node.type == "lua.code")
+        return true;
+    if (node.type != "tags.move" || nodeField(node, "mode") != Json("pieces"))
+        return false;
+    const Json expr = nodeField(node, "path_expression");
+    return expr.isString() && expr.asString().find_first_not_of(" \t\r\n") != std::string::npos;
+}
+
+std::expected<std::vector<std::pair<double, double>>, std::string> parseMovePath(std::string_view text)
+{
+    auto trim = [](std::string_view s) {
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
+            s.remove_prefix(1);
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+            s.remove_suffix(1);
+        return s;
+    };
+    text = trim(text);
+    if (text.empty())
+        return std::unexpected("needs at least two points as x1, y1, x2, y2…");
+    std::vector<double> values;
+    for (std::size_t pos = 0;;) {
+        const std::size_t comma = text.find(',', pos);
+        const std::string_view token = trim(text.substr(pos, comma == std::string_view::npos ? comma : comma - pos));
+        if (token.empty())
+            return std::unexpected("has an empty coordinate in the path");
+        std::string_view num = token;
+        if (num.starts_with('+'))
+            num.remove_prefix(1);
+        double v = 0;
+        const auto [end, ec] = std::from_chars(num.data(), num.data() + num.size(), v);
+        if (ec != std::errc{} || end != num.data() + num.size() || !std::isfinite(v))
+            return std::unexpected("has a coordinate that is not a finite number");
+        values.push_back(v);
+        if (comma == std::string_view::npos)
+            break;
+        pos = comma + 1;
+    }
+    if (values.size() < 4 || (values.size() % 2) != 0)
+        return std::unexpected("needs at least two points as x1, y1, x2, y2…");
+    std::vector<std::pair<double, double>> points;
+    points.reserve(values.size() / 2);
+    for (std::size_t i = 0; i < values.size(); i += 2)
+        points.emplace_back(values[i], values[i + 1]);
+    return points;
 }
 
 bool wireMakesLoop(const NodeGraph &graph, const GraphWire &wire)

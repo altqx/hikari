@@ -252,6 +252,8 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
             kind = QStringLiteral("Fade7");
         }
     }
+    const bool isCode = (nodes.front()->type == "lua.code" && f.name == "code") ||
+                        (nodes.front()->type == "tags.move" && f.name == "path_expression");
     QVariantMap row{{QStringLiteral("name"), QString::fromStdString(f.name)},
                     {QStringLiteral("kind"), kind},
                     {QStringLiteral("value"), mixed ? QVariant() : node_fields::variantOf(first)},
@@ -262,8 +264,15 @@ QVariantMap fieldRow(const NodeGraph &graph, const std::vector<const GraphNode *
                     {QStringLiteral("range"), rangeText(range)},
                     {QStringLiteral("unit"), unit},
                     {QStringLiteral("mono"), mono},
+                    {QStringLiteral("code"), isCode},
                     {QStringLiteral("changed"), std::ranges::any_of(nodes, [&](const GraphNode *n) { return changedOn(*n, f); })},
                     {QStringLiteral("summary"), nodeFieldSummary(nodes.front()->type, f.name)}};
+    if (nodes.front()->type == "tags.move" && f.name == "path")
+        row.insert(QStringLiteral("placeholder"), nodeFieldSummary(nodes.front()->type, f.name));
+    if (nodes.front()->type == "tags.move" && f.name == "path_expression")
+        //: Placeholder in Move's optional Lua path expression field
+        row.insert(QStringLiteral("placeholder"),
+                   QCoreApplication::translate("HikariSub.NodeEffects", "Lua, e.g. u.x + t * 80, u.y"));
     if (nodes.front()->type == "tags.tags" && f.name == "tags") {
         row.insert(QStringLiteral("kind"), QStringLiteral("TagList"));
         QStringList tagChoices;
@@ -370,6 +379,13 @@ QString refusalOf(const std::vector<const GraphNode *> &nodes, const FieldSpec *
         static const QRegularExpression hex(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
         return hex.match(text).hasMatch() ? QString() : QCoreApplication::translate("HikariSub.NodeEffects", "Enter a colour as #RRGGBB");
     }
+    if (oneType(nodes) && nodes.front()->type == "tags.move" && f->name == "path") {
+        const QString text = value.toString();
+        if (!text.trimmed().isEmpty() && !application::parseMovePath(text.toStdString()))
+            //: A refused path list in the Node panel's Move node
+            return QCoreApplication::translate("HikariSub.NodeEffects", "Enter at least two points as x1, y1, x2, y2…");
+        return {};
+    }
     return {};
 }
 
@@ -400,7 +416,8 @@ QVariantMap NodeEffectsController::form() const
     for (const FieldSpec &f : spec->fields) {
         if (f.kind == FieldKind::Ports || f.kind == FieldKind::Graph)
             continue;
-        if (nodes.size() > 1 && (f.kind == FieldKind::List || (type == "lua.code" && f.name == "code")))
+        if (nodes.size() > 1 && (f.kind == FieldKind::List || (type == "lua.code" && f.name == "code") ||
+                                 (type == "tags.move" && f.name == "path_expression")))
             continue;
         if (type == "tags.tag") {
             if (!tagSpec && f.name != "tag")
@@ -411,6 +428,14 @@ QVariantMap NodeEffectsController::form() const
         if (std::ranges::none_of(nodes, [&](const GraphNode *n) { return application::readsInput(*n, f.name); }))
             continue;
         QVariantMap row = fieldRow(*v, nodes, f, styleNames);
+        if (nodes.size() == 1 && type == "tags.move" && f.name == "path_expression" &&
+            application::isLuaNode(*nodes.front()) && m_luaNodes) {
+            const std::string expr = application::nodeField(*nodes.front(), "path_expression").asString();
+            if (!m_checkedMoveExpr || m_checkedMoveExpr->first != expr)
+                m_checkedMoveExpr = std::pair{expr, application::checkMovePathExpression(m_luaNodes(), expr)};
+            if (m_checkedMoveExpr->second)
+                row.insert(QStringLiteral("problem"), QString::fromStdString(*m_checkedMoveExpr->second));
+        }
         if (const QString label = sharedLabel(nodes, f.name); label != row.value(QStringLiteral("name")).toString())
             row.insert(QStringLiteral("label"), label);
         if (const QString note = sharedNote(nodes, f.name); !note.isEmpty())

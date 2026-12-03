@@ -405,6 +405,10 @@ Compiled compile(const NodeGraph &flat)
         case Kind::Move:
             n.flag = nodeField(g, "timed").asBool();
             n.relative = nodeField(g, "relative").asBool();
+            n.mode = text("mode");
+            n.movePath = text("path");
+            n.text = text("path_expression");
+            n.moveTiming = text("timing");
             break;
         case Kind::Transform:
             n.flag = nodeField(g, "timed").asBool();
@@ -478,7 +482,7 @@ Compiled compile(const NodeGraph &flat)
             l = (n.mode == "graph" || n.mode == "line") ? std::max(l, Level::Line) : Level::Element;
             break;
         case Kind::Move:
-            if (n.relative)
+            if (n.mode == "pieces" || n.relative)
                 l = Level::Element;
             break;
         case Kind::Join:
@@ -495,12 +499,12 @@ Compiled compile(const NodeGraph &flat)
     for (std::size_t i = 0; i < c.nodes.size(); ++i) {
         if (c.nodes[i].kind == Kind::Emit)
             c.emits.push_back(static_cast<int>(i));
-        if (c.nodes[i].kind == Kind::Lua)
+        if (c.nodes[i].kind == Kind::Lua || isLuaNode(*c.nodes[i].graph))
             c.lua.push_back(static_cast<int>(i));
     }
     std::stable_sort(c.emits.begin(), c.emits.end(),
                      [&](int a, int b) { return c.nodes[a].number < c.nodes[b].number; });
-    const auto collectLua = [&](int start, bool fromBuild) {
+    const auto collectLua = [&](int start, bool fromBuild, bool moveExpr) {
         std::vector<int> lua;
         std::set<int> visited;
         std::function<void(int)> walk = [&](int i) {
@@ -515,19 +519,22 @@ Compiled compile(const NodeGraph &flat)
                 if (n.inputs[k].node != kUnwired)
                     walk(n.inputs[k].node);
             }
-            if (n.kind == Kind::Lua)
+            if (moveExpr ? (n.kind == Kind::Move && isLuaNode(*n.graph)) : n.kind == Kind::Lua)
                 lua.push_back(i);
         };
         walk(start);
         return lua;
     };
     for (std::size_t i = 0; i < c.nodes.size(); ++i)
-        if (c.nodes[i].kind == Kind::Build)
-            c.buildLua.emplace(static_cast<int>(i), collectLua(static_cast<int>(i), true));
+        if (c.nodes[i].kind == Kind::Build) {
+            c.buildLua.emplace(static_cast<int>(i), collectLua(static_cast<int>(i), true, false));
+            if (auto moves = collectLua(static_cast<int>(i), true, true); !moves.empty())
+                c.buildMoveLua.emplace(static_cast<int>(i), std::move(moves));
+        }
     for (const int e : c.emits) {
         std::set<int> seen;
         c.emitSignature.push_back(upstreamSignature(c, e, seen));
-        c.emitLua.push_back(collectLua(e, false));
+        c.emitLua.push_back(collectLua(e, false, false));
     }
     return c;
 }
@@ -706,10 +713,12 @@ struct Generated {
 class Evaluator {
 public:
     Evaluator(const Compiled &c, const karaoke_layout::Line &line, std::u8string_view name, std::int64_t seed,
-              const NodeEffectOptions &options, std::atomic<bool> &luaStopped, RunProblems &problems,
+              const NodeEffectOptions &options, karaoke_layout::ExtentsCache *extents, std::mutex *extentsMutex,
+              double playResX, double playResY, double xFactor, std::atomic<bool> &luaStopped, RunProblems &problems,
               NodeValueTrace *trace)
         : m_c(c), m_line(line), m_name(name), m_seed(seed), m_lua(options.lua), m_audio(options.audio),
-          m_glyphs(options.glyphs), m_stop(options.progress ? &options.progress->stop : nullptr),
+          m_glyphs(options.glyphs), m_extents(extents), m_extentsMutex(extentsMutex), m_playResX(playResX),
+          m_playResY(playResY), m_xFactor(xFactor), m_stop(options.progress ? &options.progress->stop : nullptr),
           m_luaStopped(luaStopped), m_problems(problems), m_trace(trace),
           m_lineMemo(static_cast<std::size_t>(c.slots))
     {
@@ -1101,8 +1110,11 @@ private:
         NodeValue v = compute(node, port, e, memo);
         if (n.kind != Kind::Info && n.kind != Kind::SourceTags)
             cache[slot] = v;
-        if (m_trace && port < static_cast<int>(n.ports.outputs.size()))
-            m_trace->values[n.graph->id].try_emplace(n.ports.outputs[static_cast<std::size_t>(port)].name, v);
+        if (m_trace && port < static_cast<int>(n.ports.outputs.size())) {
+            const auto *tags = std::get_if<NodeTags>(&v);
+            if (!tags || tags->text.find(node_build::kMoveSentinel) == std::string::npos)
+                m_trace->values[n.graph->id].try_emplace(n.ports.outputs[static_cast<std::size_t>(port)].name, v);
+        }
         return v;
     }
 
@@ -1125,6 +1137,9 @@ private:
     LuaNodePort *m_lua;
     std::optional<const DisplayAudio *> m_audio;
     shape::GlyphOutlinePort *m_glyphs;
+    karaoke_layout::ExtentsCache *m_extents;
+    std::mutex *m_extentsMutex;
+    double m_playResX = 0, m_playResY = 0, m_xFactor = 1;
     const std::atomic<bool> *m_stop;
     std::map<std::string, shape::TextOutline, std::less<>> m_outlines;
     std::atomic<bool> &m_luaStopped;
@@ -1133,6 +1148,9 @@ private:
     Memo m_lineMemo;
     std::deque<Unit> m_timed;
     std::deque<node_build::BuiltLine> m_built;
+    std::optional<node_build::PieceMove> *m_activePieceMove = nullptr;
+    std::map<int, std::vector<std::vector<NodePoint>>> m_moveLuaPaths;
+    std::size_t m_pieceIndex = 0;
 };
 
 NodeValue Evaluator::info(std::string_view port, const Element &e) const
@@ -1272,17 +1290,29 @@ std::vector<Element> Evaluator::build(int node)
     struct ScopeGuard {
         node_build::SeedContext &ctx;
         Memo &lineMemo;
+        std::optional<node_build::PieceMove> *&activeMove;
+        std::map<int, std::vector<std::vector<NodePoint>>> &movePaths;
+        std::size_t &pieceIndex;
         node_build::SeedContext prevCtx;
         Memo prevMemo;
+        std::optional<node_build::PieceMove> *prevActiveMove;
+        std::map<int, std::vector<std::vector<NodePoint>>> prevMovePaths;
+        std::size_t prevPieceIndex;
         ~ScopeGuard()
         {
             ctx = prevCtx;
             lineMemo = std::move(prevMemo);
+            activeMove = prevActiveMove;
+            movePaths = std::move(prevMovePaths);
+            pieceIndex = prevPieceIndex;
         }
     };
     const auto buildScope = node_random::scope(n.text).value_or(node_random::Scope::Element);
-    ScopeGuard guard{m_seedCtx, m_lineMemo, m_seedCtx, Memo(static_cast<std::size_t>(m_c.slots))};
+    ScopeGuard guard{m_seedCtx, m_lineMemo, m_activePieceMove, m_moveLuaPaths, m_pieceIndex,
+                     m_seedCtx, Memo(static_cast<std::size_t>(m_c.slots)), m_activePieceMove, {}, m_pieceIndex};
     std::swap(m_lineMemo, guard.prevMemo);
+    std::swap(m_moveLuaPaths, guard.prevMovePaths);
+    m_activePieceMove = nullptr;
     m_seedCtx = {guard.prevCtx.seedOffset + static_cast<std::uint64_t>(static_cast<std::int64_t>(n.number)),
                  buildScope, n.mode};
 
@@ -1334,6 +1364,37 @@ std::vector<Element> Evaluator::build(int node)
                 if (!luaBatch(lua, groupElems, memos))
                     return {};
         }
+        m_moveLuaPaths.clear();
+        if (const auto moveLuaIt = m_c.buildMoveLua.find(node); moveLuaIt != m_c.buildMoveLua.end()) {
+            const auto unitFields = node_build::moveUnitInfoFields();
+            for (const int moveNode : moveLuaIt->second) {
+                const CNode &mn = m_c.nodes[moveNode];
+                std::vector<node_build::MoveLuaPiece> luaPieces;
+                luaPieces.reserve(groupElems.size());
+                for (std::size_t k = 0; k < groupElems.size(); ++k) {
+                    const double tStart = mn.flag ? number(moveNode, "t1", groupElems[k], memos[k])
+                                                  : groupElems[k].pieceSpan->first;
+                    const double tEnd = mn.flag ? number(moveNode, "t2", groupElems[k], memos[k])
+                                                : groupElems[k].pieceSpan->second;
+                    std::vector<NodeValue> uvals;
+                    uvals.reserve(unitFields.size());
+                    for (const auto &[fname, _] : unitFields)
+                        uvals.push_back(info(fname, groupElems[k]));
+                    luaPieces.push_back({double(k + 1), double(groupElems.size()), tStart, tEnd, std::move(uvals)});
+                }
+                bool stops = false;
+                auto res = node_build::evalMovePathExpression(m_lua, mn.graph->id, mn.text, luaPieces, stops);
+                if (!res) {
+                    if (stops)
+                        m_luaStopped = true;
+                    m_problems.add(mn.graph->id, res.error());
+                    if (stops)
+                        return {};
+                } else {
+                    m_moveLuaPaths.emplace(moveNode, std::move(*res));
+                }
+            }
+        }
         node_build::BuiltLine &built = m_built.emplace_back();
         built.startMs = g.startMs;
         built.endMs = g.endMs;
@@ -1342,7 +1403,12 @@ std::vector<Element> Evaluator::build(int node)
             const Element &pe = groupElems[k];
             Memo &memo = memos[k];
             node_build::BuiltPiece bp;
+            m_pieceIndex = k;
+            m_activePieceMove = &bp.move;
             bp.tags = get<NodeTags>(node, "tags", pe, memo).text;
+            m_activePieceMove = nullptr;
+            if (bp.move)
+                built.hasPieceMoves = true;
             if (pe.keepTags)
                 bp.tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(pe), bp.tags);
             if (wired(node, "text")) {
@@ -1632,16 +1698,55 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         return NodeTags{std::move(out)};
     }
     case Kind::Move: {
-        NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
-        if (n.relative) {
+        const auto relativePlace = [&]() {
             const Unit &u = unitOf(e);
             const double rot = num("rotation"), sc = num("scale");
             const double rad = rot * std::numbers::pi / 180.0;
             const double c = std::cos(rad), s = std::sin(rad), k = sc / 100.0;
-            const auto place = [&](NodePoint o) -> NodePoint {
+            return [u, c, s, k](NodePoint o) -> NodePoint {
                 return {u.x + toThousandths((o.x * c + o.y * s) * k),
                         u.y + toThousandths((-o.x * s + o.y * c) * k)};
             };
+        };
+        if (n.mode == "pieces") {
+            if (!m_activePieceMove) {
+                m_problems.add(n.graph->id, "moves pieces only inside a Build");
+                return NodeTags{before()};
+            }
+            const double tStart = n.flag ? num("t1") : (e.pieceSpan ? e.pieceSpan->first : 0.0);
+            const double tEnd = n.flag ? num("t2") : (e.pieceSpan ? e.pieceSpan->second : 0.0);
+            if (!std::isfinite(tStart) || !std::isfinite(tEnd)) {
+                m_problems.add(n.graph->id, "got a time that is not a number");
+                return NodeTags{before()};
+            }
+            std::vector<NodePoint> points;
+            if (isLuaNode(*n.graph)) {
+                const auto it = m_moveLuaPaths.find(node);
+                if (it == m_moveLuaPaths.end() || m_pieceIndex >= it->second.size())
+                    return NodeTags{before()};
+                points = it->second[m_pieceIndex];
+            } else {
+                const auto parsed = parseMovePath(n.movePath);
+                if (!parsed) {
+                    m_problems.add(n.graph->id, parsed.error());
+                    return NodeTags{before()};
+                }
+                points.reserve(parsed->size());
+                if (n.relative) {
+                    const auto place = relativePlace();
+                    for (const auto &[px, py] : *parsed)
+                        points.push_back(place({px, py}));
+                } else {
+                    for (const auto &[px, py] : *parsed)
+                        points.push_back({px, py});
+                }
+            }
+            *m_activePieceMove = node_build::PieceMove{n.graph->id, std::move(points), n.moveTiming, tStart, tEnd};
+            return NodeTags{before() + std::string(1, node_build::kMoveSentinel)};
+        }
+        NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
+        if (n.relative) {
+            const auto place = relativePlace();
             a = place(a);
             b = place(b);
         }
@@ -1870,7 +1975,14 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
             tags += "\\p" + std::to_string(d.scale);
             text = d.commands;
         } else if (e.built) {
-            text = node_build::formatBuiltLine(*e.built, tags, n.mode);
+            text = node_build::formatBuiltLineWithMoves(
+                *e.built, tags, n.mode, m_line, m_extents, m_extentsMutex, m_playResX, m_playResY, m_xFactor,
+                [&](const std::string &id, std::string msg) { m_problems.add(id, std::move(msg)); },
+                m_trace ? std::function<void(const std::string &, const std::string &)>(
+                              [&](const std::string &id, const std::string &resolved) {
+                                  m_trace->values[id].try_emplace("tags", NodeTags{resolved});
+                              })
+                        : std::function<void(const std::string &, const std::string &)>{});
             formattedBuilt = true;
         } else if (n.mode != "none") {
             text = n.mode == "raw" ? unitOf(e).raw : unitOf(e).text;
@@ -2060,6 +2172,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     const auto stopped = [&] { return luaStopped || (options.progress && options.progress->stop); };
     if (options.progress)
         options.progress->total = lines.size();
+    std::mutex extentsMutex;
     const auto work = [&](std::size_t i) {
         if (stopped())
             return;
@@ -2067,8 +2180,8 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
         RunProblems problems{r.problems, core::LineId{lines[i].macro.id}};
         for (const std::string &p : layoutProblems[i])
             problems.add({}, p);
-        Evaluator eval(compiled, lines[i], name, graph.seed, options, luaStopped, problems,
-                       i == 0 ? options.trace : nullptr);
+        Evaluator eval(compiled, lines[i], name, graph.seed, options, &extents, &extentsMutex, layout.resX(),
+                       layout.resY(), layout.xFactor(), luaStopped, problems, i == 0 ? options.trace : nullptr);
         for (std::size_t k = 0; k < compiled.emits.size() && !luaStopped; ++k) {
             const auto t0 = std::chrono::steady_clock::now();
             std::vector<Generated> out;

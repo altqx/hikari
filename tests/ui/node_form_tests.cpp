@@ -1,5 +1,6 @@
 #include "node_effects_controller.h"
 #include "settings_store.h"
+#include "template_editor_controller.h"
 #include "theme.h"
 
 #include "hikari/application/edit_session.h"
@@ -588,6 +589,66 @@ private slots:
         QVERIFY(remove);
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, remove->mapToScene(QPointF(remove->width() / 2, remove->height() / 2)).toPoint());
         QTRY_COMPARE(formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList().size(), 0);
+    }
+
+    void movePiecesShowsPathFieldsRefusesBadPathAndShowsLuaErrorAboveTrustLine()
+    {
+        struct SyntaxCheckLua : application::LuaNodePort {
+            std::expected<std::vector<std::vector<application::NodeValue>>, Failure> run(const Call &call) override
+            {
+                if (call.code.find("u.x +") != std::string::npos && call.code.find("u.x + 1") == std::string::npos)
+                    return std::unexpected(Failure{"code:1: unexpected symbol near '<eof>'", false});
+                return std::vector<std::vector<application::NodeValue>>{};
+            }
+        };
+        ui::TemplateEditorController editor;
+        editor.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&editor);
+        SyntaxCheckLua lua;
+        controller().setLuaNodes([&] { return &lua; });
+
+        const QString mv = controller().addNode(QStringLiteral("tags.move"), 0, 0);
+        controller().setSelection({mv});
+        QVERIFY(!formField(controller(), QStringLiteral("from")).isEmpty());
+        QVERIFY(formField(controller(), QStringLiteral("path")).isEmpty());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("mode"), QStringLiteral("pieces")));
+        QVERIFY(formField(controller(), QStringLiteral("from")).isEmpty());
+        QVERIFY(formField(controller(), QStringLiteral("to")).isEmpty());
+        const QVariantMap pathRow = formField(controller(), QStringLiteral("path"));
+        QVERIFY(!pathRow.isEmpty());
+        QVERIFY(!pathRow.value(QStringLiteral("placeholder")).toString().isEmpty());
+        QCOMPARE(controller().fieldRefusal(QStringLiteral("path"), QStringLiteral("10, 20")),
+                 QStringLiteral("Enter at least two points as x1, y1, x2, y2…"));
+        QVERIFY(controller().fieldRefusal(QStringLiteral("path"), QStringLiteral("10, 20, 30, 40")).isEmpty());
+
+        const QVariantMap exprRow = formField(controller(), QStringLiteral("path_expression"));
+        QVERIFY(exprRow.value(QStringLiteral("code")).toBool());
+        QCOMPARE(exprRow.value(QStringLiteral("placeholder")).toString(), QStringLiteral("Lua, e.g. u.x + t * 80, u.y"));
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x +")));
+        QVERIFY(controller().hasLua());
+        QVERIFY(!controller().trusted());
+
+        showPanel();
+        QQuickItem *codeArea = item(QStringLiteral("nodeLuaCode"));
+        QVERIFY(codeArea);
+        QVERIFY(codeArea->isEnabled());
+        QQuickItem *refusal = item(QStringLiteral("nodeField_path_expressionRefusal"));
+        QQuickItem *trust = item(QStringLiteral("nodeField_path_expressionTrust"));
+        QVERIFY(refusal && trust);
+        QTRY_VERIFY(refusal->isVisible());
+        QTRY_VERIFY(trust->isVisible());
+        QVERIFY(refusal->property("text").toString().startsWith(QStringLiteral("Path expression:1:")));
+        QCOMPARE(trust->property("text").toString(),
+                 QStringLiteral("Nothing runs until you trust the file’s Lua: choose Preview in the notice above."));
+        QVERIFY(trust->mapToScene(QPointF(0, 0)).y() > refusal->mapToScene(QPointF(0, 0)).y());
+
+        for (const QVariant &f : controller().form().value(QStringLiteral("fields")).toList()) {
+            const QString name = f.toMap().value(QStringLiteral("name")).toString();
+            QQuickItem *label = item(QStringLiteral("nodeField_%1Label").arg(name));
+            QVERIFY2(label, qPrintable(name));
+            QVERIFY2(!label->property("truncated").toBool(), qPrintable(name));
+        }
     }
 
     void tagEditorScreenshots()

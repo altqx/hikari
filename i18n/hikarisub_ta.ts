@@ -14907,6 +14907,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">ms</translation>
     </message>
     <message>
+        <source>Lua, e.g. u.x + t * 80, u.y</source>
+        <extracomment>Placeholder in Move&apos;s optional Lua path expression field</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Enter a number</source>
         <translation>ஓர் எண்ணை உள்ளிடவும்</translation>
     </message>
@@ -14925,6 +14930,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Enter a colour as #RRGGBB</source>
         <translation>வண்ணத்தை #RRGGBB ஆக உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Enter at least two points as x1, y1, x2, y2…</source>
+        <extracomment>A refused path list in the Node panel&apos;s Move node</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
         <source>≈ %n frame(s)</source>
@@ -15837,6 +15847,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from 0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15974,10 +15988,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Move</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>\move after `before`, with its times when timed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16350,6 +16360,22 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Degrees counter-clockwise to rotate the offsets.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move the whole line with \move, or each piece inside a Build through its shadow.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Points along the path, as x1, y1, x2, y2…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lua expression giving x, y from t (0 to 1), index, count and u.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How steps share the piece’s time: by distance or evenly.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

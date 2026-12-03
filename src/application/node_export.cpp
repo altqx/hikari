@@ -616,6 +616,8 @@ private:
 
     std::optional<Sym> move(int i, const Context &ctx)
     {
+        if (node(i).mode == "pieces")
+            return refuse(i, "moves pieces inside a Build, which a template can't write yet");
         auto before = get<NodeTags>(i, "before", ctx);
         if (!before)
             return std::nullopt;
