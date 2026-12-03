@@ -75,6 +75,16 @@ This is HikariSub 0.1, on the `main` branch. The latest release is [0.1.0-beta.4
     </td>
   </tr>
   <tr>
+    <td colspan="2">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/readme/node-effects-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="docs/readme/node-effects-light.webp">
+        <img src="docs/readme/node-effects-dark.webp" alt="Node effects mode: a graph that builds a sign from its source tags and several tags, its preview on the video, and the Node panel">
+      </picture>
+      <p>Node effects build karaoke and typesetting effects as a graph of nodes. Preview them on the video, compare with the source, then apply them or export them as a karaoke template.</p>
+    </td>
+  </tr>
+  <tr>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/readme/audio-dark.webp">
