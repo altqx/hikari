@@ -115,9 +115,9 @@ private slots:
 
     void cleanup()
     {
-        application::setPluginNodes({}, {});
         m_view.reset();
         m_controller.reset();
+        application::setPluginNodes({}, {});
         m_session.reset();
     }
 

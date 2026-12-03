@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -31,6 +32,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace hikari;
@@ -621,6 +623,67 @@ TEST(NodePlugins, ATurnedOffMissingOrUntrustedPluginKeepsTheNodeAndWritesNothing
     std::string renamed(kRaised);
     renamed.replace(renamed.find("/by\""), 4, "/up\"");
     EXPECT_EQ(problemsOf(graphOf(renamed)), std::vector<std::string>{"raise: is not a node of the plugin \"Raise\""});
+}
+
+TEST(NodePlugins, ARunKeepsThePluginNodesItStartedWith)
+{
+    const PluginNodesFor nodes({raiseNode("out = i + by")});
+    const core::Document doc = fixtureWith(commentLine("graph raised", graphText(graphOf(kRaised))));
+    class ClearingLua : public RecordingLua {
+    public:
+        std::expected<std::vector<std::vector<NodeValue>>, Failure> run(const Call &call) override
+        {
+            setPluginNodes({}, {});
+            return RecordingLua::run(call);
+        }
+    };
+    ClearingLua lua;
+    NodeEffectOptions options;
+    options.lua = &lua;
+    const NodeEffectRun cleared = runGraph(doc, u8"raised", options);
+    EXPECT_TRUE(cleared.ran);
+    EXPECT_EQ(cleared.lines.size(), 17u);
+    EXPECT_EQ(pluginNode("plugin:com.example.raise/by"), nullptr);
+
+    setPluginNodes({raiseNode("out = i + by")}, {});
+    {
+        const PluginNodesHeld held;
+        setPluginNodes({}, {});
+        ASSERT_NE(pluginNode("plugin:com.example.raise/by"), nullptr);
+        RecordingLua plain;
+        options.lua = &plain;
+        const NodeEffectRun run = runGraph(doc, u8"raised", options);
+        EXPECT_TRUE(run.ran);
+        EXPECT_EQ(run.lines.size(), 17u);
+    }
+    EXPECT_EQ(pluginNode("plugin:com.example.raise/by"), nullptr);
+}
+
+TEST(NodePlugins, PluginNodesChangingUnderRunsNeverEndTheProgram)
+{
+    const PluginNodesFor nodes({});
+    const core::Document doc = fixtureWith(commentLine("graph raised", graphText(graphOf(kRaised))));
+    std::atomic<bool> done = false;
+    std::atomic<int> unaccounted = 0;
+    std::jthread runner([&] {
+        for (int i = 0; i < 40; ++i) {
+            FakeMeasure measure;
+            RecordingLua lua;
+            NodeEffectOptions options;
+            options.measure = &measure;
+            options.lua = &lua;
+            const auto run = runDocumentGraph(doc, graphLineOf(doc, u8"raised"), options);
+            if (!run || (!run->ran && run->problems.empty()))
+                ++unaccounted;
+        }
+        done = true;
+    });
+    for (int i = 0; i < 4000 && !done; ++i) {
+        setPluginNodes({raiseNode("out = i + by")}, {});
+        setPluginNodes({}, {});
+    }
+    runner.join();
+    EXPECT_EQ(unaccounted, 0);
 }
 
 TEST(NodePlugins, NewPluginCodeRunsAgainPastTheCache)
