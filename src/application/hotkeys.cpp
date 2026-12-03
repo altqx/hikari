@@ -320,6 +320,7 @@ constexpr HotkeyAction kActions[] = {
         {"VIDEO_TOOL_GRADIENT", 2043},
         {"VIDEO_TOOL_TEXT_ON_PATH", 2044},
         {"VIDEO_VECTOR_CLIP_FREEHAND", 2045},
+        {"VIDEO_COMPARE_SOURCE", 2046},
         {"GLOBAL_CHECK_KARAOKE", 5172},
         {"GLOBAL_AUTOMATION_REPEAT_LAST_RUN", 5173},
         {"GLOBAL_KANJI_TIMER", 5174},
@@ -508,6 +509,7 @@ constexpr HotkeyAction kActions[] = {
         {"NODE_GRAPH_MOVE_UP", 6026},
         {"NODE_GRAPH_MOVE_DOWN", 6027},
         {"NODE_GRAPH_ABOUT", 6028},
+        {"NODE_GRAPH_COMPARE_SOURCE", 6029},
 };
 
 struct NameRow {
@@ -790,6 +792,7 @@ constexpr NameRow kNames[] = {
         {2043, "Gradient"},
         {2044, "Text on path"},
         {2045, "Vector clip: freehand"},
+        {2046, "Compare with the source"},
         {5172, "Check karaoke"},
         {5173, "Repeat last run"},
         {5174, "Kanji timer"},
@@ -982,6 +985,7 @@ constexpr NameRow kNames[] = {
         {6026, "Move the selection up"},
         {6027, "Move the selection down"},
         {6028, "About this node"},
+        {6029, "Compare with the source"},
 };
 
 struct DefaultRow {
@@ -1069,6 +1073,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {2032, VideoHotkey, "Hydra", "H"},
         {2033, VideoHotkey, "Perspective", "Q"},
         {2043, VideoHotkey, "Gradient", "W"},
+        {2046, VideoHotkey, "Compare with the source", "\\"},
         {3012, EditorHotkey, "Add bold", "Ctrl-B"},
         {3013, EditorHotkey, "Add italic", "Ctrl-I"},
         {3014, EditorHotkey, "Add line wrap", "Shift-Enter"},
@@ -1120,6 +1125,7 @@ constexpr DefaultRow kMainDefaults[] = {
         {6026, NodeGraphHotkey, "Move the selection up", "Ctrl-Up"},
         {6027, NodeGraphHotkey, "Move the selection down", "Ctrl-Down"},
         {6028, NodeGraphHotkey, "About this node", "F1"},
+        {6029, NodeGraphHotkey, "Compare with the source", "\\"},
 };
 constexpr DefaultRow kAudioDefaults[] = {
         {1010, AudioHotkey, "Apply changes", "Enter"},

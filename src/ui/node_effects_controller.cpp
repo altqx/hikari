@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -251,7 +252,14 @@ NodeEffectsController::NodeEffectsController(QObject *parent) : QObject(parent)
 
 NodeEffectsController::~NodeEffectsController()
 {
+    stopPreview();
     stopApplying();
+}
+
+void NodeEffectsController::setMeasure(application::TextMeasurePort *measure)
+{
+    stopPreview();
+    m_measure = measure;
 }
 
 void NodeEffectsController::setSessionSource(SessionSource source)
@@ -330,6 +338,11 @@ void NodeEffectsController::setShown(bool shown)
     m_shown = shown;
     if (!shown) {
         commit();
+        cancelPreview();
+        m_previewPending = false;
+        m_previewTimer.stop();
+        m_compareHeld = false;
+        setComparingSource(false);
     } else {
         const auto *s = session();
         m_gridSelection = s ? s->selection().selected : std::set<core::LineId>{};
@@ -345,6 +358,10 @@ void NodeEffectsController::refresh()
     const auto *s = session();
     if (s != m_seenSession) {
         dropPending();
+        cancelPreview();
+        m_previewPending = false;
+        m_compareHeld = false;
+        setComparingSource(false);
         m_seenSession = s;
         m_seenRevision = 0;
         m_current.reset();
@@ -533,6 +550,8 @@ void NodeEffectsController::setCurrent(qulonglong id)
     m_path.clear();
     m_selection.clear();
     m_seenActive.reset();
+    m_compareHeld = false;
+    setComparingSource(false);
     emit selectionChanged();
     reload();
 }
@@ -1012,6 +1031,10 @@ void NodeEffectsController::setPreviewOnVideo(bool on)
     if (m_previewOnVideo == on)
         return;
     m_previewOnVideo = on;
+    if (!on) {
+        m_compareHeld = false;
+        setComparingSource(false);
+    }
     emit changed();
     emit previewChanged();
     emit videoChanged();
@@ -1020,6 +1043,79 @@ void NodeEffectsController::setPreviewOnVideo(bool on)
 bool NodeEffectsController::videoPreview() const
 {
     return m_shown && m_previewOnVideo && m_preview && m_source && trusted();
+}
+
+qint64 NodeEffectsController::compareNowMs() const
+{
+    if (m_compareClock)
+        return m_compareClock();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void NodeEffectsController::setComparingSource(bool on)
+{
+    const bool next = on && videoPreview();
+    if (m_comparingSource == next)
+        return;
+    m_comparingSource = next;
+    emit compareChanged();
+    emit previewChanged();
+    emit videoChanged();
+}
+
+void NodeEffectsController::compareKeyPressed(bool autoRepeat)
+{
+    if (autoRepeat || m_compareHeld || !videoPreview())
+        return;
+    m_compareHeld = true;
+    m_compareWasOn = m_comparingSource;
+    m_comparePressedMs = compareNowMs();
+    setComparingSource(true);
+}
+
+void NodeEffectsController::compareKeyReleased(bool autoRepeat)
+{
+    if (autoRepeat || !m_compareHeld)
+        return;
+    m_compareHeld = false;
+    constexpr qint64 kCompareHoldMs = 300;
+    const bool held = compareNowMs() - m_comparePressedMs >= kCompareHoldMs;
+    setComparingSource(held ? false : !m_compareWasOn);
+}
+
+void NodeEffectsController::cancelCompareHold()
+{
+    if (!m_compareHeld)
+        return;
+    m_compareHeld = false;
+    setComparingSource(m_compareWasOn);
+}
+
+void NodeEffectsController::videoTimeChanged(qint64 ms)
+{
+    if (!m_shown || !m_previewOnVideo || !m_graph || m_sources.empty())
+        return;
+    const core::Document *doc = document();
+    if (!doc)
+        return;
+    const core::DocumentTime at(ms * 1000);
+    std::optional<core::LineId> found;
+    for (const core::LineRecord *l : doc->lines())
+        if (l->start.value <= at && at < l->end.value &&
+            std::ranges::find(m_sources, l->id) != m_sources.end()) {
+            found = l->id;
+            break;
+        }
+    if (!found || found == m_source)
+        return;
+    m_source = *found;
+    emit changed();
+    emit previewChanged();
+    cancelPreview();
+    m_previewTimer.stop();
+    runPreview();
 }
 
 QSize NodeEffectsController::previewResolution() const
@@ -1061,6 +1157,12 @@ std::optional<core::Document> NodeEffectsController::videoDocument(const core::D
         return std::nullopt;
     core::Document out = doc;
     std::int64_t from = std::numeric_limits<std::int64_t>::max(), to = std::numeric_limits<std::int64_t>::min();
+    for (const core::LineRecord *l : doc.lines())
+        if (l->id == *m_source) {
+            from = std::min<std::int64_t>(from, l->start.value.microseconds() / 1000);
+            to = std::max<std::int64_t>(to, l->end.value.microseconds() / 1000);
+            break;
+        }
     for (const core::LineRecord &l : m_preview->lines) {
         from = std::min<std::int64_t>(from, l.start.value.microseconds() / 1000);
         to = std::max<std::int64_t>(to, l.end.value.microseconds() / 1000);
@@ -1073,6 +1175,10 @@ std::optional<core::Document> NodeEffectsController::videoDocument(const core::D
             return l.generatedFrom == *m_source;
         return l.start.value.microseconds() / 1000 < to && l.end.value.microseconds() / 1000 > from;
     });
+    if (m_comparingSource) {
+        out.editLine(*m_source, [](core::LineRecord &line) { line.comment = false; });
+        return out;
+    }
     for (const core::LineId id : m_preview->applied)
         out.editLine(id, [](core::LineRecord &line) { line.comment = true; });
     if (m_preview->resolution)
@@ -1153,8 +1259,26 @@ application::NodeEffectOptions NodeEffectsController::options() const
     return o;
 }
 
+void NodeEffectsController::cancelPreview()
+{
+    ++m_previewGeneration;
+    if (m_previewJob)
+        m_previewJob->progress.stop = true;
+}
+
+void NodeEffectsController::stopPreview()
+{
+    cancelPreview();
+    m_previewPending = false;
+    m_previewTimer.stop();
+    if (m_previewThread.joinable())
+        m_previewThread.join();
+    m_previewJob.reset();
+}
+
 void NodeEffectsController::schedulePreview()
 {
+    cancelPreview();
     if (m_shown)
         m_previewTimer.start();
 }
@@ -1166,35 +1290,78 @@ void NodeEffectsController::runPreview()
     const core::Document *doc = document();
     const application::DocumentGraph *g = currentGraph();
     if (!m_shown || !doc || !g || !m_graph || !m_source) {
+        cancelPreview();
+        m_previewPending = false;
         const bool had = m_preview.has_value();
         m_preview.reset();
         m_trace = {};
         m_runProblems.clear();
+        m_compareHeld = false;
+        setComparingSource(false);
         emit previewChanged();
         if (had)
             emit videoChanged();
         return;
     }
+    if (m_previewJob) {
+        cancelPreview();
+        m_previewPending = true;
+        return;
+    }
+    auto job = std::make_shared<PreviewJob>();
+    job->generation = ++m_previewGeneration;
+    m_previewJob = job;
+    m_previewPending = false;
     application::NodeEffectOptions o = options();
     o.sources = std::set<core::LineId>{*m_source};
     o.threads = 1;
-    application::NodeEffectRun run = application::runNodeEffect(*doc, g->name, g->style, *m_graph, o);
-    m_runProblems = run.problems;
-    if (run.ran && run.ok()) {
-        o.cache = nullptr;
-        m_trace = {};
-        o.trace = &m_trace;
-        application::runNodeEffect(*doc, g->name, g->style, *m_graph, o);
-        m_previewSeconds = run.seconds;
-        m_preview = std::move(run);
-        m_previewKept = false;
-    } else {
-        m_previewKept = m_preview.has_value();
+    m_previewThread = std::jthread([this, job, document = *doc, name = g->name, style = g->style,
+                                    graph = *m_graph, o = std::move(o)]() mutable {
+        o.progress = &job->progress;
+        application::NodeEffectRun run = application::runNodeEffect(document, name, style, graph, o);
+        application::NodeValueTrace trace;
+        if (!job->progress.stop && run.ran && run.ok()) {
+            o.cache = nullptr;
+            o.trace = &trace;
+            application::runNodeEffect(document, name, style, graph, o);
+        }
+        QMetaObject::invokeMethod(
+            this, [this, job, run = std::move(run), trace = std::move(trace)]() mutable {
+                finishPreview(*job, std::move(run), std::move(trace));
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void NodeEffectsController::finishPreview(const PreviewJob &job, application::NodeEffectRun run,
+                                          application::NodeValueTrace trace)
+{
+    if (m_previewJob.get() == &job)
+        m_previewJob.reset();
+    const bool stale = job.generation != m_previewGeneration || job.progress.stop || m_applying || !m_shown;
+    if (!stale) {
+        const bool problemsChanged = m_runProblems != run.problems;
+        m_runProblems = std::move(run.problems);
+        if (run.ran && run.ok()) {
+            m_trace = std::move(trace);
+            m_previewSeconds = run.seconds;
+            m_preview = std::move(run);
+            m_previewKept = false;
+        } else {
+            m_previewKept = m_preview.has_value();
+            if (!m_preview) {
+                m_compareHeld = false;
+                setComparingSource(false);
+            }
+        }
+        emit previewChanged();
+        if (problemsChanged)
+            emit graphChanged();
+        emit inspectorChanged();
+        emit videoChanged();
     }
-    emit previewChanged();
-    emit graphChanged();
-    emit inspectorChanged();
-    emit videoChanged();
+    if (std::exchange(m_previewPending, false) && !m_applying && m_shown)
+        runPreview();
 }
 
 void NodeEffectsController::edit(const NodeGraph &root)

@@ -451,6 +451,37 @@ private slots:
         QVERIFY(!item(QStringLiteral("nodeField_scopeLabel"))->property("truncated").toBool());
     }
 
+    void noOnLineOrOutputsLabelIsCutOffAndLongNamesGetATooltip()
+    {
+        QVERIFY(controller().addPreset(0));
+        const QString calc = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        QVERIFY(!calc.isEmpty());
+        QVERIFY(controller().connectPorts(calc, QStringLiteral("result"), QStringLiteral("emit"), QStringLiteral("layer")).isEmpty());
+        QTRY_VERIFY(!controller().previewLines().isEmpty());
+        controller().setSelection({calc});
+        showPanel();
+        QQuickItem *valuePort = item(QStringLiteral("nodeValuePort_result"));
+        QQuickItem *outputName = item(QStringLiteral("nodeOutputName_result"));
+        QVERIFY(valuePort);
+        QVERIFY(outputName);
+        QVERIFY(!valuePort->property("truncated").toBool());
+        QVERIFY(!outputName->property("truncated").toBool());
+
+        application::PluginNode plugin{"example.longport", "LongPort", "LongPort", "return {}", {}};
+        plugin.spec.id = application::pluginNodeType("example.longport", "longport");
+        plugin.spec.category = "example.longport";
+        plugin.spec.outputs.push_back({"very_long_output_port_name_that_exceeds_the_cap", application::PortType::Number});
+        application::setPluginNodes({plugin}, {});
+        const QString longNode = controller().addNode(QString::fromStdString(plugin.spec.id), 100, 0);
+        QVERIFY(!longNode.isEmpty());
+        controller().setSelection({longNode});
+        QTRY_VERIFY(item(QStringLiteral("nodeOutputName_very_long_output_port_name_that_exceeds_the_cap")));
+        QQuickItem *longOut = item(QStringLiteral("nodeOutputName_very_long_output_port_name_that_exceeds_the_cap"));
+        QVERIFY(longOut->property("truncated").toBool());
+        QVERIFY(m_view->rootObject()->property("labelWidth").toReal() <= 125.0);
+        QCOMPARE(longOut->property("text").toString(), QStringLiteral("very_long_output_port_name_that_exceeds_the_cap"));
+    }
+
     void scopeChoicesShowTheirTitlesAsAList()
     {
         const QStringList expected{QStringLiteral("The graph\u2019s seed"), QStringLiteral("Each line"),
