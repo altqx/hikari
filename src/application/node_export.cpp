@@ -344,6 +344,7 @@ private:
             return refuse(i, "gives a unit's place among the units, which has no templater variable");
         case Kind::ClipGradient:
         case Kind::Array:
+        case Kind::Build:
             return refuse(i, unitsRefusal(n.kind));
         case Kind::Highlights:
             return refuse(i, "gives a highlight's place among the highlights, which has no templater variable");
@@ -655,6 +656,8 @@ private:
             return "copies units on a grid, circle or path, which a template can't write";
         case Kind::Particles:
             return "places particles inside another loop, which a template can't";
+        case Kind::Build:
+            return "builds one Line from pieces, which a template can't write yet";
         case Kind::Repeat:
             return "repeats inside another repeat, which a template can't";
         default:

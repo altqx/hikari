@@ -508,3 +508,32 @@ TEST(NodeGraphEditing, ASnippetGoesInAsOneGroupAtThePointer)
     EXPECT_EQ(inner->wires.size(), snippet.wires.size());
     EXPECT_TRUE(validateGraph(*added).empty());
 }
+
+TEST(NodeGraphEditing, BuildTwoStageWiringAllowsPieceTimesIntoTagsAndRefusesLoops)
+{
+    NodeGraph g;
+    g.nodes = {{"syl", "units.for_each"},
+               {"frames", "units.frames"},
+               {"tr", "tags.transform"},
+               {"rep", "units.repeat"},
+               {"tag", "tags.tag"},
+               {"build", "output.build"}};
+    g.wires = {{{"syl", "units"}, {"frames", "units"}}, {{"frames", "units"}, {"build", "units"}}};
+
+    const GraphWire toTr{{"build", "piece_start"}, {"tr", "t1"}};
+    const GraphWire fromTr{{"tr", "tags"}, {"build", "tags"}};
+    EXPECT_EQ(wireRefusal(g, toTr), std::nullopt);
+    const NodeGraph g1 = withWire(g, toTr);
+    EXPECT_EQ(wireRefusal(g1, fromTr), std::nullopt);
+    const NodeGraph g2 = withWire(g, fromTr);
+    EXPECT_EQ(wireRefusal(g2, toTr), std::nullopt);
+
+    const auto backIntoUnits = wireRefusal(g, {{"build", "piece_start"}, {"frames", "start"}});
+    ASSERT_TRUE(backIntoUnits);
+    EXPECT_EQ(backIntoUnits->reason, WireRefusal::Loop);
+
+    NodeGraph g3 = withWire(withWire(g, {{"build", "units"}, {"rep", "units"}}), {{"rep", "j"}, {"tag", "value"}});
+    const auto unitsToTags = wireRefusal(g3, {{"tag", "tags"}, {"build", "tags"}});
+    ASSERT_TRUE(unitsToTags);
+    EXPECT_EQ(unitsToTags->reason, WireRefusal::Loop);
+}

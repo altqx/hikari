@@ -13,6 +13,10 @@ enum class Scope { Graph, Line, Unit, Element };
 // "graph", "line", "unit" or "element".
 std::optional<Scope> scope(std::string_view name);
 
+// Effective scope of a Random or Particles node under an output.build.
+// Build's scope only overrides Scope::Element; when buildPer is "unit", Build scope Line maps to Scope::Unit.
+Scope effectiveScope(Scope nodeScope, std::optional<Scope> buildScope, std::string_view buildPer);
+
 struct Place {
     std::int64_t lineStartMs = 0;
     std::string_view lineText;

@@ -108,6 +108,10 @@ std::expected<NodeGraph, GraphProblem> flattenGraph(const NodeGraph &graph);
 // Everything wrong with the graph, each at its node; empty when it can run.
 std::vector<GraphProblem> validateGraph(const NodeGraph &graph);
 
+// Whether adding `wire` (replacing any wire already feeding `wire.to`) creates a cycle,
+// treating output.build in two stages (units -> piece_start/piece_end -> tags/text/drawing -> units).
+bool wireMakesLoop(const NodeGraph &graph, const GraphWire &wire);
+
 // A graph is stored as a Comment whose Effect is "graph <name>" and whose text is its JSON.
 // Its Style picks the karaoke Lines it applies to, as a template Line's does.
 std::optional<std::u8string> graphNameOf(const core::LineRecord &line);

@@ -14,7 +14,7 @@ namespace hikari::application::node_effects_detail {
 enum class Kind {
     ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, Number, Text, Colour, Point,
     Choose, Calculate, Compare, Progress, Random, Retime, Stagger, Tag, Tags, Move, Fade, Transform, Gradient, Shape,
-    TextShape, CombineShapes, AudioPeaks, Join, Emit, Lua
+    TextShape, CombineShapes, AudioPeaks, Join, Build, Emit, Lua
 };
 
 enum class Level { Constant, Line, Element };
@@ -60,6 +60,7 @@ struct Compiled {
     std::vector<int> emits;
     std::vector<int> lua;
     std::vector<std::vector<int>> emitLua;
+    std::map<int, std::vector<int>> buildLua;
     bool chars = false, furi = false, audio = false;
     std::vector<std::string> emitSignature;
 };

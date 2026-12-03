@@ -34128,6 +34128,58 @@ private slots:
         themed([&](const QString &suffix) { grab(window, QStringLiteral("toast-%1").arg(suffix)); });
     }
 
+    void nodeBuildScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("build.ass",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.newGraph());
+        const QString alpha = effects.addNode(QStringLiteral("tags.tag"), 0, 260);
+        const QString tr = effects.addNode(QStringLiteral("tags.transform"), 280, 260);
+        const QString build = effects.addNode(QStringLiteral("output.build"), 280, 0);
+        QVERIFY(!alpha.isEmpty() && !tr.isEmpty() && !build.isEmpty());
+        effects.moveNodes({QStringLiteral("emit")}, 280, 0);
+        QCOMPARE(effects.connectPorts(QStringLiteral("syl"), QStringLiteral("units"), build, QStringLiteral("units")), QString());
+        QCOMPARE(effects.connectPorts(alpha, QStringLiteral("tags"), tr, QStringLiteral("tags")), QString());
+        QCOMPARE(effects.connectPorts(build, QStringLiteral("piece_start"), tr, QStringLiteral("t1")), QString());
+        QCOMPARE(effects.connectPorts(build, QStringLiteral("piece_end"), tr, QStringLiteral("t2")), QString());
+        QCOMPARE(effects.connectPorts(tr, QStringLiteral("tags"), build, QStringLiteral("tags")), QString());
+        QCOMPARE(effects.connectPorts(build, QStringLiteral("units"), QStringLiteral("emit"), QStringLiteral("units")), QString());
+        effects.setSelection({build});
+        QVERIFY(effects.setSelectedField(QStringLiteral("seed"), 3));
+        effects.commit();
+        QTRY_VERIFY(visualItem("nodeField_per") && visualItem("nodeField_scope") && visualItem("nodeField_seed"));
+        auto *canvas = item<QObject>("nodeGraphPanel");
+        QVERIFY(QMetaObject::invokeMethod(canvas, "fit"));
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        auto *root = engine->rootObjects().first();
+        for (const auto code : ui::theme::kCodes) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QQuickTest::qWaitForPolish(window);
+            QTest::qWait(250);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/build-%1x%2-%3.png")
+                                                  .arg(size.value(0), size.value(1), ui::theme::codeName(code))));
+        }
+    }
+
     void vectorClipCommandsChooseTheRowsButtons()
     {
         const QString path = dir.filePath(QStringLiteral("vclipkeys.ass"));

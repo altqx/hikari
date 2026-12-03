@@ -1079,6 +1079,55 @@ private slots:
         QTRY_VERIFY(add->property("visible").toBool());
         QCOMPARE(named(m_view->contentItem(), QStringLiteral("nodeAddSearch"))->property("text").toString(), QString());
     }
+
+    void buildCanvasWiringAllowsPieceTimeIntoTagsAndRefusesLoops()
+    {
+        QVERIFY(controller().newGraph());
+        const QString frames = controller().addNode(QStringLiteral("units.frames"), 0, 0);
+        const QString build = controller().addNode(QStringLiteral("output.build"), 260, 0);
+        const QString tr = controller().addNode(QStringLiteral("tags.transform"), 260, 220);
+        const QString rep = controller().addNode(QStringLiteral("units.repeat"), 520, 0);
+        const QString tag = controller().addNode(QStringLiteral("tags.tag"), 520, 220);
+        QCOMPARE(controller().connectPorts(QStringLiteral("syl"), QStringLiteral("units"), frames, QStringLiteral("units")), QString());
+        QCOMPARE(controller().connectPorts(frames, QStringLiteral("units"), build, QStringLiteral("units")), QString());
+        QCOMPARE(controller().connectPorts(build, QStringLiteral("units"), rep, QStringLiteral("units")), QString());
+        QCOMPARE(controller().connectPorts(rep, QStringLiteral("j"), tag, QStringLiteral("value")), QString());
+        controller().commit();
+        showCanvas();
+        QTRY_VERIFY(item(QStringLiteral("node_") + build));
+        QVERIFY(QMetaObject::invokeMethod(canvas(), "fit"));
+        QTest::qWait(100);
+
+        const auto portPoint = [&](const QString &node, bool input, const QString &port) {
+            QQuickItem *row = item(QStringLiteral("%1_%2_%3").arg(input ? QStringLiteral("nodeInput") : QStringLiteral("nodeOutput"), node, port));
+            return row ? row->mapToScene(QPointF(input ? 0.0 : row->width(), row->height() / 2.0)) : QPointF();
+        };
+        const auto hasWire = [&](const QString &fromNode, const QString &fromPort, const QString &toNode, const QString &toPort) {
+            for (const QVariant &v : controller().wires()) {
+                const QVariantMap w = v.toMap();
+                if (w.value(QStringLiteral("fromNode")).toString() == fromNode
+                    && w.value(QStringLiteral("fromPort")).toString() == fromPort
+                    && w.value(QStringLiteral("toNode")).toString() == toNode
+                    && w.value(QStringLiteral("toPort")).toString() == toPort)
+                    return true;
+            }
+            return false;
+        };
+
+        drag(portPoint(build, false, QStringLiteral("piece_start")), portPoint(tr, true, QStringLiteral("t1")), Qt::LeftButton);
+        QTRY_VERIFY(hasWire(build, QStringLiteral("piece_start"), tr, QStringLiteral("t1")));
+        drag(portPoint(tr, false, QStringLiteral("tags")), portPoint(build, true, QStringLiteral("tags")), Qt::LeftButton);
+        QTRY_VERIFY(hasWire(tr, QStringLiteral("tags"), build, QStringLiteral("tags")));
+
+        drag(portPoint(build, false, QStringLiteral("piece_start")), portPoint(frames, true, QStringLiteral("start")), Qt::LeftButton);
+        QTRY_VERIFY(!canvas()->property("refusal").toString().isEmpty());
+        QVERIFY(!hasWire(build, QStringLiteral("piece_start"), frames, QStringLiteral("start")));
+
+        drag(portPoint(tag, false, QStringLiteral("tags")), portPoint(build, true, QStringLiteral("tags")), Qt::LeftButton);
+        QTRY_VERIFY(!canvas()->property("refusal").toString().isEmpty());
+        QVERIFY(!hasWire(tag, QStringLiteral("tags"), build, QStringLiteral("tags")));
+        QVERIFY(hasWire(tr, QStringLiteral("tags"), build, QStringLiteral("tags")));
+    }
 };
 
 QTEST_MAIN(NodeCanvasTests)
