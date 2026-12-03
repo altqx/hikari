@@ -935,6 +935,8 @@ private slots:
         QVERIFY(loadTemplater());
         applyLayout("Karaoke");
         QTRY_VERIFY_WITH_TIMEOUT(application->templateEditor().available(), 20000);
+        QVERIFY(application->templateEditor().insertPreset(kColourSweepPreset));
+        QTRY_VERIFY(!application->templateEditor().templates().isEmpty());
         QTest::qWait(500);
         shoot(QStringLiteral("customize"), QStringLiteral("karaoke-layout"));
     }
