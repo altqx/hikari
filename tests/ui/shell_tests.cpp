@@ -34294,14 +34294,14 @@ private slots:
         shootPopup(QStringLiteral("empty"), openAt({}, {}));
         shootPopup(QStringLiteral("search"), openAt({}, QStringLiteral("fade")));
         shootPopup(QStringLiteral("partial"), openAt({}, QStringLiteral("ran")));
-        const QVariantMap dropped{{QStringLiteral("fromNode"), random}, {QStringLiteral("fromPort"), QStringLiteral("value")},
+        const QVariantMap dropped{{QStringLiteral("fromNode"), accel}, {QStringLiteral("fromPort"), QStringLiteral("value")},
                                   {QStringLiteral("type"), QStringLiteral("Number")}};
         shootPopup(QStringLiteral("wire"), openAt(dropped, {}));
         if (popup->metaObject()->indexOfMethod("openForInsert(QVariant,QVariant)") < 0)
             return;
         QVariant wire;
         for (const QVariant &w : effects.wires())
-            if (w.toMap().value(QStringLiteral("fromNode")) == random)
+            if (w.toMap().value(QStringLiteral("fromNode")) == accel)
                 wire = w;
         shootPopup(QStringLiteral("insert"), [&] {
             QVERIFY(QMetaObject::invokeMethod(popup, "openForInsert", Q_ARG(QVariant, at), Q_ARG(QVariant, wire)));
