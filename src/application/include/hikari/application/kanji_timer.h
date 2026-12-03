@@ -61,6 +61,8 @@ struct KanjiText {
     std::vector<Reading> readings;
 };
 KanjiText kanjiText(std::u16string_view text);
+// A Line as the Kanji timer's rows show it: its units, with one space wherever the written Line separates two.
+std::u16string kanjiRowText(std::u16string_view text);
 
 // The group starting at syllable `from` and character `at`; whitespace-only
 // syllables before or after it are in it. `ranOut`: the characters ran out with

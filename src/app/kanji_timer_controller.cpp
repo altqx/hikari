@@ -63,11 +63,7 @@ QString assTime(int ms)
 
 QString shown(std::u16string_view text)
 {
-    QString out;
-    const auto kanji = application::kanjiText(text);
-    for (const auto &unit : kanji.units)
-        out += unit.text == u"\\N" || unit.text == u"\\n" || unit.text == u"\\h" ? QStringLiteral(" ") : qs(unit.text);
-    return out.simplified();
+    return qs(application::kanjiRowText(text));
 }
 
 QString statusKey(application::KanjiTimer::Status status)
