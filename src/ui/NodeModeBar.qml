@@ -308,6 +308,7 @@ Rectangle {
         }
 
         RowLayout {
+            id: newerNotice
             objectName: "nodeNewerNotice"
             visible: root.controller.newerFormat
             Layout.fillWidth: true
@@ -321,6 +322,38 @@ Rectangle {
                 wrapMode: Text.Wrap
                 text: qsTr("This graph was saved by a newer HikariSub, so it opens read-only. Update HikariSub to edit it.")
             }
+        }
+
+        RowLayout {
+            id: exportNotice
+            objectName: "nodeExportNotice"
+            visible: !root.controller.newerFormat && root.controller.exportNotice !== ""
+            Layout.fillWidth: true
+            Layout.margins: 8
+            spacing: 8
+            Icon {
+                iconRole: "notice-info"
+            }
+            Label {
+                objectName: "nodeExportNoticeText"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: root.controller.exportNotice
+            }
+            Button {
+                objectName: "nodeExportNoticeDismiss"
+                flat: true
+                text: qsTr("Dismiss")
+                onClicked: root.controller.dismissExportNotice()
+            }
+        }
+
+        Rectangle {
+            visible: newerNotice.visible || exportNotice.visible
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: Theme.line
         }
     }
 

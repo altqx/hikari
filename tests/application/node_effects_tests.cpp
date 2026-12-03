@@ -3005,7 +3005,7 @@ TEST(NodeEffects, BuildValidationAndTemplateExportRefusal)
         {"from": "syl.units", "to": "build.units"},
         {"from": "build.units", "to": "emit.units"}]})");
     EXPECT_TRUE(validateGraph(valid).empty());
-    EXPECT_FALSE(exportTemplateLines(valid, u8"g").has_value());
+    EXPECT_TRUE(exportTemplateLines(valid, u8"g").has_value());
 }
 
 TEST(NodeEffects, BuildRunsLuaNodeUpstreamPerPiece)
@@ -3477,6 +3477,111 @@ TEST(NodeEffectsSourceTags, KeepTagsAndSourceTagsBlockTemplateExport)
         {"from": "src.position", "to": "pos.point"},
         {"from": "pos.tags", "to": "emit.tags"}]})";
     const auto srcExp = exportTemplateLines(graphOf(srcGraph), u8"g");
+    ASSERT_FALSE(srcExp.has_value());
+    ASSERT_FALSE(srcExp.error().empty());
+    EXPECT_EQ(srcExp.error().front().node, "src");
+    EXPECT_EQ(srcExp.error().front().message, kExpected);
+}
+
+TEST(NodeEffectExport, BuildExportsAndReportsHasBuild)
+{
+    const NodeGraph buildGraph = graphOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "build.units"},
+        {"from": "build.units", "to": "emit.units"}]})");
+    for (const TemplateFormat format : {TemplateFormat::Stock, TemplateFormat::KaraOK}) {
+        const auto lines = exportTemplateLines(buildGraph, u8"g", format);
+        ASSERT_TRUE(lines.has_value());
+        ASSERT_EQ(lines->size(), 3u);
+        EXPECT_EQ((*lines)[0].effect, u8"code once");
+        EXPECT_EQ((*lines)[0].text.find(u8'\n'), std::u8string::npos);
+        EXPECT_EQ((*lines)[0].text.find(u8'\r'), std::u8string::npos);
+        EXPECT_EQ((*lines)[1].effect, format == TemplateFormat::KaraOK ? u8"code line" : u8"code syl");
+        EXPECT_TRUE((*lines)[2].effect.starts_with(
+            format == TemplateFormat::KaraOK ? u8"template line notext fxgroup " : u8"template syl notext fxgroup "));
+    }
+
+    EditSession buildSession(fixtureWith(commentLine("graph g", graphText(buildGraph))));
+    const auto buildRes = exportTemplateLines(buildSession, graphLineOf(buildSession.document(), u8"g"));
+    ASSERT_TRUE(buildRes.has_value());
+    EXPECT_EQ(buildRes->lines, 3);
+    EXPECT_TRUE(buildRes->hasBuild);
+
+    EditSession plainSession(presetDocument(kPresets[1]));
+    const auto plainRes = exportTemplateLines(plainSession, graphLineOf(plainSession.document(), u8"bounce"));
+    ASSERT_TRUE(plainRes.has_value());
+    EXPECT_EQ(plainRes->lines, 4);
+    EXPECT_FALSE(plainRes->hasBuild);
+}
+
+TEST(NodeEffectExport, MovePiecesLuaPathRespectsTrustAndOutsideBuildRefuses)
+{
+    const NodeGraph luaPath = graphOf(R"json({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path_expression": "u.x + t * 50, u.y"}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "build.units"},
+        {"from": "mv.tags", "to": "build.tags"},
+        {"from": "build.units", "to": "emit.units"}]})json");
+    const auto untrusted = exportTemplateLines(luaPath, u8"g", TemplateFormat::Stock, false);
+    ASSERT_FALSE(untrusted.has_value());
+    ASSERT_EQ(untrusted.error().size(), 1u);
+    EXPECT_EQ(untrusted.error().front().node, "mv");
+    EXPECT_EQ(untrusted.error().front().message, "runs only once you trust this Document's Lua");
+
+    const auto trusted = exportTemplateLines(luaPath, u8"g", TemplateFormat::Stock, true);
+    ASSERT_TRUE(trusted.has_value());
+    EXPECT_EQ(trusted->size(), 3u);
+    EXPECT_NE((*trusted)[0].text.find(u8"hk_compile_path"), std::u8string::npos);
+
+    const NodeGraph outside = graphOf(R"json({"format": 1, "nodes": [
+        {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+        {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "10, 20, 30, 40"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "line.units", "to": "emit.units"},
+        {"from": "mv.tags", "to": "emit.tags"}]})json");
+    const auto outsideRes = exportTemplateLines(outside, u8"g", TemplateFormat::Stock, true);
+    ASSERT_FALSE(outsideRes.has_value());
+    ASSERT_EQ(outsideRes.error().size(), 1u);
+    EXPECT_EQ(outsideRes.error().front().node, "mv");
+    EXPECT_EQ(outsideRes.error().front().message, "moves pieces only inside a Build");
+}
+
+TEST(NodeEffectExport, BuildRefusesSourceTagsAndKeepTags)
+{
+    constexpr std::string_view kExpected =
+        "Keeping the source Line's tags has no template form: the templater doesn't read them back.";
+    const NodeGraph keepBuild = graphOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"keep_tags": true}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "build.units"},
+        {"from": "build.units", "to": "emit.units"}]})");
+    const auto keepExp = exportTemplateLines(keepBuild, u8"g");
+    ASSERT_FALSE(keepExp.has_value());
+    ASSERT_FALSE(keepExp.error().empty());
+    EXPECT_EQ(keepExp.error().front().node, "syl");
+    EXPECT_EQ(keepExp.error().front().message, kExpected);
+
+    const NodeGraph srcBuild = graphOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "src", "type": "units.source_tags"},
+        {"id": "c", "type": "tags.tag", "fields": {"tag": "1c"}},
+        {"id": "build", "type": "output.build"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "build.units"},
+        {"from": "src.primary", "to": "c.colour"},
+        {"from": "c.tags", "to": "build.tags"},
+        {"from": "build.units", "to": "emit.units"}]})");
+    const auto srcExp = exportTemplateLines(srcBuild, u8"g");
     ASSERT_FALSE(srcExp.has_value());
     ASSERT_FALSE(srcExp.error().empty());
     EXPECT_EQ(srcExp.error().front().node, "src");

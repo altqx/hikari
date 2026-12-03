@@ -104,6 +104,7 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(QVariantMap lastApply READ lastApply NOTIFY changed)
     Q_PROPERTY(QVariantMap applying READ applying NOTIFY applyingChanged)
     Q_PROPERTY(bool exportKaraOK READ exportKaraOK NOTIFY exportFormatChanged)
+    Q_PROPERTY(QString exportNotice READ exportNotice NOTIFY exportNoticeChanged)
     // The Node panel's form for the selection: one node, or several of one type.
     Q_PROPERTY(QVariantMap form READ form NOTIFY inspectorChanged)
     // The Point field the next click on the video sets, or empty.
@@ -324,6 +325,8 @@ public:
     Q_INVOKABLE bool deleteGraph();
     // Inserts the graph's template Lines after it; when it has no template form, the nodes that block it.
     bool exportKaraOK() const;
+    QString exportNotice() const { return m_exportNotice; }
+    Q_INVOKABLE void dismissExportNotice();
     // karaOK template syntax, or Aegisub 3.2.2's; remembered for the next export.
     Q_INVOKABLE QVariantList exportAsTemplate(bool karaOK);
     Q_INVOKABLE bool apply(bool selectedOnly);
@@ -355,6 +358,7 @@ signals:
     void compareChanged();
     void recentChanged();
     void exportFormatChanged();
+    void exportNoticeChanged();
     void libraryChanged();
     void documentEdited();
     void videoChanged();
@@ -477,6 +481,7 @@ private:
     QVariantMap m_lastApply;
     std::set<core::LineId> m_droppedApply;
     QString m_pickingPoint;
+    QString m_exportNotice;
     std::shared_ptr<ApplyJob> m_applying;
     QTimer m_applyingTick;
     std::jthread m_applyThread;

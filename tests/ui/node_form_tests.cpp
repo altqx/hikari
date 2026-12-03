@@ -17,6 +17,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QTranslator>
 #include <QtTest>
 
 #include <cstring>
@@ -851,6 +852,86 @@ private slots:
                               QStringLiteral("outline_alpha"), QStringLiteral("back_alpha"), QStringLiteral("size"),
                               QStringLiteral("scale_x"), QStringLiteral("scale_y"), QStringLiteral("rotation"),
                               QStringLiteral("alignment"), QStringLiteral("has_position")}));
+    }
+
+    void buildExportShowsDismissibleNoticeInModeBar()
+    {
+        QTranslator en;
+        const bool loadedEn = en.load(QStringLiteral("hikarisub_en"), QStringLiteral(QT_TESTCASE_BUILDDIR "/../../i18n/qm"));
+        if (loadedEn)
+            QCoreApplication::installTranslator(&en);
+        auto removeEn = qScopeGuard([&] {
+            if (loadedEn)
+                QCoreApplication::removeTranslator(&en);
+        });
+
+        const QString build = controller().addNode(QStringLiteral("output.build"), 220, 0);
+        QCOMPARE(controller().connectPorts(QStringLiteral("syl"), QStringLiteral("units"), build, QStringLiteral("units")), QString());
+        QCOMPARE(controller().connectPorts(build, QStringLiteral("units"), QStringLiteral("emit"), QStringLiteral("units")), QString());
+
+        m_view = std::make_unique<QQuickView>();
+        QQmlComponent component(m_view->engine());
+        component.setData(R"qml(
+            import QtQuick
+            import Hikari.Ui
+            Rectangle {
+                required property NodeEffectsController controller
+                width: 1100
+                height: 140
+                color: Theme.background
+                MessageHost { id: host }
+                NodeModeBar { anchors.left: parent.left; anchors.right: parent.right; controller: parent.controller; messages: host }
+            }
+        )qml", QUrl(QStringLiteral("qrc:/test/NodeModeBarNoticeHost.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> host(component.createWithInitialProperties(
+            {{QStringLiteral("controller"), QVariant::fromValue(m_controller.get())}}));
+        QVERIFY(host);
+        auto *rootItem = qobject_cast<QQuickItem *>(host.get());
+        QVERIFY(rootItem);
+        rootItem->setParentItem(m_view->contentItem());
+        m_view->resize(1100, 140);
+        m_view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_view.get()));
+        const auto find = [&](const QString &name) { return named(m_view->contentItem(), name); };
+
+        QQuickItem *notice = find(QStringLiteral("nodeExportNotice"));
+        QVERIFY(notice);
+        QVERIFY(!notice->isVisible());
+
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QTRY_VERIFY(notice->isVisible());
+        QQuickItem *label = find(QStringLiteral("nodeExportNoticeText"));
+        QVERIFY(label);
+        QCOMPARE(label->property("text").toString(),
+                 loadedEn ? QStringLiteral("Exported 3 template lines. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.")
+                          : QStringLiteral("Exported 3 template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently."));
+
+        const QString out = qEnvironmentVariable("HIKARI_BUILD_NOTICE_SHOT_DIR");
+        if (!out.isEmpty()) {
+            QVERIFY(QDir().mkpath(out));
+            ui::SettingsStore settings;
+            settings.setValue(QStringLiteral("appearance.followSystem"), false);
+            ui::theme::useSettings(&settings);
+            auto restore = qScopeGuard([] {
+                ui::theme::useSettings(nullptr);
+                QGuiApplication::setPalette(QPalette());
+            });
+            for (const auto &[tag, themeId] : {std::pair{QStringLiteral("light"), QStringLiteral("light")},
+                                               std::pair{QStringLiteral("dark"), QStringLiteral("dark")},
+                                               std::pair{QStringLiteral("hc-black"), QStringLiteral("highContrastBlack")}}) {
+                settings.setValue(QStringLiteral("appearance.theme"), themeId);
+                m_view->setColor(ui::theme::current().roles.background);
+                QTest::qWait(150);
+                QVERIFY(m_view->grabWindow().save(out + QLatin1Char('/') + tag + QStringLiteral("-mode-bar-build-notice.png")));
+            }
+        }
+
+        QQuickItem *dismiss = find(QStringLiteral("nodeExportNoticeDismiss"));
+        QVERIFY(dismiss);
+        QVERIFY(QMetaObject::invokeMethod(dismiss, "clicked"));
+        QTRY_VERIFY(!notice->isVisible());
+        host.reset();
     }
 };
 

@@ -113,7 +113,7 @@ local function hk_place(kind, ol, b, s, sl)
   return (b and b.i and b.i > 0 and b.i or 0) + 1, 0, fk
 end
 
-local function hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
+local function hk_seed_core(scope, gl, gh, nseed, nid, kind, ol, syl1, ch1, furi1, loops)
   local nl, nh = i64(nseed)
   local l, h = mix64(tobit(gl), tobit(gh), nl, nh)
   local il, ih = hash64(nid)
@@ -128,7 +128,6 @@ local function hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
   if scope == 1 then
     return l, h
   end
-  local syl1, ch1, furi1 = hk_place(kind, ol, b, s, sl)
   l, h = mix64(l, h, tobit(kind), 0)
   l, h = mix64(l, h, tobit(syl1), 0)
   l, h = mix64(l, h, tobit(ch1), 0)
@@ -143,6 +142,42 @@ local function hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
     l, h = mix64(l, h, b1, b2)
   end
   return l, h
+end
+
+local function hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
+  local syl1, ch1, furi1 = 1, 0, 0
+  if scope >= 2 then
+    syl1, ch1, furi1 = hk_place(kind, ol, b, s, sl)
+  end
+  return hk_seed_core(scope, gl, gh, nseed, nid, kind, ol, syl1, ch1, furi1, loops)
+end
+
+function hk_rand_e(scope, gl, gh, nseed, nid, e, lo, hi, step)
+  local l, h = hk_seed_core(scope, gl, gh, nseed, nid, e.kind, e.ol, e.syl + 1, e.ch + 1, e.furi + 1, e.loops)
+  local u = unit64(l, h)
+  if step > 0 then
+    local steps = floor((hi - lo) / step)
+    return lo + floor(u * (steps + 1)) * step
+  end
+  return lo + u * (hi - lo)
+end
+
+function hk_particle_e(scope, gl, gh, nseed, nid, e, idx, area, w, ht)
+  local l, h = hk_seed_core(scope, gl, gh, nseed, nid, e.kind, e.ol, e.syl + 1, e.ch + 1, e.furi + 1, e.loops)
+  local jl, jh = i64(idx)
+  l, h = mix64(l, h, jl, jh)
+  local al, ah = mix64(l, h, 1, 0)
+  local bl, bh = mix64(l, h, 2, 0)
+  local rl, rh = mix64(l, h, 3, 0)
+  local a, bv = unit64(al, ah), unit64(bl, bh)
+  local ox, oy
+  if area == 1 then
+    local r, turn = sqrt(a), 2 * pi * bv
+    ox, oy = w / 2 * r * cos(turn), ht / 2 * r * sin(turn)
+  else
+    ox, oy = (a - 0.5) * w, (bv - 0.5) * ht
+  end
+  return floor(ox * 1000 + 0.5) / 1000, floor(oy * 1000 + 0.5) / 1000, unit64(rl, rh)
 end
 
 function hk_round_cs(ms)

@@ -567,6 +567,7 @@ void NodeEffectsController::setCurrent(qulonglong id)
     m_path.clear();
     m_selection.clear();
     m_seenActive.reset();
+    dismissExportNotice();
     m_compareHeld = false;
     setComparingSource(false);
     emit selectionChanged();
@@ -1900,6 +1901,14 @@ bool NodeEffectsController::exportKaraOK() const
     return !m_settings || m_settings->text(kExportFormat) != "stock";
 }
 
+void NodeEffectsController::dismissExportNotice()
+{
+    if (m_exportNotice.isEmpty())
+        return;
+    m_exportNotice.clear();
+    emit exportNoticeChanged();
+}
+
 QVariantList NodeEffectsController::exportAsTemplate(bool karaOK)
 {
     if (!m_current)
@@ -1910,13 +1919,30 @@ QVariantList NodeEffectsController::exportAsTemplate(bool karaOK)
     }
     const core::LineId line = *m_current;
     const auto format = karaOK ? application::TemplateFormat::KaraOK : application::TemplateFormat::Stock;
+    const bool trust = trusted();
     std::vector<application::NodeEffectProblem> blockers;
+    std::optional<application::TemplateExportResult> result;
     runGraphCommand([&](application::EditSession &s) {
-        auto exported = application::exportTemplateLines(s, line, format);
-        if (!exported)
+        auto exported = application::exportTemplateLines(s, line, format, trust);
+        if (!exported) {
             blockers = std::move(exported.error());
-        return exported.has_value();
+            return false;
+        }
+        result = *exported;
+        return true;
     });
+    const QString notice =
+        result && result->hasBuild
+            ? //: Shown in the Node effects mode bar after exporting a graph containing a Build node; %n is the number of template lines added
+              QCoreApplication::translate(
+                  "HikariSub.NodeEffects",
+                  "Exported %n template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.",
+                  "", result->lines)
+            : QString();
+    if (m_exportNotice != notice) {
+        m_exportNotice = notice;
+        emit exportNoticeChanged();
+    }
     QVariantList out;
     for (const application::NodeEffectProblem &p : blockers)
         out << problemRow(p.node, {}, p.message, QStringLiteral("error"));
@@ -1936,6 +1962,7 @@ bool NodeEffectsController::deleteGraph()
     dropPending();
     if (!runGraphCommand([&](application::EditSession &s) { return application::deleteGraph(s, line).has_value(); }))
         return false;
+    dismissExportNotice();
     emit confirmed(lines == 0 ? QCoreApplication::translate("HikariSub.NodeEffects", "Deleted “%1”").arg(name)
                               : QCoreApplication::translate("HikariSub.NodeEffects", "Deleted “%1” and its %n line(s)", "",
                                                             int(lines)).arg(name),

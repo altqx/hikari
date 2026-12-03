@@ -1,4 +1,6 @@
+#include "node_effects_build.h"
 #include "node_effects_internal.h"
+#include "node_export_build_runtime.h"
 #include "node_export_runtime.h"
 
 #include "hikari/application/karaoke_layout.h"
@@ -16,6 +18,7 @@
 #include <map>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -47,6 +50,12 @@ struct Context {
     UnitKind unitKind = UnitKind::Syl;
     int highlights = kUnwired;
     int loop = kUnwired;
+    bool inBuild = false;
+    int buildNode = kUnwired;
+    std::optional<node_random::Scope> buildScope;
+    std::string buildPer;
+    std::uint64_t buildSeedOffset = 0;
+    std::set<int> activeLoops;
 };
 
 std::string luaString(std::string_view s)
@@ -55,6 +64,10 @@ std::string luaString(std::string_view s)
     for (const char c : s) {
         if (c == '"' || c == '\\')
             out += '\\';
+        else if (c == '\r') {
+            out += "\\r";
+            continue;
+        }
         out += c == '\n' ? std::string("\\n") : std::string(1, c);
     }
     return out + "\"";
@@ -133,21 +146,71 @@ int scopeCode(std::string_view name)
 
 class TemplateWriter {
 public:
-    TemplateWriter(const Compiled &c, std::u8string_view name, bool allStyles, TemplateFormat format)
-        : m_c(c), m_name(name), m_allStyles(allStyles), m_karaOK(format == TemplateFormat::KaraOK)
+    TemplateWriter(const Compiled &c, std::u8string_view name, bool allStyles, TemplateFormat format, bool trustLua)
+        : m_c(c), m_name(name), m_allStyles(allStyles), m_karaOK(format == TemplateFormat::KaraOK),
+          m_trustLua(trustLua)
     {
     }
 
     std::vector<TemplateLine> lines()
     {
         std::vector<TemplateLine> out;
-        for (const int emit : m_c.emits)
-            if (auto more = emitLines(emit))
+        std::vector<std::string> mergedBuilds;
+        int emitRank = 0;
+        for (const int emit : m_c.emits) {
+            if (const int u = wire(emit, "units").node; u != kUnwired && node(u).kind == Kind::Build) {
+                if (auto fn = emitBuildHelper(emit, u, emitRank))
+                    mergedBuilds.push_back(std::move(*fn));
+            } else if (auto more = emitLines(emit)) {
                 out.insert(out.end(), more->begin(), more->end());
-        if (m_needsRuntime && problems.empty())
-            out.insert(out.begin(), TemplateLine{0, u8"code once", wide(kNodeExportRuntimeLua)});
+            }
+            ++emitRank;
+        }
+        if (!mergedBuilds.empty() && problems.empty()) {
+            const std::string id = templateId(m_name, "build");
+            const std::string curVar = "hk_cur_" + id;
+            std::string call;
+            if (mergedBuilds.size() == 1) {
+                call = mergedBuilds.front() + "(orgline, meta)";
+            } else {
+                const std::string allFn = "hk_b_" + id;
+                std::string body = "function " + allFn + "(ol,meta) local _all={} ";
+                for (const std::string &fn : mergedBuilds)
+                    body += "local _r=" + fn + "(ol,meta) for _i=1,#_r do _r[_i]._seq=#_all+1 _all[#_all+1]=_r[_i] end ";
+                body += "return hk_sort_built(_all) end";
+                m_buildHelpers.push_back(std::move(body));
+                call = allFn + "(orgline, meta)";
+            }
+            const std::string allMod = m_allStyles ? " all" : "";
+            if (m_karaOK) {
+                out.push_back({0, wide("code line" + allMod),
+                               wide(curVar + " = " + call + "; fxgroup[" + luaString(id) + "] = (#" + curVar + " > 0)")});
+                out.push_back({0, wide("template line notext fxgroup " + id + allMod),
+                               wide("!maxloop(#" + curVar + ")!!hk_apply_built(line, " + curVar + "[j], restyle)!")});
+            } else {
+                out.push_back({0, wide("code syl" + allMod),
+                               wide("if syl.i == 0 then " + curVar + " = " + call + " end; fxgroup[" + luaString(id) +
+                                    "] = (syl.i == 0 and #" + curVar + " > 0)")});
+                out.push_back({0, wide("template syl notext fxgroup " + id + allMod),
+                               wide("!maxloop(#" + curVar + ")!!hk_apply_built(line, " + curVar + "[j], restyle)!")});
+            }
+        }
+        if (m_needsRuntime && problems.empty()) {
+            std::string once(kNodeExportRuntimeLua);
+            if (m_needsBuildRuntime) {
+                once += ' ';
+                once.append(kNodeExportBuildRuntimeLua);
+            }
+            for (const std::string &fn : m_buildHelpers) {
+                once += ' ';
+                once += fn;
+            }
+            out.insert(out.begin(), TemplateLine{0, u8"code once", wide(once)});
+        }
         return out;
     }
+
+    bool hasBuild() const { return m_hasBuild; }
 
     std::vector<NodeEffectProblem> problems;
 
@@ -265,6 +328,15 @@ private:
         const std::string &name = n.ports.outputs[static_cast<std::size_t>(port)].name;
         switch (n.kind) {
         case Kind::Repeat:
+            if (ctx.inBuild) {
+                if (!ctx.activeLoops.contains(i))
+                    return refuse(i, "is read outside its units");
+                if (name == "j")
+                    return luaScalar("e.lm[" + std::to_string(i) + "].idx");
+                if (name == "count")
+                    return luaScalar("e.lm[" + std::to_string(i) + "].cnt");
+                return refuse(i, "gives its units only to an Emit");
+            }
             if (i != ctx.loop)
                 return refuse(i, "is read outside its units");
             if (name == "j")
@@ -273,6 +345,22 @@ private:
                 return luaScalar("maxj");
             return refuse(i, "gives its units only to an Emit");
         case Kind::Particles: {
+            if (ctx.inBuild) {
+                if (!ctx.activeLoops.contains(i))
+                    return refuse(i, "is read outside its units");
+                const std::string lm = "e.lm[" + std::to_string(i) + "]";
+                if (name == "index")
+                    return luaScalar(lm + ".idx");
+                if (name == "count")
+                    return luaScalar(lm + ".cnt");
+                if (name == "random")
+                    return luaScalar(lm + ".rnd");
+                if (name == "offset")
+                    return PointSym{luaScalar(lm + ".ox"), luaScalar(lm + ".oy")};
+                if (name == "position")
+                    return PointSym{luaScalar("(e.u.x + " + lm + ".ox)"), luaScalar("(e.u.y + " + lm + ".oy)")};
+                return refuse(i, "gives its units only to an Emit");
+            }
             if (i != ctx.loop)
                 return refuse(i, "is read outside its units");
             if (name == "index")
@@ -314,6 +402,21 @@ private:
             return choose(i, ctx);
         case Kind::Calculate:
             return calculate(i, ctx);
+        case Kind::Compare:
+            if (ctx.inBuild) {
+                auto a = get<Scalar>(i, "a", ctx), b = get<Scalar>(i, "b", ctx);
+                if (!a || !b)
+                    return std::nullopt;
+                const std::string &op = n.mode;
+                const std::string sym = op == "less"               ? "<"
+                                        : op == "less_or_equal"    ? "<="
+                                        : op == "equal"            ? "=="
+                                        : op == "not_equal"        ? "~="
+                                        : op == "greater_or_equal" ? ">="
+                                                                   : ">";
+                return luaScalar("(" + operand(*a) + " " + sym + " " + operand(*b) + ")");
+            }
+            return refuse(i, "has no template form");
         case Kind::Stagger:
             return stagger(i, ctx);
         case Kind::Progress:
@@ -322,6 +425,20 @@ private:
             auto lo = get<Scalar>(i, "min", ctx), hi = get<Scalar>(i, "max", ctx), step = get<Scalar>(i, "step", ctx);
             if (!lo || !hi || !step)
                 return std::nullopt;
+            if (ctx.inBuild) {
+                m_needsRuntime = true;
+                const node_random::Scope ns = node_random::scope(n.mode).value_or(node_random::Scope::Element);
+                const node_random::Scope eff =
+                    node_random::effectiveScope(ns, ctx.buildScope, ctx.buildPer);
+                const std::uint64_t gs =
+                    node_build::effectiveGraphSeed(m_c.flat.seed, {ctx.buildSeedOffset, ctx.buildScope, ctx.buildPer});
+                const auto gl = static_cast<std::uint32_t>(gs & 0xFFFFFFFFULL);
+                const auto gh = static_cast<std::uint32_t>(gs >> 32);
+                const int nseed = static_cast<int>(n.number);
+                return luaScalar("hk_rand_e(" + std::to_string(static_cast<int>(eff)) + "," + std::to_string(gl) + "," +
+                                 std::to_string(gh) + "," + std::to_string(nseed) + "," + luaString(n.graph->id) +
+                                 ",e," + operand(*lo) + "," + operand(*hi) + "," + operand(*step) + ")");
+            }
             return luaScalar("hk_rand(" + seedArgs(i, n.mode, ctx) + "," + operand(*lo) + "," + operand(*hi) + "," +
                              operand(*step) + ")");
         }
@@ -341,18 +458,48 @@ private:
         case Kind::Transform:
             return transform(i, ctx);
         case Kind::Shape:
-            if (!templateSafe(n.text))
+            if (!ctx.inBuild && !templateSafe(n.text))
                 return refuse(i, "writes a ! or $, which the templater reads as code");
             return NodeDrawing{n.text, static_cast<int>(n.number)};
         case Kind::ForEach:
+            if (ctx.inBuild && (port == 1 || port == 2))
+                return luaScalar(port == 1 ? "e.idx" : "e.cnt");
             return refuse(i, "gives a unit's place among the units, which has no templater variable");
         case Kind::ClipGradient:
         case Kind::Array:
+            return refuse(i, unitsRefusal(n.kind));
         case Kind::Build:
+            if (ctx.inBuild && (name == "piece_start" || name == "piece_end")) {
+                if (i != ctx.buildNode)
+                    return refuse(i, "was read outside its units");
+                return luaScalar(name == "piece_start" ? "e.ps" : "e.pe");
+            }
             return refuse(i, unitsRefusal(n.kind));
         case Kind::Highlights:
+            if (ctx.inBuild) {
+                if (!ctx.activeLoops.contains(i))
+                    return refuse(i, "is read outside its units");
+                const std::string lm = "e.lm[" + std::to_string(i) + "]";
+                if (name == "index")
+                    return luaScalar(lm + ".idx");
+                if (name == "count")
+                    return luaScalar(lm + ".cnt");
+                if (name == "start")
+                    return luaScalar(lm + ".s");
+                if (name == "end")
+                    return luaScalar(lm + ".e");
+                if (name == "progress")
+                    return luaScalar(lm + ".p");
+            }
             return refuse(i, "gives a highlight's place among the highlights, which has no templater variable");
         case Kind::Retime:
+            if (ctx.inBuild) {
+                auto a = get<Scalar>(i, "start_offset", ctx), b = get<Scalar>(i, "end_offset", ctx);
+                if (!a || !b)
+                    return std::nullopt;
+                return luaScalar("hk_ret(" + luaString(n.mode) + ",ol,e.u," + operand(*a) + "," + operand(*b) + "," +
+                                 (port == 0 ? "1" : "2") + ")");
+            }
             return refuse(i, "gives times only to an Emit's start and end");
         case Kind::Join:
             return refuse(i, "gives text only to the Emit of its Line");
@@ -371,6 +518,13 @@ private:
 
     std::optional<Sym> info(int i, const std::string &port, const Context &ctx)
     {
+        if (ctx.inBuild) {
+            if (port == "position")
+                return PointSym{luaScalar("e.u.x"), luaScalar("e.u.y")};
+            if (port == "end")
+                return luaScalar("e.u[\"end\"]");
+            return luaScalar("e.u." + port);
+        }
         static const std::map<std::string_view, std::string_view> kVariables{
             {"i", "i"},           {"n", "syln"},          {"start", "start"},     {"end", "end"},
             {"duration", "dur"},  {"kdur", "kdur"},       {"mid", "mid"},         {"left", "left"},
@@ -617,7 +771,7 @@ private:
     std::optional<Sym> move(int i, const Context &ctx)
     {
         if (node(i).mode == "pieces")
-            return refuse(i, "moves pieces inside a Build, which a template can't write yet");
+            return refuse(i, "moves pieces only inside a Build");
         auto before = get<NodeTags>(i, "before", ctx);
         if (!before)
             return std::nullopt;
@@ -807,6 +961,477 @@ private:
         return unitText == "raw" ? "keeptags" : unitText == "none" ? "notext" : "";
     }
 
+    std::string luaStr(const Scalar &s, PortType type) const
+    {
+        if (s.constant) {
+            if (const auto *v = std::get_if<double>(&*s.constant))
+                return luaString(type == PortType::Alpha ? assAlpha(*v) : numberText(*v));
+            if (const auto *c = std::get_if<NodeColour>(&*s.constant))
+                return luaString(assColour(*c));
+            if (const auto *t = std::get_if<std::string>(&*s.constant))
+                return luaString(*t);
+            if (const auto *b = std::get_if<bool>(&*s.constant))
+                return luaString(*b ? "1" : "0");
+            return "\"\"";
+        }
+        if (type == PortType::Alpha)
+            return "hk_alpha(" + s.lua + ")";
+        if (type == PortType::Colour)
+            return "hk_col_ass(" + s.lua + ")";
+        if (type == PortType::Text)
+            return "_G.tostring(" + s.lua + ")";
+        return "hk_num(" + s.lua + ")";
+    }
+
+    std::optional<std::string> luaTextOf(int i, std::string_view port, PortType type, const Context &ctx)
+    {
+        auto s = get<Scalar>(i, port, ctx);
+        return s ? std::optional(luaStr(*s, type)) : std::nullopt;
+    }
+
+    std::optional<std::string> luaPointStr(int i, std::string_view port, const Context &ctx)
+    {
+        auto p = get<PointSym>(i, port, ctx);
+        if (!p)
+            return std::nullopt;
+        return luaStr(p->x, PortType::Number) + " .. \",\" .. " + luaStr(p->y, PortType::Number);
+    }
+
+    static std::string luaCat(std::string a, std::string b)
+    {
+        if (a == "\"\"")
+            return b;
+        if (b == "\"\"")
+            return a;
+        return a + " .. " + b;
+    }
+
+    std::optional<std::string> luaTagsOf(int i, std::string_view port, const Context &ctx)
+    {
+        const CNode::Input &in = wire(i, port);
+        if (in.node == kUnwired) {
+            if (const auto *t = std::get_if<NodeTags>(&in.constant))
+                return luaString(t->text);
+            return std::string("\"\"");
+        }
+        return luaTagsNode(in.node, ctx);
+    }
+
+    std::optional<std::string> luaTagsNode(int i, const Context &ctx)
+    {
+        const CNode &n = node(i);
+        switch (n.kind) {
+        case Kind::Tag: {
+            const std::string &t = n.mode;
+            auto before = luaTagsOf(i, "before", ctx);
+            if (!before)
+                return std::nullopt;
+            std::optional<std::string> arg;
+            if (t == "raw")
+                arg = luaTextOf(i, "text", PortType::Text, ctx);
+            else if (t == "fn" || t == "r")
+                arg = luaTextOf(i, "text", PortType::Text, ctx)
+                          .transform([&](std::string s) { return luaCat(luaString("\\" + t), std::move(s)); });
+            else if (t == "pos" || t == "org")
+                arg = luaPointStr(i, "point", ctx)
+                          .transform([&](std::string p) { return luaString("\\" + t + "(") + " .. " + p + " .. \")\""; });
+            else if ((t == "clip" || t == "iclip") && (wired(i, "drawing") || !n.text.empty())) {
+                if (wired(i, "drawing")) {
+                    if (auto d = get<NodeDrawing>(i, "drawing", ctx))
+                        arg = luaString(clipTagOf(t, *d));
+                } else {
+                    arg = luaString(clipTagOf(t, NodeDrawing{n.text, 1}));
+                }
+            } else if (t == "clip" || t == "iclip") {
+                auto a = luaPointStr(i, "point", ctx), b = luaPointStr(i, "point2", ctx);
+                if (a && b)
+                    arg = luaString("\\" + t + "(") + " .. " + *a + " .. \",\" .. " + *b + " .. \")\"";
+            } else if (t == "fade") {
+                std::string args;
+                for (std::size_t k = 0; k < n.list.size(); ++k) {
+                    if (k)
+                        args += ',';
+                    args += numberText(std::get<double>(n.list[k]));
+                }
+                arg = luaString("\\fade(" + args + ")");
+            } else if (t == "c" || (t.size() == 2 && t[1] == 'c'))
+                arg = luaTextOf(i, "colour", PortType::Colour, ctx)
+                          .transform([&](std::string c) { return luaCat(luaString("\\" + t), std::move(c)); });
+            else if (t == "alpha" || (t.size() == 2 && t[1] == 'a'))
+                arg = luaTextOf(i, "alpha", PortType::Alpha, ctx)
+                          .transform([&](std::string a) { return luaCat(luaString("\\" + t), std::move(a)); });
+            else
+                arg = luaTextOf(i, "value", PortType::Number, ctx)
+                          .transform([&](std::string v) { return luaCat(luaString("\\" + t), std::move(v)); });
+            return arg ? std::optional(luaCat(std::move(*before), std::move(*arg))) : std::nullopt;
+        }
+        case Kind::Tags: {
+            auto before = luaTagsOf(i, "before", ctx);
+            if (!before)
+                return std::nullopt;
+            std::string out = std::move(*before);
+            for (const CNode::TagRow &row : n.tagRows) {
+                const TagSpec *spec = nodeTagSpec(row.tag);
+                if (!spec)
+                    return refuse(i, "holds an unknown tag");
+                const bool fromPort = row.input && wired(i, row.tag);
+                std::optional<std::string> part;
+                switch (spec->kind) {
+                case TagValueKind::Raw:
+                    part = fromPort ? luaTextOf(i, row.tag, PortType::Text, ctx) : std::optional(luaString(row.value.asString()));
+                    break;
+                case TagValueKind::Font:
+                case TagValueKind::Style:
+                    part = fromPort
+                               ? luaTextOf(i, row.tag, PortType::Text, ctx)
+                                     .transform([&](std::string s) { return luaCat(luaString("\\" + row.tag), std::move(s)); })
+                               : std::optional(luaString("\\" + row.tag + row.value.asString()));
+                    break;
+                case TagValueKind::Point:
+                    if (fromPort) {
+                        part = luaPointStr(i, row.tag, ctx).transform([&](std::string p) {
+                            return luaString("\\" + row.tag + "(") + " .. " + p + " .. \")\"";
+                        });
+                    } else {
+                        const auto &a = row.value.asArray();
+                        part = luaString("\\" + row.tag + "(" + numberText(a[0].asNumber()) + "," +
+                                         numberText(a[1].asNumber()) + ")");
+                    }
+                    break;
+                case TagValueKind::Clip:
+                    if (fromPort) {
+                        if (auto d = get<NodeDrawing>(i, row.tag, ctx))
+                            part = luaString(clipTagOf(row.tag, *d));
+                    } else if (row.value.isString()) {
+                        part = luaString(clipTagOf(row.tag, NodeDrawing{row.value.asString(), 1}));
+                    } else {
+                        const auto &a = row.value.asArray();
+                        part = luaString("\\" + row.tag + "(" + numberText(a[0].asNumber()) + "," +
+                                         numberText(a[1].asNumber()) + "," + numberText(a[2].asNumber()) + "," +
+                                         numberText(a[3].asNumber()) + ")");
+                    }
+                    break;
+                case TagValueKind::Fade7:
+                    if (fromPort) {
+                        part = luaTextOf(i, row.tag, PortType::Text, ctx)
+                                   .transform([](std::string s) { return "\"\\\\fade(\" .. " + s + " .. \")\""; });
+                    } else {
+                        std::string args;
+                        for (std::size_t k = 0; k < row.value.asArray().size(); ++k) {
+                            if (k)
+                                args += ',';
+                            args += numberText(row.value.asArray()[k].asNumber());
+                        }
+                        part = luaString("\\fade(" + args + ")");
+                    }
+                    break;
+                case TagValueKind::Colour:
+                    part = fromPort
+                               ? luaTextOf(i, row.tag, PortType::Colour, ctx)
+                                     .transform([&](std::string c) { return luaCat(luaString("\\" + row.tag), std::move(c)); })
+                               : std::optional(luaString("\\" + row.tag + assColour(colourOf(row.value))));
+                    break;
+                case TagValueKind::Alpha:
+                    part = fromPort
+                               ? luaTextOf(i, row.tag, PortType::Alpha, ctx)
+                                     .transform([&](std::string a) { return luaCat(luaString("\\" + row.tag), std::move(a)); })
+                               : std::optional(luaString("\\" + row.tag + assAlpha(row.value.asNumber())));
+                    break;
+                case TagValueKind::Number:
+                case TagValueKind::Integer:
+                    part = fromPort
+                               ? luaTextOf(i, row.tag, PortType::Number, ctx)
+                                     .transform([&](std::string v) { return luaCat(luaString("\\" + row.tag), std::move(v)); })
+                               : std::optional(luaString("\\" + row.tag + numberText(row.value.asNumber())));
+                    break;
+                }
+                if (!part)
+                    return std::nullopt;
+                out = luaCat(std::move(out), std::move(*part));
+            }
+            return out;
+        }
+        case Kind::Fade: {
+            auto before = luaTagsOf(i, "before", ctx);
+            auto in = luaTextOf(i, "fade_in", PortType::Time, ctx);
+            auto out = luaTextOf(i, "fade_out", PortType::Time, ctx);
+            if (!before || !in || !out)
+                return std::nullopt;
+            return luaCat(std::move(*before), "\"\\\\fad(\" .. " + *in + " .. \",\" .. " + *out + " .. \")\"");
+        }
+        case Kind::Transform: {
+            auto before = luaTagsOf(i, "before", ctx);
+            auto inner = luaTagsOf(i, "tags", ctx);
+            auto accel = get<Scalar>(i, "accel", ctx);
+            if (!before || !inner || !accel)
+                return std::nullopt;
+            std::string body = "\"\\\\t(\"";
+            if (n.flag) {
+                auto t1 = luaTextOf(i, "t1", PortType::Time, ctx), t2 = luaTextOf(i, "t2", PortType::Time, ctx);
+                if (!t1 || !t2)
+                    return std::nullopt;
+                body += " .. " + *t1 + " .. \",\" .. " + *t2 + " .. \",\"";
+            }
+            if (const auto a = constantNumber(*accel)) {
+                if (*a != 1)
+                    body += " .. " + luaString(numberText(*a) + ",");
+            } else {
+                const std::string av = operand(*accel);
+                body += " .. ((function(_a) return _a ~= 1 and (hk_num(_a) .. \",\") or \"\" end)(" + av + "))";
+            }
+            body += " .. " + *inner + " .. \")\"";
+            return luaCat(std::move(*before), std::move(body));
+        }
+        case Kind::Move: {
+            auto before = luaTagsOf(i, "before", ctx);
+            if (!before)
+                return std::nullopt;
+            if (n.mode == "pieces") {
+                if (ctx.buildNode == kUnwired)
+                    return refuse(i, "moves pieces only inside a Build");
+                std::string t1Expr = "e.ps", t2Expr = "e.pe";
+                if (n.flag) {
+                    auto t1 = get<Scalar>(i, "t1", ctx), t2 = get<Scalar>(i, "t2", ctx);
+                    if (!t1 || !t2)
+                        return std::nullopt;
+                    t1Expr = operand(*t1);
+                    t2Expr = operand(*t2);
+                }
+                if (isLuaNode(*n.graph)) {
+                    if (!m_trustLua)
+                        return refuse(i, "runs only once you trust this Document's Lua");
+                    const std::string fnName = "hk_p_" + templateId(m_name, n.graph->id) + "_" + std::to_string(i);
+                    if (m_emittedPathFns.insert(fnName).second)
+                        m_buildHelpers.push_back("local " + fnName + " = hk_compile_path(" + luaString(n.text) + ")");
+                    const std::string call =
+                        "(function() local _t1,_t2=" + t1Expr + "," + t2Expr + "; return hk_set_move(_mref," +
+                        luaString(n.graph->id) + ",hk_eval_path(" + fnName + ",e.u,_k,#_items,_t1,_t2)," +
+                        luaString(n.moveTiming) + ",_t1,_t2) end)()";
+                    return luaCat(std::move(*before), call);
+                }
+                const auto parsed = parseMovePath(n.movePath);
+                if (!parsed)
+                    return refuse(i, parsed.error());
+                std::string pts = "{";
+                for (std::size_t k = 0; k < parsed->size(); ++k) {
+                    if (k)
+                        pts += ',';
+                    pts += "{" + numberText((*parsed)[k].first) + "," + numberText((*parsed)[k].second) + "}";
+                }
+                pts += "}";
+                if (n.relative) {
+                    auto rot = get<Scalar>(i, "rotation", ctx), sc = get<Scalar>(i, "scale", ctx);
+                    if (!rot || !sc)
+                        return std::nullopt;
+                    pts = "hk_rel_pts(" + pts + ",e.u.x,e.u.y," + operand(*rot) + "," + operand(*sc) + ")";
+                }
+                return luaCat(std::move(*before), "hk_set_move(_mref," + luaString(n.graph->id) + "," + pts + "," +
+                                                      luaString(n.moveTiming) + "," + t1Expr + "," + t2Expr + ")");
+            }
+            auto a = get<PointSym>(i, "from", ctx), b = get<PointSym>(i, "to", ctx);
+            if (!a || !b)
+                return std::nullopt;
+            std::string body;
+            if (n.relative) {
+                auto rot = get<Scalar>(i, "rotation", ctx), sc = get<Scalar>(i, "scale", ctx);
+                if (!rot || !sc)
+                    return std::nullopt;
+                body = "(function() local _ax,_ay=hk_rel_pt(e.u.x,e.u.y," + operand(a->x) + "," + operand(a->y) + "," +
+                       operand(*rot) + "," + operand(*sc) + "); local _bx,_by=hk_rel_pt(e.u.x,e.u.y," +
+                       operand(b->x) + "," + operand(b->y) + "," + operand(*rot) + "," + operand(*sc) +
+                       "); return \"\\\\move(\" .. hk_num(_ax) .. \",\" .. hk_num(_ay) .. \",\" .. hk_num(_bx) .. \",\" .. hk_num(_by)";
+                if (n.flag) {
+                    auto t1 = luaTextOf(i, "t1", PortType::Time, ctx), t2 = luaTextOf(i, "t2", PortType::Time, ctx);
+                    if (!t1 || !t2)
+                        return std::nullopt;
+                    body += " .. \",\" .. " + *t1 + " .. \",\" .. " + *t2;
+                }
+                body += " .. \")\" end)()";
+            } else {
+                body = "\"\\\\move(\" .. " + luaStr(a->x, PortType::Number) + " .. \",\" .. " +
+                       luaStr(a->y, PortType::Number) + " .. \",\" .. " + luaStr(b->x, PortType::Number) +
+                       " .. \",\" .. " + luaStr(b->y, PortType::Number);
+                if (n.flag) {
+                    auto t1 = luaTextOf(i, "t1", PortType::Time, ctx), t2 = luaTextOf(i, "t2", PortType::Time, ctx);
+                    if (!t1 || !t2)
+                        return std::nullopt;
+                    body += " .. \",\" .. " + *t1 + " .. \",\" .. " + *t2;
+                }
+                body += " .. \")\"";
+            }
+            return luaCat(std::move(*before), std::move(body));
+        }
+        default:
+            return refuse(i, "writes tags the templater can't build");
+        }
+    }
+
+    std::optional<std::string> emitBuildHelper(int emit, int buildNode, int emitRank)
+    {
+        m_hasBuild = true;
+        m_needsRuntime = true;
+        m_needsBuildRuntime = true;
+        const CNode &en = node(emit);
+        const CNode &bn = node(buildNode);
+
+        std::vector<int> chain;
+        int at = wire(buildNode, "units").node;
+        if (at == kUnwired)
+            return refuse(buildNode, "has no units");
+        while (node(at).kind == Kind::Repeat || node(at).kind == Kind::Particles ||
+               node(at).kind == Kind::Highlights || node(at).kind == Kind::InlineFx) {
+            chain.push_back(at);
+            at = wire(at, "units").node;
+            if (at == kUnwired)
+                return refuse(chain.back(), "has no units");
+        }
+        if (node(at).kind != Kind::ForEach)
+            return refuse(at, unitsRefusal(node(at).kind));
+        if (node(at).keepTags)
+            return refuse(at, "Keeping the source Line's tags has no template form: the templater doesn't read them back.");
+        const int forEach = at;
+        std::ranges::reverse(chain);
+
+        const node_random::Scope buildScope = node_random::scope(bn.text).value_or(node_random::Scope::Element);
+        const std::string &buildPer = bn.mode;
+        const auto buildSeedOffset = static_cast<std::uint64_t>(static_cast<std::int64_t>(bn.number));
+        const int karaokFlag = m_karaOK ? 1 : 0;
+
+        Context stepCtx;
+        stepCtx.scope = node(forEach).mode == "line" ? Scope::Line : Scope::Unit;
+        stepCtx.unitKind = unitKindOf(node(forEach).mode);
+        stepCtx.inBuild = true;
+        stepCtx.buildScope = buildScope;
+        stepCtx.buildPer = buildPer;
+        stepCtx.buildSeedOffset = buildSeedOffset;
+
+        std::string expandCode = "local _p = hk_for_each(ol," + std::to_string(static_cast<int>(stepCtx.unitKind)) + "," +
+                                 (node(forEach).flag ? "true" : "false") + "," + std::to_string(karaokFlag) + ")";
+        for (const int step : chain) {
+            const CNode &sn = node(step);
+            if (sn.kind == Kind::Highlights) {
+                expandCode += "; _p = hk_highlights(_p," + std::to_string(step) + "," +
+                              (sn.flag ? "true" : "false") + "," + std::to_string(karaokFlag) + ")";
+            } else if (sn.kind == Kind::InlineFx) {
+                expandCode += "; _p = hk_inline_fx(_p," + luaString(sn.text) + ")";
+            } else if (sn.kind == Kind::Repeat) {
+                auto cnt = get<Scalar>(step, "count", stepCtx);
+                if (!cnt)
+                    return std::nullopt;
+                expandCode += "; _p = hk_repeat(_p," + std::to_string(step) + ",function(e) return " + operand(*cnt) + " end)";
+            } else if (sn.kind == Kind::Particles) {
+                auto cnt = get<Scalar>(step, "count", stepCtx);
+                auto w = get<Scalar>(step, "width", stepCtx);
+                auto ht = get<Scalar>(step, "height", stepCtx);
+                if (!cnt || !w || !ht)
+                    return std::nullopt;
+                const node_random::Scope ps = node_random::scope(sn.text).value_or(node_random::Scope::Element);
+                const node_random::Scope eff = node_random::effectiveScope(ps, buildScope, buildPer);
+                const std::uint64_t gs =
+                    node_build::effectiveGraphSeed(m_c.flat.seed, {buildSeedOffset, buildScope, buildPer});
+                const auto gl = static_cast<std::uint32_t>(gs & 0xFFFFFFFFULL);
+                const auto gh = static_cast<std::uint32_t>(gs >> 32);
+                const int nseed = static_cast<int>(sn.number);
+                const int area = sn.mode == "ellipse" ? 1 : 0;
+                expandCode += "; _p = hk_particles(_p," + std::to_string(step) + ",function(e) return " + operand(*cnt) +
+                              " end,function(e) return " + operand(*w) + " end,function(e) return " + operand(*ht) +
+                              " end," + std::to_string(static_cast<int>(eff)) + "," + std::to_string(gl) + "," +
+                              std::to_string(gh) + "," + std::to_string(nseed) + "," + luaString(sn.graph->id) + "," +
+                              std::to_string(area) + ")";
+            }
+            stepCtx.activeLoops.insert(step);
+        }
+
+        Context pieceCtx = stepCtx;
+        pieceCtx.buildNode = buildNode;
+
+        auto buildTags = luaTagsOf(buildNode, "tags", pieceCtx);
+        if (!buildTags)
+            return std::nullopt;
+        std::string pieceContent;
+        if (wired(buildNode, "text")) {
+            auto txt = luaTextOf(buildNode, "text", PortType::Text, pieceCtx);
+            if (!txt)
+                return std::nullopt;
+            pieceContent = "has_text=true,text=" + *txt;
+        } else if (wired(buildNode, "drawing")) {
+            auto dr = get<NodeDrawing>(buildNode, "drawing", pieceCtx);
+            if (!dr)
+                return std::nullopt;
+            pieceContent = "draw=" + luaString(dr->commands) + ",scale=" + std::to_string(dr->scale);
+        } else {
+            pieceContent = "utext=e.u.text,uraw=e.u.raw";
+        }
+
+        Context emitCtx;
+        emitCtx.scope = buildPer == "unit" ? stepCtx.scope : Scope::Line;
+        emitCtx.unitKind = buildPer == "unit" ? stepCtx.unitKind : UnitKind::Line;
+        emitCtx.inBuild = true;
+
+        auto when = get<Scalar>(emit, "when", emitCtx);
+        auto layer = get<Scalar>(emit, "layer", emitCtx);
+        auto emitTags = luaTagsOf(emit, "tags", emitCtx);
+        if (!when || !layer || !emitTags)
+            return std::nullopt;
+        if (when->constant && !std::get<bool>(*when->constant))
+            return std::nullopt;
+
+        std::string startExpr = "_g.s", endExpr = "_g.e";
+        if (wired(emit, "start")) {
+            auto s = get<Scalar>(emit, "start", emitCtx);
+            if (!s)
+                return std::nullopt;
+            startExpr = "hk_round_cs((function(e) return " + operand(*s) + " end)(_ge))";
+        }
+        if (wired(emit, "end")) {
+            auto e = get<Scalar>(emit, "end", emitCtx);
+            if (!e)
+                return std::nullopt;
+            endExpr = "hk_round_cs((function(e) return " + operand(*e) + " end)(_ge))";
+        }
+
+        const auto constLayer = constantNumber(*layer);
+        const std::string layerField =
+            constLayer ? (",layer=" + std::to_string(static_cast<int>(*constLayer)))
+                       : (",layer=hk_trunc((function(e) return " + operand(*layer) + " end)(_ge))");
+
+        std::string emitTextCode;
+        if (wired(emit, "text")) {
+            auto t = luaTextOf(emit, "text", PortType::Text, emitCtx);
+            if (!t)
+                return std::nullopt;
+            emitTextCode = "local _txt = (_et ~= \"\" and (\"{\" .. _et .. \"}\") or \"\") .. (function(e) return " + *t +
+                           " end)(_ge)";
+        } else if (wired(emit, "drawing")) {
+            auto d = get<NodeDrawing>(emit, "drawing", emitCtx);
+            if (!d)
+                return std::nullopt;
+            emitTextCode = "local _txt = \"{\" .. _et .. \"\\\\p" + std::to_string(d->scale) + "}\" .. " +
+                           luaString(d->commands);
+        } else {
+            emitTextCode = "local _bps,_hm={},false for _k=1,#_items do local e=_items[_k] local _mref={} local _pt=" +
+                           *buildTags + " if _mref.m then _hm=true end _bps[_k]={tags=_pt,move=_mref.m," + pieceContent +
+                           "} end local _txt = hk_format_built(_bps,_et," + luaString(en.mode) + ",_hm,ol,meta)";
+        }
+
+        const std::string id = templateId(m_name, en.graph->id);
+        const std::string fnName = "hk_b_" + id;
+        const std::string groupElem =
+            buildPer == "unit" ? "_items[1]" : ("hk_line_elem(ol," + std::to_string(karaokFlag) + ")");
+        const std::string whenCheck = when->constant ? "true" : ("(function(e) return " + operand(*when) + " end)(_ge)");
+        const std::string keyExpr =
+            "{_ge.kind==0 and 0 or (_ge.kind==3 and 2 or 1),_ge.kind==3 and _ge.furi or _ge.syl," +
+            std::to_string(emitRank) + ",_ge.ch}";
+
+        std::string fn = "function " + fnName + "(ol,meta) " + expandCode + "; local _gs=hk_group_pieces(_p," +
+                         luaString(buildPer) + "); local _out={} for _gi=1,#_gs do local _g=_gs[_gi] local _items=_g.items "
+                         "local _ge=" + groupElem + " if " + whenCheck + " then local _et=(function(e) return " +
+                         *emitTags + " end)(_ge) " + emitTextCode + " _out[#_out+1]={k=" + keyExpr + ",s=" + startExpr +
+                         ",e=" + endExpr + ",text=_txt,style=_ge.style" + layerField + "} end end return _out end";
+        m_buildHelpers.push_back(std::move(fn));
+        return fnName;
+    }
+
     std::optional<std::vector<TemplateLine>> emitLines(int emit)
     {
         const CNode &n = node(emit);
@@ -922,14 +1547,22 @@ private:
     std::u8string_view m_name;
     bool m_allStyles = false;
     bool m_karaOK = false;
+    bool m_trustLua = false;
     bool m_needsRuntime = false;
+    bool m_needsBuildRuntime = false;
+    bool m_hasBuild = false;
+    std::vector<std::string> m_buildHelpers;
+    std::set<std::string> m_emittedPathFns;
     std::string m_unit;
 };
 
-}
+struct ExportedTemplate {
+    std::vector<TemplateLine> lines;
+    bool hasBuild = false;
+};
 
-std::expected<std::vector<TemplateLine>, std::vector<NodeEffectProblem>>
-exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format)
+std::expected<ExportedTemplate, std::vector<NodeEffectProblem>>
+exportTemplate(const NodeGraph &graph, std::u8string_view name, TemplateFormat format, bool trustLua)
 {
     const PluginNodesHeld plugins;
     std::vector<NodeEffectProblem> problems;
@@ -940,15 +1573,26 @@ exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFor
     const Compiled compiled = compile(*flattenGraph(graph));
     if (!compiled.problems.empty())
         return std::unexpected(compiled.problems);
-    TemplateWriter writer(compiled, name, graph.allStyles, format);
+    TemplateWriter writer(compiled, name, graph.allStyles, format, trustLua);
     std::vector<TemplateLine> lines = writer.lines();
     if (!writer.problems.empty())
         return std::unexpected(std::move(writer.problems));
-    return lines;
+    return ExportedTemplate{std::move(lines), writer.hasBuild()};
 }
 
-std::expected<void, std::vector<NodeEffectProblem>> exportTemplateLines(EditSession &session, core::LineId graphLine,
-                                                                        TemplateFormat format)
+}
+
+std::expected<std::vector<TemplateLine>, std::vector<NodeEffectProblem>>
+exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format, bool trustLua)
+{
+    auto res = exportTemplate(graph, name, format, trustLua);
+    if (!res)
+        return std::unexpected(std::move(res.error()));
+    return std::move(res->lines);
+}
+
+std::expected<TemplateExportResult, std::vector<NodeEffectProblem>>
+exportTemplateLines(EditSession &session, core::LineId graphLine, TemplateFormat format, bool trustLua)
 {
     const auto refused = [](std::string message) {
         return std::unexpected(std::vector<NodeEffectProblem>{{{}, std::nullopt, std::move(message)}});
@@ -958,9 +1602,10 @@ std::expected<void, std::vector<NodeEffectProblem>> exportTemplateLines(EditSess
             continue;
         if (!g.graph)
             return std::unexpected(std::vector<NodeEffectProblem>{{g.graph.error().node, std::nullopt, g.graph.error().message}});
-        auto lines = exportTemplateLines(*g.graph, g.name, format);
-        if (!lines)
-            return std::unexpected(std::move(lines.error()));
+        auto res = exportTemplate(*g.graph, g.name, format, trustLua);
+        if (!res)
+            return std::unexpected(std::move(res.error()));
+        const auto &lines = res->lines;
         Command command;
         command.name = "Export as template lines";
         command.expectedRevision = session.revision();
@@ -971,7 +1616,7 @@ std::expected<void, std::vector<NodeEffectProblem>> exportTemplateLines(EditSess
                 return false;
             const core::LineRecord source = **at;
             core::LineId after = graphLine;
-            for (const TemplateLine &t : *lines) {
+            for (const TemplateLine &t : lines) {
                 core::LineRecord line = source;
                 line.layer = core::IntField{wide(std::to_string(t.layer)), t.layer};
                 line.effect = t.effect;
@@ -991,7 +1636,7 @@ std::expected<void, std::vector<NodeEffectProblem>> exportTemplateLines(EditSess
         };
         if (!session.run(command))
             return refused("the file did not take the template Lines");
-        return {};
+        return TemplateExportResult{static_cast<int>(lines.size()), res->hasBuild};
     }
     return refused("the Line is not a graph Line");
 }

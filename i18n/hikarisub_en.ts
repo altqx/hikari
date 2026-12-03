@@ -1131,6 +1131,14 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Exported %n template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</source>
+        <extracomment>Shown in the Node effects mode bar after exporting a graph containing a Build node; %n is the number of template lines added</extracomment>
+        <translation>
+            <numerusform>Exported %n template line. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</numerusform>
+            <numerusform>Exported %n template lines. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Deleted “%1” and its %n line(s)</source>
         <translation>
             <numerusform>Deleted “%1” and its %n line</numerusform>

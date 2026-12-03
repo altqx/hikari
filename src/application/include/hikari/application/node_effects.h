@@ -213,14 +213,21 @@ struct TemplateLine {
 // The template language an export writes: karaOK's, or Karaoke Templater 2.1.7's (Aegisub 3.2.2).
 enum class TemplateFormat { KaraOK, Stock };
 
+struct TemplateExportResult {
+    int lines = 0;
+    bool hasBuild = false;
+};
+
 // The graph `name` as `template` Lines that give its Lines through the karaoke templater in `format`'s
 // mode, in the engine's order; or each node that has no template form, and why.
 std::expected<std::vector<TemplateLine>, std::vector<NodeEffectProblem>>
-exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format = TemplateFormat::Stock);
+exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format = TemplateFormat::Stock,
+                    bool trustLua = false);
 
 // Inserts the graph Line's template Lines after it, as one undo step "Export as template lines". A karaOK
 // export also sets the Document's mode line to karaOK.
-std::expected<void, std::vector<NodeEffectProblem>> exportTemplateLines(EditSession &session, core::LineId graphLine,
-                                                                        TemplateFormat format = TemplateFormat::Stock);
+std::expected<TemplateExportResult, std::vector<NodeEffectProblem>>
+exportTemplateLines(EditSession &session, core::LineId graphLine, TemplateFormat format = TemplateFormat::Stock,
+                    bool trustLua = false);
 
 }

@@ -1148,6 +1148,48 @@ private slots:
         QVERIFY(controller().canApply());
         QVERIFY(controller().previewBlocked().isEmpty());
     }
+
+    void buildExportShowsFontNoticeAndRespectsLuaTrust()
+    {
+        TemplateEditorController editor;
+        editor.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&editor);
+        QVERIFY(controller().newGraph());
+
+        const QString build = controller().addNode(QStringLiteral("output.build"), 220, 0);
+        QCOMPARE(controller().connectPorts(QStringLiteral("syl"), QStringLiteral("units"), build, QStringLiteral("units")), QString());
+        QCOMPARE(controller().connectPorts(build, QStringLiteral("units"), QStringLiteral("emit"), QStringLiteral("units")), QString());
+
+        QVERIFY(controller().exportNotice().isEmpty());
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QCOMPARE(controller().exportNotice(),
+                 QStringLiteral("Exported 3 template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently."));
+
+        controller().dismissExportNotice();
+        QVERIFY(controller().exportNotice().isEmpty());
+
+        const QString mv = controller().addNode(QStringLiteral("tags.move"), 110, 120);
+        controller().setSelection({mv});
+        QVERIFY(controller().setSelectedField(QStringLiteral("mode"), QStringLiteral("pieces")));
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x + t * 50, u.y")));
+        QCOMPARE(controller().connectPorts(mv, QStringLiteral("tags"), build, QStringLiteral("tags")), QString());
+        QVERIFY(!controller().trusted());
+
+        const QVariantList blockers = controller().exportAsTemplate(false);
+        QCOMPARE(blockers.size(), 1);
+        QCOMPARE(blockers.front().toMap().value(QStringLiteral("node")).toString(), mv);
+        QVERIFY(controller().exportNotice().isEmpty());
+
+        controller().trustDocument();
+        QVERIFY(controller().trusted());
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QVERIFY(!controller().exportNotice().isEmpty());
+
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        QVERIFY(controller().exportNotice().isEmpty());
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QVERIFY(controller().exportNotice().isEmpty());
+    }
 };
 
 QTEST_MAIN(NodeEffectsControllerTests)
