@@ -221,6 +221,10 @@ Rectangle {
                 objectName: "nodeProblems"
                 readonly property var list: root.controller.problems
                 readonly property int count: list.length
+                readonly property bool hasError: list.some(p => p.severity === "error")
+                readonly property bool hasWarning: list.some(p => (p.severity ?? "warning") === "warning")
+                readonly property color pillColor: hasError ? Theme.danger : hasWarning ? Theme.warning : Theme.accent
+                readonly property string pillIcon: hasError ? "notice-error" : hasWarning ? "notice-warning" : "notice-info"
                 visible: root.controller.hasGraph
                 enabled: count > 0
                 implicitWidth: implicitContentWidth + leftPadding + rightPadding
@@ -236,7 +240,7 @@ Rectangle {
                     radius: height / 2
                     color: Theme.raised
                     border.width: problemsButton.count > 0 ? 1 : 0
-                    border.color: Theme.danger
+                    border.color: problemsButton.pillColor
                     Rectangle {
                         anchors.fill: parent
                         radius: parent.radius
@@ -249,16 +253,16 @@ Rectangle {
                     spacing: 5
                     Icon {
                         visible: problemsButton.count > 0
-                        iconRole: "notice-error"
+                        iconRole: problemsButton.pillIcon
                         size: 14
-                        color: Theme.danger
-                        accentColor: Theme.danger
+                        color: problemsButton.pillColor
+                        accentColor: problemsButton.pillColor
                     }
                     Label {
                         objectName: "nodeProblemsText"
                         textFormat: Text.PlainText
                         text: problemsButton.text
-                        color: problemsButton.count > 0 ? Theme.danger : Theme.text
+                        color: problemsButton.count > 0 ? problemsButton.pillColor : Theme.text
                     }
                 }
             }
@@ -513,7 +517,9 @@ Rectangle {
                 color: Theme.muted
                 wrapMode: Text.Wrap
                 //: Heads the node effects' problems list; %n is how many problems the graph has
-                text: qsTr("%n problem(s) · Apply waits until they’re fixed", "", problemsButton.count)
+                text: problemsButton.hasError ? qsTr("%n problem(s) · Apply waits until they’re fixed", "", problemsButton.count)
+                      //: Heads the node effects' problems list when there are only non-blocking warnings; %n is how many
+                      : qsTr("%n problem(s)", "", problemsButton.count)
             }
             Repeater {
                 model: problemsButton.list
@@ -529,11 +535,14 @@ Rectangle {
                         spacing: 8
                         Icon {
                             objectName: "nodeProblemGlyph"
+                            readonly property string severity: problem.modelData.severity ?? "warning"
+                            readonly property bool isError: severity === "error"
+                            readonly property bool isInfo: severity === "info"
                             Layout.alignment: Qt.AlignTop
                             Layout.topMargin: 1
-                            iconRole: "notice-error"
+                            iconRole: isError ? "notice-error" : isInfo ? "notice-info" : "notice-warning"
                             size: 14
-                            color: Theme.danger
+                            color: isError ? Theme.danger : isInfo ? Theme.accent : Theme.warning
                             accentColor: color
                         }
                         ColumnLayout {

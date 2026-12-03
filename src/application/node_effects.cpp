@@ -311,12 +311,19 @@ Compiled compile(const NodeGraph &flat)
             c.furi = c.furi || n.mode == "furi";
             break;
         case Kind::Frames:
-        case Kind::AudioPeaks:
-            c.audio = c.audio || n.kind == Kind::AudioPeaks;
             if (const Json v = nodeField(g, "start"); v.isNumber())
                 n.start = v.asNumber();
             if (const Json v = nodeField(g, "end"); v.isNumber())
                 n.end = v.asNumber();
+            break;
+        case Kind::AudioPeaks:
+            c.audio = true;
+            if (const Json v = nodeField(g, "start"); v.isNumber())
+                n.start = v.asNumber();
+            if (const Json v = nodeField(g, "end"); v.isNumber())
+                n.end = v.asNumber();
+            n.mode = text("anchor");
+            n.number = nodeField(g, "smoothing").asNumber();
             break;
         case Kind::Choose: {
             n.mode = text("type");
@@ -333,6 +340,7 @@ Compiled compile(const NodeGraph &flat)
             break;
         case Kind::Array:
             n.mode = text("shape");
+            n.relative = nodeField(g, "relative").asBool();
             break;
         case Kind::Particles:
             n.mode = text("area");
@@ -386,6 +394,9 @@ Compiled compile(const NodeGraph &flat)
             }
             break;
         case Kind::Move:
+            n.flag = nodeField(g, "timed").asBool();
+            n.relative = nodeField(g, "relative").asBool();
+            break;
         case Kind::Transform:
             n.flag = nodeField(g, "timed").asBool();
             break;
@@ -455,6 +466,10 @@ Compiled compile(const NodeGraph &flat)
             break;
         case Kind::Random:
             l = (n.mode == "graph" || n.mode == "line") ? std::max(l, Level::Line) : Level::Element;
+            break;
+        case Kind::Move:
+            if (n.relative)
+                l = Level::Element;
             break;
         case Kind::Join:
             l = Level::Line;
@@ -660,13 +675,13 @@ struct Element {
 
 using Memo = std::vector<std::optional<NodeValue>>;
 
-struct Problems {
+struct RunProblems {
     std::vector<NodeEffectProblem> &out;
     core::LineId line;
 
-    void add(const std::string &node, std::string message)
+    void add(const std::string &node, std::string message, ProblemSeverity severity = ProblemSeverity::Error)
     {
-        NodeEffectProblem p{node, line, std::move(message)};
+        NodeEffectProblem p{node, line, std::move(message), severity};
         if (std::ranges::find(out, p) == out.end())
             out.push_back(std::move(p));
     }
@@ -680,7 +695,7 @@ struct Generated {
 class Evaluator {
 public:
     Evaluator(const Compiled &c, const karaoke_layout::Line &line, std::u8string_view name, std::int64_t seed,
-              const NodeEffectOptions &options, std::atomic<bool> &luaStopped, Problems &problems,
+              const NodeEffectOptions &options, std::atomic<bool> &luaStopped, RunProblems &problems,
               NodeValueTrace *trace)
         : m_c(c), m_line(line), m_name(name), m_seed(seed), m_lua(options.lua), m_audio(options.audio),
           m_glyphs(options.glyphs), m_stop(options.progress ? &options.progress->stop : nullptr),
@@ -880,7 +895,25 @@ private:
     void copies(int node, const Element &p, Memo &memo, std::vector<Element> &out)
     {
         const CNode &n = m_c.nodes[node];
+        double rot = 0, cosR = 1, sinR = 0, scaleFactor = 1;
+        if (n.relative) {
+            rot = number(node, "rotation", p, memo);
+            const double sc = number(node, "scale", p, memo);
+            if (!std::isfinite(rot) || !std::isfinite(sc)) {
+                m_problems.add(n.graph->id, "has a rotation or scale that is not a number");
+                return;
+            }
+            const double rad = rot * std::numbers::pi / 180.0;
+            cosR = std::cos(rad);
+            sinR = std::sin(rad);
+            scaleFactor = sc / 100.0;
+        }
         const auto place = [&](int index, int count, NodePoint offset, double angle) {
+            if (n.relative) {
+                offset = {toThousandths((offset.x * cosR + offset.y * sinR) * scaleFactor),
+                          toThousandths((-offset.x * sinR + offset.y * cosR) * scaleFactor)};
+                angle = toThousandths(angle + rot);
+            }
             Element e = p;
             Loop l = loopAt(node, index, count);
             l.from = offset;
@@ -1081,7 +1114,7 @@ private:
     const std::atomic<bool> *m_stop;
     std::map<std::string, shape::TextOutline, std::less<>> m_outlines;
     std::atomic<bool> &m_luaStopped;
-    Problems &m_problems;
+    RunProblems &m_problems;
     NodeValueTrace *m_trace;
     Memo m_lineMemo;
     std::deque<Unit> m_timed;
@@ -1526,7 +1559,19 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         return NodeTags{std::move(out)};
     }
     case Kind::Move: {
-        const NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
+        NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
+        if (n.relative) {
+            const Unit &u = unitOf(e);
+            const double rot = num("rotation"), sc = num("scale");
+            const double rad = rot * std::numbers::pi / 180.0;
+            const double c = std::cos(rad), s = std::sin(rad), k = sc / 100.0;
+            const auto place = [&](NodePoint o) -> NodePoint {
+                return {u.x + toThousandths((o.x * c + o.y * s) * k),
+                        u.y + toThousandths((-o.x * s + o.y * c) * k)};
+            };
+            a = place(a);
+            b = place(b);
+        }
         std::string out = before() + "\\move(" + numberText(a.x) + "," + numberText(a.y) + "," + numberText(b.x) +
                           "," + numberText(b.y);
         if (n.flag)
@@ -1573,27 +1618,79 @@ NodeValue Evaluator::audioPeak(int node, int port, const Element &e, Memo &memo)
 {
     const CNode &n = m_c.nodes[node];
     if (!m_audio) {
-        m_problems.add(n.graph->id, "has no audio to read, so it gives 0");
+        m_problems.add(n.graph->id, "No audio to read, so the levels are 0.", ProblemSeverity::Warning);
         return 0.0;
     }
     if (!*m_audio || (*m_audio)->sampleRate() <= 0) {
-        m_problems.add(n.graph->id, "waits for the audio to open, so it gives 0");
+        m_problems.add(n.graph->id, "waits for the audio to open, so it gives 0", ProblemSeverity::Warning);
         return 0.0;
     }
     const Unit &u = unitOf(e);
     const double lineStart = static_cast<double>(m_line.macro.startMs);
     const double start = wired(node, "start") || n.start ? number(node, "start", e, memo) : lineStart + u.relStart;
     const double end = wired(node, "end") || n.end ? number(node, "end", e, memo) : lineStart + u.relEnd;
-    if (!std::isfinite(start) || !std::isfinite(end) || end <= start)
+    if (!std::isfinite(start) || !std::isfinite(end) || end < start || (n.mode == "span" && end <= start))
         return 0.0;
-    const auto peaks = audioPeaks(**m_audio, static_cast<std::int64_t>(std::max(0.0, start)),
-                                  static_cast<std::int64_t>(std::max(1.0, end)), 1);
+    const double smooth = std::max(0.0, n.number);
+    const auto averageBuckets = [&](const AudioPeakBuckets &b) {
+        double sumLevel = 0, sumLow = 0, sumHigh = 0;
+        for (std::size_t k = 0; k < b.min.size(); ++k) {
+            const double lo = b.min[k] / 32768.0, hi = b.max[k] / 32768.0;
+            sumLow += lo;
+            sumHigh += hi;
+            sumLevel += std::max(std::fabs(lo), std::fabs(hi));
+        }
+        const double count = static_cast<double>(b.min.size());
+        return port == 0 ? sumLevel / count : port == 1 ? sumLow / count : sumHigh / count;
+    };
+    if (n.mode == "span") {
+        if (smooth <= 0) {
+            const auto peaks = audioPeaks(**m_audio, static_cast<std::int64_t>(std::max(0.0, start)),
+                                          static_cast<std::int64_t>(std::max(1.0, end)), 1);
+            if (!peaks) {
+                m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0",
+                               ProblemSeverity::Warning);
+                return 0.0;
+            }
+            return averageBuckets(*peaks);
+        }
+        const int samples = std::clamp(static_cast<int>(std::llround(smooth / 10.0)) + 1, 3, 65);
+        double sumLevel = 0, sumLow = 0, sumHigh = 0;
+        for (int k = 0; k < samples; ++k) {
+            const double dt = -smooth / 2.0 + smooth * k / (samples - 1);
+            const double s0 = start + dt, e0 = end + dt;
+            if (e0 <= 0.0)
+                continue;
+            const auto loMs = static_cast<std::int64_t>(std::max(0.0, s0));
+            const auto hiMs = static_cast<std::int64_t>(std::max(double(loMs + 1), e0));
+            const auto peaks = audioPeaks(**m_audio, loMs, hiMs, 1);
+            if (!peaks) {
+                m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0",
+                               ProblemSeverity::Warning);
+                return 0.0;
+            }
+            const double lo = peaks->min.front() / 32768.0, hi = peaks->max.front() / 32768.0;
+            sumLow += lo;
+            sumHigh += hi;
+            sumLevel += std::max(std::fabs(lo), std::fabs(hi));
+        }
+        return (port == 0 ? sumLevel : port == 1 ? sumLow : sumHigh) / samples;
+    }
+    const double moment = n.mode == "start" ? start : n.mode == "end" ? end : (start + end) / 2.0;
+    const double window = std::max(10.0, smooth);
+    const double winStart = moment - window / 2.0, winEnd = moment + window / 2.0;
+    if (winEnd <= 0.0)
+        return 0.0;
+    const int buckets = smooth <= 10.0 ? 1 : std::clamp(static_cast<int>(std::llround(window / 10.0)), 1, 256);
+    const auto loMs = static_cast<std::int64_t>(std::max(0.0, winStart));
+    const auto hiMs = static_cast<std::int64_t>(std::max(double(loMs + 1), winEnd));
+    const auto peaks = audioPeaks(**m_audio, loMs, hiMs, buckets);
     if (!peaks) {
-        m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0");
+        m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0",
+                       ProblemSeverity::Warning);
         return 0.0;
     }
-    const double low = peaks->min.front() / 32768.0, high = peaks->max.front() / 32768.0;
-    return port == 0 ? std::max(std::fabs(low), std::fabs(high)) : port == 1 ? low : high;
+    return averageBuckets(*peaks);
 }
 
 NodeValue Evaluator::textShape(int node, int port, const Element &e, Memo &memo)
@@ -1888,7 +1985,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
         if (stopped())
             return;
         LineResult &r = results[i];
-        Problems problems{r.problems, core::LineId{lines[i].macro.id}};
+        RunProblems problems{r.problems, core::LineId{lines[i].macro.id}};
         for (const std::string &p : layoutProblems[i])
             problems.add({}, p);
         Evaluator eval(compiled, lines[i], name, graph.seed, options, luaStopped, problems,

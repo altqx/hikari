@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -613,8 +614,46 @@ private:
     std::optional<Sym> move(int i, const Context &ctx)
     {
         auto before = get<NodeTags>(i, "before", ctx);
-        auto from = pointText(i, "from", ctx), to = pointText(i, "to", ctx);
-        if (!before || !from || !to)
+        if (!before)
+            return std::nullopt;
+        std::optional<std::string> from, to;
+        if (node(i).relative) {
+            auto a = get<PointSym>(i, "from", ctx), b = get<PointSym>(i, "to", ctx);
+            auto rot = get<Scalar>(i, "rotation", ctx), sc = get<Scalar>(i, "scale", ctx);
+            if (!a || !b || !rot || !sc)
+                return std::nullopt;
+            const auto place = [&](const PointSym &p) -> std::string {
+                const auto ox = constantNumber(p.x), oy = constantNumber(p.y);
+                const auto r = constantNumber(*rot), s = constantNumber(*sc);
+                if (ox && oy && r && s) {
+                    const double rad = *r * std::numbers::pi / 180.0;
+                    const double c = std::cos(rad), sn = std::sin(rad), k = *s / 100.0;
+                    const double dx = toThousandths((*ox * c + *oy * sn) * k);
+                    const double dy = toThousandths((-*ox * sn + *oy * c) * k);
+                    const auto axis = [](std::string_view var, double d) {
+                        if (d == 0)
+                            return std::string(var);
+                        return "!" + std::string(var) + (d < 0 ? " - " + numberText(-d) : " + " + numberText(d)) + "!";
+                    };
+                    return axis("$x", dx) + "," + axis("$y", dy);
+                }
+                const std::string px = operand(p.x), py = operand(p.y), pr = operand(*rot), ps = operand(*sc);
+                const auto expr = [&](std::string_view var, std::string_view formula) {
+                    return "!" + std::string(var) +
+                           " + (function(ox, oy, r, s) local rad = r * math.pi / 180; return math.floor(((" +
+                           std::string(formula) + ") * (s / 100)) * 1000 + 0.5) / 1000 end)(" + px + ", " + py + ", " +
+                           pr + ", " + ps + ")!";
+                };
+                return expr("$x", "ox * math.cos(rad) + oy * math.sin(rad)") + "," +
+                       expr("$y", "-ox * math.sin(rad) + oy * math.cos(rad)");
+            };
+            from = place(*a);
+            to = place(*b);
+        } else {
+            from = pointText(i, "from", ctx);
+            to = pointText(i, "to", ctx);
+        }
+        if (!from || !to)
             return std::nullopt;
         std::string out = before->text + "\\move(" + *from + "," + *to;
         if (node(i).flag) {

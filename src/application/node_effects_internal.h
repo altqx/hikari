@@ -38,6 +38,7 @@ struct CNode {
     Level level = Level::Constant;
     std::string mode;
     bool flag = false;
+    bool relative = false;
     double number = 0;
     std::string text;
     struct TagRow {

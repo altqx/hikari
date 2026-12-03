@@ -1101,6 +1101,14 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n problem(s)</source>
+        <extracomment>Heads the node effects&apos; problems list when there are only non-blocking warnings; %n is how many</extracomment>
+        <translation>
+            <numerusform>%n problem</numerusform>
+            <numerusform>%n problems</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Applied: %n lines from %1 in %2</source>
         <extracomment>After Apply: %n the Lines written, %1 the karaoke Lines they came from, %2 the run&apos;s time</extracomment>
         <translation>
@@ -1149,6 +1157,14 @@
         <translation>
             <numerusform>From the plugin %1. Its %n node goes in as one group.</numerusform>
             <numerusform>From the plugin %1. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>≈ %n frame(s)</source>
+        <extracomment>Approximate smoothing window in video frames beside Audio peaks&apos; Smoothing field: &quot;≈ 2 frames&quot;</extracomment>
+        <translation>
+            <numerusform>≈ %n frame</numerusform>
+            <numerusform>≈ %n frames</numerusform>
         </translation>
     </message>
 </context>

@@ -1217,7 +1217,9 @@ Pane {
                         color: "transparent"
                         border.width: card.chosen || card.node.problem ? 2 : 1
                         border.color: !card.node.known || (card.node.bypass && !card.chosen && !card.node.problem) ? "transparent"
-                                      : card.node.problem ? Theme.danger : card.chosen ? Theme.accent : Theme.line
+                                      : card.node.problem ? (card.node.problemSeverity === "error" ? Theme.danger
+                                                             : card.node.problemSeverity === "info" ? Theme.accent : Theme.warning)
+                                      : card.chosen ? Theme.accent : Theme.line
                     }
                     Canvas {
                         objectName: "nodeBypassEdge_" + card.node.id
@@ -1305,12 +1307,14 @@ Pane {
                         Icon {
                             id: problemMark
                             objectName: "nodeProblemMark_" + card.node.id
+                            readonly property bool isError: card.node.problemSeverity === "error"
+                            readonly property bool isInfo: card.node.problemSeverity === "info"
                             visible: card.node.problem
                             anchors.verticalCenter: parent.verticalCenter
-                            iconRole: "notice-warning"
+                            iconRole: isError ? "notice-error" : isInfo ? "notice-info" : "notice-warning"
                             size: 14
-                            color: Theme.danger
-                            accentColor: Theme.danger
+                            color: isError ? Theme.danger : isInfo ? Theme.accent : Theme.warning
+                            accentColor: color
                         }
                         Label {
                             objectName: "nodeTitle_" + card.node.id
