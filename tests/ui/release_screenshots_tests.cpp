@@ -125,6 +125,8 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
     QString song;
     std::unique_ptr<test::FakeNetwork> marketplace;
     QTranslator english;
+    QString glow;
+    QString peaks;
 
     QObject *root() const { return engine->rootObjects().first(); }
 
@@ -608,6 +610,56 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
             + events;
     }
 
+    void openSignGlowGraph()
+    {
+        const QString file = writeFile(
+            QStringLiteral("Sprite Fright signs.ass"),
+            signsScript("Dialogue: 0,0:00:59.50,0:01:00.50,Sign,,0,0,0,,{\\pos(1180,150)\\frz-4\\blur1}Brambleden Woods\n"));
+        QVERIFY(!file.isEmpty());
+        QVERIFY(application->openFile(file));
+        showVideoAt(kSignFrame);
+        QVERIFY(QMetaObject::invokeMethod(root(), "setNodeEffects", Q_ARG(QVariant, true)));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addTypesettingGraph(0));
+        QVERIFY(effects.renameGraph(QStringLiteral("Sign glow")));
+        for (const QVariant &node : effects.nodes())
+            effects.removeNode(node.toMap().value(QStringLiteral("id")).toString());
+        const QString chars = effects.addNode(QStringLiteral("units.for_each"), 0, 0);
+        const QString source = effects.addNode(QStringLiteral("units.source_tags"), 0, 220);
+        peaks = effects.addNode(QStringLiteral("audio.peaks"), 0, 520);
+        const QString round = effects.addNode(QStringLiteral("math.calculate"), 150, 520);
+        glow = effects.addNode(QStringLiteral("tags.tags"), 300, 180);
+        const QString build = effects.addNode(QStringLiteral("output.build"), 600, 0);
+        const QString output = effects.addNode(QStringLiteral("output.emit"), 900, 0);
+        QVERIFY(!chars.isEmpty() && !source.isEmpty() && !peaks.isEmpty() && !glow.isEmpty() && !build.isEmpty()
+                && !output.isEmpty() && !round.isEmpty());
+        effects.setField(round, QStringLiteral("op"), QStringLiteral("round"));
+        effects.setField(chars, QStringLiteral("unit"), QStringLiteral("char"));
+        effects.setField(chars, QStringLiteral("skip_blank"), false);
+        const auto row = [](const char *tag, const QVariant &value, bool input) {
+            return QVariantMap{{QStringLiteral("tag"), QLatin1String(tag)}, {QStringLiteral("value"), value},
+                               {QStringLiteral("input"), input}};
+        };
+        effects.setField(glow, QStringLiteral("tags"),
+                         QVariantList{row("pos", QVariantList{0, 0}, true), row("c", QStringLiteral("#FFFFFF"), true), row("blur", 2, false),
+                                      row("bord", 4, false), row("shad", 0, true)});
+        QVERIFY(effects.connectPorts(chars, QStringLiteral("units"), build, QStringLiteral("units")).isEmpty());
+        QVERIFY(effects.connectPorts(source, QStringLiteral("position"), glow, QStringLiteral("pos")).isEmpty());
+        QVERIFY(effects.connectPorts(source, QStringLiteral("primary"), glow, QStringLiteral("c")).isEmpty());
+        QVERIFY(effects.connectPorts(peaks, QStringLiteral("level"), round, QStringLiteral("a")).isEmpty());
+        QVERIFY(effects.connectPorts(round, QStringLiteral("result"), glow, QStringLiteral("shad")).isEmpty());
+        QVERIFY(effects.connectPorts(glow, QStringLiteral("tags"), build, QStringLiteral("tags")).isEmpty());
+        QVERIFY(effects.connectPorts(build, QStringLiteral("units"), output, QStringLiteral("units")).isEmpty());
+        effects.commit();
+        effects.useGridSelection();
+        effects.setPreviewOnVideo(true);
+        QTRY_VERIFY_WITH_TIMEOUT(effects.videoPreview(), 20000);
+        effects.setSelection({glow});
+        QTest::qWait(1500);
+        QTest::mouseMove(window, QPoint(1, 1));
+    }
+
 private slots:
     void initTestCase()
     {
@@ -676,15 +728,15 @@ private slots:
 
     void whatsNewPicture()
     {
-        openCommonsDialogue(kEditingFrame);
-        giveDefaultAFilmSubtitleLook("120", "3");
-        QTest::mouseMove(window, QPoint(1, 1));
+        openSignGlowGraph();
+        if (QTest::currentTestFailed())
+            return;
         setTheme(QStringLiteral("dark"));
         const QImage whole = window->grabWindow();
         save(whole, QStringLiteral("whats-new"), QStringLiteral("window-dark"));
 
         const qreal dpr = window->effectiveDevicePixelRatio();
-        const QRect region(QRectF(QPointF(0, 0) * dpr, QSizeF(1200, 432) * dpr).toAlignedRect());
+        const QRect region(QRectF(QPointF(480, 230) * dpr, QSizeF(1120, 403) * dpr).toAlignedRect());
         const QImage picture = whole.copy(region).scaled(600, 216, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         const QString path = out + QStringLiteral("/whats-new/0.1.0-beta.6.jpg");
         int quality = 92;
@@ -812,49 +864,10 @@ private slots:
 
     void homeNodeEffectsMode()
     {
-        const QString file = writeFile(
-            QStringLiteral("Sprite Fright signs.ass"),
-            signsScript("Dialogue: 0,0:00:59.50,0:01:00.50,Sign,,0,0,0,,{\\pos(1180,150)\\frz-4\\blur1}Brambleden Woods\n"));
-        QVERIFY(!file.isEmpty());
-        QVERIFY(application->openFile(file));
-        showVideoAt(kSignFrame);
-        QVERIFY(QMetaObject::invokeMethod(root(), "setNodeEffects", Q_ARG(QVariant, true)));
-        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        openSignGlowGraph();
+        if (QTest::currentTestFailed())
+            return;
         auto &effects = application->nodeEffects();
-        QVERIFY(effects.addTypesettingGraph(0));
-        QVERIFY(effects.renameGraph(QStringLiteral("Sign glow")));
-        for (const QVariant &node : effects.nodes())
-            effects.removeNode(node.toMap().value(QStringLiteral("id")).toString());
-        const QString chars = effects.addNode(QStringLiteral("units.for_each"), 0, 0);
-        const QString source = effects.addNode(QStringLiteral("units.source_tags"), 0, 220);
-        const QString peaks = effects.addNode(QStringLiteral("audio.peaks"), 0, 520);
-        const QString glow = effects.addNode(QStringLiteral("tags.tags"), 300, 180);
-        const QString build = effects.addNode(QStringLiteral("output.build"), 600, 0);
-        const QString output = effects.addNode(QStringLiteral("output.emit"), 900, 0);
-        QVERIFY(!chars.isEmpty() && !source.isEmpty() && !peaks.isEmpty() && !glow.isEmpty() && !build.isEmpty()
-                && !output.isEmpty());
-        effects.setField(chars, QStringLiteral("unit"), QStringLiteral("char"));
-        effects.setField(chars, QStringLiteral("skip_blank"), false);
-        const auto row = [](const char *tag, const QVariant &value, bool input) {
-            return QVariantMap{{QStringLiteral("tag"), QLatin1String(tag)}, {QStringLiteral("value"), value},
-                               {QStringLiteral("input"), input}};
-        };
-        effects.setField(glow, QStringLiteral("tags"),
-                         QVariantList{row("pos", QVariantList{0, 0}, true), row("c", QStringLiteral("#FFFFFF"), true), row("blur", 2, false),
-                                      row("bord", 4, false), row("shad", 0, true)});
-        QVERIFY(effects.connectPorts(chars, QStringLiteral("units"), build, QStringLiteral("units")).isEmpty());
-        QVERIFY(effects.connectPorts(source, QStringLiteral("position"), glow, QStringLiteral("pos")).isEmpty());
-        QVERIFY(effects.connectPorts(source, QStringLiteral("primary"), glow, QStringLiteral("c")).isEmpty());
-        QVERIFY(effects.connectPorts(peaks, QStringLiteral("level"), glow, QStringLiteral("shad")).isEmpty());
-        QVERIFY(effects.connectPorts(glow, QStringLiteral("tags"), build, QStringLiteral("tags")).isEmpty());
-        QVERIFY(effects.connectPorts(build, QStringLiteral("units"), output, QStringLiteral("units")).isEmpty());
-        effects.commit();
-        effects.useGridSelection();
-        effects.setPreviewOnVideo(true);
-        QTRY_VERIFY_WITH_TIMEOUT(effects.videoPreview(), 20000);
-        effects.setSelection({glow});
-        QTest::qWait(1500);
-        QTest::mouseMove(window, QPoint(1, 1));
         shoot(QStringLiteral("readme"), QStringLiteral("node-effects"));
         shoot(QStringLiteral("node-effects"), QStringLiteral("several-tags"), "nodeInspectorPanel");
         effects.setComparingSource(true);
