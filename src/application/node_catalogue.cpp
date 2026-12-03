@@ -549,6 +549,8 @@ PluginNodes &pluginRegistry()
 
 constexpr std::string_view kPluginPrefix = "plugin:";
 
+thread_local const std::map<std::string, const PluginNode *, std::less<>> *t_held = nullptr;
+
 }
 
 std::string pluginNodeType(std::string_view plugin, std::string_view node)
@@ -591,8 +593,27 @@ std::vector<PluginNode> pluginNodes()
     return out;
 }
 
+PluginNodesHeld::PluginNodesHeld() : m_outer(t_held)
+{
+    if (!m_outer) {
+        PluginNodes &r = pluginRegistry();
+        const std::lock_guard lock(r.mutex);
+        m_byType = r.byType;
+    }
+    t_held = m_outer ? m_outer : &m_byType;
+}
+
+PluginNodesHeld::~PluginNodesHeld()
+{
+    t_held = m_outer;
+}
+
 const PluginNode *pluginNode(std::string_view type)
 {
+    if (t_held) {
+        const auto it = t_held->find(type);
+        return it == t_held->end() ? nullptr : it->second;
+    }
     PluginNodes &r = pluginRegistry();
     const std::lock_guard lock(r.mutex);
     const auto it = r.byType.find(type);

@@ -431,6 +431,7 @@ struct Compiled {
     std::map<int, std::vector<int>> buildLua;
     bool chars = false, furi = false, audio = false;
     std::vector<std::string> emitSignature;
+    std::vector<NodeEffectProblem> problems;
 };
 
 std::string upstreamSignature(const Compiled &c, int node, std::set<int> &seen)
@@ -460,8 +461,15 @@ Compiled compile(const NodeGraph &flat)
         CNode n;
         n.graph = &g;
         const PluginNode *plugin = pluginNode(g.type);
-        n.kind = plugin ? Kind::Lua : kKinds.at(g.type);
-        n.ports = *nodePorts(g);
+        const auto kind = kKinds.find(g.type);
+        auto ports = nodePorts(g);
+        if (!ports || (!plugin && kind == kKinds.end())) {
+            c.problems.push_back({g.id, std::nullopt,
+                                  ports ? "has the unknown type \"" + g.type + "\"" : ports.error().message});
+            return c;
+        }
+        n.kind = plugin ? Kind::Lua : kind->second;
+        n.ports = *std::move(ports);
         for (std::size_t i = 0; i < n.ports.inputs.size(); ++i) {
             const PortSpec &p = n.ports.inputs[i];
             n.inputIndex[p.name] = static_cast<int>(i);
@@ -1950,6 +1958,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
                             const NodeGraph &graph, const NodeEffectOptions &options)
 {
     const auto began = std::chrono::steady_clock::now();
+    const PluginNodesHeld plugins;
     NodeEffectRun run;
     run.name = std::u8string(name);
     run.complete = !options.sources.has_value();
@@ -1972,6 +1981,9 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     if (!run.problems.empty())
         return finish();
     const Compiled compiled = compile(*flattenGraph(graph));
+    run.problems = compiled.problems;
+    if (!run.problems.empty())
+        return finish();
     if (!options.trustLua) {
         for (const int lua : compiled.lua)
             if (!pluginOfNodeType(compiled.nodes[lua].graph->type))
@@ -3050,12 +3062,15 @@ private:
 std::expected<std::vector<TemplateLine>, std::vector<NodeEffectProblem>>
 exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format)
 {
+    const PluginNodesHeld plugins;
     std::vector<NodeEffectProblem> problems;
     for (const GraphProblem &p : validateGraph(graph))
         problems.push_back({p.node, std::nullopt, p.port.empty() ? p.message : p.port + " " + p.message});
     if (!problems.empty())
         return std::unexpected(std::move(problems));
     const Compiled compiled = compile(*flattenGraph(graph));
+    if (!compiled.problems.empty())
+        return std::unexpected(compiled.problems);
     TemplateWriter writer(compiled, name, graph.allStyles, format);
     std::vector<TemplateLine> lines = writer.lines();
     if (!writer.problems.empty())

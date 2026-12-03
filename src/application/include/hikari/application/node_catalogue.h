@@ -79,6 +79,19 @@ std::optional<std::string> pluginOfNodeType(std::string_view type);
 void setPluginNodes(std::vector<PluginNode> nodes, std::map<std::string, std::string> unavailable);
 std::vector<PluginNode> pluginNodes();
 const PluginNode *pluginNode(std::string_view type);
+// While it lives, its thread sees the plugin nodes there were when it was made, so a run
+// validates, flattens and compiles against one set even if plugins change meanwhile.
+class PluginNodesHeld {
+public:
+    PluginNodesHeld();
+    ~PluginNodesHeld();
+    PluginNodesHeld(const PluginNodesHeld &) = delete;
+    PluginNodesHeld &operator=(const PluginNodesHeld &) = delete;
+
+private:
+    std::map<std::string, const PluginNode *, std::less<>> m_byType;
+    const std::map<std::string, const PluginNode *, std::less<>> *m_outer;
+};
 // Why a plugin node type can't run: its plugin is unavailable or not installed.
 std::optional<std::string> pluginNodeProblem(std::string_view type);
 const FieldSpec *fieldSpec(const NodeSpec &spec, std::string_view name);
