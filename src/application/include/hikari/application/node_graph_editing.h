@@ -109,7 +109,7 @@ bool foldsUnwiredOutputs(const GraphNode &node);
 // The fields the node's card shows as rows of their own, in catalogue order.
 std::vector<const FieldSpec *> cardFields(const GraphNode &node);
 
-// Whether the node reads its input or field `name`: Calculate reads only what its operation uses.
+// Whether the node reads its input or field `name` (its FieldSpec::shownWhen holds).
 bool readsInput(const GraphNode &node, std::string_view name);
 // The name the Node panel gives input `name`: Calculate's operation names its inputs ("low", "high").
 std::string_view inputLabel(const GraphNode &node, std::string_view name);

@@ -419,13 +419,13 @@ private slots:
 
     void smallChoicesAreSegmented()
     {
-        const QString random = controller().addNode(QStringLiteral("math.random"), 0, 0);
-        controller().setSelection({random});
+        const QString particles = controller().addNode(QStringLiteral("units.particles"), 0, 0);
+        controller().setSelection({particles});
         showPanel();
-        QQuickItem *line = item(QStringLiteral("nodeFieldChoice_scope_line"));
-        QVERIFY(line);
-        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, line->mapToScene(QPointF(line->width() / 2, line->height() / 2)).toPoint());
-        QTRY_COMPARE(stored(controller(), random, QStringLiteral("scope")).toString(), QStringLiteral("line"));
+        QQuickItem *ellipse = item(QStringLiteral("nodeFieldChoice_area_ellipse"));
+        QVERIFY(ellipse);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, ellipse->mapToScene(QPointF(ellipse->width() / 2, ellipse->height() / 2)).toPoint());
+        QTRY_COMPARE(stored(controller(), particles, QStringLiteral("area")).toString(), QStringLiteral("ellipse"));
     }
 
     void smallChoicesTooWideForThePanelAreAList()
@@ -470,6 +470,30 @@ private slots:
         QVERIFY(longOut->property("truncated").toBool());
         QVERIFY(m_view->rootObject()->property("labelWidth").toReal() <= 125.0);
         QCOMPARE(longOut->property("text").toString(), QStringLiteral("very_long_output_port_name_that_exceeds_the_cap"));
+    }
+
+    void scopeChoicesShowTheirTitlesAsAList()
+    {
+        const QStringList expected{QStringLiteral("The graph\u2019s seed"), QStringLiteral("Each line"),
+                                   QStringLiteral("Each unit"), QStringLiteral("Each piece")};
+        for (const char *type : {"math.random", "units.particles"}) {
+            const QString node = controller().addNode(QString::fromLatin1(type), 0, 0);
+            controller().setSelection({node});
+            showPanel();
+            QTRY_VERIFY(!item(QStringLiteral("nodeFieldChoice_scope_line")));
+            QQuickItem *list = item(QStringLiteral("nodeFieldChoice_scope"));
+            QVERIFY(list);
+            QCOMPARE(list->property("model").toStringList(), expected);
+            QCOMPARE(list->property("currentText").toString(), QStringLiteral("Each piece"));
+            QVERIFY(QMetaObject::invokeMethod(list, "activated", Q_ARG(int, 0)));
+            QTRY_COMPARE(stored(controller(), node, QStringLiteral("scope")).toString(), QStringLiteral("graph"));
+            QTRY_COMPARE(list->property("currentText").toString(), QStringLiteral("The graph\u2019s seed"));
+            QVERIFY(!item(QStringLiteral("nodeField_scopeLabel"))->property("truncated").toBool());
+            QQuickItem *seedRow = item(QStringLiteral("nodeField_seed"));
+            QVERIFY(seedRow);
+            QQuickItem *newSeed = seedRow->findChild<QQuickItem *>(QStringLiteral("nodeNewSeed"));
+            QVERIFY(newSeed && newSeed->isVisible());
+        }
     }
 };
 

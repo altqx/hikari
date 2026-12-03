@@ -54,6 +54,11 @@ ColumnLayout {
     function label(text) {
         return text.charAt(0).toUpperCase() + text.slice(1).replace(/_/g, " ")
     }
+    function choiceText(index, value) {
+        const titles = editor.field.choiceTitles
+        const t = Array.isArray(titles) && index < titles.length ? String(titles[index] ?? "") : ""
+        return t !== "" ? t : editor.label(value)
+    }
     function apply(value) {
         editor.refusal = editor.onCard ? editor.controller.nodeFieldRefusal(editor.node, editor.name, value)
                                        : editor.controller.fieldRefusal(editor.name, value)
@@ -95,7 +100,7 @@ ColumnLayout {
     SegmentedButtons {
         id: segmentProbe
         visible: false
-        choices: editor.segmented ? editor.field.choices.map(c => ({ text: editor.label(c) })) : []
+        choices: editor.segmented ? editor.field.choices.map((c, i) => ({ text: editor.choiceText(i, c) })) : []
     }
 
     RowLayout {
@@ -174,7 +179,7 @@ ColumnLayout {
         }
 
         Item {
-            visible: !editor.port && !editor.onCard && editor.trailWidth > 0 && !(editor.segmented && !editor.segmentsFitBesideTrail)
+            visible: !editor.port && !editor.onCard && editor.trailWidth > 0 && !(editor.segmented && editor.segmentsFit && !editor.segmentsFitBesideTrail)
             implicitWidth: editor.trailWidth
             implicitHeight: editor.controlHeight
             IconToolButton {
@@ -397,7 +402,7 @@ ColumnLayout {
             }
             objectName: "nodeFieldChoice_" + editor.name
             enabled: editor.editable
-            choices: (editor.field.choices ?? []).map(c => ({ text: editor.label(c), name: "nodeFieldChoice_" + editor.name + "_" + c }))
+            choices: (editor.field.choices ?? []).map((c, i) => ({ text: editor.choiceText(i, c), name: "nodeFieldChoice_" + editor.name + "_" + c }))
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
             Accessible.name: editor.title
             Accessible.description: editor.spokenState
@@ -412,7 +417,7 @@ ColumnLayout {
             topPadding: 0
             bottomPadding: 0
             font: editor.labelFont
-            model: editor.field.choices
+            model: editor.field.choiceTitles ?? editor.field.choices
             currentIndex: editor.mixed ? -1 : (editor.field.choices ?? []).indexOf(String(editor.field.value))
             displayText: editor.mixed ? editor.mixedText : currentText
             enabled: editor.editable

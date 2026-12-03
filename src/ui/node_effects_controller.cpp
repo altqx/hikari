@@ -231,7 +231,6 @@ QString stripped(std::u8string_view text)
     return out;
 }
 
-constexpr const char *kRandom = "math.random";
 constexpr const char *kLua = "lua.code";
 constexpr const char *kGroup = "groups.group";
 constexpr int kRecentCount = 5;
@@ -810,7 +809,7 @@ QVariantMap NodeEffectsController::inspector() const
             {QStringLiteral("category"), spec ? nodeCategoryTitle(spec->category) : QString()},
             {QStringLiteral("group"), n->type == kGroup},
             {QStringLiteral("lua"), n->type == kLua},
-            {QStringLiteral("random"), n->type == kRandom},
+            {QStringLiteral("random"), spec && application::fieldSpec(*spec, "seed") != nullptr},
             {QStringLiteral("graphSeed"), m_graph ? qint64(m_graph->seed) : 0},
             {QStringLiteral("fields"), fields},
             {QStringLiteral("inputs"), inputs},

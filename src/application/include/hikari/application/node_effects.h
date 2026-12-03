@@ -42,6 +42,9 @@ struct NodeDrawing {
 // Number, Time and Alpha are doubles.
 using NodeValue = std::variant<double, bool, std::string, NodeColour, NodePoint, NodeTags, NodeDrawing>;
 
+// Rounds a generated time in ms once to centiseconds (whole multiples of 10 ms), truncating towards zero.
+std::int64_t toCentisecondsMs(double ms);
+
 // Runs a Lua node's code in the automation helper, once per Line for all its rows.
 class LuaNodePort {
 public:
