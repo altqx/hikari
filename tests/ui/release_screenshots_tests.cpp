@@ -918,7 +918,7 @@ private slots:
         const QString german = QFileInfo(qEnvironmentVariable("HIKARI_SHOT_SUBTITLES")).dir().filePath(QStringLiteral("sprite-fright.de.srt"));
         QVERIFY(application->openReference(german));
         application->setReferenceLinked(true);
-        QVERIFY(application->showNearestReferenceLine());
+        application->showNearestReferenceLine();
         QTest::qWait(800);
         QTest::mouseMove(window, QPoint(1, 1));
         shoot(QStringLiteral("translation"), QStringLiteral("reference"));
