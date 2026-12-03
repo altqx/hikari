@@ -34233,7 +34233,13 @@ private slots:
         const QString random = effects.addNode(QStringLiteral("math.random"), 0, 320);
         const QString transform = effects.addNode(QStringLiteral("tags.transform"), 260, 320);
         QVERIFY(effects.connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
+        const QString blur = effects.addNode(QStringLiteral("tags.tag"), 0, 480);
+        effects.setField(blur, QStringLiteral("tag"), QStringLiteral("blur"));
+        effects.setField(blur, QStringLiteral("value"), 3);
+        QVERIFY(effects.connectPorts(blur, QStringLiteral("tags"), transform, QStringLiteral("tags")).isEmpty());
+        QVERIFY(effects.connectPorts(transform, QStringLiteral("tags"), QStringLiteral("emit"), QStringLiteral("tags")).isEmpty());
         effects.commit();
+        QTRY_VERIFY(effects.problems().isEmpty());
         effects.setProjectFolder(std::filesystem::path(dir.filePath(QStringLiteral("nodeproject")).toStdU16String()));
         for (const auto &[name, tiers] : {std::pair{QStringLiteral("Sparkle"), QStringList{QStringLiteral("user"), QStringLiteral("project")}},
                                           std::pair{QStringLiteral("Rain"), QStringList{QStringLiteral("user")}},
@@ -38117,14 +38123,14 @@ private slots:
                     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
                     "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
                     "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-                    "Style: Default,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
-                    "Style: Default - Italic,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,-1,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
-                    "Style: Flashback,DejaVu Sans,60,&H00E2F0F4,&H000000FF,&H00402010,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
-                    "Style: Note,DejaVu Sans,44,&H00FFFFFF,&H000000FF,&H00804020,&H80000000,0,-1,0,0,100,100,0,0,1,2,0,8,40,40,40,1\n"
-                    "Style: Sign - Station,DejaVu Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
-                    "Style: Sign - Title,DejaVu Serif,72,&H0080D0FF,&H000000FF,&H00203040,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,8,40,40,40,1\n"
-                    "Style: OP Romaji,DejaVu Sans,52,&H00FFE0FF,&H000000FF,&H00602060,&H80000000,0,0,0,0,100,100,0,0,1,3,1,8,40,40,40,1\n"
-                    "Style: Credits,DejaVu Sans,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,1,40,40,40,1\n"
+                    "Style: Default,Noto Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Default - Italic,Noto Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,-1,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Flashback,Noto Sans,60,&H00E2F0F4,&H000000FF,&H00402010,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,40,1\n"
+                    "Style: Note,Noto Sans,44,&H00FFFFFF,&H000000FF,&H00804020,&H80000000,0,-1,0,0,100,100,0,0,1,2,0,8,40,40,40,1\n"
+                    "Style: Sign - Station,Noto Serif,64,&H00E2F0F4,&H000000FF,&H002B2B2B,&H00000000,-1,0,0,0,112.5,112.5,0.5,0,1,2,0,7,40,40,40,1\n"
+                    "Style: Sign - Title,Noto Serif,72,&H0080D0FF,&H000000FF,&H00203040,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,8,40,40,40,1\n"
+                    "Style: OP Romaji,Noto Sans,52,&H00FFE0FF,&H000000FF,&H00602060,&H80000000,0,0,0,0,100,100,0,0,1,3,1,8,40,40,40,1\n"
+                    "Style: Credits,Noto Sans,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,1,40,40,40,1\n"
                     "Style: Karaoke,Hikari Missing Sans,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,8,40,40,40,1\n"
                     "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
                     "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n"
