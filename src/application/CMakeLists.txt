@@ -18,16 +18,31 @@ target_sources(hikari_application PRIVATE karaoke_presets.cpp include/hikari/app
     plugin_content.cpp include/hikari/application/plugin_content.h)
 target_sources(hikari_application PRIVATE karaoke_templates.cpp include/hikari/application/karaoke_templates.h)
 target_sources(hikari_application PRIVATE karaoke_syllables.cpp include/hikari/application/karaoke_syllables.h)
+set(hikari_node_export_runtime_h "${CMAKE_CURRENT_BINARY_DIR}/node_export_runtime.h")
+add_custom_command(
+    OUTPUT "${hikari_node_export_runtime_h}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/node_export_runtime.lua"
+        "-DDST=${hikari_node_export_runtime_h}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_lua_runtime.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/node_export_runtime.lua"
+        "${CMAKE_CURRENT_SOURCE_DIR}/embed_lua_runtime.cmake"
+    COMMENT "Embedding node_export_runtime.lua"
+)
 target_sources(hikari_application PRIVATE node_catalogue.cpp node_tags.cpp node_graph.cpp node_graph_library.cpp node_validation.cpp karaoke_layout.cpp node_graph_editing.cpp node_graph_presets.cpp
-    include/hikari/application/karaoke_layout.h node_effects.cpp include/hikari/application/node_catalogue.h
+    include/hikari/application/karaoke_layout.h node_effects.cpp node_export.cpp node_effects_internal.h
+    "${hikari_node_export_runtime_h}"
+    include/hikari/application/node_catalogue.h
     include/hikari/application/node_tags.h
     include/hikari/application/node_graph.h include/hikari/application/node_graph_library.h
     include/hikari/application/node_effects.h include/hikari/application/node_graph_editing.h node_math.cpp include/hikari/application/node_math.h
     node_random.cpp include/hikari/application/node_random.h)
+target_include_directories(hikari_application PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(hikari_application PRIVATE typesetting_line.cpp include/hikari/application/typesetting_line.h
     typesetting_graphs.cpp include/hikari/application/typesetting_graphs.h)
 # Generated Lines must be byte-identical on every platform.
-set_source_files_properties(karaoke_layout.cpp node_effects.cpp node_math.cpp node_random.cpp typesetting_line.cpp PROPERTIES COMPILE_OPTIONS
+set_source_files_properties(karaoke_layout.cpp node_effects.cpp node_export.cpp node_math.cpp node_random.cpp typesetting_line.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off>;$<$<CXX_COMPILER_ID:MSVC>:/fp:precise>")
 target_sources(hikari_application PRIVATE shape_yutils.cpp shape_geometry.cpp include/hikari/application/shape_kernel.h)
 target_link_libraries(hikari_application PRIVATE Hikari::clipper2)

@@ -1680,12 +1680,12 @@ TEST(NodeEffectExport, NodesWithoutATemplateFormBlockTheExportByName)
 {
     EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
         {"id": "syl", "type": "units.for_each"},
-        {"id": "dice", "type": "math.random", "fields": {"max": 10}},
-        {"id": "blur", "type": "tags.tag", "fields": {"tag": "blur"}},
+        {"id": "grad", "type": "colours.gradient"},
+        {"id": "c", "type": "tags.tag", "fields": {"tag": "1c"}},
         {"id": "emit", "type": "output.emit"}],
-      "wires": [{"from": "dice.value", "to": "blur.value"}, {"from": "blur.tags", "to": "emit.tags"},
+      "wires": [{"from": "grad.colour", "to": "c.colour"}, {"from": "c.tags", "to": "emit.tags"},
                 {"from": "syl.units", "to": "emit.units"}]})"),
-              std::vector<std::string>{"dice"});
+              std::vector<std::string>{"grad"});
     EXPECT_EQ(blockersOf(R"({"format": 1, "nodes": [
         {"id": "syl", "type": "units.for_each"},
         {"id": "info", "type": "units.info"},
@@ -1714,9 +1714,9 @@ TEST(NodeEffectExport, AudioPeaksBlockTheExport)
     EXPECT_EQ(lines.error().front().message, "reads the audio, which the templater can't");
 }
 
-TEST(NodeEffectExport, StripsCopiesAndParticlesBlockTheExport)
+TEST(NodeEffectExport, StripsCopiesAndDynamicParticlesBlockTheExport)
 {
-    for (const std::string type : {"units.clip_gradient", "units.array", "units.particles"}) {
+    for (const std::string type : {"units.clip_gradient", "units.array"}) {
         SCOPED_TRACE(type);
         const auto lines = exportTemplateLines(graphOf(R"({"format": 1, "nodes": [
             {"id": "syl", "type": "units.for_each"},
@@ -1729,6 +1729,18 @@ TEST(NodeEffectExport, StripsCopiesAndParticlesBlockTheExport)
         EXPECT_EQ(lines.error().front().node, "many");
         EXPECT_NE(lines.error().front().message.find("which"), std::string::npos);
     }
+    const auto dynamicParticles = exportTemplateLines(graphOf(R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "info", "type": "units.info"},
+        {"id": "many", "type": "units.particles"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "many.units"}, {"from": "info.i", "to": "many.count"},
+                {"from": "many.units", "to": "emit.units"}]})"),
+                                                      u8"g");
+    ASSERT_FALSE(dynamicParticles.has_value());
+    ASSERT_EQ(dynamicParticles.error().size(), 1u);
+    EXPECT_EQ(dynamicParticles.error().front().node, "many");
+    EXPECT_NE(dynamicParticles.error().front().message.find("constant whole number"), std::string::npos);
 }
 
 TEST(NodeEffectExport, ExportAddsTheTemplateLinesAfterTheGraphInOneStep)
@@ -2365,7 +2377,10 @@ TEST(NodeEffects, RandomGraphScopeMatchesAcrossLinesAndChangesWithSeed)
     EXPECT_EQ(sizes.size(), 1u);
     const auto differentSeed = runOn(graphWith(8, "graph"));
     EXPECT_NE(sizeOf(differentSeed.front()), *sizes.begin());
-    EXPECT_FALSE(exportTemplateLines(graphOf(graphWith(7, "graph")), u8"g").has_value());
+    const auto exported = exportTemplateLines(graphOf(graphWith(7, "graph")), u8"g");
+    ASSERT_TRUE(exported.has_value());
+    ASSERT_EQ(exported->size(), 2u);
+    EXPECT_EQ(exported->front().effect, u8"code once");
 }
 
 TEST(NodeEffectsParticles, ScopeControlsWhetherLinesUnitsAndRepeatsShareParticles)

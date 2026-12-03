@@ -454,13 +454,13 @@ private slots:
         });
         QCOMPARE(templates, 2);
 
-        const QString random = controller().addNode(QStringLiteral("math.random"), 40, 40);
-        QVERIFY(controller().connectPorts(random, QStringLiteral("value"), QStringLiteral("place"), QStringLiteral("b")).isEmpty());
+        const QString peaks = controller().addNode(QStringLiteral("audio.peaks"), 40, 40);
+        QVERIFY(controller().connectPorts(peaks, QStringLiteral("level"), QStringLiteral("place"), QStringLiteral("b")).isEmpty());
         const std::size_t edited = m_session->historySize();
         const QVariantList blockers = controller().exportAsTemplate(false);
         QCOMPARE(blockers.size(), 1);
-        QCOMPARE(blockers.front().toMap().value(QStringLiteral("node")).toString(), random);
-        QCOMPARE(blockers.front().toMap().value(QStringLiteral("viewNode")).toString(), random);
+        QCOMPARE(blockers.front().toMap().value(QStringLiteral("node")).toString(), peaks);
+        QCOMPARE(blockers.front().toMap().value(QStringLiteral("viewNode")).toString(), peaks);
         QCOMPARE(m_session->historySize(), edited + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Edit graph"));
     }
