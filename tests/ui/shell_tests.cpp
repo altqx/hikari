@@ -16203,7 +16203,12 @@ private slots:
         };
         main->resize(1280, 800);
         const QString path = writeFile(dir, "episode-03.ass",
-                                       "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[Events]\n"
+                                       "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n"
+                                       "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+                                       "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, "
+                                       "Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                                       "Style: Default,Noto Sans,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,"
+                                       "100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\n"
                                        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
                                        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello Mei world\n"
                                        "Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,The good {\\i1}text{\\i0}\n"
@@ -25866,6 +25871,37 @@ private slots:
         QCOMPARE(application->settingsStore()->text("workspace.gettingStarted"), QStringLiteral("done"));
         QTRY_VERIFY(named("settingsDialog") && named("settingsDialog")->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(named("settingsDialog"), "close"));
+    }
+
+    void gettingStartedNewUserScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        const LegacyHere noLegacy({});
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        restartWithSpelling(home.path(), false, {}, true);
+        QTRY_VERIFY(gettingStarted()->property("visible").toBool());
+        auto *dialog = qobject_cast<QQuickWindow *>(gettingStarted());
+        QVERIFY(dialog);
+        const QStringList pages = gettingStarted()->property("pages").toStringList();
+        QVERIFY(!pages.contains(QStringLiteral("import")));
+        dialog->resize(860, 600);
+        for (const QString &theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
+            setupPut("appearance.followSystem", false);
+            setupPut("appearance.theme", theme);
+            for (const QString &page : {QStringLiteral("look"), QStringLiteral("media"), QStringLiteral("updates")}) {
+                QVERIFY(QMetaObject::invokeMethod(gettingStarted(), "goTo", Q_ARG(QVariant, int(pages.indexOf(page)))));
+                QTRY_COMPARE(setupPage(), page);
+                QTest::qWait(400);
+                QVERIFY(dialog->grabWindow().save(out + QStringLiteral("/getting-started-new-%1-%2.png").arg(page, theme)));
+            }
+        }
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QTRY_VERIFY(!gettingStarted()->property("visible").toBool());
+        restartWith(app::Application::Options());
     }
 
     void gettingStartedScreenshots()

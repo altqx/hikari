@@ -433,6 +433,7 @@ add_dependencies(hikari_ui_crash_report_tests hikari_crash_probe)
 hikari_add_qttest(hikari_ui_crash_report_session_tests SOURCES crash_report_session_tests.cpp
     LIBRARIES hikari_composition KDAB::kddockwidgets Qt6::QuickTest)
 target_include_directories(hikari_ui_crash_report_session_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
+target_compile_definitions(hikari_ui_crash_report_session_tests PRIVATE HIKARI_VERSION="${HIKARI_VERSION}")
 hikari_add_qttest(hikari_ui_analytics_session_tests SOURCES analytics_session_tests.cpp
     LIBRARIES hikari_composition KDAB::kddockwidgets Qt6::QuickTest)
 target_include_directories(hikari_ui_analytics_session_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
