@@ -934,7 +934,7 @@ private slots:
         openKaraokeSong();
         QVERIFY(loadTemplater());
         applyLayout("Karaoke");
-        QTRY_VERIFY_WITH_TIMEOUT(!application->templateEditor().templates().isEmpty(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(application->templateEditor().available(), 20000);
         QTest::qWait(500);
         shoot(QStringLiteral("customize"), QStringLiteral("karaoke-layout"));
     }
