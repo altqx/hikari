@@ -3,6 +3,7 @@
 
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
+#include "hikari/application/node_catalogue.h"
 #include "hikari/application/node_math.h"
 #include "hikari/application/node_random.h"
 #include "hikari/application/node_tags.h"
@@ -922,12 +923,15 @@ private:
 std::expected<std::vector<TemplateLine>, std::vector<NodeEffectProblem>>
 exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format)
 {
+    const PluginNodesHeld plugins;
     std::vector<NodeEffectProblem> problems;
     for (const GraphProblem &p : validateGraph(graph))
         problems.push_back({p.node, std::nullopt, p.port.empty() ? p.message : p.port + " " + p.message});
     if (!problems.empty())
         return std::unexpected(std::move(problems));
     const Compiled compiled = compile(*flattenGraph(graph));
+    if (!compiled.problems.empty())
+        return std::unexpected(compiled.problems);
     TemplateWriter writer(compiled, name, graph.allStyles, format);
     std::vector<TemplateLine> lines = writer.lines();
     if (!writer.problems.empty())

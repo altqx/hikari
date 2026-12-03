@@ -284,8 +284,15 @@ Compiled compile(const NodeGraph &flat)
         CNode n;
         n.graph = &g;
         const PluginNode *plugin = pluginNode(g.type);
-        n.kind = plugin ? Kind::Lua : kKinds.at(g.type);
-        n.ports = *nodePorts(g);
+        const auto kind = kKinds.find(g.type);
+        auto ports = nodePorts(g);
+        if (!ports || (!plugin && kind == kKinds.end())) {
+            c.problems.push_back({g.id, std::nullopt,
+                                  ports ? "has the unknown type \"" + g.type + "\"" : ports.error().message});
+            return c;
+        }
+        n.kind = plugin ? Kind::Lua : kind->second;
+        n.ports = *std::move(ports);
         for (std::size_t i = 0; i < n.ports.inputs.size(); ++i) {
             const PortSpec &p = n.ports.inputs[i];
             n.inputIndex[p.name] = static_cast<int>(i);
@@ -1906,6 +1913,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
                             const NodeGraph &graph, const NodeEffectOptions &options)
 {
     const auto began = std::chrono::steady_clock::now();
+    const PluginNodesHeld plugins;
     NodeEffectRun run;
     run.name = std::u8string(name);
     run.complete = !options.sources.has_value();
@@ -1928,6 +1936,9 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     if (!run.problems.empty())
         return finish();
     const Compiled compiled = compile(*flattenGraph(graph));
+    run.problems = compiled.problems;
+    if (!run.problems.empty())
+        return finish();
     if (!options.trustLua) {
         for (const int lua : compiled.lua)
             if (!pluginOfNodeType(compiled.nodes[lua].graph->type))

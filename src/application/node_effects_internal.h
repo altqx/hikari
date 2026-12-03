@@ -64,6 +64,7 @@ struct Compiled {
     std::map<int, std::vector<int>> buildLua;
     bool chars = false, furi = false, audio = false;
     std::vector<std::string> emitSignature;
+    std::vector<NodeEffectProblem> problems;
 };
 
 Compiled compile(const NodeGraph &flat);
