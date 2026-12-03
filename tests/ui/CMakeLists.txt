@@ -385,7 +385,10 @@ hikari_add_qttest(hikari_ui_file_layouts_tests SOURCES file_layouts_tests.cpp
           positions=aPanelPositionTheEngineCannotReadIsRefused places=aWindowPlaceNoWindowCanHaveIsRefused recovery=aRecoveredCopyKeepsItsArrangement)
 target_include_directories(hikari_ui_file_layouts_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 hikari_add_qttest(hikari_ui_translation_preset_tests SOURCES translation_preset_tests.cpp
-    LIBRARIES hikari_composition KDAB::kddockwidgets)
+    LIBRARIES hikari_composition KDAB::kddockwidgets
+    PARTS modes tabs=tabCrossesFromTheOriginalToTheTranslation grid=anUntranslatedLineNamesPasteAll
+          focus=movingTagsFocusRaisesTheLineEditorTab)
+target_include_directories(hikari_ui_translation_preset_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 hikari_add_qttest(hikari_ui_typesetting_preset_tests SOURCES typesetting_preset_tests.cpp
     LIBRARIES hikari_composition KDAB::kddockwidgets)
 hikari_add_qttest(hikari_ui_export_dialog_tests SOURCES export_dialog_tests.cpp
