@@ -52,11 +52,11 @@ std::string formatNumber(double v)
     v = std::floor(v * 1000.0 + 0.5) / 1000.0;
     if (v == 0.0)
         v = 0.0;
-    char buf[64];
-    const auto [ptr, ec] = std::to_chars(buf, buf + sizeof buf, v);
+    std::array<char, 64> buf;
+    const auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), v);
     if (ec != std::errc{})
         return "0";
-    return std::string(buf, static_cast<std::size_t>(ptr - buf));
+    return std::string(buf.data(), static_cast<std::size_t>(ptr - buf.data()));
 }
 
 std::string hexByte(int v)
