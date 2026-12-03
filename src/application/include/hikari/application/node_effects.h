@@ -45,6 +45,10 @@ using NodeValue = std::variant<double, bool, std::string, NodeColour, NodePoint,
 // Rounds a generated time in ms once to centiseconds (whole multiples of 10 ms), truncating towards zero.
 std::int64_t toCentisecondsMs(double ms);
 
+class LuaNodePort;
+// Checks that a tags.move `path_expression` compiles in the node Lua helper without running it.
+std::optional<std::string> checkMovePathExpression(LuaNodePort *lua, std::string_view expression);
+
 // Runs a Lua node's code in the automation helper, once per Line for all its rows.
 class LuaNodePort {
 public:

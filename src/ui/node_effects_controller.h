@@ -425,6 +425,7 @@ private:
     SessionSource m_sessionSource;
     QPointer<TemplateEditorController> m_trustOwner;
     LuaNodesSource m_luaNodes;
+    mutable std::optional<std::pair<std::string, std::optional<std::string>>> m_checkedMoveExpr;
     AudioSource m_audio;
     GlyphsSource m_glyphs;
     UrlOpener m_openUrl;
