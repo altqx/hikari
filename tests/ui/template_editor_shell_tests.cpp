@@ -697,7 +697,8 @@ private slots:
         shoot(QStringLiteral("trust"));
         editor().trustDocument();
         QTRY_VERIFY_WITH_TIMEOUT(editor().videoPreview(), 20'000);
-        QTest::qWait(800);
+        application->video().showFrameAt(qRound(2.0 * 23.976));
+        QTest::qWait(1500);
         for (const char *code : {"light", "dark"}) {
             settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
             QTest::qWait(400);

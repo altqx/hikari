@@ -41384,7 +41384,8 @@ private slots:
             }
             const int height = window->height();
             showSettingsPage("updates");
-            window->resize(window->width(), 1000);
+            window->resize(window->width(), 1150);
+            showSettingsPage("updates");
             shoot(window, QStringLiteral("pf1-updates-tall-%1.png").arg(code));
             window->resize(window->width(), height);
             auto *search = dialogItem("settingsDialog", "hotkeySearch");
