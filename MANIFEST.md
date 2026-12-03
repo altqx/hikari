@@ -1,6 +1,6 @@
 # Release screenshots for beta.6 (#1253)
 
-Taken on akari (hikari-runner container, xvfb 1920×1200) from `w9-ds-1253`, main 1f8218659 plus the new release-screenshot cases. Every function ran alone with a fresh XDG profile; each file is `<site page>/<name>-<theme>.png`, ready to convert to the site's `.webp`.
+Taken on akari (hikari-runner container, xvfb 1920×1200) from `w9-ds-1253b` (main 99358d0ce plus PR 2's cases), built with `HIKARI_VERSION_SUFFIX=beta.6`, so every version reads 0.1.0-beta.6. Every function ran alone with a fresh XDG profile; each file is `<site page>/<name>-<theme>.png`, ready to convert to the site's `.webp`.
 
 Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons TimedText subtitles (CC BY-SA 4.0) where #1253's credit list says so. Ray MV is in `karaoke/*`, `customize/karaoke-layout` and `home/node-effects` only: site use only, credit "Subtitles: Jibrill".
 
@@ -36,9 +36,9 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 | customize/settings-general | hikari_ui_shell_tests | settingsWindowScreenshots | pf1-general-<theme> |
 | customize/settings-hotkeys | hikari_ui_shell_tests | settingsWindowScreenshots | pf1-hotkeys-<theme> |
 | customize/view-menu | hikari_ui_saved_layouts_tests | surfaceScreenshots | view-menu-<theme> |
-| get-started/getting-started-look | hikari_ui_shell_tests | gettingStartedScreenshots | getting-started-look-<theme> |
-| get-started/getting-started-media | hikari_ui_shell_tests | gettingStartedScreenshots | getting-started-media-<theme> |
-| get-started/getting-started-updates | hikari_ui_shell_tests | gettingStartedScreenshots | getting-started-updates-<theme> |
+| get-started/getting-started-look | hikari_ui_shell_tests | gettingStartedNewUserScreenshots | getting-started-new-look-<theme> |
+| get-started/getting-started-media | hikari_ui_shell_tests | gettingStartedNewUserScreenshots | getting-started-new-media-<theme> |
+| get-started/getting-started-updates | hikari_ui_shell_tests | gettingStartedNewUserScreenshots | getting-started-new-updates-<theme> |
 | get-started/text-field-menu | hikari_ui_shell_tests | contextMenuScreenshots | menu-text-field-<theme> |
 | help/crash-report | hikari_ui_crash_report_session_tests | crashWindowSendsOnlyOnSendReport | crash-report-<theme> |
 | help/freeze-report | hikari_ui_crash_report_session_tests | freezeNoticeOpensReportAFreeze | freeze-report-<theme> |
@@ -84,6 +84,11 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 | karaoke/furigana-video | release_screenshots_tests | karaokeFuriganaOnRayMv | karaoke/furigana-video-<theme> |
 | karaoke/karaoke-mode | release_screenshots_tests | karaokeKaraokeModeOnRayMv | karaoke/karaoke-mode-<theme> |
 | translation/translation-mode | release_screenshots_tests | translationTranslationMode | translation/translation-mode-<theme> |
+| customize/layouts-still | release_screenshots_tests | customizeLayoutsStillOnRayMv | customize/layouts-still-<theme> |
+| karaoke/render-cost | release_screenshots_tests | karaokeRenderCostOnRayMv | karaoke/render-cost-<theme> (video panel) |
+| karaoke/template-video | release_screenshots_tests | karaokeTemplaterOnRayMv | karaoke/template-video-<theme> (video panel, before Apply) |
+| translation/reference | release_screenshots_tests | translationReference | translation/reference-<theme> (whole window; Sprite Fright English with the German .srt as reference) |
+| typesetting/perspective | release_screenshots_tests | homeTypesetting | typesetting/perspective-<theme> (video panel) |
 | customize/themes | release_screenshots_tests | getStartedTour | customize/themes (one image, four themes) |
 | home/hero | release_screenshots_tests | home* | the README tile, same crop (out/w9ds/readme.py) |
 | home/ai-review | release_screenshots_tests | home* | the README tile, same crop (out/w9ds/readme.py) |
@@ -93,16 +98,15 @@ Footage: Sprite Fright (CC BY 4.0, Blender Foundation) and its Wikimedia Commons
 | home/projects | release_screenshots_tests | home* | the README tile, same crop (out/w9ds/readme.py) |
 | home/typesetting | release_screenshots_tests | home* | the README tile, same crop (out/w9ds/readme.py) |
 | home/windows | release_screenshots_tests | home* | the README tile, same crop (out/w9ds/readme.py) |
-| home/node-effects | release_screenshots_tests | homeNodeEffectsOnRayMv | home/node-effects crop 0,62–1600,731 → 1200×502 |
+| home/node-effects | release_screenshots_tests | homeNodeEffectsMode | readme/node-effects crop 0,62–1600,731 → 1200×502 (Sprite Fright) |
 
-**Cropped like beta.4** (temp paths and toasts left out): customize/layout-menu 700×400, automation/help-open-user-folder 640×290, automation/automation-menu 860×480, automation/repeat-menu 700×330, all from the top left.
+**Cropped like beta.4** (temp paths and toasts left out): customize/layout-menu 700×400, automation/help-open-user-folder 640×290, automation/automation-menu 860×480, automation/repeat-menu 700×330, all from the top left; customize/hotkey-capture cropped to the dialog (20,6–332,252).
 
-**Not taken here (PR 2):** automation/dependencycontrol-update, customize/layouts-still, karaoke/render-cost, karaoke/template-video, translation/reference, typesetting/perspective.
+**Not taken:** automation/dependencycontrol-update keeps its beta.4 picture: DependencyControl installs only from its GitHub feed, and the shot runner has no network (#1640).
 
 **Notes for the site thread:**
-- help/report-issue-* shows "HikariSub 0.1.0-beta.1" from the test's fixture version.
-- get-started/getting-started-* shows 9 page dots (the test's run includes the legacy-import page); the site's beta.4 copies showed 8.
-- typesetting/font-collector reports 0 fonts found: the test's fixture has no fonts installed.
+- basics/style-manager shows one missing-font warning on purpose: the built-in Default catalogue's Garamond, which is the app's own default.
+- Ray MV pictures (karaoke/*, customize/karaoke-layout, customize/layouts-still) are for the site only.
 
 `node-effects/`: the extra node-effects pairs (README window, Several tags in the Node panel, Compare on the video, the warnings pill).
 

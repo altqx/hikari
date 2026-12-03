@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 root = Path(sys.argv[1])
-shots, gated, readme, dest = root / "shots", root / "gated", root / "w9ds/readme", root / "site"
+shots, gated, readme, dest = root / "shots", root / "gated", root / "w9ds/readme2", root / "site"
 
 GATED = {
     "automation/automation-card": "automation-card",
@@ -38,9 +38,9 @@ GATED = {
     "customize/settings-general": "pf1-general",
     "customize/settings-hotkeys": "pf1-hotkeys",
     "customize/view-menu": "view-menu",
-    "get-started/getting-started-look": "getting-started-look",
-    "get-started/getting-started-media": "getting-started-media",
-    "get-started/getting-started-updates": "getting-started-updates",
+    "get-started/getting-started-look": "getting-started-new-look",
+    "get-started/getting-started-media": "getting-started-new-media",
+    "get-started/getting-started-updates": "getting-started-new-updates",
     "get-started/text-field-menu": "menu-text-field",
     "help/crash-report": "crash-report",
     "help/freeze-report": "freeze-report",
@@ -89,6 +89,11 @@ RELEASE = {
     "karaoke/furigana-video": "karaoke/furigana-video",
     "karaoke/karaoke-mode": "karaoke/karaoke-mode",
     "translation/translation-mode": "translation/translation-mode",
+    "customize/layouts-still": "customize/layouts-still",
+    "karaoke/render-cost": "karaoke/render-cost",
+    "karaoke/template-video": "karaoke/template-video",
+    "translation/reference": "translation/reference",
+    "typesetting/perspective": "typesetting/perspective",
 }
 
 HOME_FROM_README = ["hero", "ai-review", "checking", "motion-tracking", "plugins", "projects", "typesetting", "windows"]
@@ -116,12 +121,13 @@ for name in HOME_FROM_README:
     for theme in ("light", "dark"):
         Image.open(readme / f"{name}-{theme}.webp").save(dest / f"home/{name}-{theme}.png")
 for theme in ("light", "dark"):
-    Image.open(shots / f"home/node-effects-{theme}.png").convert("RGB").crop((0, 62, 1600, 731)).resize(
+    Image.open(shots / f"readme/node-effects-{theme}.png").convert("RGB").crop((0, 62, 1600, 731)).resize(
         (1200, 502), Image.LANCZOS).save(dest / f"home/node-effects-{theme}.png")
 CROPS = {"customize/layout-menu": (700, 400), "automation/help-open-user-folder": (640, 290),
-         "automation/automation-menu": (860, 480), "automation/repeat-menu": (700, 330)}
-for site, (w, h) in CROPS.items():
+         "automation/automation-menu": (860, 480), "automation/repeat-menu": (700, 330),
+         "customize/hotkey-capture": (20, 6, 332, 252)}
+for site, size in CROPS.items():
     for theme in ("light", "dark"):
         path = dest / f"{site}-{theme}.png"
-        Image.open(path).crop((0, 0, w, h)).save(path)
+        Image.open(path).crop(size if len(size) == 4 else (0, 0, *size)).save(path)
 print(len(list(dest.rglob("*.png"))))

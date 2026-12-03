@@ -58,7 +58,7 @@ def tile(name, theme):
         case "ai-review":
             return load(f"home/ai-review-window-{theme}.png").crop((0, 62, 1920, 865)).resize((1200, 502), Image.LANCZOS)
         case "plugins":
-            return load(f"home/plugins-window-{theme}.png").crop((0, 0, 1200, 502))
+            return load(f"home/plugins-window-{theme}.png").crop((0, 24, 1200, 526))
         case "windows":
             return windows(theme)
     raise ValueError(name)
