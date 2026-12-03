@@ -16240,6 +16240,7 @@ private slots:
             collector.changeOptions(0, false);
             QVERIFY(QMetaObject::invokeMethod(root, "openFontCollector"));
             auto *fonts = shown("fontCollectorDialog");
+            dialogItem("fontCollectorDialog", "fontCollectorPath")->setProperty("text", QString());
             QVERIFY(QMetaObject::invokeMethod(dialogItem("fontCollectorDialog", "fontCollectorStart"), "click"));
             QVERIFY(collector.waitIdle());
             save(fonts, QStringLiteral("font-collector-check-") + code);
