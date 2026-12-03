@@ -1,6 +1,8 @@
 #include "hikari/application/node_effects.h"
 #include "hikari/application/node_tags.h"
 
+#include "node_effects_build.h"
+
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
 #include "hikari/application/macro_transaction.h"
@@ -75,7 +77,7 @@ int lineAlignment(const karaoke_layout::Line &line, const karaoke_layout::StyleI
 
 enum class Kind {
     ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, Number, Text, Colour, Point, Choose, Calculate, Compare, Progress, Random,
-    Retime, Stagger, Tag, Tags, Move, Fade, Transform, Gradient, Shape, TextShape, CombineShapes, AudioPeaks, Join, Emit, Lua
+    Retime, Stagger, Tag, Tags, Move, Fade, Transform, Gradient, Shape, TextShape, CombineShapes, AudioPeaks, Join, Build, Emit, Lua
 };
 
 const std::map<std::string, Kind, std::less<>> kKinds{
@@ -90,7 +92,8 @@ const std::map<std::string, Kind, std::less<>> kKinds{
     {"tags.transform", Kind::Transform}, {"colours.gradient", Kind::Gradient}, {"drawings.shape", Kind::Shape},
     {"drawings.text", Kind::TextShape}, {"drawings.combine", Kind::CombineShapes},
     {"audio.peaks", Kind::AudioPeaks},
-    {"text.join", Kind::Join},         {"output.emit", Kind::Emit},        {"lua.code", Kind::Lua}};
+    {"text.join", Kind::Join},         {"output.build", Kind::Build},      {"output.emit", Kind::Emit},
+    {"lua.code", Kind::Lua}};
 
 enum class Level { Constant, Line, Element };
 
@@ -424,6 +427,7 @@ struct Compiled {
     std::vector<int> emits;
     std::vector<int> lua;
     std::vector<std::vector<int>> emitLua;
+    std::map<int, std::vector<int>> buildLua;
     bool chars = false, furi = false, audio = false;
     std::vector<std::string> emitSignature;
 };
@@ -567,6 +571,11 @@ Compiled compile(const NodeGraph &flat)
         case Kind::Join:
             n.mode = text("unit_text");
             break;
+        case Kind::Build:
+            n.mode = text("per");
+            n.text = text("scope");
+            n.number = nodeField(g, "seed").asNumber();
+            break;
         case Kind::Emit:
             n.mode = text("unit_text");
             n.number = nodeField(g, "order").asNumber();
@@ -594,6 +603,8 @@ Compiled compile(const NodeGraph &flat)
             return;
         state[i] = 1;
         CNode &n = c.nodes[i];
+        if (n.kind == Kind::Build)
+            n.level = Level::Element;
         Level l = Level::Constant;
         for (const CNode::Input &in : n.inputs)
             if (in.node != kUnwired) {
@@ -614,6 +625,7 @@ Compiled compile(const NodeGraph &flat)
         case Kind::Retime:
         case Kind::Lua:
         case Kind::TextShape:
+        case Kind::Build:
             l = Level::Element;
             break;
         case Kind::Random:
@@ -638,22 +650,34 @@ Compiled compile(const NodeGraph &flat)
     }
     std::stable_sort(c.emits.begin(), c.emits.end(),
                      [&](int a, int b) { return c.nodes[a].number < c.nodes[b].number; });
+    const auto collectLua = [&](int start, bool fromBuild) {
+        std::vector<int> lua;
+        std::set<int> visited;
+        std::function<void(int)> walk = [&](int i) {
+            if (!visited.insert(i).second)
+                return;
+            if (i != start && c.nodes[i].kind == Kind::Build)
+                return;
+            const CNode &n = c.nodes[i];
+            for (std::size_t k = 0; k < n.inputs.size(); ++k) {
+                if (fromBuild && i == start && n.ports.inputs[k].name == "units")
+                    continue;
+                if (n.inputs[k].node != kUnwired)
+                    walk(n.inputs[k].node);
+            }
+            if (n.kind == Kind::Lua)
+                lua.push_back(i);
+        };
+        walk(start);
+        return lua;
+    };
+    for (std::size_t i = 0; i < c.nodes.size(); ++i)
+        if (c.nodes[i].kind == Kind::Build)
+            c.buildLua.emplace(static_cast<int>(i), collectLua(static_cast<int>(i), true));
     for (const int e : c.emits) {
         std::set<int> seen;
         c.emitSignature.push_back(upstreamSignature(c, e, seen));
-        std::vector<int> lua;
-        std::set<int> visited;
-        std::function<void(int)> collect = [&](int i) {
-            if (!visited.insert(i).second)
-                return;
-            for (const CNode::Input &in : c.nodes[i].inputs)
-                if (in.node != kUnwired)
-                    collect(in.node);
-            if (c.nodes[i].kind == Kind::Lua)
-                lua.push_back(i);
-        };
-        collect(e);
-        c.emitLua.push_back(std::move(lua));
+        c.emitLua.push_back(collectLua(e, false));
     }
     return c;
 }
@@ -672,6 +696,9 @@ struct Element {
     int index = 1, count = 1;
     std::vector<Loop> loops;
     const Unit *timed = nullptr;
+    const node_build::BuiltLine *built = nullptr;
+    int pieceOwner = kUnwired;
+    std::optional<std::pair<double, double>> pieceSpan;
 };
 
 using Memo = std::vector<std::optional<NodeValue>>;
@@ -757,6 +784,8 @@ private:
             }
             return all;
         }
+        if (n.kind == Kind::Build)
+            return build(node);
         const int parent = n.inputs[n.in("units")].node;
         for (const Element &p : expand(parent)) {
             if (n.kind == Kind::InlineFx) {
@@ -971,7 +1000,8 @@ private:
 
     std::uint64_t seeded(const CNode &n, const Element &e, std::string_view scopeName) const
     {
-        const node_random::Scope scope = node_random::scope(scopeName).value_or(node_random::Scope::Element);
+        const node_random::Scope baseScope = node_random::scope(scopeName).value_or(node_random::Scope::Element);
+        const node_random::Scope scope = node_build::effectiveScope(baseScope, m_seedCtx);
         std::vector<std::pair<int, int>> loops;
         if (scope == node_random::Scope::Element) {
             loops.reserve(e.loops.size());
@@ -980,8 +1010,8 @@ private:
         }
         const node_random::Place place{m_line.macro.startMs, m_line.macro.text, static_cast<int>(e.kind),
                                        e.syl, e.ch, e.furi, loops};
-        return node_random::seed(scope, place, static_cast<std::uint64_t>(m_seed), static_cast<int>(n.number),
-                                 n.graph->id);
+        return node_random::seed(scope, place, node_build::effectiveGraphSeed(m_seed, m_seedCtx),
+                                 static_cast<int>(n.number), n.graph->id);
     }
 
     NodeValue loopOutput(const CNode &n, const Loop &loop, std::string_view name, const Element &e) const
@@ -1077,6 +1107,7 @@ private:
     NodeValue compute(int node, int port, const Element &e, Memo &memo);
     NodeValue info(std::string_view port, const Element &e) const;
     NodeValue join(int node, const Element &e);
+    std::vector<Element> build(int node);
     NodeValue lua(int node, int port, const Element &e, Memo &memo);
     NodeValue audioPeak(int node, int port, const Element &e, Memo &memo);
     NodeValue textShape(int node, int port, const Element &e, Memo &memo);
@@ -1086,6 +1117,7 @@ private:
     const karaoke_layout::Line &m_line;
     std::u8string_view m_name;
     std::int64_t m_seed;
+    node_build::SeedContext m_seedCtx;
     LuaNodePort *m_lua;
     std::optional<const DisplayAudio *> m_audio;
     shape::GlyphOutlinePort *m_glyphs;
@@ -1096,6 +1128,7 @@ private:
     NodeValueTrace *m_trace;
     Memo m_lineMemo;
     std::deque<Unit> m_timed;
+    std::deque<node_build::BuiltLine> m_built;
 };
 
 NodeValue Evaluator::info(std::string_view port, const Element &e) const
@@ -1170,6 +1203,113 @@ NodeValue Evaluator::join(int node, const Element &)
             out += get<std::string>(node, "text", sub, memo);
         else if (n.mode != "none")
             out += n.mode == "raw" ? unitOf(sub).raw : unitOf(sub).text;
+    }
+    return out;
+}
+
+std::vector<Element> Evaluator::build(int node)
+{
+    const CNode &n = m_c.nodes[node];
+    struct ScopeGuard {
+        node_build::SeedContext &ctx;
+        Memo &lineMemo;
+        node_build::SeedContext prevCtx;
+        Memo prevMemo;
+        ~ScopeGuard()
+        {
+            ctx = prevCtx;
+            lineMemo = std::move(prevMemo);
+        }
+    };
+    const auto buildScope = node_random::scope(n.text).value_or(node_random::Scope::Element);
+    ScopeGuard guard{m_seedCtx, m_lineMemo, m_seedCtx, Memo(static_cast<std::size_t>(m_c.slots))};
+    std::swap(m_lineMemo, guard.prevMemo);
+    m_seedCtx = {guard.prevCtx.seedOffset + static_cast<std::uint64_t>(static_cast<std::int64_t>(n.number)),
+                 buildScope, n.mode};
+
+    const std::vector<Element> pieces = expand(n.inputs[n.in("units")].node);
+    if (pieces.empty())
+        return {};
+    std::vector<node_build::PieceTiming> timings;
+    timings.reserve(pieces.size());
+    const double lineStart = static_cast<double>(m_line.macro.startMs);
+    for (const Element &p : pieces) {
+        double s = 0, e = 0;
+        bool fromFrames = false;
+        for (auto it = p.loops.rbegin(); it != p.loops.rend(); ++it) {
+            if (m_c.nodes[it->node].kind == Kind::Frames) {
+                s = it->start;
+                e = it->end;
+                fromFrames = true;
+                break;
+            }
+        }
+        if (!fromFrames) {
+            const Unit &u = unitOf(p);
+            s = lineStart + u.relStart;
+            e = lineStart + u.relEnd;
+        }
+        timings.push_back({{static_cast<int>(p.kind), p.syl, p.ch, p.furi}, s, e});
+    }
+
+    const std::vector<node_build::PieceGroup> groups = node_build::groupPieces(timings, n.mode);
+    const auto luaIt = m_c.buildLua.find(node);
+    std::vector<Element> out;
+    out.reserve(groups.size());
+    for (const node_build::PieceGroup &g : groups) {
+        if (!g.valid) {
+            m_problems.add(n.graph->id, "got a piece time that is not a number");
+            continue;
+        }
+        std::vector<Element> groupElems;
+        groupElems.reserve(g.pieces.size());
+        for (std::size_t k = 0; k < g.pieces.size(); ++k) {
+            Element pe = pieces[g.pieces[k]];
+            pe.pieceOwner = node;
+            pe.pieceSpan = g.offsets[k];
+            groupElems.push_back(std::move(pe));
+        }
+        std::vector<Memo> memos(groupElems.size(), Memo(static_cast<std::size_t>(m_c.slots)));
+        if (luaIt != m_c.buildLua.end()) {
+            for (const int lua : luaIt->second)
+                if (!luaBatch(lua, groupElems, memos))
+                    return {};
+        }
+        node_build::BuiltLine &built = m_built.emplace_back();
+        built.startMs = g.startMs;
+        built.endMs = g.endMs;
+        built.pieces.reserve(groupElems.size());
+        for (std::size_t k = 0; k < groupElems.size(); ++k) {
+            const Element &pe = groupElems[k];
+            Memo &memo = memos[k];
+            node_build::BuiltPiece bp;
+            bp.tags = get<NodeTags>(node, "tags", pe, memo).text;
+            if (wired(node, "text")) {
+                bp.hasExplicitText = true;
+                bp.text = get<std::string>(node, "text", pe, memo);
+            } else if (wired(node, "drawing")) {
+                bp.drawing = get<NodeDrawing>(node, "drawing", pe, memo);
+            } else {
+                const Unit &u = unitOf(pe);
+                bp.unitText = u.text;
+                bp.unitRaw = u.raw;
+            }
+            built.pieces.push_back(std::move(bp));
+        }
+        Element elem;
+        if (n.mode == "unit") {
+            const Element &first = pieces[g.pieces.front()];
+            elem.kind = first.kind;
+            elem.syl = first.syl;
+            elem.ch = first.ch;
+            elem.furi = first.furi;
+            elem.index = first.index;
+            elem.count = first.count;
+        } else {
+            elem.kind = UnitKind::Line;
+        }
+        elem.built = &built;
+        out.push_back(std::move(elem));
     }
     return out;
 }
@@ -1458,6 +1598,12 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         return audioPeak(node, port, e, memo);
     case Kind::Join:
         return join(node, e);
+    case Kind::Build:
+        if (e.pieceOwner != node || !e.pieceSpan) {
+            m_problems.add(n.graph->id, "was read outside its units");
+            return 0.0;
+        }
+        return n.ports.outputs[port].name == "piece_start" ? e.pieceSpan->first : e.pieceSpan->second;
     case Kind::Lua:
         return lua(node, port, e, memo);
     case Kind::Emit:
@@ -1578,8 +1724,10 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
         Memo &memo = memos[i];
         if (!std::get<bool>(input(node, "when", e, memo)))
             continue;
-        const double start = wired(node, "start") ? number(node, "start", e, memo) : double(m_line.macro.startMs);
-        const double end = wired(node, "end") ? number(node, "end", e, memo) : double(m_line.macro.endMs);
+        const double start = wired(node, "start") ? number(node, "start", e, memo)
+                                                  : e.built ? double(e.built->startMs) : double(m_line.macro.startMs);
+        const double end = wired(node, "end") ? number(node, "end", e, memo)
+                                              : e.built ? double(e.built->endMs) : double(m_line.macro.endMs);
         const double layer = number(node, "layer", e, memo);
         if (!std::isfinite(start) || !std::isfinite(end) || !std::isfinite(layer)) {
             m_problems.add(n.graph->id, "got a time or Layer that is not a number");
@@ -1587,12 +1735,16 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
         }
         std::string tags = get<NodeTags>(node, "tags", e, memo).text;
         std::string text;
+        bool formattedBuilt = false;
         if (wired(node, "text")) {
             text = get<std::string>(node, "text", e, memo);
         } else if (wired(node, "drawing")) {
             const NodeDrawing d = get<NodeDrawing>(node, "drawing", e, memo);
             tags += "\\p" + std::to_string(d.scale);
             text = d.commands;
+        } else if (e.built) {
+            text = node_build::formatBuiltLine(*e.built, tags, n.mode);
+            formattedBuilt = true;
         } else if (n.mode != "none") {
             text = n.mode == "raw" ? unitOf(e).raw : unitOf(e).text;
         }
@@ -1605,7 +1757,7 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
         d.endMs = toCentisecondsMs(end);
         d.style = narrow(unitOf(e).style);
         d.effect = narrow(effect);
-        d.text = (tags.empty() ? std::string() : "{" + tags + "}") + text;
+        d.text = formattedBuilt ? std::move(text) : (tags.empty() ? std::string() : "{" + tags + "}") + text;
         d.translation.clear();
         std::vector<int> key;
         key.push_back(e.kind == UnitKind::Line ? 0 : e.kind == UnitKind::Furi ? 2 : 1);
@@ -2232,6 +2384,7 @@ private:
         case Kind::ClipGradient:
         case Kind::Array:
         case Kind::Particles:
+        case Kind::Build:
             return refuse(i, unitsRefusal(n.kind));
         case Kind::Highlights:
             return refuse(i, "gives a highlight's place among the highlights, which has no templater variable");
@@ -2545,6 +2698,8 @@ private:
             return "copies units on a grid, circle or path, which a template can't write";
         case Kind::Particles:
             return "places units at random, which the templater can't repeat";
+        case Kind::Build:
+            return "builds one Line from pieces, which a template can't write yet";
         case Kind::Repeat:
             return "repeats inside another repeat, which a template can't";
         default:

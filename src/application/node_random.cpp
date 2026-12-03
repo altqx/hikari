@@ -29,6 +29,15 @@ std::optional<Scope> scope(std::string_view name)
     return std::nullopt;
 }
 
+Scope effectiveScope(Scope nodeScope, std::optional<Scope> buildScope, std::string_view buildPer)
+{
+    if (!buildScope || nodeScope != Scope::Element)
+        return nodeScope;
+    if (*buildScope == Scope::Line && buildPer == "unit")
+        return Scope::Unit;
+    return *buildScope;
+}
+
 std::uint64_t mix(std::uint64_t h, std::uint64_t v)
 {
     h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);

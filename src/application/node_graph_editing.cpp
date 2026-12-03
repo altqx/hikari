@@ -116,17 +116,7 @@ std::optional<RefusedWire> wireRefusal(const NodeGraph &graph, const GraphWire &
         return RefusedWire{WireRefusal::NotAnInput};
     if (!portTypesConnect(out->type, in->type))
         return RefusedWire{WireRefusal::Types, out->type, in->type};
-    std::set<std::string> reached;
-    std::function<bool(const std::string &)> downstream = [&](const std::string &node) {
-        if (node == wire.from.node)
-            return true;
-        if (!reached.insert(node).second)
-            return false;
-        return std::ranges::any_of(graph.wires, [&](const GraphWire &w) {
-            return w.from.node == node && !feeds(w, wire.to) && downstream(w.to.node);
-        });
-    };
-    if (downstream(wire.to.node))
+    if (wireMakesLoop(graph, wire))
         return RefusedWire{WireRefusal::Loop};
     return std::nullopt;
 }
@@ -707,8 +697,10 @@ NodeGraph laidOutGraph(NodeGraph graph)
         int d = 0;
         if (guard < static_cast<int>(graph.nodes.size()))
             for (const GraphWire &w : graph.wires)
-                if (w.to.node == id && nodeOf(graph, w.from.node))
-                    d = std::max(d, depthOf(w.from.node, guard + 1) + 1);
+                if (w.to.node == id)
+                    if (const GraphNode *from = nodeOf(graph, w.from.node);
+                        from && !(from->type == "output.build" && w.from.port != "units"))
+                        d = std::max(d, depthOf(w.from.node, guard + 1) + 1);
         depth[id] = d;
         return d;
     };
