@@ -824,6 +824,34 @@ private slots:
         QVERIFY(heading->property("text").toString().endsWith(QStringLiteral(" · Apply waits until they’re fixed")));
         host.reset();
     }
+
+    void forEachShowsKeepTagsAndSourceTagsListsItsOutputs()
+    {
+        const QString fe = controller().addNode(QStringLiteral("units.for_each"), 0, 0);
+        controller().setSelection({fe});
+        showPanel();
+        QCOMPARE(stored(controller(), fe, QStringLiteral("keep_tags")).toBool(), false);
+        QQuickItem *check = item(QStringLiteral("nodeFieldBool_keep_tags"));
+        QVERIFY(check);
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, {},
+                          check->mapToScene(QPointF(check->width() / 2, check->height() / 2)).toPoint());
+        QTRY_COMPARE(stored(controller(), fe, QStringLiteral("keep_tags")).toBool(), true);
+
+        const QString src = controller().addNode(QStringLiteral("units.source_tags"), 0, 200);
+        controller().setSelection({src});
+        const QVariantMap insp = controller().inspector();
+        QVERIFY(insp.value(QStringLiteral("fields")).toList().isEmpty());
+        QStringList outputs;
+        for (const QVariant &o : insp.value(QStringLiteral("outputs")).toList())
+            outputs << o.toMap().value(QStringLiteral("name")).toString();
+        QCOMPARE(outputs,
+                 (QStringList{QStringLiteral("position"), QStringLiteral("origin"), QStringLiteral("primary"),
+                              QStringLiteral("secondary"), QStringLiteral("outline"), QStringLiteral("back"),
+                              QStringLiteral("primary_alpha"), QStringLiteral("secondary_alpha"),
+                              QStringLiteral("outline_alpha"), QStringLiteral("back_alpha"), QStringLiteral("size"),
+                              QStringLiteral("scale_x"), QStringLiteral("scale_y"), QStringLiteral("rotation"),
+                              QStringLiteral("alignment"), QStringLiteral("has_position")}));
+    }
 };
 
 QTEST_MAIN(NodeFormTests)

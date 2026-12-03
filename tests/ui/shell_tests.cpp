@@ -20074,6 +20074,73 @@ private slots:
         QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
     }
 
+    void nodeGraphSourceTagsScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_NODE_SOURCE_TAGS_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_NODE_SOURCE_TAGS_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        auto &settings = *application->settingsStore();
+        auto *root = engine->rootObjects().first();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto restore = qScopeGuard([&] {
+            settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light"));
+        });
+        const auto fullyShown = [&](QQuickItem *field) {
+            auto *panel = visualItem("nodeInspector");
+            if (!panel || !field || !field->isVisible())
+                return false;
+            const QRectF p(panel->mapToScene(QPointF(0, 0)), panel->size());
+            const QRectF r(field->mapToScene(QPointF(0, 0)), field->size());
+            return r.width() > 20 && r.height() > 10 && p.contains(r.adjusted(1, 1, -1, -1));
+        };
+        const auto save = [&](const QString &name) {
+            QTest::qWait(80);
+            QVERIFY(window->grabWindow().save(out + QStringLiteral("/ne6a5-") + name + QStringLiteral(".png")));
+        };
+        window->resize(1440, 1080);
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(fontAss("song-6a5.ass",
+            "Dialogue: 0,0:00:01.20,0:00:04.00,Default,,0,0,0,,{\\pos(160,220)\\1c&H0080FF&\\fs50\\k40}ki{\\k35\\b1}ra\n")));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(application->workspaceLayout().nodeEffects());
+        auto &effects = application->nodeEffects();
+        if (effects.hasGraph())
+            QVERIFY(effects.deleteGraph());
+        QVERIFY(effects.newGraph());
+        const QString fe = QStringLiteral("syl");
+        const QString emitNode = QStringLiteral("emit");
+        effects.moveNode(fe, 40, 40);
+        effects.moveNode(emitNode, 580, 100);
+        const QString src = effects.addNode(QStringLiteral("units.source_tags"), 40, 230);
+        const QString pos = effects.addNode(QStringLiteral("tags.tag"), 310, 160);
+        const QString col = effects.addNode(QStringLiteral("tags.tag"), 310, 350);
+        QVERIFY(!src.isEmpty() && !pos.isEmpty() && !col.isEmpty());
+        effects.setField(fe, QStringLiteral("keep_tags"), true);
+        effects.setField(pos, QStringLiteral("tag"), QStringLiteral("pos"));
+        effects.setField(col, QStringLiteral("tag"), QStringLiteral("1c"));
+        QCOMPARE(effects.connectPorts(src, QStringLiteral("position"), pos, QStringLiteral("point")), QString());
+        QCOMPARE(effects.connectPorts(pos, QStringLiteral("tags"), col, QStringLiteral("before")), QString());
+        QCOMPARE(effects.connectPorts(src, QStringLiteral("primary"), col, QStringLiteral("colour")), QString());
+        QCOMPARE(effects.connectPorts(col, QStringLiteral("tags"), emitNode, QStringLiteral("tags")), QString());
+        QTRY_VERIFY(!effects.previewLines().isEmpty());
+        for (const QString &code : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("highContrastBlack")}) {
+            settings.setValue(QStringLiteral("appearance.theme"), code);
+            auto *controls = root->property("palette").value<QObject *>();
+            QTRY_COMPARE(controls->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            effects.setSelection({fe});
+            QTRY_VERIFY(visualItem("nodeField_keep_tags") && fullyShown(visualItem("nodeField_keep_tags")));
+            save(QStringLiteral("foreach-") + code);
+            effects.setSelection({src});
+            QTRY_VERIFY(visualItem("nodeInspectorTitle") &&
+                        visualItem("nodeInspectorTitle")->property("text").toString() == QStringLiteral("Source tags"));
+            save(QStringLiteral("source-tags-") + code);
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("nodeLeave"), "clicked"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+    }
+
     void nodeGraphFramesAndReroutesScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_NODE_FRAMES_SHOT_DIR");

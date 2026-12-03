@@ -607,7 +607,7 @@ std::optional<NodeGraph> withSnippet(NodeGraph graph, const NodeGraph &snippet, 
 
 bool foldsUnwiredOutputs(const GraphNode &node)
 {
-    return node.type == "units.info";
+    return node.type == "units.info" || node.type == "units.source_tags";
 }
 
 std::vector<const FieldSpec *> cardFields(const GraphNode &node)

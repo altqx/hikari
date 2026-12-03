@@ -107,7 +107,9 @@ std::vector<NodeSpec> makeCatalogue()
                  {},
                  {port("units", Units), port("index", Number), port("count", Number)},
                  {choice("unit", {"syl", "line", "char", "furi"}, "What one unit is."),
-                  field("skip_blank", FieldKind::Bool, Json(true), "Leave out units with no duration or only spaces.")}});
+                  field("skip_blank", FieldKind::Bool, Json(true), "Leave out units with no duration or only spaces."),
+                  field("keep_tags", FieldKind::Bool, Json(false),
+                        "Keep the source line's first override block and inline tags on each unit; the graph's tags win on conflicts.")}});
     c.push_back({"units.repeat", "units", "Each unit `count` times; j runs from 1 to count.",
                  {port("units", Units), port("count", Number)},
                  {port("units", Units), port("j", Number), port("count", Number)},
@@ -204,6 +206,18 @@ std::vector<NodeSpec> makeCatalogue()
                   port("style_angle", Number), port("style_outline", Number), port("style_shadow", Number),
                   port("style_alignment", Number), port("style_primary", Colour), port("style_secondary", Colour),
                   port("style_outline_colour", Colour), port("style_back", Colour), port("line_alignment", Number)},
+                 {}});
+    c.push_back({"units.source_tags", "units",
+                 "The unit's values from the source line's override tags, falling back to its Style.",
+                 {},
+                 {port("position", Point),      port("origin", Point),
+                  port("primary", Colour),      port("secondary", Colour),
+                  port("outline", Colour),      port("back", Colour),
+                  port("primary_alpha", Alpha), port("secondary_alpha", Alpha),
+                  port("outline_alpha", Alpha), port("back_alpha", Alpha),
+                  port("size", Number),         port("scale_x", Number),
+                  port("scale_y", Number),      port("rotation", Number),
+                  port("alignment", Number),    port("has_position", Bool)},
                  {}});
 
     c.push_back({"values.number", "values", "A number.", {}, {port("value", Number)},

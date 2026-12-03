@@ -48,6 +48,8 @@ constexpr NodeText kNodes[] = {
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "Only the units whose inline-fx ({\\-name}, kept until the next one) is `fx`, as the templater’s fx modifier keeps them. Characters have their syllable’s; a line unit has none.")},
     {"units.info", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Unit info"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "What the karaoke templater’s $variables give for the current unit and its line, rounded as the templater rounds them. Times of a syllable are from its line’s start. line_alignment is the line’s first \\an, or its Style’s alignment.")},
+    {"units.source_tags", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Source tags"),
+     QT_TRANSLATE_NOOP("HikariSub.Nodes", "The unit’s values from the source line’s override tags, falling back to its Style.")},
     {"values.number", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Number"),
      QT_TRANSLATE_NOOP("HikariSub.Nodes", "A number.")},
     {"values.text", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Text"),
@@ -109,6 +111,7 @@ constexpr NodeText kNodes[] = {
 constexpr FieldText kFields[] = {
     {"units.for_each", "unit", QT_TRANSLATE_NOOP("HikariSub.Nodes", "What one unit is.")},
     {"units.for_each", "skip_blank", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Leave out units with no duration or only spaces.")},
+    {"units.for_each", "keep_tags", QT_TRANSLATE_NOOP("HikariSub.Nodes", "Keep the source line’s first override block and inline tags on each unit; the graph’s tags win on conflicts.")},
     {"units.repeat", "count", QT_TRANSLATE_NOOP("HikariSub.Nodes", "How many times.")},
     {"units.frames", "start", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The first step’s start; null: the unit’s start.")},
     {"units.frames", "end", QT_TRANSLATE_NOOP("HikariSub.Nodes", "The last step’s end; null: the unit’s end.")},

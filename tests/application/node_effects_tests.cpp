@@ -3136,3 +3136,178 @@ TEST(NodeEffects, RelativeMoveRotatesAndScalesOffsetsInEngineAndExport)
     EXPECT_TRUE(dynText.contains("$x") && dynText.contains("$y") && dynText.contains("math.cos") && dynText.contains("math.sin"))
         << dynText;
 }
+
+TEST(NodeEffectsSourceTags, KeepTagsCarriesFirstBlockAndInlineTagsAndGraphWins)
+{
+    const std::string ass =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,40,&H100000FF,&H2000FF00,&H30FF0000,&H40112233,0,0,0,0,110,90,0,15,1,2,1,2,10,10,10,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\pos(100,200)\\1c&H0000FF&\\fad(100,100)\\clip(0,0,50,50)\\clip(m 0 0 l 20 0 20 20 0 20)\\t(0,300,\\fs60\\1c&HFF0000&)\\t(0,200,\\1c&H00FF00&)\\k40}ki{\\k35\\b1}r{\\i1}a\n";
+    const core::Document doc = load(ass);
+    FakeMeasure measure;
+    NodeEffectOptions opts;
+    opts.measure = &measure;
+
+    const auto runGraph = [&](std::string_view json) {
+        const NodeEffectRun r = runNodeEffect(doc, u8"g", u8"Default", graphOf(json), opts);
+        EXPECT_TRUE(r.ran);
+        EXPECT_TRUE(r.problems.empty());
+        std::vector<std::string> out;
+        for (const core::LineRecord &l : r.lines)
+            out.push_back(narrow(l.text));
+        return out;
+    };
+
+    const std::string offGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "keep_tags": false}},
+        {"id": "c", "type": "tags.tag", "fields": {"tag": "1c", "colour": "#EFCDAB"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "emit.units"}, {"from": "c.tags", "to": "emit.tags"}]})";
+    const auto offLines = runGraph(offGraph);
+    ASSERT_EQ(offLines.size(), 2u);
+    EXPECT_EQ(offLines[0], "{\\1c&HABCDEF&}ki");
+    EXPECT_EQ(offLines[1], "{\\1c&HABCDEF&}ra");
+
+    const std::string onGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"unit": "syl", "keep_tags": true}},
+        {"id": "m", "type": "tags.move", "fields": {"from": [10, 20], "to": [30, 40]}},
+        {"id": "c", "type": "tags.tag", "fields": {"tag": "1c", "colour": "#EFCDAB"}},
+        {"id": "f", "type": "tags.tag", "fields": {"tag": "fade", "fade": [0, 255, 0, 0, 100, 200, 300]}},
+        {"id": "cl", "type": "tags.tag", "fields": {"tag": "iclip", "drawing": "m 1 2 l 3 2 3 4 1 4"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "emit.units"},
+        {"from": "m.tags", "to": "c.before"}, {"from": "c.tags", "to": "f.before"},
+        {"from": "f.tags", "to": "cl.before"}, {"from": "cl.tags", "to": "emit.tags"}]})";
+    const auto onLines = runGraph(onGraph);
+    ASSERT_EQ(onLines.size(), 2u);
+    EXPECT_EQ(onLines[0],
+              "{\\clip(m 0 0 l 20 0 20 20 0 20)\\t(0,300,\\fs60)\\move(10,20,30,40)\\1c&HABCDEF&\\fade(0,255,0,0,100,200,300)\\iclip(1,2,3,4)}ki");
+    EXPECT_EQ(onLines[1],
+              "{\\clip(m 0 0 l 20 0 20 20 0 20)\\t(0,300,\\fs60)\\b1\\i1\\move(10,20,30,40)\\1c&HABCDEF&\\fade(0,255,0,0,100,200,300)\\iclip(1,2,3,4)}ra");
+
+    const std::string charGraph = R"({"format": 1, "nodes": [
+        {"id": "ch", "type": "units.for_each", "fields": {"unit": "char", "keep_tags": true}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "ch.units", "to": "emit.units"}]})";
+    const auto charLines = runGraph(charGraph);
+    ASSERT_EQ(charLines.size(), 4u);
+    EXPECT_TRUE(charLines[2].contains("\\b1") && !charLines[2].contains("\\i1")) << charLines[2];
+    EXPECT_TRUE(charLines[3].contains("\\b1\\i1")) << charLines[3];
+}
+
+TEST(NodeEffectsSourceTags, SourceTagsNodeReadsOverridesAndFallsBackToStyle)
+{
+    const std::string ass =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,40,&H100000FF,&H2000FF00,&H30FF0000,&H40112233,0,0,0,0,110,90,0,15,1,2,1,2,10,10,10,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\pos(120,240)\\org(150,250)\\1c&H010203&\\2c&H040506&\\3c&H070809&\\4c&H0A0B0C&\\alpha&H50&\\1a&H20&\\fs55\\fscx120\\fscy80\\frz30\\an7\\k40}ki{\\k35\\1c&HAA00BB&}ra\n"
+        "Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,{\\move(50,60,70,80)\\k50}go\n"
+        "Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,{\\k50}plain\n";
+    const core::Document doc = load(ass);
+    FakeMeasure measure;
+    NodeValueTrace trace;
+    NodeEffectOptions opts;
+    opts.measure = &measure;
+
+    const std::string graph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "src", "type": "units.source_tags"},
+        {"id": "p", "type": "tags.tag", "fields": {"tag": "pos"}},
+        {"id": "o", "type": "tags.tag", "fields": {"tag": "org"}},
+        {"id": "c1", "type": "tags.tag", "fields": {"tag": "1c"}},
+        {"id": "c2", "type": "tags.tag", "fields": {"tag": "2c"}},
+        {"id": "c3", "type": "tags.tag", "fields": {"tag": "3c"}},
+        {"id": "c4", "type": "tags.tag", "fields": {"tag": "4c"}},
+        {"id": "a1", "type": "tags.tag", "fields": {"tag": "1a"}},
+        {"id": "a2", "type": "tags.tag", "fields": {"tag": "2a"}},
+        {"id": "a3", "type": "tags.tag", "fields": {"tag": "3a"}},
+        {"id": "a4", "type": "tags.tag", "fields": {"tag": "4a"}},
+        {"id": "fs", "type": "tags.tag", "fields": {"tag": "fs"}},
+        {"id": "sx", "type": "tags.tag", "fields": {"tag": "fscx"}},
+        {"id": "sy", "type": "tags.tag", "fields": {"tag": "fscy"}},
+        {"id": "rz", "type": "tags.tag", "fields": {"tag": "frz"}},
+        {"id": "an", "type": "tags.tag", "fields": {"tag": "an"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "emit.units"},
+        {"from": "src.position", "to": "p.point"}, {"from": "p.tags", "to": "o.before"},
+        {"from": "src.origin", "to": "o.point"}, {"from": "o.tags", "to": "c1.before"},
+        {"from": "src.primary", "to": "c1.colour"}, {"from": "c1.tags", "to": "c2.before"},
+        {"from": "src.secondary", "to": "c2.colour"}, {"from": "c2.tags", "to": "c3.before"},
+        {"from": "src.outline", "to": "c3.colour"}, {"from": "c3.tags", "to": "c4.before"},
+        {"from": "src.back", "to": "c4.colour"}, {"from": "c4.tags", "to": "a1.before"},
+        {"from": "src.primary_alpha", "to": "a1.alpha"}, {"from": "a1.tags", "to": "a2.before"},
+        {"from": "src.secondary_alpha", "to": "a2.alpha"}, {"from": "a2.tags", "to": "a3.before"},
+        {"from": "src.outline_alpha", "to": "a3.alpha"}, {"from": "a3.tags", "to": "a4.before"},
+        {"from": "src.back_alpha", "to": "a4.alpha"}, {"from": "a4.tags", "to": "fs.before"},
+        {"from": "src.size", "to": "fs.value"}, {"from": "fs.tags", "to": "sx.before"},
+        {"from": "src.scale_x", "to": "sx.value"}, {"from": "sx.tags", "to": "sy.before"},
+        {"from": "src.scale_y", "to": "sy.value"}, {"from": "sy.tags", "to": "rz.before"},
+        {"from": "src.rotation", "to": "rz.value"}, {"from": "rz.tags", "to": "an.before"},
+        {"from": "src.alignment", "to": "an.value"}, {"from": "an.tags", "to": "emit.tags"}]})";
+    const NodeEffectRun r = runNodeEffect(doc, u8"g", u8"Default", graphOf(graph), opts);
+    ASSERT_TRUE(r.ran);
+    ASSERT_TRUE(r.problems.empty());
+    ASSERT_EQ(r.lines.size(), 4u);
+    const std::string l0 = narrow(r.lines[0].text);
+    const std::string l1 = narrow(r.lines[1].text);
+    const std::string l2 = narrow(r.lines[2].text);
+    const std::string l3 = narrow(r.lines[3].text);
+    EXPECT_EQ(l0, "{\\pos(120,240)\\org(150,250)\\1c&H010203&\\2c&H040506&\\3c&H070809&\\4c&H0A0B0C&\\1a&H20&\\2a&H50&\\3a&H50&\\4a&H50&\\fs55\\fscx120\\fscy80\\frz30\\an7}ki");
+    EXPECT_TRUE(l1.contains("\\1c&HAA00BB&") && l1.contains("\\pos(120,240)")) << l1;
+    EXPECT_TRUE(l2.contains("\\pos(50,60)\\org(50,60)")) << l2;
+    EXPECT_TRUE(l3.contains("\\1c&H0000FF&\\2c&H00FF00&\\3c&HFF0000&\\4c&H112233&\\1a&H10&\\2a&H20&\\3a&H30&\\4a&H40&\\fs40\\fscx110\\fscy90\\frz15\\an2"))
+        << l3;
+
+    const std::string hasPosGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "src", "type": "units.source_tags"},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "emit.units"}, {"from": "src.has_position", "to": "emit.when"}]})";
+    const NodeEffectRun hp = runNodeEffect(doc, u8"g", u8"Default", graphOf(hasPosGraph), opts);
+    ASSERT_TRUE(hp.ran);
+    ASSERT_EQ(hp.lines.size(), 3u);
+    EXPECT_EQ(narrow(hp.lines[0].text), "ki");
+    EXPECT_EQ(narrow(hp.lines[1].text), "ra");
+    EXPECT_EQ(narrow(hp.lines[2].text), "go");
+}
+
+TEST(NodeEffectsSourceTags, KeepTagsAndSourceTagsBlockTemplateExport)
+{
+    constexpr std::string_view kExpected =
+        "Keeping the source Line's tags has no template form: the templater doesn't read them back.";
+    const std::string keepGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each", "fields": {"keep_tags": true}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "emit.units"}]})";
+    const auto keepExp = exportTemplateLines(graphOf(keepGraph), u8"g");
+    ASSERT_FALSE(keepExp.has_value());
+    ASSERT_FALSE(keepExp.error().empty());
+    EXPECT_EQ(keepExp.error().front().node, "syl");
+    EXPECT_EQ(keepExp.error().front().message, kExpected);
+
+    const std::string srcGraph = R"({"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "src", "type": "units.source_tags"},
+        {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [
+        {"from": "syl.units", "to": "emit.units"},
+        {"from": "src.position", "to": "pos.point"},
+        {"from": "pos.tags", "to": "emit.tags"}]})";
+    const auto srcExp = exportTemplateLines(graphOf(srcGraph), u8"g");
+    ASSERT_FALSE(srcExp.has_value());
+    ASSERT_FALSE(srcExp.error().empty());
+    EXPECT_EQ(srcExp.error().front().node, "src");
+    EXPECT_EQ(srcExp.error().front().message, kExpected);
+}
