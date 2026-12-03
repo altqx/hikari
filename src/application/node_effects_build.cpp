@@ -230,7 +230,7 @@ std::string buildLuaWrapper(std::string_view expr)
         if (i > 0)
             code += ", ";
         const std::string name(kMoveUnitFields[i].first);
-        code += name + " = _u_" + name;
+        code += "[\"" + name + "\"] = _u_" + name;
     }
     code += "}\nlocal function _move_path()\nreturn ";
     code.append(expr);

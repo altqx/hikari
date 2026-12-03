@@ -1044,6 +1044,37 @@ private slots:
         QVERIFY(controller().path().isEmpty());
         QVERIFY(controller().problems().isEmpty());
     }
+
+    void movePathExpressionCountsAsLuaForTrustAndLuaNodes()
+    {
+        TemplateEditorController editor;
+        editor.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&editor);
+        QVERIFY(controller().newGraph());
+
+        const QString mv = controller().addNode(QStringLiteral("tags.move"), 200, 100);
+        QVERIFY(!controller().hasLua());
+        QVERIFY(controller().luaNodes().isEmpty());
+
+        controller().setSelection({mv});
+        QVERIFY(controller().setSelectedField(QStringLiteral("mode"), QStringLiteral("pieces")));
+        QVERIFY(controller().setSelectedField(QStringLiteral("path"), QStringLiteral("0, 0, 100, 0")));
+        QVERIFY(!controller().hasLua());
+        QVERIFY(controller().luaNodes().isEmpty());
+        QVERIFY(controller().trusted());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x + t * 50, u.y")));
+        QVERIFY(controller().hasLua());
+        QCOMPARE(controller().luaNodes(), QStringList{mv});
+        QVERIFY(!controller().trusted());
+        QVERIFY(controller().inspector().value(QStringLiteral("lua")).toBool());
+        QVERIFY(nodeNamed(controller(), mv).value(QStringLiteral("lua")).toBool());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QString()));
+        QVERIFY(!controller().hasLua());
+        QVERIFY(controller().luaNodes().isEmpty());
+        QVERIFY(controller().trusted());
+    }
 };
 
 QTEST_MAIN(NodeEffectsControllerTests)

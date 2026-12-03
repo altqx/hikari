@@ -15069,6 +15069,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>Wpisz kolor w formacie #RRGGBB</translation>
     </message>
     <message>
+        <source>Enter at least two points as x1, y1, x2, y2…</source>
+        <extracomment>A refused path list in the Node panel&apos;s Move node</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Enter a name</source>
         <translation>Wpisz nazwę</translation>
     </message>
@@ -15978,6 +15983,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The units of the current line joined: each one’s tags as an override block, then its text (unwired, the unit’s own).</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16103,10 +16112,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Move</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>\move after `before`, with its times when timed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -16451,6 +16456,22 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>When it ends.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move the whole line with \move, or each piece inside a Build through its shadow.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Points along the path, as x1, y1, x2, y2…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lua expression giving x, y from t (0 to 1), index, count and u.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How steps share the piece’s time: by distance or evenly.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
