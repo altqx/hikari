@@ -439,7 +439,7 @@ private slots:
             names << r.toMap().value(QStringLiteral("name")).toString();
         QCOMPARE(names, (QStringList{"Default", "Italic", "Sign", "Unused"}));
         const auto sign = rows[2].toMap();
-        QCOMPARE(sign.value(QStringLiteral("font")).toString(), QStringLiteral("Times New Roman"));
+        QCOMPARE(sign.value(QStringLiteral("font")).toString(), QStringLiteral("Noto Serif"));
         QCOMPARE(sign.value(QStringLiteral("size")).toString(), QStringLiteral("64"));
         QVERIFY(sign.value(QStringLiteral("bold")).toBool());
         QCOMPARE(sign.value(QStringLiteral("lines")).toInt(), 2);
