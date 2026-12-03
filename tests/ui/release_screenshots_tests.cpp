@@ -97,6 +97,7 @@ class ReleaseScreenshotsTests : public QObject {
     static constexpr int kColourSweepPreset = 2;
     static constexpr int kFuriganaRisePreset = 14;
     static constexpr int kBetweenLinesFrame = 2000;
+    static constexpr int kDialogueOnlyFrame = 204;
     static constexpr const char *kSignHelpers = R"lua(script_name = "Sign helpers"
 script_description = "Small edits for signs"
 script_version = "1.0"
@@ -905,6 +906,9 @@ private slots:
     void karaokeRenderCostOnRayMv()
     {
         openKaraokeSong();
+        auto &controller = application->video();
+        QVERIFY(controller.session().seekFrame(kDialogueOnlyFrame));
+        QTRY_VERIFY_WITH_TIMEOUT(controller.session().shownFrame() == std::optional<int>(kDialogueOnlyFrame), 60000);
         QVERIFY(application->videoView().toggleRenderCost());
         QTRY_VERIFY(item("videoRenderCost") && item("videoRenderCost")->property("drawn").toBool());
         QTest::qWait(500);

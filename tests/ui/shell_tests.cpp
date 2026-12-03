@@ -34230,9 +34230,10 @@ private slots:
         window->resize(size.value(0).toInt(), size.value(1).toInt());
         auto &effects = application->nodeEffects();
         QVERIFY(effects.newGraph());
-        const QString random = effects.addNode(QStringLiteral("math.random"), 0, 320);
+        const QString accel = effects.addNode(QStringLiteral("values.number"), 0, 320);
+        effects.setField(accel, QStringLiteral("value"), 2);
         const QString transform = effects.addNode(QStringLiteral("tags.transform"), 260, 320);
-        QVERIFY(effects.connectPorts(random, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
+        QVERIFY(effects.connectPorts(accel, QStringLiteral("value"), transform, QStringLiteral("accel")).isEmpty());
         const QString blur = effects.addNode(QStringLiteral("tags.tag"), 0, 480);
         effects.setField(blur, QStringLiteral("tag"), QStringLiteral("blur"));
         effects.setField(blur, QStringLiteral("value"), 3);
@@ -34293,14 +34294,14 @@ private slots:
         shootPopup(QStringLiteral("empty"), openAt({}, {}));
         shootPopup(QStringLiteral("search"), openAt({}, QStringLiteral("fade")));
         shootPopup(QStringLiteral("partial"), openAt({}, QStringLiteral("ran")));
-        const QVariantMap dropped{{QStringLiteral("fromNode"), random}, {QStringLiteral("fromPort"), QStringLiteral("value")},
+        const QVariantMap dropped{{QStringLiteral("fromNode"), accel}, {QStringLiteral("fromPort"), QStringLiteral("value")},
                                   {QStringLiteral("type"), QStringLiteral("Number")}};
         shootPopup(QStringLiteral("wire"), openAt(dropped, {}));
         if (popup->metaObject()->indexOfMethod("openForInsert(QVariant,QVariant)") < 0)
             return;
         QVariant wire;
         for (const QVariant &w : effects.wires())
-            if (w.toMap().value(QStringLiteral("fromNode")) == random)
+            if (w.toMap().value(QStringLiteral("fromNode")) == accel)
                 wire = w;
         shootPopup(QStringLiteral("insert"), [&] {
             QVERIFY(QMetaObject::invokeMethod(popup, "openForInsert", Q_ARG(QVariant, at), Q_ARG(QVariant, wire)));
