@@ -65,7 +65,7 @@ std::vector<int> video()
     };
     for (const visual::Family family : visual::railOrder())
         out.push_back(hotkeyIdOf(visual::familyInfo(family).hotkey));
-    out.insert(out.end(), {2034, 2035, 2036, 2037, 2038, 2039, 2045, 2040});
+    out.insert(out.end(), {2034, 2035, 2036, 2037, 2038, 2039, 2045, 2040, 2046});
     return out;
 }
 

@@ -281,6 +281,10 @@ hikari_add_qttest(hikari_ui_node_form_tests SOURCES node_form_tests.cpp LIBRARIE
 target_compile_definitions(hikari_ui_node_form_tests PRIVATE
     HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
 target_include_directories(hikari_ui_node_form_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
+hikari_add_qttest(hikari_ui_node_compare_tests SOURCES node_compare_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
+target_compile_definitions(hikari_ui_node_compare_tests PRIVATE
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
+target_include_directories(hikari_ui_node_compare_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_node_sources_tests SOURCES node_sources_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
 target_compile_definitions(hikari_ui_node_sources_tests PRIVATE
     HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")

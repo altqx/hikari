@@ -2406,6 +2406,15 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
         if (active() && (activeMedia().videoShowsTemplate || effects->videoPreview()))
             showVideoSubtitles();
     });
+    connect(v.media->video.get(), &ui::VideoController::changed, effects, [this, active, effects] {
+        if (!active() || !effects->shown())
+            return;
+        const auto &video = activeMedia().video->session();
+        const auto frame = video.reportedFrame();
+        const auto at = frame ? video.frameStart(*frame) : std::nullopt;
+        if (at)
+            effects->videoTimeChanged(at->microseconds() / 1000);
+    });
     effects->shareTrustWith(v.templateEditor.get());
     v.editor->addBeforeHistoryMove([effects] { effects->commit(); });
     effects->setLuaNodes([this] { return &luaNodes(); });

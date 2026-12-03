@@ -91,6 +91,7 @@ class NodeEffectsController : public QObject {
     Q_PROPERTY(double previewMs READ previewMs NOTIFY previewChanged)
     Q_PROPERTY(bool previewOnVideo READ previewOnVideo WRITE setPreviewOnVideo NOTIFY changed)
     Q_PROPERTY(bool videoPreview READ videoPreview NOTIFY previewChanged)
+    Q_PROPERTY(bool comparingSource READ comparingSource WRITE setComparingSource NOTIFY compareChanged)
     // Why the video shows no new preview: "noSource", "problems", "untrusted", or empty.
     Q_PROPERTY(QString previewBlocked READ previewBlocked NOTIFY previewChanged)
     // The PlayRes Apply writes into a file that has none; empty when the file has one.
@@ -129,7 +130,8 @@ public:
     void setLibraryFolder(std::filesystem::path folder);
     void setSettings(application::Settings *settings);
     void setEditable(bool editable);
-    void setMeasure(application::TextMeasurePort *measure) { m_measure = measure; }
+    void setMeasure(application::TextMeasurePort *measure);
+    void setCompareClock(std::function<qint64()> clock) { m_compareClock = std::move(clock); }
     void setDelays(int previewMs, int commitMs);
     void refresh();
     void retranslate();
@@ -190,6 +192,12 @@ public:
     bool previewOnVideo() const { return m_previewOnVideo; }
     void setPreviewOnVideo(bool on);
     bool videoPreview() const;
+    bool comparingSource() const { return m_comparingSource; }
+    void setComparingSource(bool on);
+    Q_INVOKABLE void compareKeyPressed(bool autoRepeat = false);
+    Q_INVOKABLE void compareKeyReleased(bool autoRepeat = false);
+    Q_INVOKABLE void cancelCompareHold();
+    Q_INVOKABLE void videoTimeChanged(qint64 ms);
     QString previewBlocked() const;
     QSize previewResolution() const;
     Q_INVOKABLE void setScriptResolution();
@@ -340,6 +348,7 @@ signals:
     void clipboardChanged();
     void inspectorChanged();
     void previewChanged();
+    void compareChanged();
     void recentChanged();
     void exportFormatChanged();
     void libraryChanged();
@@ -397,8 +406,16 @@ private:
     };
     void finishApply(const ApplyJob &job, application::NodeEffectRun run,
                      std::optional<application::NodeEffectRun> owners);
+    struct PreviewJob {
+        application::NodeEffectProgress progress;
+        std::uint64_t generation = 0;
+    };
     void schedulePreview();
+    void cancelPreview();
+    void stopPreview();
     void runPreview();
+    void finishPreview(const PreviewJob &job, application::NodeEffectRun run, application::NodeValueTrace trace);
+    qint64 compareNowMs() const;
     application::NodeEffectOptions options() const;
     bool editKeepingTrust(const std::function<bool()> &edit);
     void addRecent(const QString &type);
@@ -455,6 +472,15 @@ private:
     std::shared_ptr<ApplyJob> m_applying;
     QTimer m_applyingTick;
     std::jthread m_applyThread;
+    std::shared_ptr<PreviewJob> m_previewJob;
+    std::uint64_t m_previewGeneration = 0;
+    bool m_previewPending = false;
+    std::jthread m_previewThread;
+    bool m_comparingSource = false;
+    bool m_compareHeld = false;
+    bool m_compareWasOn = false;
+    qint64 m_comparePressedMs = 0;
+    std::function<qint64()> m_compareClock;
 };
 
 }

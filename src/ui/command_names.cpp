@@ -473,6 +473,7 @@ constexpr const char *kHotkeyCommands[] = {
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Move the selection down"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Rename…"),
     QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "About this node"),
+    QT_TRANSLATE_NOOP("HikariSub.Hotkeys", "Compare with the source"),
 };
 
 constexpr const char *kHotkeyWindows[] = {

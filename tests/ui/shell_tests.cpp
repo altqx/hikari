@@ -33833,6 +33833,187 @@ private slots:
         press(Qt::Key_Escape);
     }
 
+    void nodeCompareWithTheSourceWorksFromGraphAndVideo()
+    {
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("compare.ass",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n")));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        application->video().session().seekTo(core::DocumentTime(1'500'000));
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addPreset(0));
+        effects.commit();
+        QTRY_VERIFY(effects.videoPreview());
+        QTRY_VERIFY(item("videoNodeBadge")->isVisible());
+        QVERIFY(!effects.comparingSource());
+
+        item("nodeCanvas")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(effects.comparingSource());
+        QVERIFY(item("videoNodeBadgeText")->property("text").toString().contains(QStringLiteral("Source")));
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(!effects.comparingSource());
+
+        item("videoPanel")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(effects.comparingSource());
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTRY_VERIFY(!effects.comparingSource());
+
+        auto *badge = item("videoNodeBadge");
+        const QPoint badgeCenter = badge->mapToScene(QPointF(badge->width() / 2, badge->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, {}, badgeCenter);
+        QTRY_VERIFY(effects.comparingSource());
+        QTest::mouseClick(window, Qt::LeftButton, {}, badgeCenter);
+        QTRY_VERIFY(!effects.comparingSource());
+
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(!application->workspaceLayout().nodeEffects());
+        item("videoPanel")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Backslash);
+        QTest::qWait(50);
+        QVERIFY(!effects.comparingSource());
+    }
+
+    void nodeCompareScreenshots()
+    {
+        const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        QVERIFY(QDir().mkpath(out));
+        QTranslator english;
+        QVERIFY(english.load(QStringLiteral(HIKARI_EN_CATALOG)));
+        QCoreApplication::installTranslator(&english);
+        auto removeEnglish = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+        const QStringList size = qEnvironmentVariable("HIKARI_SURFACE_SHOT_SIZE", QStringLiteral("1366x768")).split(QLatin1Char('x'));
+        QVERIFY(QMetaObject::invokeMethod(window, "applyPreset", Q_ARG(QVariant, QStringLiteral("Editing"))));
+        QVERIFY(application->openFile(styledDocument("compare.ass",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\k40}ka{\\k60}ra{\\k30}ke\n")));
+        application->video().openVideo(nativeFixture("cfr.mkv"));
+        auto *action = item<QObject>("nodeEffectsMenuItem")->property("action").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(action->property("enabled").toBool() && !application->visualTools().videoRect().isEmpty(), 20000);
+        application->video().session().seekTo(core::DocumentTime(1'500'000));
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QTRY_VERIFY(item("nodeModeBar")->isVisible());
+        window->resize(size.value(0).toInt(), size.value(1).toInt());
+        auto &effects = application->nodeEffects();
+        QVERIFY(effects.addPreset(0));
+        const QString calc = effects.addNode(QStringLiteral("math.calculate"), 320, 40);
+        QVERIFY(!calc.isEmpty());
+        QVERIFY(effects.connectPorts(calc, QStringLiteral("result"), QStringLiteral("emit"), QStringLiteral("layer")).isEmpty());
+        effects.setSelection({calc});
+        effects.commit();
+        QTRY_VERIFY(effects.videoPreview());
+        QTRY_VERIFY(item("videoNodeBadge")->isVisible());
+        const auto visualChild = [](QQuickItem *root, const QString &name) {
+            std::function<QQuickItem *(QQuickItem *)> walk = [&](QQuickItem *at) -> QQuickItem * {
+                if (!at || at->objectName() == name)
+                    return at;
+                for (QQuickItem *c : at->childItems())
+                    if (QQuickItem *found = walk(c))
+                        return found;
+                return nullptr;
+            };
+            return walk(root);
+        };
+        QQuickItem *inspector = item("nodeInspector");
+        QVERIFY(inspector);
+        QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeValuePort_result"))
+                    && !visualChild(inspector, QStringLiteral("nodeValuePort_result"))->property("truncated").toBool());
+        QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeOutputName_result"))
+                    && !visualChild(inspector, QStringLiteral("nodeOutputName_result"))->property("truncated").toBool());
+
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *root = engine->rootObjects().first();
+        const auto theme = [&](auto code) {
+            settings.setValue(QStringLiteral("appearance.theme"), ui::theme::codeName(code));
+            QTRY_COMPARE(root->property("palette").value<QObject *>()->property("window").value<QColor>(), ui::theme::current().roles.panel);
+            QQuickTest::qWaitForPolish(window);
+        };
+        const auto save = [&](const QString &state, auto code) {
+            return window->grabWindow().save(out + QStringLiteral("/compare-%1-%2x%3-%4.png").arg(state, size.value(0), size.value(1),
+                                                                                                  ui::theme::codeName(code)));
+        };
+        const auto shoot = [&](const QString &state) {
+            for (const auto code : ui::theme::kCodes) {
+                theme(code);
+                QTest::qWait(200);
+                QVERIFY(save(state, code));
+            }
+        };
+        shoot(QStringLiteral("preview"));
+        effects.setComparingSource(true);
+        QTRY_VERIFY(item("videoNodeBadgeText")->property("text").toString().contains(QStringLiteral("Source")));
+        shoot(QStringLiteral("source"));
+        effects.setComparingSource(false);
+
+        if (size.value(0) == QLatin1String("1366")) {
+            QQuickItem *badge = item("videoNodeBadge");
+            QVERIFY(badge);
+            auto *badgeTip = QQmlProperty(badge, QStringLiteral("ToolTip.toolTip"), qmlContext(badge)).read().value<QObject *>();
+            QVERIFY(badgeTip);
+            const QPoint badgeCenter = badge->mapToScene(QPointF(badge->width() / 2, badge->height() / 2)).toPoint();
+            for (const auto code : {ui::theme::Code::Dark, ui::theme::Code::HighContrastBlack}) {
+                item("nodeCanvas")->forceActiveFocus();
+                QTRY_VERIFY(!badgeTip->property("visible").toBool());
+                theme(code);
+                badge->forceActiveFocus(Qt::TabFocusReason);
+                QTRY_VERIFY(badge->property("visualFocus").toBool());
+                QTRY_VERIFY(badgeTip->property("opened").toBool());
+                QCOMPARE(badgeTip->property("text").toString(), QStringLiteral("Compare with the source (\\)"));
+                QQuickTest::qWaitForPolish(window);
+                QTest::qWait(100);
+                QVERIFY(save(QStringLiteral("focus"), code));
+            }
+            item("nodeCanvas")->forceActiveFocus();
+            QTRY_VERIFY(!badgeTip->property("visible").toBool());
+            theme(ui::theme::Code::Light);
+            QTest::mouseMove(window, badgeCenter);
+            QTRY_VERIFY(badge->property("hovered").toBool());
+            QTRY_VERIFY(badgeTip->property("opened").toBool());
+            QCOMPARE(badgeTip->property("text").toString(), QStringLiteral("Compare with the source (\\)"));
+            QQuickTest::qWaitForPolish(window);
+            QTest::qWait(100);
+            QVERIFY(save(QStringLiteral("hover"), ui::theme::Code::Light));
+            QTest::mouseMove(window, QPoint(2, 2));
+            QTRY_VERIFY(!badgeTip->property("visible").toBool());
+
+            theme(ui::theme::Code::Dark);
+            application::PluginNode plugin{"example.longport", "LongPort", "LongPort", "return {}", {}};
+            plugin.spec.id = application::pluginNodeType("example.longport", "longport");
+            plugin.spec.category = "example.longport";
+            plugin.spec.outputs.push_back({"very_long_output_port_name_over_cap", application::PortType::Number});
+            application::setPluginNodes({plugin}, {});
+            auto clearPlugins = qScopeGuard([] { application::setPluginNodes({}, {}); });
+            const QString longNode = effects.addNode(QString::fromStdString(plugin.spec.id), 320, 220);
+            effects.setSelection({longNode});
+            QTRY_VERIFY(visualChild(inspector, QStringLiteral("nodeOutputName_very_long_output_port_name_over_cap")));
+            QQuickItem *longOut = visualChild(inspector, QStringLiteral("nodeOutputName_very_long_output_port_name_over_cap"));
+            QTRY_VERIFY(longOut->property("truncated").toBool());
+            QVERIFY(QQuickTest::qWaitForPolish(window));
+            auto *outTip = QQmlProperty(longOut, QStringLiteral("ToolTip.toolTip"), qmlContext(longOut)).read().value<QObject *>();
+            QVERIFY(outTip);
+            const QPoint outCenter = longOut->mapToScene(QPointF(longOut->width() / 2, longOut->height() / 2)).toPoint();
+            QTest::mouseMove(window, outCenter);
+            QTRY_VERIFY2(outTip->property("opened").toBool(),
+                         qPrintable(QStringLiteral("center=%1,%2 rect=%3,%4 %5x%6 tipVis=%7 popupVis=%8")
+                                        .arg(outCenter.x()).arg(outCenter.y())
+                                        .arg(longOut->mapToScene(QPointF(0, 0)).x()).arg(longOut->mapToScene(QPointF(0, 0)).y())
+                                        .arg(longOut->width()).arg(longOut->height())
+                                        .arg(QQmlProperty::read(longOut, QStringLiteral("ToolTip.visible"), qmlContext(longOut)).toBool())
+                                        .arg(outTip->property("visible").toBool())));
+            QCOMPARE(outTip->property("text").toString(), QStringLiteral("very_long_output_port_name_over_cap"));
+            QQuickTest::qWaitForPolish(window);
+            QTest::qWait(100);
+            QVERIFY(save(QStringLiteral("elide"), ui::theme::Code::Dark));
+        }
+    }
+
     void nodeAddScreenshots()
     {
         const QString out = qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR");
