@@ -63,3 +63,6 @@
 /tests/fixtures/au20/** -text
 /tests/fixtures/shape-kernel/** -text
 /tests/application/typesetting-graphs/** -text
+
+# .cargo-checksum.json pins every vendored file byte for byte.
+/rust/vendor/** -text

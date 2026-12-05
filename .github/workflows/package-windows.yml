@@ -110,6 +110,12 @@ jobs:
           }
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
 
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
       - name: Provision Qt and vcpkg (only step with the secret)
         env:
           QT_INSTALLER_JWT_TOKEN: ${{ secrets.QT_INSTALLER_JWT_TOKEN }}

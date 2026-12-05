@@ -17,6 +17,10 @@ if (-not $env:Python3_ROOT_DIR) {
         Sort-Object Name -Descending | Select-Object -First 1
     if ($python) { $env:Python3_ROOT_DIR = $python.FullName }
 }
+$cargoBin = if ($env:CARGO_HOME) { "$env:CARGO_HOME\bin" } else { "$env:USERPROFILE\.cargo\bin" }
+if ((Test-Path "$cargoBin\rustup.exe") -and -not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    $env:Path = "$cargoBin;$env:Path"
+}
 $command, $rest = $args
 & $command @rest
 exit $LASTEXITCODE

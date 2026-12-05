@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "bridges/*", "staticlibs/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+cxx = "=1.0.205"
+cxx-build = "=1.0.205"
+hikari-bridge-guard = { path = "crates/bridge-guard" }
+hikari-foundation-bridge = { path = "bridges/foundation" }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

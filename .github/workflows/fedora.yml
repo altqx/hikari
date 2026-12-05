@@ -13,6 +13,12 @@ on:
       - cmake/locks/**
       - cmake/HikariDependencies.cmake
       - cmake/HikariTesting.cmake
+      - rust-toolchain.toml
+      - rust/**
+      - cmake/HikariRust.cmake
+      - Thirdparty/corrosion/**
+      - tests/rust/**
+      - tools/rust/**
       - cmake/quicktest_main.cpp
       - ports/**
       - triplets/**
@@ -67,6 +73,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          set -eu
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          "$rust_bin/rustc" --version >> /tmp/evidence/host.txt
 
       - name: Provision Qt and vcpkg (only step with the secret)
         env:

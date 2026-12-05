@@ -12,6 +12,10 @@ on:
       - vcpkg.json
       - vcpkg-configuration.json
       - cmake/**
+      - rust-toolchain.toml
+      - rust/**
+      - Thirdparty/corrosion/**
+      - tools/rust/**
       - ports/**
       - triplets/**
       - src/**
@@ -85,6 +89,8 @@ jobs:
           # MUST KILL: lld is installed here, not in almalinux9.sh, because that script keys the floor vcpkg cache.
           dnf -y -q install lld > /dev/null
           ld.lld --version
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
           mkdir -p out/evidence
           rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' | sort > out/evidence/floor-packages.tsv
 
