@@ -197,7 +197,7 @@ TEST(AudioPlayback, NotFollowingKeepsTheViewWhileTheCursorPlaysOn)
     AudioPlayback playback(player);
     AudioView view = minuteView();
     playback.play(48000, 48000 * 60, 1000, 40000);
-    player.pos = 1400000;
+    player.pos = 1500000;
     EXPECT_EQ(playback.tick(view, 16, false), AudioPlayback::Redraw::Cursor);
     EXPECT_EQ(view.position(), 0);
     EXPECT_FALSE(playback.cursorPainted());

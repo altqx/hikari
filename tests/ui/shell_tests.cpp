@@ -23199,7 +23199,7 @@ private slots:
         QVERIFY(bound.erase("updater.skippedVersion"));
         QVERIFY(dialogItem("settingsDialog", "settingsOfferAgain"));
         QCOMPARE(shown, bound);
-        QCOMPARE(notShown.size(), std::size_t{9});
+        QCOMPARE(notShown.size(), std::size_t{11});
         for (const auto &id : notShown)
             QVERIFY2(!dialogItem("settingsDialog", qPrintable(QStringLiteral("setting_") + QString::fromStdString(id))),
                      id.c_str());

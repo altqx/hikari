@@ -298,6 +298,7 @@ constexpr std::string_view kNotShown[] = {
     "grid.loadSortedSubs",           "grid.autoSelectLinesFromLastTab", "grid.dontCenterActiveLine",
     "grid.font",                     "editor.saveAfterCharacterCount",  "automation.loadingMethod",
     "automation.oldScriptsCompatibility", "convert.showSettings",
+    "video.ffms2Seeking",            "video.gpuConversion",
 };
 
 }
