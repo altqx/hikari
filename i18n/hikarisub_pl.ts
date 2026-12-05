@@ -7570,11 +7570,11 @@ Nie udało się skopiować czcionek: %2.</translation>
     </message>
     <message>
         <source>More themes…</source>
-        <translation>Więcej motywów…</translation>
+        <translation type="vanished">Więcej motywów…</translation>
     </message>
     <message>
         <source>Marketplace</source>
-        <translation>Katalog wtyczek</translation>
+        <translation type="vanished">Katalog wtyczek</translation>
     </message>
     <message>
         <source>Icons</source>

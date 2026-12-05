@@ -7495,11 +7495,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>More themes…</source>
-        <translation>மேலும் கருப்பொருள்கள்…</translation>
+        <translation type="vanished">மேலும் கருப்பொருள்கள்…</translation>
     </message>
     <message>
         <source>Marketplace</source>
-        <translation>சந்தை</translation>
+        <translation type="vanished">சந்தை</translation>
     </message>
     <message>
         <source>Icons</source>
