@@ -37,6 +37,7 @@ FRESH_WORKLOADS = {
     "app.startup.warm": {"row": "Empty startup → input-ready workspace, W", "boundMs": 1500},
     "app.startup.cold": {"row": "Empty startup → input-ready workspace, C", "boundMs": 4000},
     "app.startup.new_user_folder": {"row": None},
+    "app.quit.unreachable_runtime": {"row": None},
 }
 FRESH_MEASURES = ("spawn → first presented frame of the main window, 20 fresh processes (frameSwapped, not a "
                   "native presentation trace; the first frame is not proven input-ready)")

@@ -40,7 +40,7 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 | `perf.ui` | `hikari_ui_perf` | `ui.grid_paint.50k_lines.1280x720`, the two `ui.grid_filter.*` toggles, `ui.grid_model.commit_one_line.50k` (`ShellController::refresh` + `setDraft` + `setSelection` after one commit, the commit itself untimed) |
 | `perf.subtitles` | `hikari_subtitle_perf` | `subtitles.heavy.*` |
 | `perf.spelling` | `hikari_spelling_perf` | dictionary load, start, first and cached passes |
-| `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`) |
+| `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`), `app.quit.unreachable_runtime` (Linux: an empty `XDG_RUNTIME_DIR`; its Failed column counts the starts that did not quit within 20 s, [#1717](https://github.com/altqx/hikari/issues/1717), and does not fail the test) |
 
 `perf.app` starts the real `hikarisub` 20 times per workload, the contract's C/W rule, through `perf::runFresh` (`tests/support/perf/fresh_run.h`). Each start gets its own user and cache folders, and a private `XDG_RUNTIME_DIR` that links everything in the real one except HikariSub's single-instance files, so a running HikariSub never takes the launch while Wayland, PipeWire and the session bus stay reachable. It runs offscreen unless `QT_QPA_PLATFORM` says otherwise; run it inside `vx11` for xcb.
 

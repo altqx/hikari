@@ -36,7 +36,10 @@ std::string fresh(const std::string &path)
     return path;
 }
 
-std::vector<std::pair<std::string, std::string>> userFolderEnvironment(const std::string &root)
+enum class Runtime { Linked, Unreachable };
+
+std::vector<std::pair<std::string, std::string>> userFolderEnvironment(const std::string &root,
+                                                                       Runtime runtime = Runtime::Linked)
 {
     std::vector<std::pair<std::string, std::string>> environment{
         {"HIKARISUB_USER_DIR", root + "/user"},
@@ -52,12 +55,13 @@ std::vector<std::pair<std::string, std::string>> userFolderEnvironment(const std
     QDir().mkpath(QString::fromStdString(ownRuntime));
     QFile::setPermissions(QString::fromStdString(ownRuntime),
                           QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    if (const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR"); !runtime.isEmpty()) {
-        const QDir real(runtime);
-        for (const QString &entry : real.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+    if (const QString real = qEnvironmentVariable("XDG_RUNTIME_DIR"); runtime == Runtime::Linked && !real.isEmpty()) {
+        const QDir realDir(real);
+        for (const QString &entry :
+             realDir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
             if (entry.startsWith(QLatin1String("io.github.altqx.HikariSub")))
                 continue;
-            QFile::link(real.filePath(entry), QString::fromStdString(ownRuntime) + QLatin1Char('/') + entry);
+            QFile::link(realDir.filePath(entry), QString::fromStdString(ownRuntime) + QLatin1Char('/') + entry);
         }
     }
     environment.emplace_back("XDG_RUNTIME_DIR", ownRuntime);
@@ -101,6 +105,22 @@ perf::FreshResult warmStartup(const Options &options)
     spec.primingRuns = 1;
     const std::string root = fresh(options.work + "/" + spec.name);
     spec.command = [&options, root](int) { return perf::FreshCommand{options.app, {}, userFolderEnvironment(root)}; };
+    return perf::runFresh(spec);
+}
+
+// https://github.com/altqx/hikari/issues/1717: with PipeWire unreachable the app can hang on quit.
+perf::FreshResult quitWithUnreachableRuntime(const Options &options)
+{
+    perf::FreshSpec spec;
+    spec.name = "app.quit.unreachable_runtime";
+    spec.samples = options.samples;
+    spec.spans = {{perf::kSpawnEvent, "first_frame"}};
+    spec.traceFolder = options.work + "/traces";
+    spec.timeout = std::chrono::seconds(20);
+    spec.command = [&options, name = spec.name](int sample) {
+        const std::string root = fresh(options.work + "/" + name + "/" + std::to_string(sample));
+        return perf::FreshCommand{options.app, {}, userFolderEnvironment(root, Runtime::Unreachable)};
+    };
     return perf::runFresh(spec);
 }
 
@@ -148,15 +168,26 @@ int main(int argc, char **argv)
     std::vector<perf::FreshResult> results;
     results.push_back(warmStartup(options));
     results.push_back(startupWithNewUserFolders(options));
+#ifndef _WIN32
+    const perf::FreshResult quit = quitWithUnreachableRuntime(options);
+#endif
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, options.referenceHosts);
-    if (!perf::writeReport(options.report, host, calibrated, {}, results))
+    std::vector<perf::FreshResult> reported = results;
+#ifndef _WIN32
+    reported.push_back(quit);
+#endif
+    if (!perf::writeReport(options.report, host, calibrated, {}, reported))
         return 1;
     bool failed = false;
     for (const auto &r : results) {
         print(r);
         failed = failed || r.failures > 0;
     }
+#ifndef _WIN32
+    std::cout << quit.name << ": " << quit.failures << " of " << options.samples
+              << " starts did not quit within 20 s (#1717; reported, not failed)\n";
+#endif
     std::cout << (calibrated ? "calibrated host\n" : "uncalibrated host: observations only\n");
     return failed ? 1 : 0;
 }
