@@ -7,10 +7,11 @@ Nothing leaves the machine until you press **Send report** or **Open GitHub issu
 ## What is recorded
 
 - **A crash.** A signal handler (Linux) or an unhandled-exception filter (Windows) writes `crash-record.txt` to the cache folder. The handler is always installed.
+- **A Rust panic** that no bridge guard catches (ADR 0038). The panic hook writes `crash-record.txt` with the stack at the panic, type `RUST_PANIC` and mechanism `panic`, then aborts. The panic's message goes to stderr only, never into the record. A panic inside a bridge guard isn't a crash: C++ gets it back as an error.
 - **A freeze.** A watchdog thread checks every second that the window still answers. After 10 seconds without an answer it records the main thread's stack in `hang-record.txt` (Linux: a signal to the main thread; Windows: the thread suspended for a moment and its stack walked). The record is rewritten every 5 seconds while the window stays stuck. If the window answers again, the record is removed and the freeze is offered as a notice. Each record also says what the machine did meanwhile: the CPU time the frozen thread used, and on Linux the load per CPU and the time tasks stalled on memory (where `/proc/pressure/memory` exists), on Windows the percent of memory in use. From these it is `busy` (the thread ran for half the freeze or more), `starved` (it ran under a fifth while the machine was short of CPU or memory) or `blocked`.
 - **The Log's last lines.** Every Log entry is scrubbed as it comes, and the last 200 lines (64 KB at most, each line cut at 1,000 characters) are kept in `reports/log-tail.txt`, so the next start has the Log of a run that crashed. The `reports` folder in the cache folder is readable by your account only. A freeze report on its way when the program closes is kept there (`crash-report-sending.json`) until an answer comes, and offered again at the next start.
 
-A record holds the error (the signal, the Windows exception, or `APP_HANG`, how long, whether it came before the window's first frame, and for a freeze the numbers above), the version and up to 32 frames, each a module name and an offset. A module is named only when it is one of the program's files or the system's; any other module is `other`. A named module's frames also hold where it was loaded and its debug id: the GNU build-id (Linux) or the GUID and age of its PDB (Windows), in the form PostHog matches uploaded symbols by.
+A record holds the error (the signal, the Windows exception, `RUST_PANIC` or `APP_HANG`, how long, whether it came before the window's first frame, and for a freeze the numbers above), the version and up to 32 frames, each a module name and an offset. A module is named only when it is one of the program's files or the system's; any other module is `other`. A named module's frames also hold where it was loaded and its debug id: the GNU build-id (Linux) or the GUID and age of its PDB (Windows), in the form PostHog matches uploaded symbols by.
 
 ## The report
 
@@ -79,11 +80,11 @@ tools/crash/symbolize.py REPORT [--symbols DIR] [--version V]
 
 REPORT is a crash record, a report as the window shows it or an issue carries it, or the `$exception` event from PostHog (JSON). Without `--symbols` it downloads the version's symbol asset with `gh` into `~/.cache/hikari-symbols/`. It uses `llvm-symbolizer` (both platforms; Windows modules need it), else `addr2line`.
 
-Each package CI run crashes its payload on purpose (`HIKARISUB_CRASH_TEST=segv`) and checks that the record symbolizes with the symbols it made; the record and the output are in the run's evidence artifact.
+Each package CI run crashes its payload on purpose, once in C++ (`HIKARISUB_CRASH_TEST=segv`) and once in Rust (`rust-panic`), and checks that each record symbolizes with the symbols it made, down to the function that crashed; the records and the output are in the run's evidence artifact. With `HIKARI_DEBUG_SYMBOLS` the Rust code is built with full debug info, which goes into the same symbol files as the C++. `dwarf-reduce`'s tests check that a reduced Rust binary gives PostHog the same symcache as the full one.
 
 ## For developers
 
-- `HIKARISUB_CRASH_TEST=segv` or `abort` crashes once the handler is in; `hang` freezes the window for 15 seconds, 3 seconds after it is up. The record's path goes to stderr.
+- `HIKARISUB_CRASH_TEST=segv`, `abort` or `rust-panic` (a panic outside every bridge guard) crashes once the handler is in; `hang` freezes the window for 15 seconds, 3 seconds after it is up. The record's path goes to stderr.
 - `HIKARISUB_HANG_WATCHDOG_MS=<ms>`: another freeze threshold; `0` turns the watchdog off.
 - Code: `src/app/crash_record.cpp` (the record), `hang_watchdog.cpp`, `crash_report.cpp` (the report, the scrubber, the GitHub issue), `crash_reports.cpp` (what the windows do), `src/ui/CrashReportWindow.qml`, `src/ui/ReportIssueWindow.qml`.
 - Tests: `crash_report_tests` (against a fake endpoint on the loopback, and `hikari_crash_probe` for real crashes and freezes).

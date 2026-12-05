@@ -66,6 +66,7 @@ set_target_properties(hikari_composition PROPERTIES AUTOMOC ON)
 target_include_directories(hikari_composition PUBLIC include)
 target_link_libraries(hikari_composition PUBLIC hikari_ui hikari_uiplugin hikari_ui_plugin_apiplugin hikari_backends hikari_ai hikari_plugins hikari_api
     hikari_application hikari_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network)
+target_link_libraries(hikari_composition PUBLIC hikari_app_rs PRIVATE hikari_rust_headers)
 # QZipWriter and QZipReader are private Qt API.
 find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS CorePrivate)
 target_link_libraries(hikari_composition PRIVATE Qt6::CorePrivate)
@@ -96,7 +97,7 @@ if(WIN32)
     target_link_libraries(hikari_composition PRIVATE shell32 winhttp bcrypt crypt32 advapi32)
 endif()
 hikari_module(hikari_composition ALLOW hikari_ui hikari_ui_resources_1 hikari_composition_resources_1 hikari_uiplugin hikari_backends hikari_ai
-    hikari_plugins hikari_api hikari_application hikari_core "Qt6::*" "hikari_ui*")
+    hikari_plugins hikari_api hikari_application hikari_core hikari_app_rs hikari_rust_headers "Qt6::*" "hikari_ui*")
 
 file(GLOB_RECURSE _hikari_builtin_skills CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/src/ai-sidecar/skills"
     "${PROJECT_SOURCE_DIR}/src/ai-sidecar/skills/*")
