@@ -1749,6 +1749,7 @@ private:
     std::map<int, std::optional<plugins::ProjectPlugins>> windowPlugins() const;
     void projectScriptsAndPluginsChanged();
     void subtitleFontsChanged();
+    void glyphFontsChanged();
     bool setVideoFonts(std::optional<application::DocumentId> document);
     void holdMeasuredFonts();
     std::vector<std::pair<std::shared_ptr<const std::vector<std::byte>>, std::vector<std::string>>> m_leasedFontNames;

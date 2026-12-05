@@ -1434,6 +1434,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         hooks.projectRoot = [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); };
         m_fontCatalogs = std::make_unique<FontCatalogsController>(*m_settings, std::filesystem::path(dir.toStdU16String()),
                                                                   std::move(hooks));
+        connect(m_fontCatalogs.get(), &FontCatalogsController::fontsChanged, this, &Application::glyphFontsChanged);
         setVideoFonts(std::nullopt);
     }
     applySubtitlesAt();
@@ -3017,9 +3018,16 @@ std::vector<application::FontLease> Application::attachedFontLeases(std::optiona
     return entry.leases;
 }
 
+void Application::glyphFontsChanged()
+{
+    if (m_glyphOutlines)
+        m_glyphOutlines->fontsChanged();
+}
+
 void Application::subtitleFontsChanged()
 {
     application::reloadSubtitleFonts();
+    glyphFontsChanged();
     if (!m_fontCatalogs)
         return;
     setVideoFonts(activeMedia().videoDocument);
