@@ -26,8 +26,6 @@ public:
     void pointer(const Pointer &event, VisualHost &host) override;
     Overlay overlay(const VisualHost &host) const override;
     std::vector<ToolValue> values(const VisualHost &host) const override;
-    std::vector<ToolOption> options(const VisualHost &host) const override;
-    std::u16string copyText() const { return m_x.empty() ? std::u16string() : m_x + u"," + m_y; }
 
     bool shown() const { return m_cross && m_onVideo; }
     bool crossOn() const { return m_cross; }

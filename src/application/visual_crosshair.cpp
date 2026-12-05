@@ -200,16 +200,4 @@ std::vector<ToolValue> CrosshairTool::values(const VisualHost &host) const
     return {{"x", u"X", m_x, false}, {"y", u"Y", m_y, false}};
 }
 
-std::vector<ToolOption> CrosshairTool::options(const VisualHost &host) const
-{
-    (void)host;
-    ToolOption copy;
-    copy.name = "copyPosition";
-    copy.kind = ToolOption::Kind::Action;
-    copy.iconRole = "copy-position";
-    copy.tooltip = u"Copy video position";
-    copy.enabled = !m_x.empty();
-    return {copy};
-}
-
 }
