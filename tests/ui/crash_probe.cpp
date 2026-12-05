@@ -1,5 +1,6 @@
 #include "hikari/app/crash_record.h"
 #include "hikari/app/hang_watchdog.h"
+#include "hikari-foundation-bridge/src/lib.rs.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -132,6 +133,8 @@ int main(int argc, char **argv)
     }
     if (std::strcmp(argv[2], "abort") == 0)
         std::abort();
+    if (std::strcmp(argv[2], "rust-panic") == 0)
+        hikari::rust::panic_outside_guard();
     crashHere(static_cast<volatile int *>(std::getenv("HIKARI_CRASH_PROBE_NEVER_SET") ? &argc : nullptr));
     return 0;
 }

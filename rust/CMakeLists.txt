@@ -11,10 +11,15 @@ hikari_fetch_crates("${Rust_CARGO_CACHED}" "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.to
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-app-rs FROZEN)
 set(HIKARI_RUST_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
 file(MAKE_DIRECTORY "${HIKARI_RUST_INCLUDE_DIR}")
-corrosion_set_env_vars(hikari_app_rs "HIKARI_RUST_INCLUDE_DIR=${HIKARI_RUST_INCLUDE_DIR}")
+set(rust_build_environment "HIKARI_RUST_INCLUDE_DIR=${HIKARI_RUST_INCLUDE_DIR}")
+if(HIKARI_DEBUG_SYMBOLS)
+    list(APPEND rust_build_environment "CARGO_PROFILE_RELEASE_DEBUG=full" "CARGO_PROFILE_RELEASE_STRIP=none")
+endif()
+corrosion_set_env_vars(hikari_app_rs ${rust_build_environment})
 
 add_library(hikari_rust_headers INTERFACE)
-target_include_directories(hikari_rust_headers INTERFACE "${HIKARI_RUST_INCLUDE_DIR}")
+target_include_directories(hikari_rust_headers INTERFACE "${HIKARI_RUST_INCLUDE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/foundation/include")
 add_dependencies(hikari_rust_headers cargo-build_hikari_app_rs)
 
 if(NOT BUILD_TESTING)

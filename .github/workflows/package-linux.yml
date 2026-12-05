@@ -216,6 +216,18 @@ jobs:
           cat out/evidence/crash/crash-record.txt
           python3 tools/crash/symbolize.py "$record" --symbols "$S" | tee out/evidence/crash/symbolized.txt
           grep -q crashForTest out/evidence/crash/symbolized.txt
+          rm -f "$record"
+          rc=0
+          env HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" XDG_DATA_HOME="$home/data" \
+            HIKARISUB_CRASH_TEST=rust-panic QT_QPA_PLATFORM=offscreen \
+            "$B/package-stage/tree/hikarisub" 2> out/evidence/crash/rust-stderr.txt || rc=$?
+          echo "exit $rc"
+          record=$(sed -n 's/^HIKARISUB_CRASH_TEST=rust-panic: record at //p' out/evidence/crash/rust-stderr.txt)
+          test -n "$record" && test -f "$record" || { cat out/evidence/crash/rust-stderr.txt; echo "no Rust panic record" >&2; exit 1; }
+          cp "$record" out/evidence/crash/rust-panic-record.txt
+          grep -qx 'mechanism panic' "$record"
+          python3 tools/crash/symbolize.py "$record" --symbols "$S" | tee out/evidence/crash/rust-symbolized.txt
+          grep -q panic_outside_guard out/evidence/crash/rust-symbolized.txt
 
       - name: Asset names (spec 2.1)
         env:
