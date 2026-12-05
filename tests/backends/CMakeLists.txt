@@ -14,6 +14,8 @@ hikari_add_gtest(hikari_backends_text_encoding_tests SOURCES text_encoding_tests
     LIBRARIES hikari_backends LABELS backends)
 hikari_add_gtest(hikari_backends_lyrics_text_tests SOURCES lyrics_text_tests.cpp
     LIBRARIES hikari_backends LABELS backends)
+hikari_add_gtest(hikari_backends_seek_frames_tests SOURCES seek_frames_tests.cpp
+    LIBRARIES hikari_backends LABELS backends)
 target_compile_definitions(hikari_backends_lyrics_text_tests PRIVATE
     HIKARI_LYRICS_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/lyrics")
 hikari_add_gtest(hikari_backends_open_save_tests SOURCES open_save_reopen_tests.cpp

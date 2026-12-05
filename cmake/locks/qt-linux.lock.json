@@ -1,16 +1,16 @@
 {
  "schema": 1,
  "platform": "linux",
- "qt_version": "6.12.0",
+ "qt_version": "6.12.1",
  "base": "https://download.qt.io/online/qtsdkrepository/",
  "requested": [
-  "qt.qt6.6120.linux_gcc_64",
-  "qt.qt6.6120.addons.qtmultimedia",
-  "qt.qt6.6120.addons.qtshadertools",
-  "qt.qt6.6120.addons.qtcanvaspainter",
-  "qt.qt6.6120.addons.qthttpserver",
-  "qt.qt6.6120.addons.qtwebsockets",
-  "qt.qt6.6120.addons.qtnetworkauth"
+  "qt.qt6.6121.linux_gcc_64",
+  "qt.qt6.6121.addons.qtmultimedia",
+  "qt.qt6.6121.addons.qtshadertools",
+  "qt.qt6.6121.addons.qtcanvaspainter",
+  "qt.qt6.6121.addons.qthttpserver",
+  "qt.qt6.6121.addons.qtwebsockets",
+  "qt.qt6.6121.addons.qtnetworkauth"
  ],
  "complete": true,
  "problems": [],
@@ -23,34 +23,34 @@
  },
  "roots": [
   {
-   "suffix": "linux_x64/desktop/qt6_6120/qt6_6120/",
+   "suffix": "linux_x64/desktop/qt6_6121/qt6_6121/",
    "updates_xml": {
-    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/Updates.xml",
-    "length": 115176,
-    "sha256": "615f617ad82e9c9b50e339ce19eb340901919ea29386a93843be236cb77ca5a7",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/linux_x64__desktop__qt6_6120__qt6_6120__Updates.xml"
+    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/Updates.xml",
+    "length": 108851,
+    "sha256": "817054bad344b7d1cef09ec705f9de25b68bb1581e8d6c9dc2c1c49e200303d6",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/linux_x64__desktop__qt6_6121__qt6_6121__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/2026-09-28-0430_meta.7z",
-    "name": "2026-09-28-0430_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/2026-11-18-0512_meta.7z",
+    "name": "2026-11-18-0512_meta.7z"
    },
    "checksum": "true",
-   "package_count": 135
+   "package_count": 127
   },
   {
-   "suffix": "all_os/qt/qt6_6120_unix_line_endings_src/",
+   "suffix": "all_os/qt/qt6_6121_unix_line_endings_src/",
    "updates_xml": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/Updates.xml",
-    "length": 73415,
-    "sha256": "76ad6f19603ef0c15cbc53a7985b5d41726109c301842c5e637be94b094cc5b5",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__qt__qt6_6120_unix_line_endings_src__Updates.xml"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/Updates.xml",
+    "length": 70051,
+    "sha256": "99ee8d2e301bc93f7f027698debfda3bc38f6c5979e5d1209ee825c7bd90b202",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__qt__qt6_6121_unix_line_endings_src__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/2026-09-28-0359_meta.7z",
-    "name": "2026-09-28-0359_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/2026-11-18-0440_meta.7z",
+    "name": "2026-11-18-0440_meta.7z"
    },
    "checksum": "true",
-   "package_count": 72
+   "package_count": 68
   },
   {
    "suffix": "linux_x64/desktop/tools_generic/",
@@ -58,7 +58,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/tools_generic/Updates.xml",
     "length": 1469,
     "sha256": "b6aecc79c43697c4e31ade479461fdbca563b5f111bfa9607d3f5e376f635344",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/linux_x64__desktop__tools_generic__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/linux_x64__desktop__tools_generic__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/tools_generic/2026-09-03-1112_meta.7z",
@@ -72,12 +72,12 @@
    "updates_xml": {
     "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/Updates.xml",
     "length": 987,
-    "sha256": "b6e78965fa5711b4249eaf365c322a0cc751fa23c5eb8a74102da08373306f71",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/linux_x64__desktop__sdktool__Updates.xml"
+    "sha256": "8642fbef9802e005a2c6a22ffc719b6071f07f59ad098d1ecaaf25a26ff3f612",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/linux_x64__desktop__sdktool__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/2026-09-22-1200_meta.7z",
-    "name": "2026-09-22-1200_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/2026-11-23-0248_meta.7z",
+    "name": "2026-11-23-0248_meta.7z"
    },
    "checksum": "true",
    "package_count": 1
@@ -88,7 +88,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/license_agreements/licenses/Updates.xml",
     "length": 3482,
     "sha256": "21af9b0e5417a0bfe20a5896dc3b4131c6c79dd48cc719328390d551cc03d365",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__license_agreements__licenses__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__license_agreements__licenses__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/license_agreements/licenses/2024-04-15-0915_meta.7z",
@@ -98,16 +98,16 @@
    "package_count": 6
   },
   {
-   "suffix": "all_os/qt_patchers/6120/",
+   "suffix": "all_os/qt_patchers/6121/",
    "updates_xml": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6120/Updates.xml",
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6121/Updates.xml",
     "length": 972,
-    "sha256": "56d2519812acf9961bd79acc5f39cae2065d8d5fa43fc8bb6f40a4c9d57032ae",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__qt_patchers__6120__Updates.xml"
+    "sha256": "91ddfa89f7e3e246f10f2914ca8c2b3752bf58f4a04bde9a8464ee98c9c55c02",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__qt_patchers__6121__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6120/2026-09-28-0346_meta.7z",
-    "name": "2026-09-28-0346_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6121/2026-11-18-0427_meta.7z",
+    "name": "2026-11-18-0427_meta.7z"
    },
    "checksum": "true",
    "package_count": 1
@@ -118,7 +118,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/unified_patching/Updates.xml",
     "length": 700,
     "sha256": "d2f0666669a8b71f674a5f93363edd97fa8293b405e3a1d8e917817d688f0df9",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__unified_patching__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__unified_patching__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/unified_patching/2023-11-21-1039_meta.7z",
@@ -133,7 +133,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/dependencycheck/Updates.xml",
     "length": 775,
     "sha256": "bd4e281c18fa64f213a8506e8b25a94f0f369b75e92c1e28aa5378239a906c5a",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__dependencycheck__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__dependencycheck__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/dependencycheck/2026-08-26-0909_meta.7z",
@@ -147,12 +147,12 @@
    "updates_xml": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/Updates.xml",
     "length": 875,
-    "sha256": "31470838256dd39efee39935742f4759990aa8f15ad302f05720c4445a03af44",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__default_install__Updates.xml"
+    "sha256": "54408aaf32017feb1910ad23c76ef17bbc85576cc4631d8c17c5b677abbadd99",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__default_install__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-09-28-1022_meta.7z",
-    "name": "2026-09-28-1022_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-11-23-0623_meta.7z",
+    "name": "2026-11-23-0623_meta.7z"
    },
    "checksum": "true",
    "package_count": 1
@@ -162,32 +162,32 @@
   "qt.license.acceptance",
   "qt.license.lgpl",
   "qt.license.thirdparty",
-  "qt.qt6.6120.addons.qtcanvaspainter",
-  "qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64",
-  "qt.qt6.6120.addons.qthttpserver",
-  "qt.qt6.6120.addons.qthttpserver.linux_gcc_64",
-  "qt.qt6.6120.addons.qtmultimedia",
-  "qt.qt6.6120.addons.qtmultimedia.linux_gcc_64",
-  "qt.qt6.6120.addons.qtnetworkauth",
-  "qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64",
-  "qt.qt6.6120.addons.qtshadertools",
-  "qt.qt6.6120.addons.qtshadertools.linux_gcc_64",
-  "qt.qt6.6120.addons.qtwebsockets",
-  "qt.qt6.6120.addons.qtwebsockets.linux_gcc_64",
-  "qt.qt6.6120.doc",
-  "qt.qt6.6120.doc.qtcanvaspainter",
-  "qt.qt6.6120.doc.qthttpserver",
-  "qt.qt6.6120.doc.qtmultimedia",
-  "qt.qt6.6120.doc.qtnetworkauth",
-  "qt.qt6.6120.doc.qtshadertools",
-  "qt.qt6.6120.doc.qtwebsockets",
-  "qt.qt6.6120.examples",
-  "qt.qt6.6120.examples.qtcanvaspainter",
-  "qt.qt6.6120.examples.qthttpserver",
-  "qt.qt6.6120.examples.qtmultimedia",
-  "qt.qt6.6120.examples.qtnetworkauth",
-  "qt.qt6.6120.examples.qtwebsockets",
-  "qt.qt6.6120.linux_gcc_64",
+  "qt.qt6.6121.addons.qtcanvaspainter",
+  "qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64",
+  "qt.qt6.6121.addons.qthttpserver",
+  "qt.qt6.6121.addons.qthttpserver.linux_gcc_64",
+  "qt.qt6.6121.addons.qtmultimedia",
+  "qt.qt6.6121.addons.qtmultimedia.linux_gcc_64",
+  "qt.qt6.6121.addons.qtnetworkauth",
+  "qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64",
+  "qt.qt6.6121.addons.qtshadertools",
+  "qt.qt6.6121.addons.qtshadertools.linux_gcc_64",
+  "qt.qt6.6121.addons.qtwebsockets",
+  "qt.qt6.6121.addons.qtwebsockets.linux_gcc_64",
+  "qt.qt6.6121.doc",
+  "qt.qt6.6121.doc.qtcanvaspainter",
+  "qt.qt6.6121.doc.qthttpserver",
+  "qt.qt6.6121.doc.qtmultimedia",
+  "qt.qt6.6121.doc.qtnetworkauth",
+  "qt.qt6.6121.doc.qtshadertools",
+  "qt.qt6.6121.doc.qtwebsockets",
+  "qt.qt6.6121.examples",
+  "qt.qt6.6121.examples.qtcanvaspainter",
+  "qt.qt6.6121.examples.qthttpserver",
+  "qt.qt6.6121.examples.qtmultimedia",
+  "qt.qt6.6121.examples.qtnetworkauth",
+  "qt.qt6.6121.examples.qtwebsockets",
+  "qt.qt6.6121.linux_gcc_64",
   "qt.tools",
   "qt.tools.qtcreator"
  ],
@@ -195,59 +195,59 @@
   "qt.license.acceptance": "dependency/auto",
   "qt.license.lgpl": "dependency/auto",
   "qt.license.thirdparty": "dependency/auto",
-  "qt.qt6.6120.addons.qtcanvaspainter": "requested",
-  "qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64": "dependency/auto",
-  "qt.qt6.6120.addons.qthttpserver": "requested",
-  "qt.qt6.6120.addons.qthttpserver.linux_gcc_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtmultimedia": "requested",
-  "qt.qt6.6120.addons.qtmultimedia.linux_gcc_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtnetworkauth": "requested",
-  "qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtshadertools": "requested",
-  "qt.qt6.6120.addons.qtshadertools.linux_gcc_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtwebsockets": "requested",
-  "qt.qt6.6120.addons.qtwebsockets.linux_gcc_64": "dependency/auto",
-  "qt.qt6.6120.doc": "dependency/auto",
-  "qt.qt6.6120.doc.qtcanvaspainter": "dependency/auto",
-  "qt.qt6.6120.doc.qthttpserver": "dependency/auto",
-  "qt.qt6.6120.doc.qtmultimedia": "dependency/auto",
-  "qt.qt6.6120.doc.qtnetworkauth": "dependency/auto",
-  "qt.qt6.6120.doc.qtshadertools": "dependency/auto",
-  "qt.qt6.6120.doc.qtwebsockets": "dependency/auto",
-  "qt.qt6.6120.examples": "dependency/auto",
-  "qt.qt6.6120.examples.qtcanvaspainter": "dependency/auto",
-  "qt.qt6.6120.examples.qthttpserver": "dependency/auto",
-  "qt.qt6.6120.examples.qtmultimedia": "dependency/auto",
-  "qt.qt6.6120.examples.qtnetworkauth": "dependency/auto",
-  "qt.qt6.6120.examples.qtwebsockets": "dependency/auto",
-  "qt.qt6.6120.linux_gcc_64": "requested",
+  "qt.qt6.6121.addons.qtcanvaspainter": "requested",
+  "qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64": "dependency/auto",
+  "qt.qt6.6121.addons.qthttpserver": "requested",
+  "qt.qt6.6121.addons.qthttpserver.linux_gcc_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtmultimedia": "requested",
+  "qt.qt6.6121.addons.qtmultimedia.linux_gcc_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtnetworkauth": "requested",
+  "qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtshadertools": "requested",
+  "qt.qt6.6121.addons.qtshadertools.linux_gcc_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtwebsockets": "requested",
+  "qt.qt6.6121.addons.qtwebsockets.linux_gcc_64": "dependency/auto",
+  "qt.qt6.6121.doc": "dependency/auto",
+  "qt.qt6.6121.doc.qtcanvaspainter": "dependency/auto",
+  "qt.qt6.6121.doc.qthttpserver": "dependency/auto",
+  "qt.qt6.6121.doc.qtmultimedia": "dependency/auto",
+  "qt.qt6.6121.doc.qtnetworkauth": "dependency/auto",
+  "qt.qt6.6121.doc.qtshadertools": "dependency/auto",
+  "qt.qt6.6121.doc.qtwebsockets": "dependency/auto",
+  "qt.qt6.6121.examples": "dependency/auto",
+  "qt.qt6.6121.examples.qtcanvaspainter": "dependency/auto",
+  "qt.qt6.6121.examples.qthttpserver": "dependency/auto",
+  "qt.qt6.6121.examples.qtmultimedia": "dependency/auto",
+  "qt.qt6.6121.examples.qtnetworkauth": "dependency/auto",
+  "qt.qt6.6121.examples.qtwebsockets": "dependency/auto",
+  "qt.qt6.6121.linux_gcc_64": "requested",
   "qt.tools": "dependency/auto",
   "qt.tools.qtcreator": "dependency/auto"
  },
  "conditional": [
   "qt",
-  "qt.qt6.6120",
-  "qt.qt6.6120.addons"
+  "qt.qt6.6121",
+  "qt.qt6.6121.addons"
  ],
  "duplicate_grouping_nodes": [],
  "absent_optional_script_dependencies": [
-  "qt.qt6.6120.linux_gcc_64 -> mocwrapper"
+  "qt.qt6.6121.linux_gcc_64 -> mocwrapper"
  ],
  "script_dependencies": {
-  "qt.qt6.6120.addons.qtgraphs": [
-   "qt.qt6.6120.addons.qtquick3d",
-   "qt.qt6.6120.qtquick3d"
+  "qt.qt6.6121.addons.qtgraphs": [
+   "qt.qt6.6121.addons.qtquick3d",
+   "qt.qt6.6121.qtquick3d"
   ],
-  "qt.qt6.6120.addons.qtlottie": [
-   "qt.qt6.6120.examples.qtlottie"
+  "qt.qt6.6121.addons.qtlottie": [
+   "qt.qt6.6121.examples.qtlottie"
   ],
-  "qt.qt6.6120.addons.qtquick3dphysics": [
-   "qt.qt6.6120.addons.qtquick3d",
-   "qt.qt6.6120.addons.qtshadertools",
-   "qt.qt6.6120.qtquick3d",
-   "qt.qt6.6120.qtshadertools"
+  "qt.qt6.6121.addons.qtquick3dphysics": [
+   "qt.qt6.6121.addons.qtquick3d",
+   "qt.qt6.6121.addons.qtshadertools",
+   "qt.qt6.6121.qtquick3d",
+   "qt.qt6.6121.qtshadertools"
   ],
-  "qt.qt6.6120.linux_gcc_64": [
+  "qt.qt6.6121.linux_gcc_64": [
    "mocwrapper"
   ],
   "qt.tools": [
@@ -258,25 +258,25 @@
  "objects": [
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/2026-09-28-0430_meta.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/2026-09-28-0430_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/2026-11-18-0512_meta.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/2026-11-18-0512_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 4555,
-   "sha1": "4b7dab4929d5fec6e1a8de5305b1d3efaa426f6d",
-   "sha256": "548bfcde0beab80863c0c4155b9bd1899c109f0dadafdfebed71f8c63ef5ac1a",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/linux_x64__desktop__qt6_6120__qt6_6120__2026-09-28-0430_meta.7z"
+   "length": 4378,
+   "sha1": "32143795c3ac1f0d88e811e09bb9709d85eb6d0d",
+   "sha256": "2a1bfc1a2d50ad623b679c2986720c0be0b8fe436437db0907527c4b672ea576",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/linux_x64__desktop__qt6_6121__qt6_6121__2026-11-18-0512_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/2026-09-28-0359_meta.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/2026-09-28-0359_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/2026-11-18-0440_meta.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/2026-11-18-0440_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 2020,
-   "sha1": "ffeba2cc69d6c42bc8880d3b7e7a4e78a4100154",
-   "sha256": "95eb873aa4bd3401d8d1153a455508697965e5da4ca85c0ae023591b7b407159",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__qt__qt6_6120_unix_line_endings_src__2026-09-28-0359_meta.7z"
+   "length": 1989,
+   "sha1": "cdc11427893025ddf096efffd6883b5fc0c5995c",
+   "sha256": "59201565adef3eb6034833074bb912ac1be88b9114469c277d185c9641e6c95c",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__qt__qt6_6121_unix_line_endings_src__2026-11-18-0440_meta.7z"
   },
   {
    "kind": "metadata",
@@ -287,18 +287,18 @@
    "length": 3338,
    "sha1": "cd4cf047aa19925aa839ea4a913856433575fcd1",
    "sha256": "82c96f945f31162ba8f2a3e391f62607223049e5bb3817276b2ae81b5fee5679",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/linux_x64__desktop__tools_generic__2026-09-03-1112_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/linux_x64__desktop__tools_generic__2026-09-03-1112_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/2026-09-22-1200_meta.7z",
-   "path": "linux_x64/desktop/sdktool/2026-09-22-1200_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/2026-11-23-0248_meta.7z",
+   "path": "linux_x64/desktop/sdktool/2026-11-23-0248_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 3406,
-   "sha1": "cb9911fa3205ed98fe02cb0c5ae64b189a022f13",
-   "sha256": "3ba4b1e7bde8e8f9c53f2de26176037f6035c769516995a4045449cd4b85a109",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/linux_x64__desktop__sdktool__2026-09-22-1200_meta.7z"
+   "length": 3405,
+   "sha1": "283789888c6d83e1efcc87d40a76a86c28a8d19f",
+   "sha256": "c678b825618714f24a1d44f677fee2243a1694a4b296ab6042f7a262be435b6e",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/linux_x64__desktop__sdktool__2026-11-23-0248_meta.7z"
   },
   {
    "kind": "metadata",
@@ -309,18 +309,18 @@
    "length": 27560,
    "sha1": "418f26b45a2193fb1c58b1542e6dfc23f91903f5",
    "sha256": "783101d120e2f259110d87ad73ba4f285d7eac5e653352914e80697f7cc70b5e",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__license_agreements__licenses__2024-04-15-0915_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__license_agreements__licenses__2024-04-15-0915_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6120/2026-09-28-0346_meta.7z",
-   "path": "all_os/qt_patchers/6120/2026-09-28-0346_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6121/2026-11-18-0427_meta.7z",
+   "path": "all_os/qt_patchers/6121/2026-11-18-0427_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 5476,
-   "sha1": "9b7bf24860c3f2ff39c821c6f457cc3a96ca26c7",
-   "sha256": "480901bd8270c5708a5db8ec9267a456a735fd2d258bebed94d61c1976b3ba43",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__qt_patchers__6120__2026-09-28-0346_meta.7z"
+   "length": 5586,
+   "sha1": "3cdf0a9e86666d93278f6595688d4171cd47ccf6",
+   "sha256": "6b12c7395c63e6e2dbb9a33cd329d8a60c0913e76b50c1204259947b14e65b7e",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__qt_patchers__6121__2026-11-18-0427_meta.7z"
   },
   {
    "kind": "metadata",
@@ -331,7 +331,7 @@
    "length": 4139,
    "sha1": "67e241c2b4f23d935862cd68b9367562063e9dcf",
    "sha256": "d0e7809c51156ed1da18bc2d2d3c1687c51eb38f008e49548abb24019b17a9a8",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__unified_patching__2023-11-21-1039_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__unified_patching__2023-11-21-1039_meta.7z"
   },
   {
    "kind": "metadata",
@@ -342,18 +342,18 @@
    "length": 6548,
    "sha1": "c45dfd10f0bd4ce824fe7c4b98cc9ea88b30c40c",
    "sha256": "9dac2ae601651eeaccbbe9b1440d7f522820725b2639b6a4154d53aba8e5f4d6",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__dependencycheck__2026-08-26-0909_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__dependencycheck__2026-08-26-0909_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-09-28-1022_meta.7z",
-   "path": "all_os/default_install/2026-09-28-1022_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-11-23-0623_meta.7z",
+   "path": "all_os/default_install/2026-11-23-0623_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 10602,
-   "sha1": "f97d8e0f2549f525c16c4b85dfaecc9fe1b06f6d",
-   "sha256": "b24863265bc05c89d74e5c8b5d8121ae29c486389b09a3fda5cca0bde95e39fc",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/all_os__default_install__2026-09-28-1022_meta.7z"
+   "length": 10607,
+   "sha1": "85bdc76e0a4c1bb5af50f63fe0b36a4c46062b14",
+   "sha256": "4a817e1efa51343fd703c05293fdd1731b8cef9c0aea5811214c1f756713f312",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/all_os__default_install__2026-11-23-0623_meta.7z"
   },
   {
    "kind": "payload",
@@ -377,1391 +377,1389 @@
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z",
-   "package": "qt.qt6.6120",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z",
+   "package": "qt.qt6.6121",
    "conditional": true,
    "length": 1598,
-   "sha1": "8cf86ae4741b0b7483db1a0c49c69f96a2571db4",
-   "sha256": "e233443f4e2936f4c756d20636c522f1a60b42ef1d76f476efb339e7b8d0c909"
+   "sha1": "1ad534824c024da3d3440a19f0a9ae30950e32ab",
+   "sha256": "9999fc5ceb4dbda5c47cf5cbe4f4f5902c2d8a5689b8645d6c2530cab6806eeb"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z.sha1",
-   "package": "qt.qt6.6120",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z.sha1",
+   "package": "qt.qt6.6121",
    "conditional": true,
    "length": 40,
-   "sha1": "7a346e8322e5f325c39b05fccec246bbb239ad01",
-   "sha256": "cece99fe33686518e993ab36efc45fac3969cc067da4cc55a488bd498347084a"
+   "sha1": "ba02b47d9628c80f0340605d5dd669a286680ceb",
+   "sha256": "f3775840002c4cee343741a1812417521a7cccaa4fbfabc0f5334d864ba9d132"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64/6.12.0-0-202609280346qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64/6.12.0-0-202609280346qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64/6.12.1-0-202611180427qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64/6.12.1-0-202611180427qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64",
    "conditional": false,
-   "length": 521802,
-   "sha1": "cef75b001b345a5513e42e39830a5f2aa54b1665",
-   "sha256": "4632ca30fddbe61b746bceaa9aeabe134b987a267ddcaae6f4f88d0e7f36dc96"
+   "length": 520478,
+   "sha1": "73b8df663850a02b016670da148f2fd379cad9b3",
+   "sha256": "61de29aa2a6ed9e5376c9c33e3064c2612a5f12a1c11221c5201ca78147d46b8"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64/6.12.0-0-202609280346qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64/6.12.0-0-202609280346qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtcanvaspainter.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64/6.12.1-0-202611180427qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64/6.12.1-0-202611180427qtcanvaspainter-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtcanvaspainter.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "80dc99d0690e13164c26c5d44569b94e59722745",
-   "sha256": "8b86b99c6c05759bd324e0e96c43c7e48b5f2f0742e1716e3e8eee40315fa1f9"
+   "sha1": "a862be0069a8810584ea9cec71b14cdc8a58ab02",
+   "sha256": "a38546c1e13448d6bfd532e46d3a46cfe43d8b7266f16ff8dca6ce30c3c0cdc8"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qthttpserver.linux_gcc_64/6.12.0-0-202609280346qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qthttpserver.linux_gcc_64/6.12.0-0-202609280346qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qthttpserver.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qthttpserver.linux_gcc_64/6.12.1-0-202611180427qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qthttpserver.linux_gcc_64/6.12.1-0-202611180427qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qthttpserver.linux_gcc_64",
    "conditional": false,
-   "length": 116718,
-   "sha1": "4bf4f3319603fa00b7ea64ddbd61beb80a61ca12",
-   "sha256": "ded87bf4397e86f728318e9fd74d974ba9815cc919b195afadce109f0312d630"
+   "length": 117731,
+   "sha1": "f106455b7a6883a6db2e25f14c754f1ff55bb431",
+   "sha256": "4537642ea8ed90634f7e8ad3ab2b38daf987a34cad682d18032ffe7705dded2b"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qthttpserver.linux_gcc_64/6.12.0-0-202609280346qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qthttpserver.linux_gcc_64/6.12.0-0-202609280346qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qthttpserver.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qthttpserver.linux_gcc_64/6.12.1-0-202611180427qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qthttpserver.linux_gcc_64/6.12.1-0-202611180427qthttpserver-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qthttpserver.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "29ed07d33fb4e2f7a628cef5f4e3fc5c3f2cf2c8",
-   "sha256": "060af10f4e2c5c5a81f2348f50be0040660cbf3f1e30902408b6ece8dd3e1d2e"
+   "sha1": "dff8e444470a14e0df092301e5aa8f097daca9f4",
+   "sha256": "7ac455f93e34797d3beb8c35ee0b77ce91a2d7d237d5981beb550559c56daf0a"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtmultimedia.linux_gcc_64/6.12.0-0-202609280346qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtmultimedia.linux_gcc_64/6.12.0-0-202609280346qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtmultimedia.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtmultimedia.linux_gcc_64/6.12.1-0-202611180427qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtmultimedia.linux_gcc_64/6.12.1-0-202611180427qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtmultimedia.linux_gcc_64",
    "conditional": false,
-   "length": 39258442,
-   "sha1": "1d5c2b3006feca0d5fca1c3c44fa82751689550c",
-   "sha256": "b6c9b59f045ac2325db66ad7cbf2b39e905e9ff901178c41cafee70a0728071a"
+   "length": 41005937,
+   "sha1": "b73d03be56802584c68fa13f57a5e9fe3d7bd705",
+   "sha256": "dee0a33e0e301d53ec853876cff870b8be6e369ce634f198d29312bbfb1ded5a"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtmultimedia.linux_gcc_64/6.12.0-0-202609280346qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtmultimedia.linux_gcc_64/6.12.0-0-202609280346qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtmultimedia.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtmultimedia.linux_gcc_64/6.12.1-0-202611180427qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtmultimedia.linux_gcc_64/6.12.1-0-202611180427qtmultimedia-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtmultimedia.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "269908de6b8d7e0cb32c4d1b6417148a4ed96480",
-   "sha256": "35a599fe7af5c12524fef4a32efb30cce91ff2e2a4654dfa3d5efff101611d14"
+   "sha1": "b0dd2556dc30836472400f7c444081e617b018b3",
+   "sha256": "4ba1827aa933e5f99a13e222a7a7a6337f38d0aa9fd9bbd5d20fe6082bda261c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64/6.12.0-0-202609280346qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64/6.12.0-0-202609280346qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64/6.12.1-0-202611180427qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64/6.12.1-0-202611180427qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64",
    "conditional": false,
-   "length": 124512,
-   "sha1": "c957c06b49be826e3313bb2a106b35a22eed2eea",
-   "sha256": "832c52d55e0e02b3082e3ad11adc544681c9298c50e475ea4430c4476ef15215"
+   "length": 124268,
+   "sha1": "e0dffe4b22b15218736095487f5d6fac67b6f328",
+   "sha256": "741822dda549903def288a4e2d2f1e962a1623d7412f29f0ecf45a4e8cc4e94e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64/6.12.0-0-202609280346qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64/6.12.0-0-202609280346qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtnetworkauth.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64/6.12.1-0-202611180427qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64/6.12.1-0-202611180427qtnetworkauth-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtnetworkauth.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "134c1d7270088f035597c2c615067e67851a1104",
-   "sha256": "b00fdcc53572cb27f1a3e8c746e9edb01ce3eee9fd800dacf635368d0266f899"
+   "sha1": "6828342c11958f40a699bc1b81a6471f1acf7c4c",
+   "sha256": "f2115c425de2d2b2055cc22f3e582774a71effe691c8d8f7d97bda8c70315763"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtshadertools.linux_gcc_64/6.12.0-0-202609280346qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtshadertools.linux_gcc_64/6.12.0-0-202609280346qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtshadertools.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtshadertools.linux_gcc_64/6.12.1-0-202611180427qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtshadertools.linux_gcc_64/6.12.1-0-202611180427qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtshadertools.linux_gcc_64",
    "conditional": false,
-   "length": 1734173,
-   "sha1": "d3693b910a0ba95ae3f1829e2d2cc7b144edd075",
-   "sha256": "66892450a2baf559b230778f34f879db76d93fdc58b4241522a5d495643f00a5"
+   "length": 1734277,
+   "sha1": "4e4d49f83c171384e4ac94177c8e6fa37d23c02a",
+   "sha256": "2bedd95167d4af3ae0fde66bcf018cc464ebad151d4c9cbd6a085c1b807f43fb"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtshadertools.linux_gcc_64/6.12.0-0-202609280346qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtshadertools.linux_gcc_64/6.12.0-0-202609280346qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtshadertools.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtshadertools.linux_gcc_64/6.12.1-0-202611180427qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtshadertools.linux_gcc_64/6.12.1-0-202611180427qtshadertools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtshadertools.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "a2619871d38acb520f146c72bca416ce175f5dcd",
-   "sha256": "bf925a1bcd62ea62dc45bb1a47f12460ec3862b186b1c93454b7f379d2ba63ef"
+   "sha1": "eefd825f813bb00acb38e96554aa5d4923123410",
+   "sha256": "74142d924e00a71fc13037f7c62a6ded9ee0f945e7a6e4bd38977449847f0b22"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtwebsockets.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtwebsockets.linux_gcc_64/6.12.1-0-202611180427qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtwebsockets.linux_gcc_64/6.12.1-0-202611180427qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtwebsockets.linux_gcc_64",
    "conditional": false,
-   "length": 110346,
-   "sha1": "9caaf0832a3e88a9db7c32e5b07e719449bdf291",
-   "sha256": "6a8b0e642db897ae50f892a496cfbf1865d61af55205ca9e69e0c5e0e3726d09"
+   "length": 113027,
+   "sha1": "bb3ad8786dd2e059ac144752eeae97e561b02b83",
+   "sha256": "9952c01342416ceec7ac7167c80a454e95c7a837fa255ccc96190a90ff5fbf97"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtwebsockets.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtwebsockets.linux_gcc_64/6.12.1-0-202611180427qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.addons.qtwebsockets.linux_gcc_64/6.12.1-0-202611180427qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtwebsockets.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "17983521ea18d2c9d686094e3fe09a728d8eabac",
-   "sha256": "8d854a899b8bf92551456ec6660eb7e514d2868d3e77aa68a04fd9a9aa33f58c"
+   "sha1": "bd7e43d82710acef2d1a76c264420c97bd657c44",
+   "sha256": "576cae30793adad3f0f2480cf297cf4be3e75cb21cda743d1777b81ade652439"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 216904,
-   "sha1": "5bd34482f3a050b0c5847f359e55343637e4445c",
-   "sha256": "bf6d6a6a6ea1d2b6d42005a6b79d354e396a94b49f2980fba171d94cafe18dbf"
+   "length": 224112,
+   "sha1": "4e4a572093e95240e6c9ce620bc65035a8e94341",
+   "sha256": "574b8a07147c5ac67fc257475e91ee388bbece990e53810a70cf0a2d847881dd"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "dc9209cbd48ae4fa57569f134771c6e812d22f2e",
-   "sha256": "c84c8558cfc3e4e87e7b82e71bbb6ad034e3afd52b2cec70429a4a14d728f5d3"
+   "sha1": "49c0aa684d25ebd16444774d1309427b3dcd941f",
+   "sha256": "c34e82b1e117bc122befd2cd5d464ae1e1e317982adbf89f5090dea4bf5d28c6"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 316320,
-   "sha1": "44f99b7dc62749c80522cd954d1b580cdfd9f05c",
-   "sha256": "d789f7aae193920df39c47e8f630ef2fea1e7c810b3abd1a47c32deb03e4dc1b"
+   "length": 317936,
+   "sha1": "0d324ce59d13b0e255cb752d2f04ecb9dd8f0bc2",
+   "sha256": "f054f92e34e9bc0c45625e1c336ecf662aa437d88d161ce005eac07e5108b184"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "717d2006325d593ea8563832854e03b3dea47729",
-   "sha256": "53934df10dc390b9ed158e2ba4df91a02655b718b765335c0211ed93370b900a"
+   "sha1": "be43e256a37357f6fa231bf7704aaa8100801ad9",
+   "sha256": "9143dacd1c619d529eafd97447f592e108f0b5dd10d0cb29752d5013d63de31c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 348616,
-   "sha1": "d8deeba40db852662d0dc0e155f1b8aa9d0071b0",
-   "sha256": "5b4766e840527efbfdbdac291f5077f9fc5bf2a082ae087b201858f7ce037677"
+   "length": 349036,
+   "sha1": "5dd57366068f22757042ec607b27409faae2daa6",
+   "sha256": "71d6e548ca3f1e5db95ab9f42b5be3cfec2ebcd6215265c7873f7a5f8fb9b1e9"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "7e78b6cb5150b95a0a2b93fe1b0bda094d90130e",
-   "sha256": "732bf8ff77499eb111808ec0716856e351e43e2d028dcd59fac94cbe36fef575"
+   "sha1": "a73da57e8693360f4a69ac24df75e9ee0056aa65",
+   "sha256": "34131653e343bd822d0e9d8c82da636eb9b4604022cc6d8ed79a48080c38ff4a"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 735512,
-   "sha1": "bbcce8178bf547635d124f20a029b569d762e563",
-   "sha256": "d5b52dcf63b7958e7aff0e47bb00ce71b9789c7196e62b3ab055a3b5681c5c4d"
+   "length": 736932,
+   "sha1": "f9305983c0902ea88f1d63e3c5fad2d14f494534",
+   "sha256": "62674527671e05b6715efa79ba32c53b4bc531379d68695b21fd16a9723c4d14"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "7a6079ca7688c14788a5adcd2a8b688da769cd98",
-   "sha256": "6a0f0fc736b7d81527c1046d705c78831ba67fc69ef4b82b3f47b820993d92a5"
+   "sha1": "6d392d9e3ad9842e2291a6d4d9a8da9e9e72c603",
+   "sha256": "ba49d1f792d942c43740e2950ab677ba3f99884d70043678c0a6bb325ad45e59"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 191728,
-   "sha1": "a7aa67f9ee5957f01c0ea38d768c031cdbe9d797",
-   "sha256": "08560e46b8c8e60ddb206893ec423053e9f0a195dc2f1dac5412a3b8e5d2ed6d"
+   "length": 192660,
+   "sha1": "0435c76cb2f1cdf9e15b5326ec5b8c9ec429ba81",
+   "sha256": "91634528220a395e8521650dcaf3d32fd89d3b589b60152d7af0e324da7d79f5"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "cbf73f563bcaa845b2b1d14b30107bc3d431a877",
-   "sha256": "d609da06213c842c741d6e5655572b9335ab020cc1aba3b3ef884a34753c0840"
+   "sha1": "2c517a1dfc673ac9356783112b88547960e0cdaf",
+   "sha256": "9b612282892eef9ccd5bd151b061b616a495db55152a2ed14f7cfd4bb050aba5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 107480,
-   "sha1": "6b7e3e9727d3d6a6d3c42642ef51948b758482ee",
-   "sha256": "ab0e3b58f02164ff0611d401017726ef35050efaa6e54b3418b804051522d0e9"
+   "length": 113680,
+   "sha1": "6920fb9ee33241ac9a8eda7497f40a5b120d4205",
+   "sha256": "2c63f926840011a5bd916d9928b6b8515fd1cca315ad4371941b0c40a197a72b"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "1ba358852522780ec4d10d5d5bf4abed71f9f5af",
-   "sha256": "90f4c2f769cad7c5d77e8f3b14ffaa1a6284a4e1d7422375fa36e9fd01f00525"
+   "sha1": "bde8980bc3e65e01b445a570275089e8603faa2b",
+   "sha256": "36505a48e4ff4b783828e767f4ef3d2ab961bf71baf3d939e1fba0b603824202"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 7338660,
-   "sha1": "ae43787eb87ac7e08e6c01d6185339517466f12d",
-   "sha256": "0b4dfddbdcbcb845fdf8bb3775c049c741ab12036e648187c73a558f14e32283"
+   "length": 7394924,
+   "sha1": "dc4a18c0cf0ef79f40d71df34eebbff2d468df0a",
+   "sha256": "b7f3cc5c0db66a585c445cb300f94a5649fd9390c927f739f0c5a12859365313"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "27ad9d5b8b54d416a540830267f28a16cdf38a20",
-   "sha256": "7fe0f407f5828f8d3e1a81b6de497e275af524b25a5afb0051f3e30741d9244c"
+   "sha1": "c19c5a084974ef611094858a1fa4404774f20695",
+   "sha256": "9649cbc0e7ed04aae05cc193d2720295060dac8b4732de7003a9ae9a889f7da6"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 341576,
-   "sha1": "42239ca3074d3844df877a012a52f7d2df7a6ae8",
-   "sha256": "99bbb42a70e367525414308fe571c69e820d5f02251780a73f0cd635d20947bb"
+   "length": 344788,
+   "sha1": "cd5a43806caba8739a4786631ed159e691a9cab7",
+   "sha256": "73f2e137716113eabcada75b9873420c172e6665636e5f3fbffb34f6bda7b925"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "83aac230fbe3564c7ef5391e22977bff46e596a3",
-   "sha256": "d01b6753a3ae149d94d10f5a76a88a0186314a861b239f1fa44ca4e84135531b"
+   "sha1": "7e8bacd021d9bc73c2d3ca059fd318e456ad9604",
+   "sha256": "f86b26024dbc1b3b9d383db56f0d2cfec7f20bda24f8d0e73fc4334998ad5cd1"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 3341020,
-   "sha1": "d37aa4212b1f04b1e2661283345b229c5af639b1",
-   "sha256": "7a905811d2147c1ff2f2136f74118edb7c17e5531da2859a7ff52a99bdedea26"
+   "length": 3341372,
+   "sha1": "bc2d91971e4f68d1dd5bc7b9ddf4d5491774a334",
+   "sha256": "3760342c65fee4b226255742fcc866e1eb3ae4c8ed80e8524d03f0b95011e8a7"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "a20905a1e1d2d67b50ac5c3a8f901f6cb6b8911c",
-   "sha256": "73d107abb76565df41f55522becd0e5971807cca12853ad8119fe428a0c7ba1f"
+   "sha1": "c8ff76cd870c42ad5593871ee2313896458a23ec",
+   "sha256": "d6f30b2d67bff3c3ff7bc4f591ec10b979b0851f6dd3c1a93808306ae69bfe5e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 149444,
-   "sha1": "40a23fb934711f83c9d7a6ca862ca4e681e7fd59",
-   "sha256": "2f252c40e8abf272925f0d943f768ed2d84645e0018992bad830fc6f534f233b"
+   "length": 149436,
+   "sha1": "5a629554a13356237c84c3802927c97c3a0576e0",
+   "sha256": "fcfe3febb760fd96ab843315fe65b285f0fae9473dbf65839fe45352f504f2a2"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "aa8b0b78aec396013e690f157355f161f1f47a4e",
-   "sha256": "09cf6bd871281a6344504410132fd97242b14499c8ee321eef5df378424a27bf"
+   "sha1": "2f6488564886f76cd5d5d7e26c2a2fa7b7f3440a",
+   "sha256": "834d0a47907bc13ec6fa1c8bf991586ddc40e8acd4bb4c02c1544d30472f25af"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 20906688,
-   "sha1": "1c17c22879e5bcd338dda4e4bc46eb5621d49164",
-   "sha256": "a9863fd203bcb3657174724eba7d3d1f29dd68d9a391eca911b84caf3b0f5721"
+   "length": 20911912,
+   "sha1": "b9e5c5639a0133c8ba93eab1fbbfef2a9f31dd41",
+   "sha256": "28b44f19e8f65b1312bc5ecef72941a46ff9d923a11ebb9fc129ea34c796d974"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "8ffb2d8ce4db27308552607779bde41c57e79273",
-   "sha256": "ab5d11cb3cd6e08151b25a726c4139cf139db5a7b2544597b65fb921db7456a8"
+   "sha1": "9c26c765ac34f38da32250baf6fe6c3d32036426",
+   "sha256": "03a3c26511775ce47265861c76b2ee0f54e3bc1ada17c4f20e86a1540f6d00cf"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 6141924,
-   "sha1": "acbc14a8fd3a235b207238e90e8818f60ff3c51d",
-   "sha256": "8bd847ace927b08c6d50a61ff459aa19be10a274b37735ad79fe872213397767"
+   "length": 6166032,
+   "sha1": "b2ace40e9c2525f0cd17cfcdde6f666bd40cebfa",
+   "sha256": "7a560264f09735068f593235783b1a8c07fa1cffacdd83acc426242571fc98ce"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "6e9aaa450d136d742a1f008fa3c0bea725ce17a7",
-   "sha256": "3775fa521871c6086291ae68c67a95f49ad99e46ce06496fee65ebe52abb9285"
+   "sha1": "209eb94ce5cd1c05b89b6d252bc5faecfc6e81dc",
+   "sha256": "f7ffb63ebe004dde0eb0df6e92642a3f1764946c2e3bd0f64b4f7244b9860ab3"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 303924,
-   "sha1": "573c66106cb42367b33fda2e6e0736b86daf6c6a",
-   "sha256": "c600aa607d462f5147a11c5fb2fdfb23220b07dff4aa388a67dfe6f5954c40ef"
+   "length": 308200,
+   "sha1": "59292e06e064f10d04832cc0ed8f445ac0350e2b",
+   "sha256": "3f668d5a02b343a4929ecd297b7c603e1e52ae57a239490798d582a5e5a2967a"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "0a5c747cdb12ef42765a5110c267f51ebb12e554",
-   "sha256": "6665a74d3c1c77225cab56f88743cda23d5d338eeeef6212487ad670eb6da31d"
+   "sha1": "b6677ee50cbb2aeafbd455b97651d883883eac33",
+   "sha256": "3ab22449a0fc27cc7d9fbdb0bf9d3fde986a54d39c3629c432583bdc9f78223d"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 72920,
-   "sha1": "f8a3ec0a8c90aa15a7a9280d85a1a8a560f0ee18",
-   "sha256": "26652221a8610a4ae2b08d377f06b6512eee9474512b70f1a0f54939fe36e8e7"
+   "length": 72884,
+   "sha1": "ec452eeb73532166bfb70d3d85c8d8d92a3f6dca",
+   "sha256": "ff0b83eedc467da4cae9763f63963718acfc83a10e23e433e066663e04fb48cd"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "82ea388e5eff2b46159c6092c4d5b05df74b1b3a",
-   "sha256": "afd0052a8f775a15ccd2f53830512f653a2d400b227f77e57508622f65bd8566"
+   "sha1": "bb6b65ef0bc7cb401c31906777633562126845f4",
+   "sha256": "28a8853a681130a0ff74b81f963a26c47999c74f235a0b8fe97b940278592e85"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 539348,
-   "sha1": "f63b40e946b2097bba0f4a3066862b083ce79e25",
-   "sha256": "d57e39a380bddf4971492e7626fb070f92c3a983d7998cdb87d2ad6ee266b10e"
+   "length": 539420,
+   "sha1": "b8684fd1d68ec31d48f8dcf47df84011932e37e4",
+   "sha256": "a285cb9e6b46bceec5d9f31dddc536f8b1b6368dc7f6bfde901972019573da43"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "dbf686876a2f1f324f584ae650ce54fda7c7a282",
-   "sha256": "51c0a62b619adf0c79ab8da7ad4a2641ef51a8c8a0ac23d59ada4834f5833530"
+   "sha1": "1fdf7164ce428ee6a3e86d1b052127920e15fb7e",
+   "sha256": "75471e37c5310349e6d4c7dc173a727281c0304fd0a9fa42f16bd2e617e89f8e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 530268,
-   "sha1": "ad63734f66c064abe0a1838c95ad3e887b671a46",
-   "sha256": "976f465129acd456ad18992d97fb331ce90d83bcdf67254ef043a0653153aa66"
+   "length": 531764,
+   "sha1": "19397638acb0d8dd44e3d049f2a830da5209acf2",
+   "sha256": "bda260ba7d6690f631fcd37033e23c4e4202536a8fbe52ba329f7269d1d6c6e2"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "ac9c8abd73c600f5d65a1555f696e3b385019251",
-   "sha256": "fc62d721412f29af6e8a6a36b1efe13ea795413d67e18119dbbbe6371bb269c5"
+   "sha1": "b02bb3ec0fd1a12e934b8d48c5d49a0cf1b38822",
+   "sha256": "514bdd935ec10b3e22a36ae6d996b167564cde487738430f34b92914636d1313"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 881228,
-   "sha1": "2697dcfeb6719aa4c6a459bc0c2d80c226c70733",
-   "sha256": "7e1a73bd40b7d680cf089f056361f2167dd7dc30e780d8524185ad94baed417c"
+   "length": 881380,
+   "sha1": "eefb37c644536ac55358563556019e19ca88894b",
+   "sha256": "d9cc94a70886c40799b1552e519dfce1f62ea90845bc095686280b65e79260da"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "73e3472b3ee398ae85abe7358319a2c803151fac",
-   "sha256": "e58a0dc8ae48850c5b160f3622cac9703fd27ea5cfba8822aa1f00e39f84c211"
+   "sha1": "856e79fe9433c8aa2f19298263168710bd2585a9",
+   "sha256": "69d2cfae894fd96989cd20a66c6196e3840a1c33792eb383d8a7f326408c6c6f"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 1524304,
-   "sha1": "ac8d2faccc3c7969c73189409eb43f51eaacd127",
-   "sha256": "5e719742890deb2e41c53cf4d32efea1c286b1b9b401797421e32f2e34ce052a"
+   "length": 1525036,
+   "sha1": "4e57ce1097c833c6efa21f6b9dbeeac9d50722ef",
+   "sha256": "e1253d55f72d8967507758ea423a4a69396f99f8a799b1586c897eac8714dc85"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "7c43d5fbd715422be6461e0b43a06a35074f42c3",
-   "sha256": "e7b9db689934dd6d414bec35af1240589902438cfd72ffdbb96b9f76638230ef"
+   "sha1": "1a6585b764552fab6c824699de9a68b10b357b7f",
+   "sha256": "a3292ca67b79927f87fd71386a45f8925cfb01ba34ab97967bd28d3e6d2b8ca4"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 1056380,
-   "sha1": "b6df77fb08779c7e87c0ff72c635d9298f0b3b02",
-   "sha256": "c58300e54632b6b427243fb23557a0d7a77d93a03717193df244f54df33f0175"
+   "length": 1054572,
+   "sha1": "a30610cfddb9af672b24add1978a0645fe47b7fb",
+   "sha256": "682ada393c503e169bc65889d4a48a6d82ff78ea8e74fd8e46447fbbd6db5527"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "9f8f6aa94628a4342da0fe338c3a97e028b7a634",
-   "sha256": "c663dcde8f757afa3ecc5acebe526870a50927c6709cf467473777b62f828819"
+   "sha1": "186b5b2b947886658043fdc6c5b73777153656d5",
+   "sha256": "2f9d87224ce4573b29f2c5cabfac2987d3b66c1c90099eb835fa5f717250d95d"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 48100,
-   "sha1": "44232272447d74d53863ab0d481476091bac1c71",
-   "sha256": "5ea13195e9fd4186a74d168c12c34446a44c47aceabd42fa3868dd2944fbc535"
+   "length": 48372,
+   "sha1": "952bf12577074e9ffb9c47d1e150da8ea19d5cdf",
+   "sha256": "894e42c32b2a2534dba6f518bef125ff30088bde5197ba562845163f9459496a"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "9bdc90c72e738fa52c1d5e586b6df731e060a4a9",
-   "sha256": "d2d9a108523da40d804a00345fbfade419f2b653c3f0e8237f3cf3ea4ec0a109"
+   "sha1": "57fbcb12020b7cbe06689a1e14c13a0e90fe8816",
+   "sha256": "2553ff74a055db1c89f5e4254bce5ff02ce5ad2f47d3d65973e5a173ddc8bc65"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 350348,
-   "sha1": "bfd0b0124d32d038ac5791a8cfbc7e0014f6cd60",
-   "sha256": "c1173976e91fc7f203733f57d0285c1efafec76863a010daf8b608c6c63a5e05"
+   "length": 350108,
+   "sha1": "7ee0f5da361914d8e4dcb12926ca3ceefcf866d6",
+   "sha256": "4f95599e7ec30bb5372322b70e40a3c6424d9a5ab672c3f55316f761b15c636a"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "8f48289536b59af4aa606c502136d7592c5dd883",
-   "sha256": "24e65869534155915bb948b2c32c9c4f89d3eac5a35e86f6788c05c3308204fe"
+   "sha1": "41f53a4addd2bfc8796bbacf65e2a1d81a612f66",
+   "sha256": "75bd6830df9a8f21e64e4347393e38d7a68bdf7e3ac9436fec0f893b659a5b6c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 1669700,
-   "sha1": "527dd2ded6cd36fdd730f5a6c0d7acffcc84ad22",
-   "sha256": "e7caab520a68165983ccce87440c731188ff4ddf89c318bc1da64d30d5efcf52"
+   "length": 1673656,
+   "sha1": "b7310df84943771012a6cbcfc52c308aa4404b73",
+   "sha256": "597803a51dc8d50779cb6f636a34919f6b5e24e99e92455f28a325aa45e750d1"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "67173db33165166e6fec743a655717f35eacdc72",
-   "sha256": "807b16ff3c3d591ad529cc71762d81daceb2931ed97902acd41876715f30f795"
+   "sha1": "c29323a440d3f79cb09d15aa7925d6f8fc397744",
+   "sha256": "917d22ad05014ec5569ad6d7d8eaa73af37b23a064fbefddc3e1f1646ce97c6e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 69888,
-   "sha1": "b5ba3f198104426748429a9d82da0f65c233d2fc",
-   "sha256": "9686bdf5c857f07ad56ba65b72c3cfec45f0d12277f65f0bbf258882a3590933"
+   "length": 69744,
+   "sha1": "d3d44b4f084c0c878a8f8297104ee9c72d740258",
+   "sha256": "3f0de2c44681aa019d945817980744e6771be75fbfd446e4bdf8f1cd6d6d0e88"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "8ae520d63de22506c0da714e6653ccb71eb03f3c",
-   "sha256": "7d6d9934c4dba0b13c7a08f0f65ede8abaa654c6a21df71dc27fd3da9c63042c"
+   "sha1": "6df3ee9e4898c24e3b54e37d113b8cd9f4261773",
+   "sha256": "f90b8ea31e9aa891bb4c3ee8c3294f73af38a535572fbf02fc2748ac46f6a839"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 217448,
-   "sha1": "448e0afe1a750d768184d8a40c6bad35cda6b512",
-   "sha256": "e848eb263ba821a74cbdefcc6b4849dcf91be14559e04c99d436041f7dd72592"
+   "length": 217472,
+   "sha1": "65526876bd880d52e87be07221b5d081bf218871",
+   "sha256": "622c9d709ca53aeb5b23150fab631224152e7c0da69603b7406af1f603bbc45a"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "77bf2bc9ac2f00f79cb81e14008b2274973efaef",
-   "sha256": "dd03d5ffb7aa3019351af1f479da54920839fe2c609989c5c2f1924f1cb98ff7"
+   "sha1": "b3ffa6b288fe7ff737cbcace25d683d3aabb4404",
+   "sha256": "2c2778e047ea8bcf26476a8e1bc858dd8850e8b1ebb1c88ddb47d6abd662ffe3"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 93164,
-   "sha1": "3414acd6a9c7328b6eac16ef2349448387052156",
-   "sha256": "e46619f1ebfbf51e27c3de5ff26a4787d9d7eea2358341e75659b2eee269a2b1"
+   "length": 93188,
+   "sha1": "9045dce5790dec5c042b0adadff7ed3e08e23df7",
+   "sha256": "af1bb0e7f83d224c1b6f250838bcb783eb4c07b52b94ae9b7735fd9c476d03da"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "3d2f564b72475171cb2d415ccb9391859b6c03f9",
-   "sha256": "126367beb8f6ec6cfd3d54e3339c8adce8723c7ffe1040d7bac7c42e5288d0e8"
+   "sha1": "86cde573a5bf484b51ba03ecc87aa618cc983c28",
+   "sha256": "0e137220337e2eb477f5892d11f97e3ddd11bdb6f71ce3a2c089edc4d7ec9800"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 32856,
-   "sha1": "cd72254bcdc07caa9d2ff6b5d6d9cd1ad2f4e327",
-   "sha256": "7f7986aec73a1d798ee9a57e7dd6901ddec42e6464ea3578201f8506ba5aa2f5"
+   "length": 32860,
+   "sha1": "4ad05b699438e01e9b89b56ee12fd3ea15fa1079",
+   "sha256": "ccc6a8ead89b55dc7e47c75bf40329660ee30db81a21bd1a72b60d0aedcbd50e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "674ad54b0925d486026e3a82ba3e9d037a8860d2",
-   "sha256": "168cb8ba2c5aabaf1e3b3a21a8fbbd86421290c7d89c11ba1e98ff09a8511c73"
+   "sha1": "e26ed4daf18660def35121a0198cc52f82526fcf",
+   "sha256": "bda39ab3976cb3831b8907d81979614cb3f5edd233625b66997847cd877c70b5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 38756,
-   "sha1": "dca36dede09a9400fe8b1229a9c6e1e2931d2bba",
-   "sha256": "1f6d5e2e53f832843e1c8826c1d24e776959ab241d3392acb53eebd02f1c0142"
+   "length": 38752,
+   "sha1": "f53fd77532d79e1f9138c608d31316ea195b15c0",
+   "sha256": "61920b28ddcb213e14a5aec5b9404bae893ec0c8da375f97c4617294f9f1e474"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "cedb3091a6dc4234960c49d8b4dd5e783443a991",
-   "sha256": "6b97d23fb842b2c267fd2f90a35a0cc21bd00e8f6024d1e29fd5c18fd9cd1742"
+   "sha1": "3e321c00e9cc943c2d175c23666627b5ee8aedc7",
+   "sha256": "6bf3ffc9513397da6f76841ec396666fb4e62ab86a6e8b0195ed6e1cd684949c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 25855428,
-   "sha1": "8f599c6851bea0efd94e1f95e550e9fcd48bf841",
-   "sha256": "57de43f17f288950fb229957aff141a0a14da601a1de02d59f38c69f583a08a9"
+   "length": 25868856,
+   "sha1": "f119dafddaf56455e9a6392701227ea126e85bc6",
+   "sha256": "8e07723d906e850b5f9dc5bda6b0c3d1ed251fdf0d8cf4ffec3cbfc91f7c7c76"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "545446ebae1c20bb1f0d9095c7c129a905146247",
-   "sha256": "d263f22c3b06a1dc2f260090fd735b0b63f10c4543cddd609a9295cc1bf40bc7"
+   "sha1": "e9d8ddca26e7a7a94ddc5e1d5d507fb8ee9988c4",
+   "sha256": "183950f0fdd0bc04b0b28caad27848c55ce6ed112143bd8de6901374ae8cac1a"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 7661732,
-   "sha1": "078087d8e4dcbcd63c32d316086008d0de31371f",
-   "sha256": "e0e7a13023202e630a7e2d8c4f72584b8292c3e0c73f34703f05ee051e606825"
+   "length": 7437900,
+   "sha1": "815815fcd66fce4932559f5d0f01ab0a6291fce3",
+   "sha256": "226b615676e74f81fb4e8c25182df900befa82d8fa1fa205df377c41326822dc"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "b7ee7e1135e6d434687472dcb773f717f7627dfb",
-   "sha256": "a7c01b1e1d4e2ebf6b738682daedc90f4827ede3498100c733688c52c0f1e909"
+   "sha1": "2dee91c46eecc1eb9e997b9c9b5882a2b09cd00d",
+   "sha256": "455d18ad835c8be3286f05a1da810fd730453c14c2bde4fd099c20d3e3db82d2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 314816,
-   "sha1": "54e4db82348eb5546687570430783be3e784020d",
-   "sha256": "82ad43d1e8b8f9e783f7555fc283cccc6f346ae1a0bbfc37601cb88a451bd479"
+   "length": 314784,
+   "sha1": "2049cfe065090b2378e9e0db209ddbae85680ea1",
+   "sha256": "970f2f62db884c8b972140828f67474a953eff47650a23c729b847e3e068c835"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "be03f3c0dd6bc72c8ac7d609aa640244a6b658c5",
-   "sha256": "1a1d30cbb7d71b3de073f6bdb5c4f012fc1d3edf5bf72a17a6ba7164345c625a"
+   "sha1": "728ee378ac8a07d96e99c3878cdb993e01e62439",
+   "sha256": "c63c508347c23a902681a9f0124e7af7f3652ffb84fa62411cb69f6755607bb0"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 911820,
-   "sha1": "dd6810cfb66c83a636416ee0c935b94f1f336ee0",
-   "sha256": "981e29129095b520cda212459fa941a327e04b10bc6913fdac638dd664c267a2"
+   "length": 912180,
+   "sha1": "14acfcb0e3d175428a1c93540557335e8463aef4",
+   "sha256": "dda8317af5b185e84231d6c7649399800e5be87e57d6822618f1345ce310ca71"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "f0aee3886b6b3eaaf83195c9ce41f0e517e29faf",
-   "sha256": "40a6947bf9039818377e5093c9dd038d68f348b31587437b7c4c7a398de811ac"
+   "sha1": "5af484afb23edc0875efadf22b23294ceedcbbf2",
+   "sha256": "b5fc75f50bac329ec4357a90e63dc9f24a213f2ae87ff5bf40d4b8ccaa6071c9"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 669144,
-   "sha1": "0c22430d800d43e66a2b809a047bea2d1a3f29a8",
-   "sha256": "c35eb26942d531d70f7e9f5093dfda923e203d6bd00300378c3abb8a45c712c2"
+   "length": 669200,
+   "sha1": "f120dd87c254ca77b55d2c86b5a054e54668179b",
+   "sha256": "1b4526f0b2bfddc537ffdbb9883edb00c161bda408f28f9b7f5287ce66015730"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "da95b2de849c2877c75229f87230778f0572b958",
-   "sha256": "a8c5b6adefcec0fc527b6f27573381c88ca351bb7818434b7929cb539eaf8500"
+   "sha1": "50b4c14a8e32fd2089169846626a3aab31b22956",
+   "sha256": "032bad4ade43588f75d0a2577097daf5ab59619dfac9cbc00d5d42da25d13231"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 261804,
-   "sha1": "a6c931e9d897362066db6c80cd5c9ff4d2ca7fc5",
-   "sha256": "77313753326d97b87f5f5244c406537f766568647d6d73849b489cdf7ab07a91"
+   "length": 261220,
+   "sha1": "f7f670c774207a10780393e4cf0bfd6b45669a82",
+   "sha256": "8863f54a5a8b14950deb3df1b5542b5332a1280982687f5f373220178a879473"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "d9204db915607825537730ae6be4e5d42ea43dd4",
-   "sha256": "8e80335b231bc9c981c833d6297035068efa3cb745445c4d5dafe9ecb05c766f"
+   "sha1": "29ee7b2f6aec5bff00a1c1d631adfd3c36d48b71",
+   "sha256": "c6aca1291f640362b126dac48a54d6d4c493409d9d727799b4f2d46c65439214"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 206928,
-   "sha1": "3ce675ad7b096940e88cd71b20ed92b7a2790f00",
-   "sha256": "97910c4cc3ba8710550d2b68a0c7f224a0784287fb2f0281d7ab47b0aaa0cbcf"
+   "length": 206908,
+   "sha1": "ca109a906bdf737cc637ab3fffde7f8180a91acc",
+   "sha256": "e4e64e404de6dd1df02ea91cbb3fd708e6134d87ccee1be6a2c5d4092bfe28ce"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "b4a506f9c945f952230d14aec501f09b92721550",
-   "sha256": "838d3e83b5288f0d371d8304dc1f8028f66a997e3db7ed3817da8bc3e216c12a"
+   "sha1": "7555f96f25d928a30e691c1e875df8be5e906a57",
+   "sha256": "0789e3ff0abc542cf617f86094b4c0d160cbef6552c47047c2d769b6f3b5d446"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 20158524,
-   "sha1": "9b9c2540e4600839152f4f0d1f14ad2018f20aba",
-   "sha256": "c5f2eb87ab1afc48e1cec00f78ad724d62c6955da9d61ec359eb039cb7692394"
+   "length": 20166552,
+   "sha1": "a1f6156d9397bb788e749afdf9d93bc0c2a82e09",
+   "sha256": "9df023cb284088868216b37e4baa04e10b12c7d889bd9cace0cc352526048f5e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "1c528ce154c5ce61f2762e60088f661ec8fa2e8b",
-   "sha256": "4dc66ebd86233857d625de922cd7f2c961da3324de68319d38e0de3c55fc4649"
+   "sha1": "f9357042d417544e0233e790b6afee4deaae7a68",
+   "sha256": "68c284ed72f564ec41ecf38b8f888d411f40e91f8eef5d6d597399200e4c8502"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 348840,
-   "sha1": "e35c8e89265ca26b32bc6e1fb622fe12817ebfc7",
-   "sha256": "08ba94dbfcc9ad892d0ae06a080eeb97298aca71a09babcb01c2425dd56686d1"
+   "length": 349456,
+   "sha1": "a26aee6761d7264bb68c668afb4105673cc6609e",
+   "sha256": "d5d9f252652383a815049b6baa54bbc2f33638a31ee80296f05458b74d8056a6"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "b5e4f5113a4ab90386ff3e3108e4d594df8899d8",
-   "sha256": "dd3d202a95b135005810c88480eafbaafaa036fe7c8971d00fa62390096c76f1"
+   "sha1": "6cfd2bbcc635ec0c4e0b095834eb00b336743459",
+   "sha256": "700244cf48c350d6cacb9ad49835340af661091b8d9d9dc9823c02b064bc0167"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qtcanvaspainter",
    "conditional": false,
-   "length": 1041440,
-   "sha1": "acbaa696af16ee54b21c453e76fe4b9c179b9f02",
-   "sha256": "4786577803f0dd976bd333b2d826456a33bc322892564e7b595dce4be5a4330b"
+   "length": 1042260,
+   "sha1": "f28ea85238bd6c46cbfc3e9a2c2d34180646c911",
+   "sha256": "4797d4e515536e89cabaa824de7d581844b8f200247d8b28a9020886a73fab11"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qtcanvaspainter",
    "conditional": false,
    "length": 40,
-   "sha1": "9dc0d97f438cc2459dfc232c30999d2a6c7fcf90",
-   "sha256": "bdc0a2ed3764a9a1c8b2841fd616e427d9aeb203ac9251e27fd0ebd2cc0dbee4"
+   "sha1": "8f3b88362e48d89847cef3052b6d7d250044a603",
+   "sha256": "f008d2d0c20e39523e888b516afe4d63e627cb62e9e2a8812fb3d115f6f42cd2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qthttpserver",
    "conditional": false,
-   "length": 333236,
-   "sha1": "ad8d11bd576b7efd7cec75c2b866004344308935",
-   "sha256": "f7dabb7fe1448bb8410adc166bb6d593a9836acc4140fa7b5f05756f27239775"
+   "length": 332876,
+   "sha1": "02561dcdd28bd927b76464e42fab8f6223178868",
+   "sha256": "e65a38da40381807fa8958bfd1a1fa31e7d062496eb32e19f6c9bf2b635e495f"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qthttpserver",
    "conditional": false,
    "length": 40,
-   "sha1": "8dfce6052e9d4c00f7bb1d15461bb64752133521",
-   "sha256": "d37a17d2fb0a453a67b50b83735b2dbbbad8189c89209b59d896161f1bc255d9"
+   "sha1": "429b4d8247b466f385ac1ab62c12c91fb78471fe",
+   "sha256": "01527462b2fbef8f6dc58527d27168ea23421b37a0841648ab15a9b2bfa8ad16"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
-   "length": 4928320,
-   "sha1": "ae17b9ec580ee1a036098a92eb1b3a4191be0b54",
-   "sha256": "a65a17d9a3812cce7fc8b6208f28a18e91d6985be716d445e6042c88e15fc6a7"
+   "length": 4929400,
+   "sha1": "fccb4f4c62c16be4ba702997d9bf96e06fc2d6e1",
+   "sha256": "81742efff2ffb7eff16592de891e994500b98356c7a676e26ca959442951c88e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
    "length": 40,
-   "sha1": "f01f6bab2ef4517ae04b7ac0bb7f0ef5494b858c",
-   "sha256": "34ea1b0b8d028b5ac6f417c63091128dcac5f45a458736c480934f9ae220979e"
+   "sha1": "54721aafbd93ffacc741e2ad615b673daa2a9e2e",
+   "sha256": "48178bf6d6ae8afaca56f1f1524c54e0f37a669ec7ab010c0f9f96d3f9809b27"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
-   "length": 477684,
-   "sha1": "3ba132f899e73945397e245718c1c726da14e6c0",
-   "sha256": "470a76c7853c22d19f3712115ab5589536dbd264bf706111dcb5103ef5455036"
+   "length": 474200,
+   "sha1": "ae3f06f23e62adf137e0628addee4a39cc960ab7",
+   "sha256": "7058a4111922cb25533545020b62188d49502be699c9a2316c1424fbec56c08e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
    "length": 40,
-   "sha1": "cd0d79b5771270f1f204ef9621c1ea132c3d20f4",
-   "sha256": "b01378d3b471d6c65d6977cb037d33c2d616a30e4788ba5765e31ecb9b5c631b"
+   "sha1": "b6d4f9a84d7369656e3260cd9ed6e5449b775682",
+   "sha256": "3734921e0c51a38f92a1f773a3b83919f57084124a6c452d1bbadf291774b2c5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qtnetworkauth",
    "conditional": false,
-   "length": 790656,
-   "sha1": "061415a145ba4df8b4ae8abaf2a8ce537280c4f8",
-   "sha256": "240a709904fe6fbad7779a7678d0bc66756e5be3b82af39cb633e5449ab2ace6"
+   "length": 790652,
+   "sha1": "e78414f562311709e33cd9a789f5ad1a2de6cbd4",
+   "sha256": "b6cc3fde53018f45b1516d6efb539a602864b78012355b3c6e16e595519a6eaa"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qtnetworkauth",
    "conditional": false,
    "length": 40,
-   "sha1": "6aba9ede38bbd78e39d52254dd2b75335e16a158",
-   "sha256": "3bc97af30cc818e1b0864007367015b4e5985d94f75c168a9fb1e38b7861060d"
+   "sha1": "63c3fd0c93852329230ae45fe58d077d4b4b8d58",
+   "sha256": "ee99cce7bea582a97de02d8b54945a4022b27d756cc426fd6a3233be7bb08984"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qtshadertools",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qtshadertools",
    "conditional": false,
-   "length": 204412,
-   "sha1": "4be782367dd92f52457ece097d23b25238846654",
-   "sha256": "5b1aa7910c1db7e0bb03dd6626ed5c2da6da1648a4b63d55a342b7283fd06ca4"
+   "length": 204420,
+   "sha1": "43d8af24d0f2d02f721e0c935c09904ad46a92a5",
+   "sha256": "f9245de97bff6a069f326ce7377cd95a5cf9300dc14671c645ae21bff16899dc"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qtshadertools",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qtshadertools",
    "conditional": false,
    "length": 40,
-   "sha1": "69cf2191d6938ca51c2fe495c1821fc302344aaa",
-   "sha256": "41c41e0b3e260a17feaa3f41e47d4b72c71269c2fd170cd130220ae400746646"
+   "sha1": "9c15cf5b6b106576be3df129c5e4c7ffb23e875d",
+   "sha256": "bf0be9b9ea4ac1a9bc43fe897b318e266749a035a4b80ea52ddca3ebaf02c1d9"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.tar.xz",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.tar.xz",
-   "package": "qt.qt6.6120.doc.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.tar.xz",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.tar.xz",
+   "package": "qt.qt6.6121.doc.qtwebsockets",
    "conditional": false,
-   "length": 536728,
-   "sha1": "56049c867bdb9fe9c6436d414eb74fedbd170b65",
-   "sha256": "36db2196761b985d6f5572f904ae6aa353b1899ff1443f5fe5f33ceeae3e6588"
+   "length": 536700,
+   "sha1": "b9d26e3b664a1a7685aa4ca26f210ac130497919",
+   "sha256": "cbbd13875165d107beaec0fd40d2cfc29b5f126364fbcc2df525dd815a94dcab"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.tar.xz.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.tar.xz.sha1",
-   "package": "qt.qt6.6120.doc.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.tar.xz.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.tar.xz.sha1",
+   "package": "qt.qt6.6121.doc.qtwebsockets",
    "conditional": false,
    "length": 40,
-   "sha1": "e4e3701f0a88c779f4fe368ed685d457aa6d6682",
-   "sha256": "4264893bb1dbbc39da8fea4ebb4ee8b42ce923db9d681d816d678d730c4c0d58"
+   "sha1": "dfc262778f64049d331e5e73159302b493512752",
+   "sha256": "59bc62422e5ec5f4b3a098ed1cc3b122cffee47fd8cb91085bd1a2aa8bf8840d"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 4289667,
-   "sha1": "6a7ea6e57c61ab742dfe5a8add8d9214b589014c",
-   "sha256": "09e47e5da9edcf15e655f8d1e2a52673c88b0ce47225477e6f32173086914ff7"
+   "length": 4297662,
+   "sha1": "49ffb75a02fdfe12487fe4d442f897264320d5e9",
+   "sha256": "a27a03d0677f0bef5f360015dd54741c6c18b9b9db60a9c535dc1767de9f83b2"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "d5e6b4561d3f4b16426d57f9e7b75e6403a1a4b6",
-   "sha256": "d0c777addff179304032a9c5b853fc12872683adb8f7f8eb52f688cb1e852625"
+   "sha1": "61e16c38832b7596f280d51c1a5f3a0ddf604fce",
+   "sha256": "cc5897a253c1128879d2dad227e271a79c580da569aad319a503b87e37a0acd2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 12625325,
-   "sha1": "d22e823a637218088747f6fa52b68365c0de3791",
-   "sha256": "0653759088806670f88d1fa2574a9b8fa62f5ffdbf08b387ff58c47273f410c1"
+   "length": 12626027,
+   "sha1": "111b680cf53438fb55a9cfd565be9e967d3080bb",
+   "sha256": "c757defcba93001e9b6784d2ef9f2d69c87a1d8c3f916d5a3dae03cabd54f519"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "c5ac8774f428db47c684827f25faa5b7b2c1ea68",
-   "sha256": "de93c040e691226e33d399b1829be7579201c2b2a64aa1464880a603f30fb0d8"
+   "sha1": "b4ff8afb03621ad46cfa2ea248b0279e269139f0",
+   "sha256": "143cd26f648ff0e04b2e9efba2cf3b36fb237fca13bb88a316f2fb5d970103c5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 43215496,
-   "sha1": "8cfd2e84b8b1de2850534c1961f8b44ae928ab66",
-   "sha256": "acdcb9694a48c676f549dc0ff9ed6a2561566f63d8d215fe65d7225ca9f502d9"
+   "length": 43212070,
+   "sha1": "d5dcf95cf6fce13e8281e15b12a8b8b333c6b4b3",
+   "sha256": "84d406b8eb2b4352e615857ade6e6c51b4d65305d88d3ce378616563ab6b4dea"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "ea6e3780a94bca3c184280ec861c1beadbfa944a",
-   "sha256": "f07af46d14b5559e3f8944e3f8f1c922c31e1e8cf25c6f18a0916b05f3138e78"
+   "sha1": "7c3eeb45c2b7e3d6080990344a3e421411e562ea",
+   "sha256": "2f148d7e058f467bd695c6c312a52910f96439146481d6754df4525f2578266b"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 719408,
-   "sha1": "66b9e90326f9087281290ba623d05e68ca1a5d70",
-   "sha256": "927901c5a242486e0163ec43687e1444f331d84f580a7d6560e30a958505f3ca"
+   "length": 719399,
+   "sha1": "7f5434efde2d7b77e7afc653df33733026965209",
+   "sha256": "29b7c352b2b7d9ade958b234364596490edaebcf9285ef35caac2a0ed41ebf15"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "98954c178e3579dadf1c69109cc220ad532b6b53",
-   "sha256": "e442b5c986da07866f1dbdb19f5dbc3888bdcfc084b48ef6aff4b060551bead9"
+   "sha1": "161b518dc356bb82b963d415adfec40ca3b6f1bb",
+   "sha256": "28d2bdce0852ee0df78ecf6f11425e068dfc8f9b6cf02fc0acda228a3d237a72"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 612699,
-   "sha1": "3de3a6c9a71d5c5495efcf6a9efb19138f45a47e",
-   "sha256": "c5300200c0a6f22dabfce839c874cde786ed5b2736351acc2bbb31c11a7d8768"
+   "length": 612597,
+   "sha1": "e49ef4a68ccd65d37ef53194fd7aa8b406da6fa2",
+   "sha256": "4fe76658e034ee5a982d0008edc5c0f7c7177306e4967462736e01467e418c96"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "f4952c9f7d5aa06def9a49b216ff809d5638eef8",
-   "sha256": "99b4f2267c92507f208a79dd49ae1fdc2193699144d14b691027817954f1b593"
+   "sha1": "0915e5f96e65e35eb25b9f37d5a6cd3e72d95cfd",
+   "sha256": "a4df1ff633a68dea73714ee6591df20f8e978753ecd13e30f992a139403368f7"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtcanvaspainter",
    "conditional": false,
-   "length": 334078,
-   "sha1": "d7a1e8ce654f961300c597b2674371c3dac71e2c",
-   "sha256": "ffb3c1054b75fd5a875857d2193512f58157ea3a90211030a9cea990e6ff164b"
+   "length": 334057,
+   "sha1": "4acdb23a1f8881999504428da9fabd344814a5a1",
+   "sha256": "d3fc59edb481e96793bd9a25f85c302bb4aff163c87ca99dd88012e7d9c9ad21"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtcanvaspainter",
    "conditional": false,
    "length": 40,
-   "sha1": "38ea70e26262f9af4285863714e26a207d49ab00",
-   "sha256": "a38a9b1e2447b611ec969c7a5ba9f4bcaf8fdebbcba82e056b8bbb92b654d760"
+   "sha1": "d5656f43eaf3c859b17fc18b028019bab8af69cd",
+   "sha256": "870009677157afb09c37b327b27473e06658558bf6a6b27f9156893e6f7f5ef2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qthttpserver",
    "conditional": false,
-   "length": 51818,
-   "sha1": "86b21362c5c0bddd18fa4c6781d4359f2cbf6e8a",
-   "sha256": "e00dfdf894ec53d1c28c491828b398a2626c06283b2e791f05d7abb89893a386"
+   "length": 51805,
+   "sha1": "cc1b798be8aad8491bab05eee4d276c320c7ff73",
+   "sha256": "a3d61aa40e675cc38f7f452984f8f90600be2d68d41f0006c029b4adb3544d4e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qthttpserver",
    "conditional": false,
    "length": 40,
-   "sha1": "f584efafe805fd19a09f0ffaea2c4212fe8d4762",
-   "sha256": "c90ac9a8823a1a0815974bc10d9c8994d0729ba74589c24c50150642d3858070"
+   "sha1": "effddbc6d71c1eef545ff0783087ceb74b1c21a4",
+   "sha256": "27021fbd1263010d15f3ce7198c1e8e1378390037e989b0a8e2380fe835fa461"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtmultimedia",
    "conditional": false,
-   "length": 1640883,
-   "sha1": "dee92976c668056540577ae70609313d7cc7580b",
-   "sha256": "27d8655e16e7a8e70c8501b092a25ceb7167d2a694c2219fc9296d7f0d7c1b66"
+   "length": 1636455,
+   "sha1": "e77c2b86e64ea1e26b78f08ead09bc025f60d397",
+   "sha256": "8f2d7dfd413eeaea0512a7985d68b17831e3530bff96b757e73290633d9db1e6"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtmultimedia",
    "conditional": false,
    "length": 40,
-   "sha1": "28dfd9529004daa392904906762beee063e903aa",
-   "sha256": "ec846ed7c8cd079fb75db2d0e729fad30fc60422a5dd1e26054d342c02fd92c4"
+   "sha1": "986674f7d3ebb52e1138451fd79621baaf86139a",
+   "sha256": "c69faf6565dddf134ab9cc6faee8185093b5f9115b41564d07d38484997d3088"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtnetworkauth",
    "conditional": false,
-   "length": 41318,
-   "sha1": "3cc599f4ba4bf0bcd7e4048f86ec3bbabf1ac90a",
-   "sha256": "ec8fad9e436e97618a1eb8601aa56f7e8f628f29c98587f25d053d3498ed5539"
+   "length": 41327,
+   "sha1": "fdbb43263c86981751f0605c6c94f579b651f26d",
+   "sha256": "007626d285a649483b12afa4e5ec836e138b1ea09200b9957f9281690f9bbdc6"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtnetworkauth",
    "conditional": false,
    "length": 40,
-   "sha1": "012ebb9866d9818fa54e8fb57f4ad8e2e100fb07",
-   "sha256": "48751df36b37f5d2a15193367f0ab84d2ccfeffbd430801597b34b88f85a444b"
+   "sha1": "c3490c3cbc242f574c90f636221ef79ceae2e663",
+   "sha256": "5af53fcd40381e2ed06eebde58b76fdeea096eede67a0453f95506dd46757c7e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtwebsockets",
    "conditional": false,
-   "length": 248955,
-   "sha1": "54a82b7fe8016b0d4adee308dea3d6c8e895f471",
-   "sha256": "48550203252b051ba0b8bf7a2e23f4a1d2b155ec5f21fc5b8e1918ef4b88a7be"
+   "length": 248974,
+   "sha1": "7e129ff55879074da5aea7fce8083cefcde9b485",
+   "sha256": "f191be3c28acb7d77b25d35c21afdb3e32f1d68ff44ac62cbb365ea5fa3cddb9"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_unix_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_unix_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtwebsockets",
    "conditional": false,
    "length": 40,
-   "sha1": "6bf257aadce28a1df3d7c90d04d25792a58e16df",
-   "sha256": "5a4e7a365fef07916264eedd92f0e1a9b81d8cd6fabd98f9346125a3d464dbe2"
+   "sha1": "7675e49085f8195dccba7a0aafacd21bdae98f75",
+   "sha256": "661eb125472d432bc7980bea59da7faf0be168958d61d7bd9bfb42f8ccba4476"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 23729678,
-   "sha1": "ee66bceaaee64df0b068d64191046fa0dbea91b1",
-   "sha256": "943023b929d0c08eafe7341700b5ed7601284410b7afd6093f950be291d1d7cd"
+   "length": 23837142,
+   "sha1": "5d85dc8a6152251cb176201ee7ec270d93fb8941",
+   "sha256": "4d788ab11c38af56f0d6fead23cf6e133e5fb9c8c31ffe41bfc1df2a21c1dc39"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "24dd65cae2f299a45fc00e2183e3c1884a1f5159",
-   "sha256": "3cdec97742045ddf0e7567ce46e2fca332cf82d28853c550bebf2c8b8eca7128"
+   "sha1": "2aca1ff259f319557477c3f0f5643ad53f1cf250",
+   "sha256": "a239465600afb766c0eab44e66089d367e7395351e2948addb3683a2cebefd78"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 297464,
-   "sha1": "7827d071ce0ab985b6dcad712b7803ea7211d6ef",
-   "sha256": "22a7404505a2883c54556183f19adfff1cdbea30664e34bfd4171180802142e9"
+   "length": 298062,
+   "sha1": "1862c276c7b2cb47096e971543d2a14e5e92734b",
+   "sha256": "7f1be015cf4adb403e671410931605da3ec4d446cd18407fdac16199dab2e75e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "995064c0e8d3813d7607cbccb0d155783216faa2",
-   "sha256": "f768e40d753b6127e5f4d7cc30e3e83c7e20857335b38ea72ca427401ebfec4f"
+   "sha1": "83ffd62dd48865f8c1147434d7e516b07c0c892e",
+   "sha256": "2287954ab6e9f3e12c13b72967cb9381f26b10edebb102db07beba52d518da77"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 153654100,
-   "sha1": "4a6470843dbb2fc1ab3c4cc4ec1f0678aa203d20",
-   "sha256": "0c719e17ea9fbd37aa615595149dca2578985656433f27bf2846cffe4b687d3e"
+   "length": 153992494,
+   "sha1": "7a50e17c6bf679565a78d28e60f3e87d6e350c5c",
+   "sha256": "f1099a9debf5c610ea4d59504dda85b62536febc62e68f47e47cb65c870f08d5"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "906345206d2d4d584c8b2856e1672bc40bbc8185",
-   "sha256": "2fe61decdfafb47548a5b47b8b3110a229ad942612fa86d97c3d60d409f5e562"
+   "sha1": "b354cc3306ce6e62324c05270d0c7904a5b5933f",
+   "sha256": "95a722221cd50b39565c13bd2cb7811e684e554b7acd23a0432b4c13d89a44d7"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 1968722,
-   "sha1": "1c85a52076b521b92289aa8efcdfd4eab6a6d777",
-   "sha256": "05b4375677be48ab3975453f097643761e0483c5e8ec4a025d8d9906841b4873"
+   "length": 1967228,
+   "sha1": "18ee298d1ed029d4261263e0c5268ed0240ea0f7",
+   "sha256": "d0d4bced80887170b752bf8674199f1e9550fbc7c06592c801bb1a938f2b4b3c"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtdoc-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "025dc7880c44d668406193c82e9a91901689df7f",
-   "sha256": "eafc365ef59883920ccf1b5186b4e7b3d56afaebb512d593ae5a72497baab84e"
+   "sha1": "f89fc4354f3f903f68756b2dcad91117571841e9",
+   "sha256": "f80fc154aee3e59e55204351c052fe522d4886c3f26c3a9f88da2a4b94a9f835"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 29144192,
-   "sha1": "8c3e98a15ecebf04499e1b1450fbf723be4de195",
-   "sha256": "5d6f90961df3a1e5a57fac69bbbe6983860bad11c419a49736b84914588b4334"
+   "length": 29190800,
+   "sha1": "b7bec105ea10fc9b3ceab68eeb99259ca33c5ca6",
+   "sha256": "a1933d2e769cb6492fb175f12bbf4541b7adcd205366108e1d1c37614c58bd98"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "13c4ac64d9ad620e5729700b63f8ccd823faeeb5",
-   "sha256": "6ad25524ef6e23549ae6f87c6e3bd57117c9013fea610c7b50b8c31626636e79"
+   "sha1": "7896f4e6c7789fc1c0b2b7e3789f48e955022a59",
+   "sha256": "5bb9cca00a8129d83f473410de3fa3987347d6d12cdb588e1a3427d74eaa83e2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 2003147,
-   "sha1": "4780d746a64670bbe973b6448807144f5defae1c",
-   "sha256": "bd10fbbce93b076d9bc29576f41e9ccbaf3f7782625f9bebb418d2d9b9f97c47"
+   "length": 2021709,
+   "sha1": "f83ab57694a496cf34fd120ad7f2ad1528e4d07c",
+   "sha256": "08a80343d60079d763e92d12a8be58240a35677ccdcfc1beabe41164fef69546"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qttranslations-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "0cd2df13f86c1e8f70ae53c4949f3f1eb8918a10",
-   "sha256": "cabb5545be33f0c72be886d144a201eab198082bf9d0497ff15f945330549914"
+   "sha1": "1954116fc74e11148a8c3198f0d03555c0fc26e8",
+   "sha256": "92c705396b9faee9f493fcc6c0b5b17f4fe9fb8079fc41cdb6af29057f511e8a"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 132690,
-   "sha1": "ac659f6ba937eda343dba3084340145b3c61b84d",
-   "sha256": "14c0dc4c8147cf9f7f64909b27ae5c9ab2aaa8ad6625bc2248c693c2a327ab5b"
+   "length": 132655,
+   "sha1": "9b1dee3487cddfd77df85ef645b6a0b2eac57dd8",
+   "sha256": "df935afbc94287e2f916ce24d27758cbc63c3368eb194ba815c434ee8fc56565"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "753c7ca12b947ef2960a22bf2b149d6565aaea56",
-   "sha256": "28f7566af89d9d117ffe837cb11974031fe3bf0fe21fe908703cc18bda52a127"
+   "sha1": "72d26230f56d59b9073c1fabbaf19d4e197a0725",
+   "sha256": "68337b168a31801415aeae3c7eeb9643b0a61916a2aa3090bfc6386787bab905"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427icu-linux-Rhel8.6-x86_64.7z",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427icu-linux-Rhel8.6-x86_64.7z",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
-   "length": 9660660,
-   "sha1": "e8ca1caa798c902eb6bf1aab81a3ea52b6f16714",
-   "sha256": "1fdbcd67b1760f3a3f031c64637a9f19992aed2f35aa615e12a468f8c655d4da"
+   "length": 9660661,
+   "sha1": "c0d55a3bf7dab67a507f205a7abf69ff67091cf2",
+   "sha256": "5e2f2e0016e4c3264a2eb38073e65f4a39b7aea8d48424e205551b3ac44c5937"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z.sha1",
-   "path": "linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z.sha1",
-   "package": "qt.qt6.6120.linux_gcc_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427icu-linux-Rhel8.6-x86_64.7z.sha1",
+   "path": "linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427icu-linux-Rhel8.6-x86_64.7z.sha1",
+   "package": "qt.qt6.6121.linux_gcc_64",
    "conditional": false,
    "length": 40,
-   "sha1": "7ac0e61389d295b835818e6d675b56f8ea20f501",
-   "sha256": "ea31b7038c01dde8bd5c6948365a00a3b20456abde392d54e79b5e0b615bc4fe"
+   "sha1": "5f09ddd1a83519eb57f9ee4bc3d76e7f8d695317",
+   "sha256": "f1cabd44142986b98d525cb96fabdef58d251c89779cf814188f3ba3740b4d6b"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z",
-   "path": "linux_x64/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z",
+   "path": "linux_x64/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z",
    "package": "qt.tools.qtcreator",
    "conditional": false,
-   "length": 1243692,
-   "sha1": "08e2e88d359027adf8d8e66f75726cb5323a7759",
-   "sha256": "3ceaa0ad99610b21acb33e6818dc51ed7b22a4530a2002d36c60bb24582079b4",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-payloads-linux-6.12.0-20261123/linux_x64__desktop__sdktool__qt.tools.qtcreator__20.0.2-0-202609221200qtcreator_sdktool.7z"
+   "length": 1242850,
+   "sha1": "b40da49a51069a8165342a61b5d13e515b5574b9",
+   "sha256": "030bb8ce2c676122a7e94cd6b36c25a36bccfcc72ca9403e284cc37162470570"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z.sha1",
-   "path": "linux_x64/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z.sha1",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z.sha1",
+   "path": "linux_x64/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z.sha1",
    "package": "qt.tools.qtcreator",
    "conditional": false,
    "length": 40,
-   "sha1": "631138f664b778347efcdcb670f937c9ed13cf05",
-   "sha256": "92db16a07e35d203700af7506eb60ad76880455360a950cda90cf5fceea5a4b9",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-payloads-linux-6.12.0-20261123/linux_x64__desktop__sdktool__qt.tools.qtcreator__20.0.2-0-202609221200qtcreator_sdktool.7z.sha1"
+   "sha1": "0c63b08378d8c63dbb199f4553bdb541605c5740",
+   "sha256": "a1a7fccd9169d61d1245b64bcd38ed5182f8fb933db07d8d34fe23ecbffebdea"
   }
  ],
  "declared_bytes": {
-  "objects": 439825912,
+  "objects": 441997301,
   "installer": 81242039,
-  "unconditional_payload": 439753870
+  "unconditional_payload": 441925353
  },
  "license_texts": [
   {
@@ -1781,6 +1779,6 @@
    "sha256": "55b63a0c2b6f353ed85ed2ec74e69f37cd419229936438b1796b645afd6eea5d"
   }
  ],
- "trust": "Publisher SHA-1 sidecars over HTTPS; SHA-256 computed on first verified acquisition. 10 object digests reused from the previous lock by URL and length.",
- "metadata_retention": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.0-20261030/"
+ "trust": "Publisher SHA-1 sidecars over HTTPS; SHA-256 computed on first verified acquisition. 6 object digests reused from the previous lock by URL and length.",
+ "metadata_retention": "https://github.com/altqx/hikari/releases/download/qt-metadata-linux-6.12.1-20261205/"
 }

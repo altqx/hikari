@@ -80,11 +80,13 @@ private:
     std::uint64_t m_delivered = 0;
     std::uint64_t m_mediaFrames = 0;
     bool m_awaitingOpeningFrame = false;
+    std::optional<std::int64_t> m_lastFrameUs;
     QTimer m_frameDeadline;
     Opened m_pendingOpen;
     struct PendingSeek {
         std::uint64_t generation;
         std::int64_t requestedUs;
+        std::optional<std::int64_t> previousUs;
         Seeked done;
     };
     std::optional<PendingSeek> m_pendingSeek;

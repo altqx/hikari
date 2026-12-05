@@ -1,4 +1,3 @@
-#include "hikari/app/qt_workarounds.h"
 #include "hikari/app/update_checker.h"
 #include "hikari/app/update_installer.h"
 #include "hikari/app/whats_new.h"
@@ -699,7 +698,6 @@ private slots:
 
     void notesWithALongTableKeepRenderingAsTheyChange()
     {
-        hikari::app::avoidQtRendererCrashes();
         auto copy = start(QStringLiteral("table"), QStringLiteral("0.1.3"), false);
         QVERIFY(copy);
         auto notes = [&](int tick) {

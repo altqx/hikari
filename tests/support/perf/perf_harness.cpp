@@ -223,7 +223,8 @@ bool writeReport(const std::string &path, const HostIdentity &host, bool calibra
     };
     for (std::size_t f = 0; f < fresh.size(); ++f) {
         const auto &r = fresh[f];
-        out << "  {\"name\": \"" << escape(r.name) << "\", \"failures\": " << r.failures << ", \"spans\": [";
+        out << "  {\"name\": \"" << escape(r.name) << "\", \"process\": \"" << (r.inProcess ? "in-process" : "fresh")
+            << "\", \"failures\": " << r.failures << ", \"spans\": [";
         for (std::size_t i = 0; i < r.spans.size(); ++i) {
             out << (i ? ", " : "") << "{\"from\": \"" << escape(r.spans[i].from) << "\", \"to\": \""
                 << escape(r.spans[i].to) << "\", ";
