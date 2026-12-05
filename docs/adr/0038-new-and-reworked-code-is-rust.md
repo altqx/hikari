@@ -1,0 +1,71 @@
+---
+status: accepted
+amends: 0008, 0013, 0015
+---
+
+# New and reworked code is Rust; C++ only where necessary
+
+On 2026-12-05 altqx decided that from 0.1.0-beta.7 on, new code is written in Rust, and old C++ code is rewritten in Rust when it is reworked ([#1311](https://github.com/altqx/hikari/issues/1311), Q1070–Q1084). C++ stays only where it is really needed. The earlier decisions Q775–Q797 on #1311 still hold where this rule doesn't replace them. Q790 stays reversed by Q828: 0.1.0 stable doesn't wait for the whole migration. The research is in [Rust migration research](../research/rust-migration-research.md) and the [Rust migration audit](../research/rust-migration-audit.md). The build is in [build.md › Rust](../build.md#rust-1690-2026-12-05).
+
+## The rule
+
+- **The unit is a module, behind its existing seam** (Q1070). A module moves to Rust when a change adds behaviour or reworks its interface. A small bug fix that changes no interface stays in C++ (Q1082), unless the module is rewritten in the same release.
+- **The foundation lands first** (Q1079, [#1690](https://github.com/altqx/hikari/issues/1690)). Until it passes on every OS, only C++ bug fixes and measurement baselines go ahead.
+- **Code that talks to Qt or QML stays C++** until our cxx-qt fork, `altqx/cxx-qt`, passes its Qt 6.12 test (Q1071, Q786). That test is one QObject, one QML element and one list model, built with qmlcachegen on Ubuntu, Fedora, the AlmaLinux 9 floor and MSVC, and driven by our UI tests. The fork moves to an upstream release once one carries the cxx-qt #1508 fix.
+- **Rust returns typed results, never sentences** (Q1072). User-facing text stays in QML (`qsTr`) or in the thin cxx-qt layer (`QCoreApplication::translate` with translator comments).
+- **Versions stay 1.** The Hikari API and the plugin, Lua and media protocols don't change because a module moved.
+
+## What stays C or C++
+
+- **The thin C layers** over FFMS2, libass, LuaJIT, PCRE2, libsodium, Hunspell and PortAudio (Q783, Q794). The libraries stay on vcpkg. LuaJIT stays behind C, so a Lua error never unwinds through Rust (Q789).
+- **The code cxx-qt generates.**
+- **Qt Quick items that draw through the scene graph** (Q1081), because cxx-qt has no bindings for it: the Grid drawing, the audio display, the video tool overlay, the icon item and the node canvas. They stay thin and only draw. Their data, layout maths and caches are Rust.
+- **QML** (Q788). Only the C++ types behind it move, with the same QML names and properties.
+
+The AI sidecar (`src/ai-sidecar`) stays TypeScript on Bun under [ADR 0026](0026-hikari-ai-runs-in-a-typescript-sidecar-on-bun.md). The Rust rule covers our C++ only.
+
+## How a port is checked
+
+The byte-for-byte safety net (Q789, Q1077):
+
+1. Golden outputs are recorded from the C++ before the port, from our own test inputs only.
+2. While both versions exist, a test runs them side by side and compares the output byte for byte. The app ships the Rust version.
+3. The C++ is deleted after one beta ships with zero differences. The goldens stay.
+4. A port that produces no bytes must first pass the old C++ tests unchanged.
+
+Every parser that moves gets a `cargo fuzz` target, with a short run in its merge bar (Q782).
+
+## Rules for Rust code
+
+Q1075, Q780, Q781, Q792. AGENTS.md carries the working copy.
+
+- `rustfmt` defaults, and `clippy` with warnings as errors.
+- The AGENTS.md comment rules, plus a `// SAFETY:` comment on every `unsafe` block.
+- `unsafe` only in bridge crates (`rust/bridges/`). Logic crates have `#![forbid(unsafe_code)]`.
+- Every bridge entry catches panics and turns them into an error that C++ must handle.
+- cxx for our Qt-free C++, a plain C interface for C libraries, and cxx-qt for Qt objects and QML models. No autocxx (Q777).
+- A new crate needs the coordinator's sign-off in its PR, and must pass `cargo-deny`: GPL-3.0-compatible licences only, no duplicate versions, crates.io only.
+
+## What this changes in earlier records
+
+- **[ADR 0008](0008-stateless-cmake-workflow.md), the CMake workflow.**
+  - CMake still drives the whole build. It builds the Rust workspace through Corrosion, a git submodule pinned to its release tag.
+  - rustup is a declared host prerequisite, like the compiler. `rust-toolchain.toml` pins the stable toolchain, which moves at most once per beta, and a separate nightly for fuzzing only (Q1074).
+  - **Nothing is vendored** (owner, 2026-12-05, replacing Q779's "vendored crates"). Crates come from crates.io, pinned by `Cargo.lock`, which names each version and checksum. Configure fetches them with `--locked`, as provisioning downloads vcpkg's sources, and the build runs `--frozen`, so it never fetches. Rust stays out of the vcpkg triplets.
+  - The cxx-qt fork is a cargo git dependency on `altqx/cxx-qt`, pinned by `rev`.
+  - Each binary links one Rust static library.
+- **[ADR 0013](0013-source-preserving-document-model.md), the Document model.**
+  - The source-preserving model is unchanged. Its value records move from standard C++ to Rust types behind cxx seams, starting with the ASS reader and writer (Q785, #1676).
+  - The Document then moves in one step with `EditSession` and the commands. From that step on, undo shares unchanged Lines between history steps instead of copying the whole Document.
+  - Qt object ownership stays outside the core, now on the cxx-qt side.
+- **[ADR 0015](0015-behavioral-and-native-test-evidence.md), test evidence.**
+  - CTest stays the top runner. It calls `cargo nextest` for the Rust tests (Q776).
+  - Tests of Rust code are written in Rust. Each C++ suite moves with the code it covers, and keeps running until its Rust replacement passes on the same test files.
+  - Qt UI tests stay C++ until their controllers move. They then move to a single-threaded libtest-mimic harness with one QGuiApplication (Q791). No Rust bindings are written only for tests.
+  - The byte-for-byte safety net and the fuzz targets above are part of a port's required evidence.
+
+## What it costs
+
+- **A second toolchain** on every build machine, and a second compiler in every CI job. The Q778 gates hold whenever Rust enters a shipped binary: CI minutes, package size, the existing tests unchanged, and no new runtime DLL. If a gate fails, the work stops and goes back to the owner.
+- **A fork to carry.** `altqx/cxx-qt` holds our Qt 6.12 patches until upstream releases them. The patches stay small and are rebased onto each upstream release. They aren't sent upstream for now (Q787).
+- **Two versions of each port** for one beta, and the side-by-side tests that compare them.
