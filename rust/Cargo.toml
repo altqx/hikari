@@ -12,6 +12,9 @@ publish = false
 [workspace.dependencies]
 cxx = "=1.0.205"
 cxx-build = "=1.0.205"
+cxx-qt = { git = "https://github.com/altqx/cxx-qt", rev = "55327057eaa733757af82b4dd7e3e23d470eb14d" }
+cxx-qt-build = { git = "https://github.com/altqx/cxx-qt", rev = "55327057eaa733757af82b4dd7e3e23d470eb14d" }
+cxx-qt-lib = { git = "https://github.com/altqx/cxx-qt", rev = "55327057eaa733757af82b4dd7e3e23d470eb14d" }
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
 

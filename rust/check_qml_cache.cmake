@@ -1,0 +1,55 @@
+# cmake -DWORKSPACE=<rust/> -DCARGO=<cargo> -DSCRATCH=<dir> -P check_qml_cache.cmake
+# cxx-qt #1508: qmlcachegen must compile QML against the plugin.qmltypes of its own build, not the previous one.
+set(crate_name hikari-qt-qualification)
+set(copy "${SCRATCH}/workspace")
+set(target_dir "${SCRATCH}/target")
+set(counter "${copy}/bridges/qt-qualification/src/counter.rs")
+
+file(REMOVE_RECURSE "${copy}")
+file(COPY "${WORKSPACE}/" DESTINATION "${copy}" PATTERN "/target" EXCLUDE PATTERN "/fuzz" EXCLUDE)
+file(GLOB stale_build_dirs LIST_DIRECTORIES true "${target_dir}/debug/build/${crate_name}-*")
+if(stale_build_dirs)
+    file(REMOVE_RECURSE ${stale_build_dirs})
+endif()
+file(READ "${counter}" source_a)
+string(REPLACE "        #[qsignal]\n        fn stepped("
+    "        #[qsignal]\n        fn reset(self: Pin<&mut Self>);\n\n        #[qsignal]\n        fn stepped("
+    source_b "${source_a}")
+if(source_b STREQUAL source_a)
+    message(FATAL_ERROR "counter.rs no longer has the stepped signal this check adds a signal before")
+endif()
+
+function(build_variant source out_cache out_types)
+    file(WRITE "${counter}" "${source}")
+    execute_process(COMMAND "${CARGO}" build -p ${crate_name} --frozen --target-dir "${target_dir}"
+        WORKING_DIRECTORY "${copy}" RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "cargo build of the copied ${crate_name} failed (${rc})")
+    endif()
+    file(GLOB_RECURSE caches "${target_dir}/debug/build/${crate_name}-*/out/*QualificationView*.cpp")
+    file(GLOB_RECURSE types "${target_dir}/debug/build/${crate_name}-*/out/*/plugin.qmltypes")
+    list(LENGTH caches cache_count)
+    list(LENGTH types types_count)
+    if(NOT cache_count EQUAL 1 OR NOT types_count EQUAL 1)
+        message(FATAL_ERROR "expected one qmlcachegen output and one plugin.qmltypes, found ${caches} and ${types}")
+    endif()
+    file(READ "${caches}" cache)
+    file(READ "${types}" type_info)
+    set(${out_cache} "${cache}" PARENT_SCOPE)
+    set(${out_types} "${type_info}" PARENT_SCOPE)
+endfunction()
+
+build_variant("${source_a}" cache_a1 types_a1)
+build_variant("${source_b}" cache_b types_b)
+build_variant("${source_a}" cache_a2 types_a2)
+
+if(types_a1 MATCHES "\"reset\"" OR NOT types_b MATCHES "\"reset\"" OR types_a2 MATCHES "\"reset\"")
+    message(FATAL_ERROR "plugin.qmltypes does not follow the Counter of each build")
+endif()
+if(NOT cache_a1 STREQUAL cache_a2)
+    message(FATAL_ERROR "the compiled QML of the clean build A differs from A rebuilt after B: "
+        "qmlcachegen read the previous build's plugin.qmltypes (cxx-qt #1508)")
+endif()
+if(cache_b STREQUAL cache_a1)
+    message(FATAL_ERROR "adding a signal left the compiled QML unchanged: qmlcachegen read stale type info")
+endif()
