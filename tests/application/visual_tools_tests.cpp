@@ -674,12 +674,10 @@ TEST(VisualCrosshair, HiddenWithoutVideoAndAfterLeaveOrRightRelease)
     cross.pointer({Pointer::Kind::Release, 20, 20, Pointer::Button::Right}, host);
     EXPECT_FALSE(cross.shown());
     EXPECT_FALSE(cross.values(host)[0].text.empty());
-    EXPECT_TRUE(cross.options(host)[0].enabled);
+    EXPECT_TRUE(cross.options(host).empty());
     cross.reset(host);
     EXPECT_TRUE(cross.values(host)[0].text.empty());
     EXPECT_TRUE(cross.values(host)[1].text.empty());
-    EXPECT_FALSE(cross.options(host)[0].enabled);
-    EXPECT_TRUE(cross.copyText().empty());
     host.v.setClient(640, 400, 40);
     EXPECT_EQ(host.v.videoRect(), (IntRect{0, 0, 640, 360}));
     EXPECT_TRUE(host.v.onPicture(0, 0));
