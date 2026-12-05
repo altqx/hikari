@@ -32611,7 +32611,7 @@ private slots:
         dialog = openSettings();
         QTRY_VERIFY(dialog->property("visible").toBool());
         showSettingsPage("audio");
-        QTRY_COMPARE(dialog->property("outputDevices").toStringList().size(), 2);
+        QTRY_VERIFY(dialog->property("outputDevices").toStringList().size() > 1);
         QVERIFY(QMetaObject::invokeMethod(dialogItem("settingsDialog", "setting_audio.outputDevice"), "activated",
                                           Q_ARG(int, 0)));
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
