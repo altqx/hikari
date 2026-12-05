@@ -12768,7 +12768,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("updater.autoCheck"), false);
         settings.setValue(QStringLiteral("updater.nextCheck"), QDateTime::currentSecsSinceEpoch() + 86400);
-        application->updates().reload();
         auto &whatsNew = application->whatsNew();
         whatsNew.start();
         hikari::test::desktop::clear();
