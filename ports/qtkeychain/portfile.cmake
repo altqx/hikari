@@ -1,4 +1,4 @@
-# Built against the provisioned official Qt (HIKARI_QT_PREFIX, part of the package ABI). Linux links the host's
+# Built against the provisioned official Qt (HIKARI_QT_PREFIX; HIKARI_QT_ABI is the package ABI). Linux links the host's
 # libsecret-1 (libsecret-1-dev, libsecret-devel); no keyring daemon is an error, never a plain-text fallback.
 if(NOT DEFINED ENV{HIKARI_QT_PREFIX} OR NOT EXISTS "$ENV{HIKARI_QT_PREFIX}/lib/cmake/Qt6/Qt6Config.cmake")
     message(FATAL_ERROR "qtkeychain needs HIKARI_QT_PREFIX pointing at the provisioned Qt")
