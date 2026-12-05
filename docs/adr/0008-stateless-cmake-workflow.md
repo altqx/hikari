@@ -10,4 +10,4 @@ In the live review on 2026-09-27, altqx accepted the [stateless build contract](
 
 Altqx selected latest MSVC instead of requiring MSVC2022 and directed Linux feasibility work to GitHub Actions for now. Qualifying builds still pin their exact compiler/SDK and CI environment; this does not authorize floating dependency inputs or claim a build pass. The newly installed Qt6.11.2 MinGW SDK can support bounded native experiments, while the MSVC build still needs a compatible Qt kit and measured ABI/runtime evidence. Local Linux installation is not required for the chosen CI route.
 
-Amended by [ADR 0038](0038-new-and-reworked-code-is-rust.md): CMake also builds the Rust workspace through vendored Corrosion; rustup is a declared prerequisite, `rust-toolchain.toml` pins the toolchain, and crates are vendored and built offline.
+Amended by [ADR 0038](0038-new-and-reworked-code-is-rust.md): CMake also builds the Rust workspace through Corrosion, a git submodule; rustup is a declared prerequisite, `rust-toolchain.toml` pins the toolchain, and crates come from crates.io pinned by `Cargo.lock`, fetched at configure and built `--frozen`.

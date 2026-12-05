@@ -49,9 +49,10 @@ Q1075, Q780, Q781, Q792. AGENTS.md carries the working copy.
 ## What this changes in earlier records
 
 - **[ADR 0008](0008-stateless-cmake-workflow.md), the CMake workflow.**
-  - CMake still drives the whole build. It builds the Rust workspace through Corrosion, which is vendored rather than fetched.
+  - CMake still drives the whole build. It builds the Rust workspace through Corrosion, a git submodule pinned to its release tag.
   - rustup is a declared host prerequisite, like the compiler. `rust-toolchain.toml` pins the stable toolchain, which moves at most once per beta, and a separate nightly for fuzzing only (Q1074).
-  - Crates are vendored and built `--locked --offline` (Q779). Rust stays out of the vcpkg triplets.
+  - **Nothing is vendored** (owner, 2026-12-05, replacing Q779's "vendored crates"). Crates come from crates.io, pinned by `Cargo.lock`, which names each version and checksum. Configure fetches them with `--locked`, as provisioning downloads vcpkg's sources, and the build runs `--frozen`, so it never fetches. Rust stays out of the vcpkg triplets.
+  - The cxx-qt fork is a cargo git dependency on `altqx/cxx-qt`, pinned by `rev`.
   - Each binary links one Rust static library.
 - **[ADR 0013](0013-source-preserving-document-model.md), the Document model.**
   - The source-preserving model is unchanged. Its value records move from standard C++ to Rust types behind cxx seams, starting with the ASS reader and writer (Q785, #1676).
