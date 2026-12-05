@@ -3,11 +3,15 @@
 # stores raw results with the CPU contention seen during each run.
 #
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
-#                                  [--core-bin PATH] [--ui-bin PATH] [--diagnostics]
+#                                  [--only NAMES] [--diagnostics] [--drop-caches]
 #
-# Workloads: hikari_core_perf (perf.core) and hikari_ui_perf (perf.ui). Each
-# runs five repetitions of at least 200 timed operations after ten seconds of
-# warmup, reporting nearest-rank p95/p99/max per run (tests/support/perf).
+# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling and perf.app
+# (--only perf.core,perf.app picks some). The in-process ones run five
+# repetitions of at least 200 timed operations after ten seconds of warmup,
+# reporting nearest-rank p95/p99/max per run (tests/support/perf). perf.app
+# starts the app 20 times per workload in the current session and times each
+# start from spawn to its first frame; --drop-caches makes its new-folder
+# workload cold (needs sudo -n).
 # --diagnostics adds the single-shot timing observations printed by backend
 # tests (helper startup, frame transfer, simulated-device audition tail);
 # they are not harness workloads.
@@ -23,27 +27,32 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="$ROOT/out/build/ubuntu-x64-release"
 OUT=""
 LABEL="run-$(date +%H%M%S)"
-CORE_BIN="" UI_BIN=""
+ONLY=""
 DIAGNOSTICS=0
+DROP_CACHES=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
     --build-dir) BUILD_DIR="$2"; shift ;;
     --out) OUT="$2"; shift ;;
     --label) LABEL="$2"; shift ;;
-    --core-bin) CORE_BIN="$2"; shift ;;
-    --ui-bin) UI_BIN="$2"; shift ;;
+    --only) ONLY=",$2," ; shift ;;
     --diagnostics) DIAGNOSTICS=1 ;;
-    # MUST KILL: --help prints this file's header lines 2-20
-    -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --drop-caches) DROP_CACHES=1 ;;
+    # MUST KILL: --help prints this file's header lines 2-23
+    -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
-CORE_BIN="${CORE_BIN:-$BUILD_DIR/tests/perf/hikari_core_perf}"
-UI_BIN="${UI_BIN:-$BUILD_DIR/tests/perf/hikari_ui_perf}"
+PERF="$BUILD_DIR/tests/perf"
+APP_BIN="$BUILD_DIR/src/app/hikarisub"
 OUT="${OUT:-$ROOT/docs/perf/observations/$(date +%F)/$LABEL}"
 REFERENCE_HOSTS="$ROOT/tests/perf/reference-hosts.json"
-for b in "$CORE_BIN" "$UI_BIN"; do [[ -x "$b" ]] || { echo "missing $b" >&2; exit 1; }; done
+wanted() { [[ -z "$ONLY" || "$ONLY" == *",$1,"* ]]; }
+for b in hikari_core_perf hikari_ui_perf hikari_subtitle_perf hikari_spelling_perf hikari_perf_app; do
+    [[ -x "$PERF/$b" ]] || { echo "missing $PERF/$b" >&2; exit 1; }
+done
+[[ -x "$APP_BIN" ]] || { echo "missing $APP_BIN" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 mkdir -p "$OUT/raw"
 
@@ -65,9 +74,13 @@ sampler() { # <file>
     while true; do snapshot >>"$1"; sleep 1; done
 }
 
-run_workload() { # <name> <binary> [env...]
-    local name="$1" bin="$2"
+run_workload() { # <name> <binary> [env... --] [arguments...]
+    local name="$1" bin="$2" env=() args=()
     shift 2
+    while [[ $# -gt 0 && "$1" != "--" ]]; do env+=("$1"); shift; done
+    [[ $# -gt 0 ]] && shift
+    args=("$@")
+    wanted "$name" || return 0
     local samples="$OUT/raw/$name-samples.jsonl" pid spid started ended code
     : >"$samples"
     echo "== $name ($(date +%T)), load $(cut -d' ' -f1-3 /proc/loadavg)"
@@ -75,7 +88,7 @@ run_workload() { # <name> <binary> [env...]
     sampler "$samples" &
     spid=$!
     started="$(date --iso-8601=ns)"
-    env "$@" "$bin" "$OUT/raw/$name-report.json" "$REFERENCE_HOSTS" >"$OUT/raw/$name.stdout" 2>"$OUT/raw/$name.stderr" &
+    env "${env[@]}" "$bin" "$OUT/raw/$name-report.json" "$REFERENCE_HOSTS" "${args[@]}" >"$OUT/raw/$name.stdout" 2>"$OUT/raw/$name.stderr" &
     pid=$!
     echo "$pid" >"$OUT/raw/$name.pid"
     wait "$pid"
@@ -102,8 +115,13 @@ run_workload() { # <name> <binary> [env...]
     echo "build dir: $BUILD_DIR"
 } >"$OUT/environment.txt"
 
-run_workload perf.core "$CORE_BIN"
-run_workload perf.ui "$UI_BIN" QT_QPA_PLATFORM=offscreen
+APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app/$LABEL")
+((DROP_CACHES)) && APP_ARGS+=(--drop-caches)
+run_workload perf.core "$PERF/hikari_core_perf"
+run_workload perf.ui "$PERF/hikari_ui_perf" QT_QPA_PLATFORM=offscreen
+run_workload perf.subtitles "$PERF/hikari_subtitle_perf"
+run_workload perf.spelling "$PERF/hikari_spelling_perf"
+run_workload perf.app "$PERF/hikari_perf_app" -- "${APP_ARGS[@]}"
 
 if ((DIAGNOSTICS)); then
     # HIKARI_TEST_AUDIO_DEVICE is unset so the PortAudio test skips instead of playing a loud ramp.

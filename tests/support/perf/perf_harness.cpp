@@ -37,13 +37,18 @@ BenchmarkResult run(const BenchmarkSpec &spec)
     BenchmarkResult result{spec.name, spec.warmup, {}, 0};
     if (spec.warmup.count() > 0) {
         const auto until = clock::now() + spec.warmup;
-        while (clock::now() < until)
+        while (clock::now() < until) {
+            if (spec.before)
+                spec.before();
             spec.operation();
+        }
     }
     for (int r = 0; r < spec.runs; ++r) {
         std::vector<double> samples;
         samples.reserve(spec.operationsPerRun);
         for (std::size_t i = 0; i < spec.operationsPerRun; ++i) {
+            if (spec.before)
+                spec.before();
             const auto t0 = clock::now();
             spec.operation();
             samples.push_back(std::chrono::duration<double, std::micro>(clock::now() - t0).count());
@@ -63,6 +68,54 @@ BenchmarkResult run(const BenchmarkSpec &spec)
         result.p95SpreadPercent = lo->p95Us > 0 ? (hi->p95Us - lo->p95Us) / lo->p95Us * 100.0 : 0;
     }
     return result;
+}
+
+std::vector<TraceEvent> parseTrace(std::string_view text)
+{
+    std::vector<TraceEvent> trace;
+    std::istringstream lines{std::string(text)};
+    for (std::string line; std::getline(lines, line);) {
+        std::istringstream fields(line);
+        TraceEvent event;
+        if (!(fields >> event.name >> event.ns))
+            continue;
+        for (std::string field; fields >> field;) {
+            const auto equals = field.find('=');
+            if (equals == std::string::npos)
+                continue;
+            try {
+                event.values[field.substr(0, equals)] = std::stoll(field.substr(equals + 1));
+            } catch (const std::exception &) {
+            }
+        }
+        trace.push_back(std::move(event));
+    }
+    return trace;
+}
+
+std::vector<TraceEvent> readTrace(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    return parseTrace(buffer.str());
+}
+
+const TraceEvent *firstEvent(const std::vector<TraceEvent> &trace, std::string_view name)
+{
+    const auto found = std::ranges::find(trace, name, &TraceEvent::name);
+    return found == trace.end() ? nullptr : &*found;
+}
+
+Distribution distributionOf(std::vector<double> samples)
+{
+    std::ranges::sort(samples);
+    Distribution d;
+    d.samples = samples.size();
+    d.p50 = nearestRank(samples, 50);
+    d.p95 = nearestRank(samples, 95);
+    d.max = samples.empty() ? 0 : samples.back();
+    return d;
 }
 
 std::string HostIdentity::fingerprint() const
@@ -135,7 +188,7 @@ std::string escape(const std::string &s)
 }
 
 bool writeReport(const std::string &path, const HostIdentity &host, bool calibrated,
-                 const std::vector<BenchmarkResult> &results)
+                 const std::vector<BenchmarkResult> &results, const std::vector<FreshResult> &fresh)
 {
     std::ofstream out(path);
     if (!out)
@@ -158,6 +211,28 @@ bool writeReport(const std::string &path, const HostIdentity &host, bool calibra
                 << ", \"meanUs\": " << s.meanUs << "}";
         }
         out << "]}" << (b + 1 < results.size() ? "," : "") << "\n";
+    }
+    out << " ],\n \"fresh\": [\n";
+    const auto distribution = [&out](const char *key, const Distribution &d) {
+        out << "\"" << key << "\": {\"samples\": " << d.samples << ", \"p50\": " << d.p50 << ", \"p95\": " << d.p95
+            << ", \"max\": " << d.max << "}";
+    };
+    for (std::size_t f = 0; f < fresh.size(); ++f) {
+        const auto &r = fresh[f];
+        out << "  {\"name\": \"" << escape(r.name) << "\", \"failures\": " << r.failures << ", \"spans\": [";
+        for (std::size_t i = 0; i < r.spans.size(); ++i) {
+            out << (i ? ", " : "") << "{\"from\": \"" << escape(r.spans[i].from) << "\", \"to\": \""
+                << escape(r.spans[i].to) << "\", ";
+            distribution("ms", r.spans[i].ms);
+            out << "}";
+        }
+        out << "], \"memoryEvent\": \"" << escape(r.memoryEvent) << "\", ";
+        distribution("residentMiB", r.residentMiB);
+        out << ", ";
+        distribution("peakResidentMiB", r.peakResidentMiB);
+        out << ", ";
+        distribution("privateMiB", r.privateMiB);
+        out << "}" << (f + 1 < fresh.size() ? "," : "") << "\n";
     }
     out << " ]\n}\n";
     return static_cast<bool>(out);

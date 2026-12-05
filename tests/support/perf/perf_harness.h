@@ -3,7 +3,10 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hikari::perf {
@@ -30,6 +33,8 @@ struct BenchmarkSpec {
     std::size_t operationsPerRun = 200;
     std::chrono::milliseconds warmup = kWarmWarmup;
     std::function<void()> operation;
+    // Runs untimed before each operation, warmup included.
+    std::function<void()> before = {};
 };
 
 // Nearest-rank percentile of sorted samples (p in (0, 100]).
@@ -37,6 +42,40 @@ double nearestRank(const std::vector<double> &sortedSamples, double p);
 
 // Throws std::invalid_argument when the spec is below the contract minimums.
 BenchmarkResult run(const BenchmarkSpec &spec);
+
+// One line of a HIKARISUB_PERF_TRACE file: "<event> <steady-clock ns>[ key=value ...]".
+struct TraceEvent {
+    std::string name;
+    std::int64_t ns = 0;
+    std::map<std::string, std::int64_t> values;
+};
+
+std::vector<TraceEvent> parseTrace(std::string_view text);
+std::vector<TraceEvent> readTrace(const std::string &path);
+const TraceEvent *firstEvent(const std::vector<TraceEvent> &trace, std::string_view name);
+
+struct Distribution {
+    std::size_t samples = 0;
+    double p50 = 0, p95 = 0, max = 0;
+};
+
+Distribution distributionOf(std::vector<double> samples);
+
+// Contract C/W rule: startup and open take 20 independent fresh-process samples.
+inline constexpr int kMinimumFreshSamples = 20;
+
+struct SpanResult {
+    std::string from, to;
+    Distribution ms;
+};
+
+struct FreshResult {
+    std::string name;
+    std::size_t failures = 0;
+    std::vector<SpanResult> spans;
+    std::string memoryEvent;
+    Distribution residentMiB, peakResidentMiB, privateMiB;
+};
 
 struct HostIdentity {
     std::string cpu;
@@ -52,6 +91,6 @@ HostIdentity currentHost();
 bool isCalibrated(const HostIdentity &host, const std::string &referenceHostsPath);
 
 bool writeReport(const std::string &path, const HostIdentity &host, bool calibrated,
-                 const std::vector<BenchmarkResult> &results);
+                 const std::vector<BenchmarkResult> &results, const std::vector<FreshResult> &fresh = {});
 
 }

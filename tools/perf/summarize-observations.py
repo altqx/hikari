@@ -33,6 +33,14 @@ WORKLOADS = {
     },
 }
 
+FRESH_WORKLOADS = {
+    "app.startup.warm": {"row": "Empty startup → input-ready workspace, W", "boundMs": 1500},
+    "app.startup.cold": {"row": "Empty startup → input-ready workspace, C", "boundMs": 4000},
+    "app.startup.new_user_folder": {"row": None},
+}
+FRESH_MEASURES = ("spawn → first presented frame of the main window, 20 fresh processes (frameSwapped, not a "
+                  "native presentation trace; the first frame is not proven input-ready)")
+
 ROWS = [
     ("Empty startup → input-ready workspace, C / W", "4 s / 1.5 s", "missing",
      "no harness workload (needs a cold-state method and 20 process launches)"),
@@ -130,6 +138,7 @@ def main():
     ap.add_argument("--host-inventory")
     args = ap.parse_args()
     runs = []
+    fresh = []
     for run_dir in sorted(d for d in glob.glob(os.path.join(args.date_dir, "*")) if os.path.isdir(os.path.join(d, "raw"))):
         for run_meta in sorted(glob.glob(os.path.join(run_dir, "raw", "*-run.json"))):
             meta = json.load(open(run_meta))
@@ -138,6 +147,23 @@ def main():
                 continue
             report = json.load(open(report_path))
             cont = contention(run_dir, meta["name"], meta["pid"])
+            for f in report.get("fresh", []):
+                main_span = next((x for x in f["spans"] if x["from"] == "spawn"), None)
+                spec = FRESH_WORKLOADS.get(f["name"], {"row": None})
+                entry = {"workload": f["name"], "run": os.path.basename(run_dir), "failures": f["failures"],
+                         "spans": f["spans"], "memoryEvent": f["memoryEvent"], "residentMiB": f["residentMiB"],
+                         "peakResidentMiB": f["peakResidentMiB"], "privateMiB": f["privateMiB"],
+                         "calibrated": report["calibrated"], "contention": cont}
+                if spec["row"] is None or main_span is None or main_span["ms"]["samples"] == 0:
+                    entry["verdict"] = "diagnostic" if spec["row"] is None else "inconclusive"
+                else:
+                    within = main_span["ms"]["p95"] <= spec["boundMs"]
+                    entry["verdict"] = "fail" if not within and not cont["contaminated"] and report["calibrated"] \
+                        else "inconclusive"
+                    entry["verdictDetail"] = (f"p95 {main_span['ms']['p95']:.0f} ms against {spec['row']} "
+                                              f"{spec['boundMs']} ms: {'within' if within else 'OVER'}; measures "
+                                              + FRESH_MEASURES)
+                fresh.append(entry)
             for b in report["benchmarks"]:
                 bench = {
                     "workload": b["name"], "binaryRun": meta["name"], "run": os.path.basename(run_dir),
@@ -153,7 +179,7 @@ def main():
                 bench["verdict"], bench["verdictDetail"] = verdict(bench, spec, report["calibrated"], cont["contaminated"])
                 bench["label"] = "uncalibrated observation" if not report["calibrated"] else "calibrated measurement"
                 runs.append(bench)
-    if not runs:
+    if not runs and not fresh:
         sys.exit("no runs found")
 
     diag = []
@@ -167,13 +193,16 @@ def main():
     summary = {
         "card": "H3 #126", "contract": "docs/performance.md",
         "label": "uncalibrated observation",
-        "host": runs[0]["host"], "hostInventory": args.host_inventory,
+        "host": (runs[0]["host"] if runs else json.load(open(glob.glob(os.path.join(args.date_dir, "*", "raw",
+                                                                                     "*-report.json"))[0]))["host"]),
+        "hostInventory": args.host_inventory,
         "contaminationRule": {
             "load1AtStartAbove": LOAD1_START_LIMIT, "otherCpuMedianAbovePercent": OTHER_CPU_MEDIAN_LIMIT,
             "otherCpuPeakAbovePercent": OTHER_CPU_PEAK_LIMIT,
             "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own pid excluded",
         },
         "workloadRuns": runs,
+        "freshRuns": fresh,
         "budgetRows": [{"row": r, "release": rel, "coverage": cov, "detail": det,
                         "verdict": "inconclusive" if cov != "partial" else None} for r, rel, cov, det in ROWS],
         "missingWorkloads": [{"asked": a, "needs": n} for a, n in ASKED_MISSING],
@@ -226,6 +255,29 @@ def main():
             w(f"- {r['run']} `{r['workload']}`: contaminated by {'; '.join(c['reasons'])}. Busiest others: "
               + ", ".join(f"{k} {v:.0f}%" for k, v in c["busiestOthers"]) + ".")
     w("")
+    if fresh:
+        w("## Fresh-process workloads")
+        w("")
+        w("Each workload starts the app 20 times (contract C/W rule) and reports nearest-rank p50 / p95 / max over "
+          "the samples. Memory is read inside the app at the event named.")
+        w("")
+        w("| Run | Workload | Span | p50 / p95 / max (ms) | Samples | Failed | Peak RSS p50 (MiB) | PSS / private p50 (MiB) | Contention | Verdict |")
+        w("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for f in fresh:
+            for i, span in enumerate(f["spans"]):
+                d = span["ms"]
+                first = i == 0
+                w(f"| {f['run'] if first else ''} | {'`' + f['workload'] + '`' if first else ''} | "
+                  f"{span['from']} → {span['to']} | {d['p50']:.1f} / {d['p95']:.1f} / {d['max']:.1f} | {d['samples']} | "
+                  f"{f['failures'] if first else ''} | {f'{f['peakResidentMiB']['p50']:.1f}' if first else ''} | "
+                  f"{f'{f['privateMiB']['p50']:.1f}' if first else ''} | "
+                  f"{('**contaminated**' if f['contention']['contaminated'] else 'clean') if first else ''} | "
+                  f"{f['verdict'] if first else ''} |")
+        w("")
+        for f in fresh:
+            if f.get("verdictDetail"):
+                w(f"- `{f['workload']}` ({f['run']}): {f['verdictDetail']}.")
+        w("")
     w("## Budget rows")
     w("")
     w("| Row | Release bound | Coverage | Verdict | Detail |")

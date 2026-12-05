@@ -1,5 +1,6 @@
 #include "perf_harness.h"
 
+#include "hikari/application/edit_session.h"
 #include "hikari/core/ass_load.h"
 #include "hikari/core/frame_timeline.h"
 
@@ -46,6 +47,19 @@ int main(int argc, char **argv)
     results.push_back(perf::run({"core.ass_load.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
         const auto r = core::loadAss(script);
         if (r.document.lines().size() != 50'000)
+            std::abort();
+    }}));
+
+    application::EditSession session(core::loadAss(script).document);
+    std::vector<core::LineId> spread;
+    for (const auto *line : session.document().lines())
+        spread.push_back(line->id);
+    std::size_t edits = 0;
+    results.push_back(perf::run({"core.edit_session.commit.50k", 5, 200, perf::kWarmWarmup, [&] {
+        const core::LineId line = spread[edits * 7'919 % spread.size()];
+        const std::string number = std::to_string(edits++);
+        const std::u8string text = u8"Edit " + std::u8string(number.begin(), number.end());
+        if (!session.editDraftText(line, text) || !session.commitDraft())
             std::abort();
     }}));
 

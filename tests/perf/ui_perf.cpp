@@ -2,6 +2,9 @@
 
 #include "line_grid.h"
 #include "line_table_model.h"
+#include "shell_controller.h"
+#include "hikari/application/edit_session.h"
+#include "hikari/application/workspace.h"
 #include "hikari/core/ass_load.h"
 
 #include <QGuiApplication>
@@ -62,6 +65,30 @@ int main(int argc, char **argv)
     }}));
     if (shown.rowCount() != model.rowCount())
         return 1;
+
+    application::Workspace workspace;
+    workspace.add("perf");
+    ui::ShellController shell(workspace);
+    application::EditSession session(core::loadAss(bytes).document);
+    std::vector<core::LineId> spread;
+    for (const auto *line : session.document().lines())
+        spread.push_back(line->id);
+    shell.refresh(&session.document(), nullptr);
+    std::size_t commits = 0;
+    results.push_back(perf::run({"ui.grid_model.commit_one_line.50k", 5, 200, perf::kWarmWarmup,
+                                 [&] {
+                                     shell.refresh(&session.document(), nullptr);
+                                     shell.setDraft(session.draftRecord());
+                                     shell.setSelection(session.selection());
+                                 },
+                                 [&] {
+                                     const core::LineId line = spread[commits * 7'919 % spread.size()];
+                                     const std::string number = std::to_string(commits++);
+                                     session.setSelection({line, {line}});
+                                     if (!session.editDraftText(line, u8"Edit " + std::u8string(number.begin(), number.end())) ||
+                                         !session.commitDraft())
+                                         std::abort();
+                                 }}));
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, argv[2]);
     if (!perf::writeReport(argv[1], host, calibrated, results))
