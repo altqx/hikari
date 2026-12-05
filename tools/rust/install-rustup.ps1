@@ -26,7 +26,7 @@ if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
 Push-Location $root
 try {
     $toml = Get-Content -Raw rust-toolchain.toml
-    $value = { param($key) if ($toml -match "(?m)^$key = (.+)$") { $Matches[1] -replace '[\[\]" ]', '' } }
+    $value = { param($key) if ($toml -match "(?m)^$key = ([^\r\n]+)") { $Matches[1] -replace '[\[\]"\s]', '' } }
     rustup toolchain install (& $value channel) --profile (& $value profile) --component (& $value components) `
         --target (& $value targets) | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "rustup toolchain install failed ($LASTEXITCODE)" }

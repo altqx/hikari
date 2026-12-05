@@ -29,7 +29,7 @@ if ! command -v rustup >/dev/null 2>&1; then
 fi
 
 toml_value() {
-    sed -n "s/^$1 = //p" "$root/rust-toolchain.toml" | tr -d '[]" ' | tr ',' "$2"
+    sed -n "s/^$1 = //p" "$root/rust-toolchain.toml" | tr -d '[]" \r' | tr ',' "$2"
 }
 channel=$(toml_value channel ' ')
 components=$(toml_value components ',')
