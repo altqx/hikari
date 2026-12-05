@@ -96,7 +96,7 @@ interface Turn {
 /** Codex's app-server speaks JSON-RPC without the `jsonrpc` member, one message per line. */
 class Lines {
     private next = 1;
-    private buffered = "";
+    private buffered: Buffer[] = [];
     private readonly pending = new Map<number, { resolve: (r: unknown) => void; reject: (e: Error) => void }>();
     private readonly notifications = new Map<string, (params: unknown) => void>();
     private readonly requests = new Map<string, (params: unknown) => unknown>();
@@ -124,16 +124,20 @@ class Lines {
     }
 
     feed(chunk: Buffer): void {
-        this.buffered += chunk.toString("utf8");
-        for (let newline = this.buffered.indexOf("\n"); newline >= 0; newline = this.buffered.indexOf("\n")) {
-            const line = this.buffered.slice(0, newline);
-            this.buffered = this.buffered.slice(newline + 1);
+        let start = 0;
+        for (let newline = chunk.indexOf(0x0a); newline >= 0; newline = chunk.indexOf(0x0a, start)) {
+            this.buffered.push(chunk.subarray(start, newline));
+            start = newline + 1;
+            const line = Buffer.concat(this.buffered).toString("utf8");
+            this.buffered = [];
             try {
                 this.receive(JSON.parse(line) as Record<string, unknown>);
             } catch {
                 continue;
             }
         }
+        if (start < chunk.length)
+            this.buffered.push(chunk.subarray(start));
     }
 
     close(error: Error): void {
