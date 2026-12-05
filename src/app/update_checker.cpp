@@ -190,7 +190,7 @@ UpdateChecker::UpdateChecker(QString settingsFile, UpdateFeed feed, QString vers
       m_settings(m_ownedSettings.get()), m_feed(std::move(feed)), m_version(std::move(version)),
       m_installer(std::make_unique<UpdateInstaller>(std::move(environment), m_version))
 {
-    load();
+    follow();
     connect(m_installer.get(), &UpdateInstaller::failed, this, [this](const QString &message) { emit notice(message, false); });
 }
 
@@ -199,7 +199,7 @@ UpdateChecker::UpdateChecker(ui::SettingsStore &settings, UpdateFeed feed, QStri
     : QObject(parent), m_settings(&settings), m_feed(std::move(feed)), m_version(std::move(version)),
       m_installer(std::make_unique<UpdateInstaller>(std::move(environment), m_version))
 {
-    load();
+    follow();
     connect(m_installer.get(), &UpdateInstaller::failed, this, [this](const QString &message) { emit notice(message, false); });
 }
 
@@ -211,10 +211,17 @@ UpdateChecker::~UpdateChecker()
     }
 }
 
-void UpdateChecker::reload()
+void UpdateChecker::follow()
 {
     load();
-    emit optionsChanged();
+    connect(m_settings, &ui::SettingsStore::changed, this, [this](const QString &id) {
+        if (!id.startsWith(QLatin1String("updater.")))
+            return;
+        const bool options = id != QLatin1String("updater.nextCheck");
+        load();
+        if (options)
+            emit optionsChanged();
+    });
 }
 
 void UpdateChecker::load()
@@ -226,49 +233,24 @@ void UpdateChecker::load()
     m_skippedVersion = m_settings->text("updater.skippedVersion");
 }
 
-void UpdateChecker::save() const
-{
-    m_settings->set("updater.autoCheck", m_autoCheck);
-    m_settings->set("updater.checkForStable", m_stableOnly);
-    m_settings->set("updater.autoInstall", m_autoInstall);
-    m_settings->set("updater.nextCheck", m_nextCheck);
-    m_settings->set("updater.skippedVersion", m_skippedVersion);
-}
-
 void UpdateChecker::setAutoCheck(bool on)
 {
-    if (m_autoCheck == on)
-        return;
-    m_autoCheck = on;
-    save();
-    emit optionsChanged();
+    m_settings->set("updater.autoCheck", on);
 }
 
 void UpdateChecker::setStableOnly(bool on)
 {
-    if (m_stableOnly == on)
-        return;
-    m_stableOnly = on;
-    save();
-    emit optionsChanged();
+    m_settings->set("updater.checkForStable", on);
 }
 
 void UpdateChecker::setAutoInstall(bool on)
 {
-    if (m_autoInstall == on)
-        return;
-    m_autoInstall = on;
-    save();
-    emit optionsChanged();
+    m_settings->set("updater.autoInstall", on);
 }
 
 void UpdateChecker::skipVersion(const QString &version)
 {
-    if (m_skippedVersion == version)
-        return;
-    m_skippedVersion = version;
-    save();
-    emit optionsChanged();
+    m_settings->set("updater.skippedVersion", version);
 }
 
 QString UpdateChecker::aurCommand() const
@@ -284,8 +266,7 @@ bool UpdateChecker::aur() const
 
 void UpdateChecker::setNextCheck(qint64 secondsSinceEpoch)
 {
-    m_nextCheck = secondsSinceEpoch;
-    save();
+    m_settings->set("updater.nextCheck", secondsSinceEpoch);
 }
 
 QString UpdateChecker::versionLabel() const
