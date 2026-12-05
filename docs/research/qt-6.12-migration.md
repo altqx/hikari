@@ -106,6 +106,8 @@ In priority order, for this app:
     version. Every port of both triplets therefore misses the binary cache once, not only
     `ports/kddockwidgets` and `ports/spix`.
   - The Windows guest's full rebuild took over 3 h before.
+  - Since #1526 only `kddockwidgets`, `qtkeychain` and `spix` see Qt, through `HIKARI_QT_ABI` (the Qt
+    version and the lock file's SHA-256). A Qt bump rebuilds those three, not the whole graph.
 - CI workflows do not name the version. They read the locks (`.github/workflows/linux.yml:77`,
   `windows.yml:95`).
 - The Linux floor stays valid:

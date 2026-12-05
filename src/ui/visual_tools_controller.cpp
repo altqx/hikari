@@ -760,16 +760,6 @@ bool VisualToolsController::setOption(const QString &name, int value)
         emit optionsChanged();
         return true;
     }
-    if (m_family == Family::Crosshair && name == QStringLiteral("copyPosition")) {
-        const auto *cross = dynamic_cast<const CrosshairTool *>(t);
-        if (!cross || cross->copyText().empty())
-            return false;
-        m_copied = qs(cross->copyText());
-        if (auto *clipboard = QGuiApplication::clipboard())
-            clipboard->setText(m_copied);
-        emit changed();
-        return true;
-    }
     if (m_family == Family::Hydra && name == QStringLiteral("edit")) {
         openTagsEditor();
         return true;
