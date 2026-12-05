@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -67,6 +68,15 @@ struct PortTest : ::testing::Test {
         return n;
     }
 };
+
+std::size_t virtualKilobytes()
+{
+    std::ifstream status("/proc/self/status");
+    for (std::string line; std::getline(status, line);)
+        if (line.starts_with("VmSize:"))
+            return std::stoul(line.substr(7));
+    return 0;
+}
 
 }
 
@@ -165,4 +175,31 @@ TEST_F(PortTest, EndToEndThroughTheCoordinator)
     EXPECT_EQ(results[0].outcome, WriteOutcome::Written);
     EXPECT_EQ(results[0].revision, 9u);
     EXPECT_EQ(read(dir / "doc.ass"), "[Script Info]\n");
+}
+
+TEST_F(PortTest, ThousandWritesLeaveNoThreadStacksBehind)
+{
+    std::mutex m;
+    std::condition_variable finished;
+    std::uint64_t reported = 0;
+    backends::PosixFilePort port([&](PermitId, WriteOutcome) {
+        std::lock_guard lock(m);
+        ++reported;
+        finished.notify_one();
+    });
+    const DestinationKey key{(dir / "autosaved.ass").string()};
+    std::uint64_t next = 1;
+    auto writeAndWait = [&](std::uint64_t count) {
+        for (const std::uint64_t last = next + count; next < last; ++next) {
+            port.startWrite(PermitId{next}, key, bytes("[Script Info]\n"));
+            std::unique_lock lock(m);
+            finished.wait(lock, [&] { return reported == next; });
+        }
+    };
+    writeAndWait(20);
+    const std::size_t before = virtualKilobytes();
+    writeAndWait(1000);
+    const std::size_t growth = virtualKilobytes() - before;
+    EXPECT_LT(growth, 256u * 1024u) << "kB of address space kept after 1000 writes";
+    EXPECT_EQ(read(dir / "autosaved.ass"), "[Script Info]\n");
 }
