@@ -1,0 +1,136 @@
+name: Rust
+
+# The Rust workspace alone (rust/, ADR 0038), without Qt or vcpkg: rustfmt, clippy, nextest and cargo-deny on Linux,
+# and clippy and nextest with MSVC. Crates come from crates.io, pinned by rust/Cargo.lock. CTest runs the same checks
+# in the full builds; this one also checks advisories.
+on:
+  push:
+    branches: [main]
+    paths:
+      - rust-toolchain.toml
+      - rust/**
+      - cmake/HikariRust.cmake
+      - tools/rust/**
+      - .github/workflows/rust.yml
+  pull_request:
+    paths:
+      - rust-toolchain.toml
+      - rust/**
+      - cmake/HikariRust.cmake
+      - tools/rust/**
+      - .github/workflows/rust.yml
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Rust toolchain and tools
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          tools=$(cmake -DDOWNLOADS="$RUNNER_TEMP/rust-tools" -P cmake/HikariRust.cmake 2>&1)
+          echo "NEXTEST=$(sed -n 1p <<< "$tools")" >> "$GITHUB_ENV"
+          echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
+          "$rust_bin/cargo" fetch --locked --manifest-path rust/Cargo.toml
+
+      - name: rustfmt
+        working-directory: rust
+        run: cargo fmt --all --check
+
+      - name: clippy
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --frozen -- -D warnings
+
+      - name: nextest
+        working-directory: rust
+        run: '"$NEXTEST" nextest run --workspace --frozen --no-fail-fast'
+
+      - name: Licences, bans and sources
+        run: '"$CARGO_DENY" --manifest-path rust/Cargo.toml --frozen check licenses bans sources'
+
+      - name: Advisories (fetches the RustSec database)
+        run: '"$CARGO_DENY" --manifest-path rust/Cargo.toml --locked check advisories'
+
+  windows:
+    name: Windows x64 (latest MSVC)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Rust toolchain and tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          $tools = cmake "-DDOWNLOADS=$env:RUNNER_TEMP/rust-tools" -P cmake/HikariRust.cmake 2>&1 | ForEach-Object { "$_" }
+          if ($LASTEXITCODE -ne 0) { throw "fetching the Rust tools failed ($LASTEXITCODE)" }
+          "NEXTEST=$($tools[0])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          & "$bin\cargo" fetch --locked --manifest-path rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
+      - name: clippy
+        working-directory: rust
+        run: |
+          cargo clippy --workspace --all-targets --frozen -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: nextest
+        working-directory: rust
+        run: |
+          & $env:NEXTEST nextest run --workspace --frozen --no-fail-fast
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,0 +1,11 @@
+[package]
+name = "hikari-bridge-guard"
+description = "Turns a panic at a bridge entry into an error the C++ side handles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

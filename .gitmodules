@@ -1,0 +1,3 @@
+[submodule "Thirdparty/corrosion"]
+	path = Thirdparty/corrosion
+	url = https://github.com/corrosion-rs/corrosion.git
