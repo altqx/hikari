@@ -12,6 +12,8 @@ import sys
 OTHER_CPU_MEDIAN_LIMIT = 25.0
 OTHER_CPU_PEAK_LIMIT = 100.0
 LOAD1_START_LIMIT = 1.5
+MEMORY_GROWTH_LIMIT_MIB = 32
+MEMORY_SLOPE_LIMIT_MIB = 0.5
 
 WORKLOADS = {
     "core.ass_load.50k_lines": {
@@ -24,6 +26,13 @@ WORKLOADS = {
         "row": None,
         "measures": "1,000 frame lookups on a 24000/1001 timeline per operation (a building block of exact "
                     "stepping; no budget row)",
+    },
+    "app.editor.keystroke.50k": {
+        "row": "G select/reveal; E keystroke/composition update → visible, W",
+        "boundMs": 50, "percentile": "p95",
+        "measures": "one key into the edit box of the generated 50,000-Line script → the queued refresh → the next "
+                    "swapped frame, inside one running app (the G script, not the E fixture; no IME; frameSwapped, not "
+                    "a native presentation trace)",
     },
     "ui.grid_paint.50k_lines.1280x720": {
         "row": "G scroll, W: presented-frame interval",
@@ -50,13 +59,15 @@ FRESH_MEASURES = ("spawn → first presented frame of the main window, 20 fresh 
                   "native presentation trace; the first frame is not proven input-ready)")
 
 ROWS = [
-    ("Empty startup → input-ready workspace, C / W", "4 s / 1.5 s", "missing",
-     "no harness workload (needs a cold-state method and 20 process launches)"),
-    ("G open → parsed, selectable visible grid, C / W", "4 s / 2 s", "partial", "core.ass_load.50k_lines (parse only)"),
+    ("Empty startup → input-ready workspace, C / W", "4 s / 1.5 s", "partial",
+     "app.startup.warm (W: spawn → first presented frame, 20 fresh processes; C needs the page cache dropped, "
+     "not measured)"),
+    ("G open → parsed, selectable visible grid, C / W", "4 s / 2 s", "partial",
+     "app.open.50k (W, inside one running app: openFile → Grid painted → frame swapped; C not measured)"),
     ("G scroll, W: presented-frame interval p95 / p99", "20 / 34 ms", "partial",
      "ui.grid_paint.50k_lines.1280x720 (CPU paint only)"),
-    ("G select/reveal; E keystroke/composition update → visible, W", "50 ms", "missing",
-     "no workload; E fixture (10,000-character lines, IME) not packaged"),
+    ("G select/reveal; E keystroke/composition update → visible, W", "50 ms", "partial",
+     "app.editor.keystroke.50k (keystroke on G only; E fixture with 10,000-character lines and IME not packaged)"),
     ("V exact indexed step, W", "100 ms", "missing", "no seek/frame-delivery workload; V fixture not packaged"),
     ("V seeded random seek → correct frame, W / M", "500 / 1,500 ms", "missing",
      "no seek workload; V fixture not packaged"),
@@ -67,8 +78,8 @@ ROWS = [
     ("G+V+A active peak CPU / attributable GPU memory", "1.5 GiB / 256 MiB", "missing",
      "no workload; no GPU allocation tracking"),
     ("Memory growth over 30 open/edit/zoom/close cycles (final idle; fitted slope)",
-     "≤32 MiB CPU / 16 MiB GPU; ≤0.5 / 0.25 MiB per cycle", "missing",
-     "no cycle workload (helper resource growth included); Linux PSS sampling not implemented"),
+     "≤32 MiB CPU / 16 MiB GPU; ≤0.5 / 0.25 MiB per cycle", "partial",
+     "app.memory_cycle.G_V (the application's PSS only: no helpers, no zoom, no GPU memory)"),
 ]
 
 ASKED_MISSING = [
@@ -76,7 +87,8 @@ ASKED_MISSING = [
     ("frame delivery", "presented-frame timing for indexed and general playback; native presentation traces"),
     ("overlay rendering", "libass overlay render/composite timing per frame (part of seek/step/scroll endpoints)"),
     ("audio latency", "A/V offset and drift; needs calibrated loopback capture"),
-    ("helper resource growth", "30-cycle memory growth for the application and its media/Lua helpers (PSS)"),
+    ("helper resource growth", "the media and Lua helpers' PSS over the 30 cycles (app.memory_cycle.G_V reads only "
+                               "the application)"),
 ]
 
 
@@ -163,6 +175,7 @@ def main():
                          "process": f.get("process", "fresh"),
                          "spans": f["spans"], "memoryEvent": f["memoryEvent"], "residentMiB": f["residentMiB"],
                          "peakResidentMiB": f["peakResidentMiB"], "privateMiB": f["privateMiB"],
+                         "observations": f.get("observations", {}),
                          "calibrated": report["calibrated"], "contention": cont}
                 if spec["row"] is None or main_span is None or main_span["ms"]["samples"] == 0:
                     entry["verdict"] = "diagnostic" if spec["row"] is None else "inconclusive"
@@ -179,6 +192,7 @@ def main():
                     "workload": b["name"], "binaryRun": meta["name"], "run": os.path.basename(run_dir),
                     "started": meta["started"], "ended": meta["ended"], "binarySha256": meta["sha256"],
                     "warmupMs": b["warmupMs"], "p95SpreadPercent": round(b["p95SpreadPercent"], 1),
+                    "observations": b.get("observations", {}),
                     "runs": [{"operations": r["operations"], "p50Ms": ms(r["p50Us"]), "p95Ms": ms(r["p95Us"]),
                               "p99Ms": ms(r["p99Us"]), "maxMs": ms(r["maxUs"]), "meanMs": ms(r["meanUs"])}
                              for r in b["runs"]],
@@ -201,7 +215,7 @@ def main():
 
     inventory = json.load(open(args.host_inventory)) if args.host_inventory else None
     summary = {
-        "card": "H3 #126", "contract": "docs/performance.md",
+        "card": "PERF-0 #1675", "contract": "docs/performance.md",
         "label": "uncalibrated observation",
         "host": (runs[0]["host"] if runs else json.load(open(glob.glob(os.path.join(args.date_dir, "*", "raw",
                                                                                      "*-report.json"))[0]))["host"]),
@@ -222,10 +236,17 @@ def main():
         if row["coverage"] != "partial":
             continue
         name = row["detail"].split(" ")[0]
-        cands = [r for r in runs if r["workload"] == name]
+        cands = [r for r in runs + fresh if r["workload"] == name]
         clean = [r for r in cands if not r["contention"]["contaminated"]]
         pick = (clean or cands)[-1] if cands else None
         row["verdict"] = pick["verdict"] if pick else "inconclusive"
+        growth = pick.get("observations", {}).get("finalGrowthMiB") if pick else None
+        if growth is not None:
+            slope = pick["observations"].get("fittedMiBPerCycleLast10", 0)
+            over = growth > MEMORY_GROWTH_LIMIT_MIB or slope > MEMORY_SLOPE_LIMIT_MIB
+            row["verdict"] = "fail" if over and not pick["contention"]["contaminated"] else "inconclusive"
+            row["detail"] += (f"; growth {growth:.1f} MiB, slope {slope:.2f} MiB per cycle: "
+                              f"{'OVER' if over else 'within'} the bound")
         row["basedOn"] = f"{pick['run']} ({'clean' if pick and not pick['contention']['contaminated'] else 'contaminated'})" if pick else None
 
     with open(os.path.join(args.date_dir, "summary.json"), "w") as f:
@@ -236,10 +257,10 @@ def main():
     h = summary["host"]
     w(f"# Performance observations, {os.path.basename(os.path.abspath(args.date_dir))}: {h['cpu']}")
     w("")
-    w("**Uncalibrated observation.** This is H3 #126 on the bound Linux reference host. Its inventory is in "
+    w("**Uncalibrated observation** (PERF-0 #1675) on a bound host. Its inventory is in "
       f"[`hosts/{inventory['host'] if inventory else '?'}.md`](../../hosts/{inventory['host'] if inventory else '?'}.md). "
-      "The host is bound but not calibrated, and the harness reports `calibrated: false`. No result here is a budget pass. "
-      "Gates that need calibrated A/V loopback capture stay inconclusive, and #126 stays open for them.")
+      "The host is bound (H3 #126) but not calibrated, and the harness reports `calibrated: false`. No result here is "
+      "a budget pass. Gates that need calibrated A/V loopback capture stay inconclusive.")
     w("")
     w(f"Harness fingerprint: `{h['fingerprint']}`. Repetition rule (docs/performance.md): five runs, at least 1,000 "
       "timed operations, 10 s warmup (W), nearest-rank p95/p99/max per run, never pooled.")
@@ -289,6 +310,15 @@ def main():
         for f in fresh:
             if f.get("verdictDetail"):
                 w(f"- `{f['workload']}` ({f['run']}): {f['verdictDetail']}.")
+        w("")
+    observed = [r for r in runs + fresh if r.get("observations")]
+    if observed:
+        w("## One-shot readings")
+        w("")
+        for r in observed:
+            w(f"- `{r['workload']}` ({r['run']}): "
+              + ", ".join(f"{k} {v:,.1f}" if isinstance(v, float) else f"{k} {v}" for k, v in r["observations"].items())
+              + ".")
         w("")
     w("## Budget rows")
     w("")

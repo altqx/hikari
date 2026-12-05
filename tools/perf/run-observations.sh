@@ -112,6 +112,7 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     echo "kernel: $(uname -r)"
     echo "governors: $(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c | tr -s ' ' | paste -sd ',')"
     echo "power profile: $(powerprofilesctl get 2>/dev/null || echo unknown)"
+    echo "qpa platform: ${QT_QPA_PLATFORM:-offscreen}"
     echo "build dir: $BUILD_DIR"
 } >"$OUT/environment.txt"
 
