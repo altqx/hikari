@@ -1,7 +1,8 @@
-# The Rust workspace in rust/ (ADR 0038): the rustup toolchain rust-toolchain.toml pins, Corrosion from
-# Thirdparty/corrosion, and the vendored crates built --locked --offline.
+# The Rust workspace in rust/ (ADR 0038): the rustup toolchain rust-toolchain.toml pins, Corrosion from the
+# Thirdparty/corrosion submodule, and the crates rust/Cargo.lock pins, fetched at configure and built --frozen.
 #
 #   hikari_rust_toolchain(<out-var>)            the pinned channel, after checking rustup has it installed
+#   hikari_fetch_crates(<cargo> <manifest>)     fetches the locked crates into CARGO_HOME, offline when they are there
 #   hikari_fetch_rust_tools(<downloads>)        sets HIKARI_CARGO_NEXTEST and HIKARI_CARGO_DENY
 #   cmake -DDOWNLOADS=<dir> -P cmake/HikariRust.cmake   fetches both and prints their paths, one per line
 include_guard(GLOBAL)
@@ -49,6 +50,17 @@ function(hikari_rust_toolchain out)
             "in ${PROJECT_SOURCE_DIR}")
     endif()
     set(${out} "${channel}" PARENT_SCOPE)
+endfunction()
+
+function(hikari_fetch_crates cargo manifest)
+    execute_process(COMMAND "${cargo}" fetch --locked --offline --manifest-path "${manifest}"
+        RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+    if(NOT rc EQUAL 0)
+        execute_process(COMMAND "${cargo}" fetch --locked --manifest-path "${manifest}" RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "Rust: `cargo fetch --locked` failed (${rc}) for ${manifest}")
+        endif()
+    endif()
 endfunction()
 
 # hikari_rust_tool(<name> <url> <archive> <archive-sha256> <member> <sha256> <downloads> <out-var>)

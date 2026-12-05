@@ -259,13 +259,13 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 - **One Rust static library per binary.** Each static library carries its own copy of Rust's standard library, so a binary that linked two would get duplicate symbols. `hikari-app-rs` is the library for the app and the tests. A helper that needs Rust gets its own crate in `rust/staticlibs/`, which re-exports the bridges it uses.
 - **Panics never cross into C++** (Q781). Every bridge function runs its body through `hikari_bridge_guard::guard` and returns `Result`, so a panic reaches C++ as a `rust::Error` exception. Without the guard, cxx aborts the process.
 - **C++ includes the bridge headers** through the `hikari_rust_headers` target: `#include "<bridge crate>/src/lib.rs.h"`, plus `"rust/cxx.h"` for `rust::Error` and the other cxx types. The bridge's `build.rs` copies them to `<build>/rust/include` when `HIKARI_RUST_INCLUDE_DIR` is set. Only library targets that call Rust link `hikari_rust_headers`. The executable links the static library.
-- **Corrosion** v0.6.1 is vendored in `Thirdparty/corrosion` ([README](../Thirdparty/corrosion/README.md)). `rust/CMakeLists.txt` imports the static library crates with `--frozen`.
+- **Corrosion** v0.6.1 is the git submodule `Thirdparty/corrosion`, pinned to its tag. Clone with `--recurse-submodules`, or run `git submodule update --init` in a checkout; configure stops and says so when it is missing. `rust/CMakeLists.txt` imports the static library crates with `--frozen`.
 
-**Crates are vendored (ADR 0008).** `rust/vendor` holds every crate in `rust/Cargo.lock`, and `rust/.cargo/config.toml` points crates.io at it, so builds are offline. `.gitattributes` keeps the vendored files byte for byte, because `.cargo-checksum.json` pins them. To add or update a crate:
+**Crates come from crates.io, pinned by `rust/Cargo.lock`** (owner, 2026-12-05; this replaces Q779's vendoring). The lock names each crate's version and checksum. Configure runs `cargo fetch --locked` into `CARGO_HOME`, as provisioning downloads vcpkg's sources: offline when the crates are already there, otherwise from crates.io. Everything after configure runs `--frozen`, so a build never fetches. CI caches `~/.cargo/registry` and `~/.cargo/git`, keyed by the lock. To add or update a crate:
 
 1. Get the coordinator's sign-off in the PR (Q792). Name the crate, its licence and why.
-2. Edit the `Cargo.toml`. Move `rust/.cargo/config.toml` aside, run `cargo update -p <crate>` (or `cargo generate-lockfile`) and `cargo vendor --locked --versioned-dirs vendor` in `rust/`, then put the config back.
-3. Delete the vendor folders of crates that left the lock, and run the `rust` tests.
+2. Edit the `Cargo.toml`, run `cargo update -p <crate>` (or `cargo generate-lockfile`) in `rust/`, and commit `Cargo.lock`.
+3. Run the `rust` tests.
 
 **`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib and MPL-2.0, plus Unicode-3.0 for `unicode-ident` alone. It denies a second version of any crate, wildcard versions and any source but crates.io.
 
@@ -273,7 +273,7 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 - `rust.nextest`: `cargo nextest run` over the workspace (Q776);
 - `rust.clippy`: clippy on all targets, warnings as errors;
 - `rust.fmt`: `cargo fmt --check` with rustfmt's defaults;
-- `rust.deny`: licences, bans and sources, offline;
+- `rust.deny`: licences, bans and sources, offline after configure's fetch;
 - `rust.unsafe-only-in-bridges`: every crate root outside `rust/bridges/` forbids unsafe code;
 - `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic.
 
