@@ -1,6 +1,6 @@
 # Owned overlay of the vcpkg spix port at the locked baseline. Qt comes from the
 # provisioned official installation (HIKARI_QT_PREFIX, passed through by the
-# Hikari triplets and part of the package ABI), never from vcpkg.
+# Hikari triplets; HIKARI_QT_ABI is the package ABI), never from vcpkg.
 if(NOT DEFINED ENV{HIKARI_QT_PREFIX} OR NOT EXISTS "$ENV{HIKARI_QT_PREFIX}/lib/cmake/Qt6/Qt6Config.cmake")
     message(FATAL_ERROR "spix needs HIKARI_QT_PREFIX pointing at the provisioned Qt")
 endif()
