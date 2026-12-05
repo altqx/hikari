@@ -70,15 +70,27 @@ void WinFilePort::startWrite(PermitId permit, const application::DestinationKey 
 {
     auto job = std::make_unique<Job>();
     Job *raw = job.get();
+    std::vector<std::unique_ptr<Job>> finished;
     {
         std::lock_guard lock(m_mutex);
+        for (auto it = m_jobs.begin(); it != m_jobs.end();) {
+            if (it->second->finished) {
+                finished.push_back(std::move(it->second));
+                it = m_jobs.erase(it);
+            } else {
+                ++it;
+            }
+        }
         m_jobs[permit] = std::move(job);
+        raw->worker = std::thread([this, permit, path = destination.value, data = std::move(bytes), raw] {
+            const WriteOutcome outcome = writeFile(permit, path, data, raw->cancel);
+            if (m_completion)
+                m_completion(permit, outcome);
+            raw->finished = true;
+        });
     }
-    raw->worker = std::thread([this, permit, path = destination.value, data = std::move(bytes), raw] {
-        const WriteOutcome outcome = writeFile(permit, path, data, raw->cancel);
-        if (m_completion)
-            m_completion(permit, outcome);
-    });
+    for (auto &done : finished)
+        done->worker.join();
 }
 
 void WinFilePort::requestCancel(PermitId permit)

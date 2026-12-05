@@ -12768,7 +12768,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("updater.autoCheck"), false);
         settings.setValue(QStringLiteral("updater.nextCheck"), QDateTime::currentSecsSinceEpoch() + 86400);
-        application->updates().reload();
         auto &whatsNew = application->whatsNew();
         whatsNew.start();
         hikari::test::desktop::clear();
@@ -25822,7 +25821,19 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(setupItem("gettingStartedSummary_look"), "click"));
         QCOMPARE(setupPage(), QStringLiteral("look"));
         QCOMPARE(setupItem("gettingStartedIcons")->property("currentValue").toString(), QStringLiteral("hikarisub"));
-        QVERIFY(setupItem("gettingStartedMoreThemes"));
+        QVERIFY(!setupItem("gettingStartedMoreThemes"));
+        QVERIFY(!setupItem("gettingStartedPluginThemesLabel")->isVisible());
+        QVERIFY(!setupItem("gettingStartedPluginThemes")->isVisible());
+        {
+            const QString dawn = QStringLiteral("plugin:com.example.looks/dawn");
+            auto gone = qScopeGuard([&] { ui::theme::uninstall(dawn); });
+            ui::theme::install({dawn, QStringLiteral("Dawn"), QStringLiteral("Looks"), ui::theme::find(QStringLiteral("light"))->file});
+            const QByteArray card = "gettingStartedPluginTheme_" + dawn.toUtf8();
+            QTRY_VERIFY(setupItem(card.constData()) && setupItem(card.constData())->isVisible());
+            QVERIFY(setupItem("gettingStartedPluginThemesLabel")->isVisible());
+            QVERIFY(setupItem("gettingStartedPluginThemes")->isVisible());
+        }
+        QTRY_VERIFY(!setupItem("gettingStartedPluginThemes")->isVisible());
         auto *dialog = qobject_cast<QQuickWindow *>(gettingStarted());
         auto *look = setupItem("gettingStartedLook");
         for (const QSize size : {QSize(860, 600), QSize(dialog->minimumWidth(), dialog->minimumHeight())}) {

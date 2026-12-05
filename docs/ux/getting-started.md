@@ -41,7 +41,7 @@ The steps, in order. A step's id is its `pages` entry.
 | --- | --- | --- | --- | --- |
 | 1 | `language` | Welcome | Welcome to HikariSub | Kept |
 | 2 | `import` | Bring over | Choose what to bring over / Bring over your old settings? | Kept; only when old settings are found |
-| 3 | `look` | Look | Look | Plugin themes, icon themes, More themes… |
+| 3 | `look` | Look | Look | Plugin themes, icon themes |
 | 4 | `layout` | How you work | How do you mostly work? | Six cards |
 | 5 | `media` | Video and audio | Video and audio | Kept |
 | 6 | `editing` | Editing | Editing | Kept |
@@ -65,7 +65,7 @@ Explanation: "This window changes as you choose." The rows are:
 
 1. **Follow system theme** and **High contrast** (`appearance.followSystem`; high contrast as today), check boxes side by side.
 2. **Built in**, as a 11.5 `muted` group label, then the built-in themes as cards in a four-column grid. Each card has a 74-high preview of the theme's colours (radius 6), its name under it, and a 2-unit `accent` ring when chosen.
-3. **From plugins**, the themes from installed plugins (`Theme.themes()` entries with a `plugin`). Each card adds the plugin's name in 11 `muted`. The last card is **More themes…**, with the `marketplace` glyph on `raised`, which opens Plugins at Marketplace filtered to Themes after the window closes, keeping the choices so far. With no plugin themes, the group shows only More themes….
+3. **From plugins**, the themes from installed plugins (`Theme.themes()` entries with a `plugin`). Each card adds the plugin's name in 11 `muted`. With no plugin themes, the group and its label are hidden. More themes are in the Plugins panel's marketplace (#1657).
 4. **Accent colour**: the chosen theme's swatches (`appearance.accents`), as today.
 5. **Icons**: a combo with the icon themes (`IconTheme.themes()`), "HikariSub (built in)" first (`appearance.iconTheme`, `hikarisub`). It previews live like the colour theme.
 6. **Title bar**: HikariSub's | System (`appearance.titleBar`), with today's hint.
@@ -162,7 +162,7 @@ In the `HikariSub.GettingStarted` context. New strings:
 | Welcome · Bring over · How you work · Ready | Short step names (the others reuse page titles) |
 | Skip setup keeps HikariSub's defaults. | Step list note |
 | %1’s settings were found on this computer. Nothing in them is changed. · Settings from %1 and %2 were found on this computer. Nothing in them is changed. · Settings from %1, %2 and %3 were found on this computer. Nothing in them is changed. | Bring over (replaces today's "HikariSub 0.0.x is installed on this computer. Nothing in it is changed.") |
-| This window changes as you choose. · Built in · From plugins · More themes… · Marketplace · Icons · HikariSub (built in) | Look |
+| This window changes as you choose. · Built in · From plugins · Icons · HikariSub (built in) | Look |
 | How do you mostly work? · This sets the layout your first tab opens with. Leave it on Editing for a bit of everything. · Editing · Full screen · Video, audio, the line editor and the grid. · Just the picture and a line box. View › Full screen typesetting any time. | How you work |
 | AI · HikariSub can help with translation, review and an agent that edits with you. It stays off unless you turn it on. · Keep AI off · No AI menus, panels or downloads. Nothing about your subtitles leaves this computer. · Turn AI on · HikariSub downloads the AI component once, after Finish. You add a provider or sign in to an agent in Settings › AI. · Later: Settings › AI | AI |
 | At most once a day, when HikariSub starts. | Updates hint (replaces today's) |
@@ -177,7 +177,7 @@ Changed: "What do you mostly do?" becomes "How do you mostly work?", and its exp
 
 ## Implementing
 
-Getting started is one PR, in [GettingStartedDialog.qml](../../src/ui/GettingStartedDialog.qml) and `app.openGettingStarted()` / `finishGettingStarted()`, which add the icon themes and `ai.off` / `privacy.discordPresence` to the values they read and write, and start the AI download after Finish. The existing `gettingStarted_*` object names stay. New ones: `gettingStartedSteps`, `gettingStartedStep_<id>`, `gettingStartedPluginTheme_<code>`, `gettingStartedMoreThemes`, `gettingStartedIcons`, `gettingStartedAi_off`, `gettingStartedAi_on`, `gettingStartedDiscord`, `gettingStartedSummary_<row>`.
+Getting started is one PR, in [GettingStartedDialog.qml](../../src/ui/GettingStartedDialog.qml) and `app.openGettingStarted()` / `finishGettingStarted()`, which add the icon themes and `ai.off` / `privacy.discordPresence` to the values they read and write, and start the AI download after Finish. The existing `gettingStarted_*` object names stay. New ones: `gettingStartedSteps`, `gettingStartedStep_<id>`, `gettingStartedPluginThemes`, `gettingStartedPluginTheme_<code>`, `gettingStartedIcons`, `gettingStartedAi_off`, `gettingStartedAi_on`, `gettingStartedDiscord`, `gettingStartedSummary_<row>`.
 
 ## Decisions
 
