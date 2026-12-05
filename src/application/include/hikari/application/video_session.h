@@ -262,7 +262,7 @@ private:
     std::function<void()> m_beforePlay;
     std::string m_playerPath; // what the player has open
     bool m_preparing = false;  // preparePlayer's open is pending
-    std::string m_failedPath;  // the player could not open or decode it
+    std::string m_failedPath;  // the player could not open it
     std::uint64_t m_playbackFailures = 0;
     bool m_playing = false;
     bool m_stopped = false;
