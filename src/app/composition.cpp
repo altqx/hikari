@@ -9,7 +9,6 @@
 #include "hikari/app/plugin_test_harness.h"
 #include "hikari/app/local_only_network.h"
 #include "hikari/app/plugin_marketplace.h"
-#include "hikari/app/qt_workarounds.h"
 #include "hikari/app/docs_export.h"
 #include "hikari/app/forwarded_launches.h"
 #include "hikari/app/main_incubation.h"
@@ -256,7 +255,6 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     started.start();
     // Read before QGuiApplication, which takes and unsets XDG_ACTIVATION_TOKEN.
     const QString activationToken = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
-    avoidQtRendererCrashes();
     QGuiApplication app(argc, argv);
     application::perf_trace::mark("qguiapp_ready");
     quitAfterPerfTraceEvent();
