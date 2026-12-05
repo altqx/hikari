@@ -391,6 +391,24 @@ private slots:
         QCOMPARE(hikari::test::desktop::opened(),
                  QList<QUrl>{QUrl(QStringLiteral("https://github.com/altqx/hikari/releases/tag/v0.2.0"))});
     }
+
+    void aChangeFromAnyWriterIsFollowedAndKept()
+    {
+        hikari::ui::SettingsStore store(dir.filePath(QStringLiteral("followed.toml")));
+        UpdateChecker checker(store, {}, QStringLiteral("0.1.0"));
+        checker.setAutoCheck(true);
+        QSignalSpy options(&checker, &UpdateChecker::optionsChanged);
+        store.reset(QStringLiteral("updater.autoCheck"));
+        QVERIFY(!checker.autoCheck());
+        store.setValue(QStringLiteral("updater.skippedVersion"), QStringLiteral("0.2.0"));
+        QCOMPARE(checker.skippedVersion(), QStringLiteral("0.2.0"));
+        QCOMPARE(options.count(), 2);
+        checker.remindInAWeek();
+        QCOMPARE(options.count(), 2);
+        QVERIFY(!store.boolean("updater.autoCheck"));
+        QVERIFY(!store.isSet(QStringLiteral("updater.autoCheck")));
+        QCOMPARE(store.text("updater.skippedVersion"), QStringLiteral("0.2.0"));
+    }
 };
 
 const QByteArray UpdateCheckerTest::kFeed = R"([

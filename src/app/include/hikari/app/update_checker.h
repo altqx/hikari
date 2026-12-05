@@ -93,7 +93,6 @@ public:
     Q_INVOKABLE QString releasePageOf(const QString &version) const { return pageUrl(QStringLiteral("v") + version); }
     // Downloads the offer last reported.
     Q_INVOKABLE void downloadOffer();
-    void reload();
     // Reports only releasesRead and leaves the next check's time; a running check's list serves it.
     void readReleases();
     const std::vector<application::ReleaseEntry> &releases() const { return m_releases; }
@@ -129,8 +128,8 @@ private:
     QNetworkReply *get(const QUrl &url, bool api);
     QString assetUrl(const QString &tag, const QString &asset) const;
     QString pageUrl(const QString &tag) const;
+    void follow();
     void load();
-    void save() const;
 
     std::unique_ptr<ui::SettingsStore> m_ownedSettings;
     ui::SettingsStore *m_settings;

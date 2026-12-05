@@ -7,6 +7,7 @@
 #include "hikari/backends/video_frame_bgra.h"
 
 #include <QAudioDevice>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QMediaDevices>
 #include <QProcess>
@@ -98,6 +99,8 @@ std::int64_t cfrStartUs(int index)
 {
     return static_cast<std::int64_t>(index) * 1'001'000'000 / 24'000;
 }
+const std::int64_t kSlowSeekUs = cfrStartUs(575);
+
 std::int64_t vfrStartUs(int index)
 {
     std::int64_t ms = 0;
@@ -296,6 +299,29 @@ private slots:
             QCOMPARE(result->error(), PlayerError::NoVideoFrame);
         else
             QVERIFY(std::abs(result->value().errorUs()) <= 100'000);
+    }
+
+    void aSlowFirstSeekIsNotTakenForAnUndecodableVideo()
+    {
+        QElapsedTimer clock;
+        QtGeneralPlayer probe(false);
+        QVERIFY(open(probe, "slowseek"));
+        clock.start();
+        pauseOnFirstFrame(probe);
+        const qint64 opening = clock.restart();
+        QVERIFY(seek(probe, kSlowSeekUs).first);
+        const qint64 sought = clock.elapsed();
+        qInfo() << "opening frame" << opening << "ms, seek" << sought << "ms";
+        if (sought < 6 * opening)
+            QSKIP("this machine decodes the long GOP too fast to tell a slow seek from a missed deadline");
+        QtGeneralPlayer player(false);
+        QVERIFY(open(player, "slowseek"));
+        player.setFrameDeadline(std::chrono::milliseconds(sought / 2));
+        std::optional<std::expected<SeekResult, PlayerError>> result;
+        player.seek(kSlowSeekUs, [&](auto r) { result = std::move(r); });
+        QVERIFY(QTest::qWaitFor([&] { return result.has_value(); }, 20'000));
+        QVERIFY2(*result, "NoVideoFrame");
+        QVERIFY2(std::abs(result->value().errorUs()) <= 100'000, qPrintable(QString::number(result->value().errorUs())));
     }
 
     void aPlayerThatDecodedAFrameNeverReportsNoVideoFrame()

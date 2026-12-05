@@ -12768,7 +12768,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("updater.autoCheck"), false);
         settings.setValue(QStringLiteral("updater.nextCheck"), QDateTime::currentSecsSinceEpoch() + 86400);
-        application->updates().reload();
         auto &whatsNew = application->whatsNew();
         whatsNew.start();
         hikari::test::desktop::clear();
@@ -25822,7 +25821,19 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(setupItem("gettingStartedSummary_look"), "click"));
         QCOMPARE(setupPage(), QStringLiteral("look"));
         QCOMPARE(setupItem("gettingStartedIcons")->property("currentValue").toString(), QStringLiteral("hikarisub"));
-        QVERIFY(setupItem("gettingStartedMoreThemes"));
+        QVERIFY(!setupItem("gettingStartedMoreThemes"));
+        QVERIFY(!setupItem("gettingStartedPluginThemesLabel")->isVisible());
+        QVERIFY(!setupItem("gettingStartedPluginThemes")->isVisible());
+        {
+            const QString dawn = QStringLiteral("plugin:com.example.looks/dawn");
+            auto gone = qScopeGuard([&] { ui::theme::uninstall(dawn); });
+            ui::theme::install({dawn, QStringLiteral("Dawn"), QStringLiteral("Looks"), ui::theme::find(QStringLiteral("light"))->file});
+            const QByteArray card = "gettingStartedPluginTheme_" + dawn.toUtf8();
+            QTRY_VERIFY(setupItem(card.constData()) && setupItem(card.constData())->isVisible());
+            QVERIFY(setupItem("gettingStartedPluginThemesLabel")->isVisible());
+            QVERIFY(setupItem("gettingStartedPluginThemes")->isVisible());
+        }
+        QTRY_VERIFY(!setupItem("gettingStartedPluginThemes")->isVisible());
         auto *dialog = qobject_cast<QQuickWindow *>(gettingStarted());
         auto *look = setupItem("gettingStartedLook");
         for (const QSize size : {QSize(860, 600), QSize(dialog->minimumWidth(), dialog->minimumHeight())}) {
@@ -32929,8 +32940,7 @@ private slots:
         }
         QTRY_VERIFY(!visualItem("visualToolBar")->isVisible());
         QVERIFY(visualItem("visualPointerReadout")->isVisible());
-        QVERIFY(visualItem("visualOption_copyPosition")->isVisible());
-        QVERIFY(!visualItem("visualOption_copyPosition")->isEnabled());
+        QVERIFY(!visualItem("visualOption_copyPosition"));
         {
             const auto middle = [](QQuickItem *i) { return i->mapToScene(QPointF(0, i->height() / 2)).y(); };
             QTRY_VERIFY2(std::abs(middle(visualItem("visualPointerReadout")) - middle(item("videoTimes"))) < 4,
@@ -32999,13 +33009,17 @@ private slots:
         QCOMPARE(visualItem("visualValue_x")->property("text").toString(), QString::number(sx));
         QCOMPARE(visualItem("visualValue_y")->property("text").toString(), QString::number(sy));
         QGuiApplication::clipboard()->clear();
-        auto *copyButton = visualItem("visualOption_copyPosition");
-        QTRY_VERIFY(copyButton->isEnabled());
-        QCOMPARE(copyButton->property("iconRole").toString(), QStringLiteral("copy-position"));
-        QCOMPARE(copyButton->property("text").toString(), QStringLiteral("Copy video position"));
-        QTest::mouseClick(window, Qt::LeftButton, {},
-                          copyButton->mapToScene(QPointF(copyButton->width() / 2, copyButton->height() / 2)).toPoint());
+        QVERIFY(!visualItem("visualOption_copyPosition"));
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, k);
+        QObject *videoMenu = named("videoContextMenu");
+        QTRY_VERIFY(videoMenu->property("opened").toBool());
+        QObject *copyItem = named("videoMenuCopyCoords");
+        QCOMPARE(copyItem->property("iconRole").toString(), QStringLiteral("copy-position"));
+        QCOMPARE(copyItem->property("text").toString(), QStringLiteral("Copy video position"));
+        QVERIFY(QMetaObject::invokeMethod(copyItem, "triggered"));
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), copied);
+        QMetaObject::invokeMethod(videoMenu, "close");
+        QTRY_VERIFY(!videoMenu->property("opened").toBool());
         QCOMPARE(visualItem("visualValue_x")->property("text").toString(), QString::number(sx));
         const float legacyX = float(view.scriptWidth()) / float(view.clientWidth() - 1);
         const float legacyY = float(view.scriptHeight()) / float(view.clientHeight() - view.panelHeight() - 1);
@@ -34669,12 +34683,10 @@ private slots:
         const auto &view = tools.videoView();
         const auto thirdText = [&] { return text(session->document().lines()[2]); };
 
-        QVERIFY(visualItem("visualOption_copyPosition"));
         QVERIFY(!visualItem("visualOption_rectangle"));
         QVERIFY(QMetaObject::invokeMethod(visualItem("visualTool3"), "click"));
         QCOMPARE(tools.activeFamily(), 3);
         QTRY_VERIFY(visualItem("visualOption_rectangle") && visualItem("visualOption_rectangle")->isVisible());
-        QTRY_VERIFY(!visualItem("visualOption_copyPosition"));
         settleVisualBar();
         const char *names[] = {"rectangle", "scaleX", "aspectRatio", "scaleY", "originalRectangle", "changeAll",
                                "preserveProportions"};
@@ -34905,7 +34917,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(visualItem("visualTool5"), "click"));
         QCOMPARE(tools.activeFamily(), 0);
         QTRY_VERIFY(!option("changeAll"));
-        QVERIFY(option("copyPosition"));
+        QVERIFY(tools.options().isEmpty());
     }
 
     void visualInspectorBarValues()
@@ -37585,7 +37597,7 @@ private slots:
             application->selectLine(lines[2]->id.value);
             tools.selectFamily(0);
             QTest::mouseMove(window, videoPoint(tools.videoRect().center() + QPointF(20, -10)));
-            QTRY_VERIFY(visualItem("visualOption_copyPosition") && visualItem("visualOption_copyPosition")->isEnabled());
+            QTRY_VERIFY(visualItem("visualValue_x") && !visualItem("visualValue_x")->property("text").toString().isEmpty());
             shoot(QStringLiteral("vt1-crosshair") + suffix);
             QTest::mouseMove(window, QPoint(1, 1));
             session->setSelection({lines[2]->id, {lines[1]->id, lines[2]->id}, lines[2]->id, {}});

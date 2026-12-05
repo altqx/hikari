@@ -264,7 +264,7 @@ TEST_F(Manager, PerScriptProcessCostIsMeasured)
     for (const auto &p : paths) {
         ASSERT_TRUE(settled(p));
         const LuaScriptHost *h = manager.host(p);
-        const auto rss = backends::processResidentBytes(h->processId());
+        const auto rss = backends::processMemory(h->processId()).residentBytes;
         pids.insert(h->processId());
         total += rss;
         EXPECT_GT(rss, 0);

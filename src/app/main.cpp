@@ -1,4 +1,5 @@
 #include "hikari/app/composition.h"
+#include "hikari/application/perf_trace.h"
 
 #ifdef __linux__
 #include <climits>
@@ -27,6 +28,7 @@ void reexecFromRealPath(char **argv)
 
 int main(int argc, char **argv)
 {
+    hikari::application::perf_trace::mark("process_start");
 #ifdef __linux__
     reexecFromRealPath(argv);
 #endif

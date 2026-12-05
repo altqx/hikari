@@ -30,6 +30,7 @@
 #include "hikari/application/script_properties.h"
 #include "hikari/application/shift_times.h"
 #include "hikari/application/select_lines.h"
+#include "hikari/application/side_bars.h"
 #include "hikari/application/matrix_conversion.h"
 #include "hikari/application/resample.h"
 #include "hikari/application/position_commands.h"
@@ -8247,7 +8248,7 @@ QVariantMap Application::currentSettings()
 {
     auto values = toVariant(application::openOptionsDialog(m_settings->settings(), m_optionsLists).state);
     addAppearance(values);
-    for (const char *id : {"notices.hiddenQuestions", "automation.dialogAnswers", "trust.folders"})
+    for (const char *id : {"notices.hiddenQuestions", "automation.dialogAnswers", "trust.folders", "privacy.discordActivities"})
         values.insert(QLatin1String(id), m_settings->list(id));
     values.insert(QLatin1String(AiFeatures::kCustomAgentsSetting), m_settings->list(AiFeatures::kCustomAgentsSetting));
     return values;
@@ -8311,6 +8312,10 @@ bool validAppearance(std::string_view id, const QVariant &value)
         return ui::theme::find(value.toString()) != nullptr;
     if (id == ui::theme::kFollowSystemSetting)
         return value.typeId() == QMetaType::Bool;
+    if (id == "appearance.aiSideBar") {
+        const std::string edge = value.toString().toStdString();
+        return application::aiSideBarEdgeName(application::aiSideBarEdge(edge)) == edge;
+    }
     for (std::size_t i = 0; i < ui::theme::kPairSettings.size(); ++i)
         if (id == ui::theme::kPairSettings[i])
             return ui::theme::find(value.toString()) && ui::theme::typeOf(value.toString()) == ui::theme::Type(i);
@@ -8379,8 +8384,6 @@ void Application::applySettings(const QVariantMap &values, bool resetAll)
         emit spellingChanged();
     if (wrote("program.font") || wrote("program.fontSize"))
         destroyDialogs();
-    if (std::ranges::any_of(written, [](const std::string &id) { return id.starts_with("updater."); }))
-        m_updates->reload();
     m_hotkeys->commitOptions();
 }
 
@@ -8753,7 +8756,6 @@ void Application::resetAllSettings()
     m_copyColumns = int(m_settings->integer("grid.copyColumns") | (m_settings->integer("grid.copyColumnTags") & core::column::Tags));
     m_pasteColumns = int(m_settings->integer("grid.pasteColumns") | (m_settings->integer("grid.pasteColumnTags") & core::column::Tags));
     m_gridFilter->settingsReset();
-    m_updates->reload();
     for (auto *views : allViews()) {
         views->shell->setAutoHideColumns(m_settings->boolean("grid.autoHideColumns"));
         views->shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));

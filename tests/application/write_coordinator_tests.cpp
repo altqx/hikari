@@ -144,3 +144,28 @@ TEST_F(Fixture, UncertainDurabilityIsItsOwnOutcome)
     ASSERT_EQ(results.size(), 1u);
     EXPECT_EQ(results[0].outcome, WriteOutcome::DurabilityUncertain);
 }
+
+TEST_F(Fixture, ThousandSavesLeaveNoPermitsBehind)
+{
+    coordinator.associate(a, fileA);
+    const std::size_t before = coordinator.permitCount();
+    for (std::uint64_t revision = 1; revision <= 1000; ++revision) {
+        const auto permit = coordinator.requestPermit(a, fileA, revision);
+        ASSERT_TRUE(permit);
+        ASSERT_TRUE(coordinator.write(*permit, snapshot()));
+        coordinator.complete(*permit, WriteOutcome::Written);
+    }
+    EXPECT_EQ(results.size(), 1000u);
+    EXPECT_EQ(coordinator.permitCount(), before);
+}
+
+TEST_F(Fixture, AFinishedPermitCannotWriteAgain)
+{
+    const auto permit = coordinator.requestPermit(a, fresh, 1);
+    ASSERT_TRUE(coordinator.write(*permit, snapshot()));
+    coordinator.complete(*permit, WriteOutcome::Written);
+    EXPECT_FALSE(coordinator.write(*permit, snapshot()));
+    coordinator.cancel(*permit);
+    EXPECT_TRUE(port.cancelRequests.empty());
+    EXPECT_EQ(port.started.size(), 1u);
+}
