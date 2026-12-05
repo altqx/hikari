@@ -1,6 +1,7 @@
 #include "hikari/application/audio_devices.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace hikari::application {
 
@@ -14,6 +15,49 @@ OutputRoute resolveOutputRoute(const std::vector<SystemOutputDevice> &devices, s
     if (!devices.empty())
         return {devices.front().id, devices.front().name, true};
     return {};
+}
+
+FirstListingInBackground::FirstListingInBackground(std::shared_ptr<AudioDevicesPort> inner, Run background, Run owner)
+    : m_state(std::make_shared<State>(State{std::move(inner)})), m_background(std::move(background)),
+      m_owner(std::move(owner))
+{
+}
+
+FirstListingInBackground::~FirstListingInBackground()
+{
+    if (!m_state)
+        return;
+    m_state->alive = false;
+    if (m_state->listed)
+        m_state->inner->setChangedCallback({});
+}
+
+std::vector<SystemOutputDevice> FirstListingInBackground::outputs() const
+{
+    if (m_state->listed)
+        return m_state->inner->outputs();
+    if (!std::exchange(m_state->started, true)) {
+        m_background([state = m_state, owner = m_owner] {
+            state->inner->outputs();
+            owner([state] {
+                if (!state->alive)
+                    return;
+                state->listed = true;
+                state->inner->setChangedCallback([weak = std::weak_ptr<State>(state)] {
+                    if (const auto s = weak.lock(); s && s->alive && s->changed)
+                        s->changed();
+                });
+                if (state->changed)
+                    state->changed();
+            });
+        });
+    }
+    return {};
+}
+
+void FirstListingInBackground::setChangedCallback(std::function<void()> changed)
+{
+    m_state->changed = std::move(changed);
 }
 
 AudioOutputRouting::AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved)

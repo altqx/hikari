@@ -2,6 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <latch>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 using namespace hikari::application;
 
 namespace {
@@ -164,4 +170,114 @@ TEST(OutputDeviceChoices, ListsTheDefaultTheDevicesAndAMissingChoice)
     missing.back().name = spdif.id;
     EXPECT_EQ(outputDeviceChoices(list, spdif.id, ""), missing);
     EXPECT_EQ(outputDeviceChoices({}, "", ""), (std::vector<OutputDeviceChoice>{{Kind::SystemDefault, "", ""}}));
+}
+
+namespace {
+
+class BlockedFirstListing final : public AudioDevicesPort {
+public:
+    std::vector<SystemOutputDevice> list{monitor, headset};
+    std::function<void()> changed;
+    mutable std::latch release{1};
+    std::atomic<int> listings{0};
+
+    std::vector<SystemOutputDevice> outputs() const override
+    {
+        if (listings.fetch_add(1) == 0)
+            release.wait();
+        return list;
+    }
+    void setChangedCallback(std::function<void()> callback) override { changed = std::move(callback); }
+};
+
+struct InBackground : ::testing::Test {
+    std::shared_ptr<BlockedFirstListing> inner = std::make_shared<BlockedFirstListing>();
+    std::vector<std::thread> threads;
+    std::mutex mutex;
+    std::vector<std::function<void()>> posted;
+    int changes = 0;
+
+    FirstListingInBackground make()
+    {
+        return FirstListingInBackground(
+            inner, [this](std::function<void()> work) { threads.emplace_back(std::move(work)); },
+            [this](std::function<void()> task) {
+                std::lock_guard lock(mutex);
+                posted.push_back(std::move(task));
+            });
+    }
+    void runPosted()
+    {
+        std::vector<std::function<void()>> tasks;
+        {
+            std::lock_guard lock(mutex);
+            tasks.swap(posted);
+        }
+        for (auto &task : tasks)
+            task();
+    }
+    void finishListing()
+    {
+        inner->release.count_down();
+        for (auto &t : threads)
+            t.join();
+        threads.clear();
+    }
+    void TearDown() override
+    {
+        if (inner->release.try_wait() == false)
+            inner->release.count_down();
+        for (auto &t : threads)
+            t.join();
+    }
+};
+
+}
+
+TEST_F(InBackground, TheFirstListingNeverBlocksTheCaller)
+{
+    auto devices = make();
+    devices.setChangedCallback([this] { ++changes; });
+    EXPECT_TRUE(devices.outputs().empty());
+    EXPECT_FALSE(devices.listed());
+    EXPECT_TRUE(devices.outputs().empty());
+    EXPECT_EQ(threads.size(), 1u) << "one first listing however often it is asked";
+    EXPECT_FALSE(inner->changed) << "the inner port is watched only once it has listed";
+    finishListing();
+    EXPECT_FALSE(devices.listed()) << "the result arrives on the owner's thread";
+    runPosted();
+    EXPECT_TRUE(devices.listed());
+    EXPECT_EQ(changes, 1);
+    EXPECT_EQ(devices.outputs(), (std::vector<SystemOutputDevice>{monitor, headset}));
+    ASSERT_TRUE(inner->changed);
+    inner->list = {headset};
+    inner->changed();
+    EXPECT_EQ(changes, 2);
+    EXPECT_EQ(devices.outputs(), (std::vector<SystemOutputDevice>{headset}));
+}
+
+TEST_F(InBackground, RoutingFollowsTheDefaultUntilTheListingArrives)
+{
+    auto devices = make();
+    std::vector<OutputRoute> moves;
+    const AudioOutputRouting routing(devices, [] { return std::string(); },
+                                     [&](const OutputRoute &r) { moves.push_back(r); });
+    EXPECT_EQ(routing.route(), OutputRoute{});
+    finishListing();
+    runPosted();
+    EXPECT_EQ(routing.route(), (OutputRoute{monitor.id, monitor.name, true}));
+    EXPECT_EQ(moves.size(), 1u);
+}
+
+TEST_F(InBackground, AListingThatArrivesAfterTheOwnerIsGoneIsDropped)
+{
+    {
+        auto devices = make();
+        devices.setChangedCallback([this] { ++changes; });
+        EXPECT_TRUE(devices.outputs().empty());
+    }
+    finishListing();
+    runPosted();
+    EXPECT_EQ(changes, 0);
+    EXPECT_FALSE(inner->changed);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,32 @@ class NoAudioDevices final : public AudioDevicesPort {
 public:
     std::vector<SystemOutputDevice> outputs() const override { return {}; }
     void setChangedCallback(std::function<void()>) override {}
+};
+
+// Lists `inner` for the first time on `background`, so a platform listing that stalls (PulseAudio unreachable, #1717)
+// never blocks the owner's thread. Until that listing arrives on `owner`, outputs() is empty; then the changed
+// callback runs, and from then on `inner` is asked and watched on the owner's thread.
+class FirstListingInBackground final : public AudioDevicesPort {
+public:
+    using Run = std::function<void(std::function<void()>)>;
+    FirstListingInBackground(std::shared_ptr<AudioDevicesPort> inner, Run background, Run owner);
+    ~FirstListingInBackground() override;
+    FirstListingInBackground(FirstListingInBackground &&) = default;
+    std::vector<SystemOutputDevice> outputs() const override;
+    void setChangedCallback(std::function<void()> changed) override;
+    bool listed() const { return m_state->listed; }
+
+private:
+    struct State {
+        std::shared_ptr<AudioDevicesPort> inner;
+        bool started = false;
+        bool listed = false;
+        bool alive = true;
+        std::function<void()> changed;
+    };
+    std::shared_ptr<State> m_state;
+    Run m_background;
+    Run m_owner;
 };
 
 struct OutputRoute {
