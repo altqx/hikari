@@ -238,6 +238,55 @@ Without the two `--no-compile-autoload-*` flags, a `.env` or `bunfig.toml` in th
 - `tools/release/build-ai-sidecar.sh <version> <out>` makes the release assets ([distribution](distribution.md#the-ai-sidecar)) and runs `tools/startup.ts`, the startup check.
 - `bun tools/compat.ts --runtime <runtime> --bundle <bundle> --app <name>=<api.json>...` runs `initialize` against each app's API reference.
 
+## Rust (#1690, 2026-12-05)
+
+New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/1311), Q1070–Q1084). The workspace is `rust/`, and CMake builds it with cargo.
+
+**The toolchain (Q1074).**
+- `rust-toolchain.toml` pins stable **1.100.1**, edition 2024, with rustfmt, clippy and the x86-64 and arm64 targets for Linux and Windows. The pin moves at most once per beta.
+- `rust/fuzz/rust-toolchain.toml` pins **nightly-2026-12-01**. Only `cargo fuzz` uses it.
+- rustup is a host prerequisite, like the compiler. `tools/rust/install-rustup.sh` (`.ps1` on Windows) installs rustup 1.29.3 from its pinned `rustup-init` when none is there, then installs the channel, profile, components and targets that `rust-toolchain.toml` names. A rustup that is already there, such as a distro package, is used as it is. It prints rustup's folder, for PATH. The CI jobs, the floor build and Winix's `provision` task run it.
+- Configure stops when rustup or the pinned toolchain is missing. It never installs one. CMake uses that toolchain's own `cargo` and `rustc`, not the rustup proxies.
+
+**The workspace.**
+
+| Folder | Holds | `unsafe` |
+|---|---|---|
+| `rust/crates/` | Logic crates, Qt-free | Forbidden: each root has `#![forbid(unsafe_code)]` |
+| `rust/bridges/` | The cxx seams to C++ (`cxx-build` in `build.rs`) | Allowed, with a `// SAFETY:` comment on each block (Q780) |
+| `rust/staticlibs/` | One static library per binary (Q779). Each only re-exports bridge crates | Forbidden |
+
+- **One Rust static library per binary.** Each static library carries its own copy of Rust's standard library, so a binary that linked two would get duplicate symbols. `hikari-app-rs` is the library for the app and the tests. A helper that needs Rust gets its own crate in `rust/staticlibs/`, which re-exports the bridges it uses.
+- **Panics never cross into C++** (Q781). Every bridge function runs its body through `hikari_bridge_guard::guard` and returns `Result`, so a panic reaches C++ as a `rust::Error` exception. Without the guard, cxx aborts the process.
+- **C++ includes the bridge headers** through the `hikari_rust_headers` target: `#include "<bridge crate>/src/lib.rs.h"`, plus `"rust/cxx.h"` for `rust::Error` and the other cxx types. The bridge's `build.rs` copies them to `<build>/rust/include` when `HIKARI_RUST_INCLUDE_DIR` is set. Only library targets that call Rust link `hikari_rust_headers`. The executable links the static library.
+- **Corrosion** v0.6.1 is the git submodule `Thirdparty/corrosion`, pinned to its tag. Clone with `--recurse-submodules`, or run `git submodule update --init` in a checkout; configure stops and says so when it is missing. `rust/CMakeLists.txt` imports the static library crates with `--frozen`.
+
+**Crates come from crates.io, pinned by `rust/Cargo.lock`** (owner, 2026-12-05; this replaces Q779's vendoring). The lock names each crate's version and checksum. Configure runs `cargo fetch --locked` into `CARGO_HOME`, as provisioning downloads vcpkg's sources: offline when the crates are already there, otherwise from crates.io. Everything after configure runs `--frozen`, so a build never fetches. CI caches `~/.cargo/registry` and `~/.cargo/git`, keyed by the lock. To add or update a crate:
+
+1. Get the coordinator's sign-off in the PR (Q792). Name the crate, its licence and why.
+2. Edit the `Cargo.toml`, run `cargo update -p <crate>` (or `cargo generate-lockfile`) in `rust/`, and commit `Cargo.lock`.
+3. Run the `rust` tests.
+
+**`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib and MPL-2.0, plus Unicode-3.0 for `unicode-ident` alone. It denies a second version of any crate, wildcard versions and any source but crates.io.
+
+**Tests.** ctest label `rust`:
+- `rust.nextest`: `cargo nextest run` over the workspace (Q776);
+- `rust.clippy`: clippy on all targets, warnings as errors;
+- `rust.fmt`: `cargo fmt --check` with rustfmt's defaults;
+- `rust.deny`: licences, bans and sources, offline after configure's fetch;
+- `rust.unsafe-only-in-bridges`: every crate root outside `rust/bridges/` forbids unsafe code;
+- `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic.
+
+cargo-nextest 0.9.152 and cargo-deny 0.22.2 are upstream's release builds, pinned by SHA-256 in `cmake/HikariRust.cmake` (archive and binary). Configure fetches them into `<build>/rust-tool-downloads` (the cache path `HIKARI_RUST_TOOL_DOWNLOADS` names another, and a folder that holds them works offline). `cmake -DDOWNLOADS=<dir> -P cmake/HikariRust.cmake` fetches them on their own.
+
+**CI.** The Ubuntu, Fedora, Windows and both package workflows install the pinned toolchain before they configure. The Rust workflow (`rust.yml`) checks `rust/` alone on Linux and with MSVC, on pull requests, on main and weekly. It also checks RustSec advisories, which needs the network.
+
+**The Q778 gates** hold for every step that adds Rust to a shipped binary. If one fails, the work stops and goes back to the owner:
+- the CI minutes of the Ubuntu, Fedora, Windows and floor jobs;
+- the size of every package;
+- the existing tests pass unchanged;
+- no new runtime DLL: `HikariPackageWindows.cmake` already fails on an import that is neither in the payload nor a Windows library, and the Rust standard library imports only Windows libraries.
+
 ## Editor audio output tests (N6, 2026-10-03)
 
 `audio_engine_tests` cover the callback half (`OutputEngine`) on every host: no allocation while rendering, silence when nothing is ready, underrun/suspend/stop/loss invalidation and untorn clock snapshots. `portaudio_tests` open a real PortAudio stream on the device named by `HIKARI_TEST_AUDIO_DEVICE` (a substring of the device name; a named device that is missing fails the tests), or else the host default. With no output device they skip and say so. They write silence only. The Linux CI jobs define a null ALSA PCM, `hikari_null`, in `~/.asoundrc` and select it. That covers the stream, rescan, reopen and loss paths, but its callbacks run unpaced, so its timings mean nothing. The Winix VM and GitHub's Windows runners have no audio endpoint, so WASAPI and DirectSound streams still need a host that has one.
