@@ -252,6 +252,11 @@ SettingValue select(const SettingValue &before, std::int64_t sel, std::size_t co
     return sel >= std::int64_t(count) ? before : SettingValue(sel);
 }
 
+std::int64_t dictionaryIndex(const OptionsLists &lists, std::string_view symbol)
+{
+    return findString(lists, lists.dictionarySymbols, symbol);
+}
+
 std::int64_t intOf(const OptionsState &state, std::string_view id)
 {
     const auto it = state.find(id);
@@ -274,8 +279,6 @@ const std::vector<std::string> &choiceList(const OptionsLists &lists, OptionsCon
     switch (control) {
     case Language:
         return lists.languageNames;
-    case Dictionary:
-        return lists.dictionaryNames;
     case Catalog:
         return lists.catalogs;
     case Renderer:
@@ -408,7 +411,7 @@ OptionsOpening openOptionsDialog(Settings &settings, const OptionsLists &lists)
             break;
         }
         case Dictionary:
-            state[id] = std::int64_t(findString(lists, lists.dictionaryNames, lists.findLanguage(settings.text(id))));
+            state[id] = dictionaryIndex(lists, settings.text(id));
             break;
         case Catalog: {
             int sel = findString(lists, lists.catalogs, settings.text(id));
@@ -589,6 +592,9 @@ OptionsState refreshOptionsDialogAfterReset(const Settings &settings, const Opti
             state[id] = it == lists.outputDevices.end() ? std::int64_t{0} : std::int64_t(it - lists.outputDevices.begin());
             break;
         }
+        case Dictionary:
+            state[id] = dictionaryIndex(lists, settings.text(id));
+            break;
         case Renderer:
             if (!state.contains(id))
                 break; // not offered
@@ -601,7 +607,6 @@ OptionsState refreshOptionsDialogAfterReset(const Settings &settings, const Opti
             }
             [[fallthrough]];
         case Language:
-        case Dictionary:
         case Catalog:
         case Style:
             // MUST KILL: reset selects the entry at the atoi of the stored text
