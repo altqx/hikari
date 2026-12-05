@@ -1,4 +1,5 @@
-use hikari_bridge_guard::{Panicked, guard};
+use hikari_bridge_guard::{Panicked, guard, inside_guard};
+use std::panic;
 
 #[cxx::bridge(namespace = "hikari::rust")]
 mod ffi {
@@ -8,6 +9,9 @@ mod ffi {
 
         /// Panics with `message` inside the bridge guard, so C++ catches `rust::Error`.
         fn panic_inside_guard(message: &str) -> Result<()>;
+
+        /// Panics outside the bridge guard, for HIKARISUB_CRASH_TEST=rust-panic: the process aborts.
+        fn panic_outside_guard();
     }
 }
 
@@ -17,6 +21,27 @@ fn rustc_release() -> &'static str {
 
 fn panic_inside_guard(message: &str) -> Result<(), Panicked> {
     guard(|| panic!("{message}"))
+}
+
+/// Makes a panic outside every bridge guard call `record_crash`, which writes the crash record, and then abort.
+/// Panics inside a guard still come back as `rust::Error`. C++ calls it once, after the crash handler is installed;
+/// `hikari/rust/panic_hook.h` declares it.
+// SAFETY: no other symbol in the program has this name.
+#[unsafe(no_mangle)]
+pub extern "C" fn hikari_rust_install_panic_hook(record_crash: extern "C" fn()) {
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        previous(info);
+        if !inside_guard() {
+            record_crash();
+            std::process::abort();
+        }
+    }));
+}
+
+#[inline(never)]
+fn panic_outside_guard() {
+    panic!("HIKARISUB_CRASH_TEST=rust-panic");
 }
 
 #[cfg(test)]

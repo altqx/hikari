@@ -24,6 +24,7 @@
 #include "hikari/application/update_check.h"
 #include "hikari/backends/ai_mcp_bridge.h"
 #include "hikari/backends/legacy_spelling.h"
+#include "hikari-foundation-bridge/src/lib.rs.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -114,6 +115,8 @@ void crashForTest(const QByteArray &how, const QString &record)
     std::fflush(stderr);
     if (how == "abort")
         std::abort();
+    if (how == "rust-panic")
+        hikari::rust::panic_outside_guard();
     if (how == "hang") {
         QTimer::singleShot(3000, [] { QThread::msleep(15000); });
         return;
