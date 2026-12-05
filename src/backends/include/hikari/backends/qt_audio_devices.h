@@ -10,7 +10,7 @@ class QMediaDevices;
 
 namespace hikari::backends {
 
-// Loads Qt Multimedia's backend on the first outputs() call, not before.
+// outputs() may run on any thread; the device watch starts on the thread that sets the changed callback.
 class QtAudioDevices final : public QObject, public application::AudioDevicesPort {
     Q_OBJECT
 public:
@@ -21,9 +21,9 @@ public:
     void setChangedCallback(std::function<void()> changed) override;
 
 private:
-    void watch() const;
+    void watch();
 
-    mutable std::unique_ptr<QMediaDevices> m_devices;
+    std::unique_ptr<QMediaDevices> m_devices;
     std::function<void()> m_changed;
 };
 

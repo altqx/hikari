@@ -28,6 +28,10 @@
 #endif
 
 #include <algorithm>
+#include <vector>
+#include <thread>
+#include <latch>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -283,7 +287,106 @@ private slots:
         QCOMPARE(application->audioOutputName(), QStringLiteral("System default"));
 
         application->audioOutputMenu();
-        QVERIFY2(mediaBackendLoaded(), "listing the outputs did not load a backend, so the check above proves nothing");
+        QTRY_VERIFY2(mediaBackendLoaded(), "listing the outputs did not load a backend, so the check above proves nothing");
+    }
+
+    void gettingStartedListsNoAudioDevicesBeforeItsSoundRow()
+    {
+        int listings = 0, watches = 0;
+        struct CountingDevices final : application::AudioDevicesPort {
+            int &listings;
+            int &watches;
+            CountingDevices(int &l, int &w) : listings(l), watches(w) {}
+            std::vector<application::SystemOutputDevice> outputs() const override
+            {
+                ++listings;
+                return {{"dev-speakers", "Speakers", true}};
+            }
+            void setChangedCallback(std::function<void()> changed) override { watches += changed ? 1 : 0; }
+        };
+        prepare(true, [&](app::Application::Options &options) {
+            options.makeAudioDevices = [&] { return std::make_unique<CountingDevices>(listings, watches); };
+        });
+        engine->setInitialProperties(application->qmlProperties());
+        engine->loadFromModule("Hikari.Ui", "Main");
+        QVERIFY(!engine->rootObjects().isEmpty());
+        window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        QTRY_VERIFY(gettingStarted());
+        QTest::qWait(500);
+        QCOMPARE(listings, 0);
+        QCOMPARE(watches, 0);
+        application->openSettingsDialog();
+        QCOMPARE(listings, 0);
+
+        QObject *setup = gettingStarted();
+        const int media = setup->property("pages").toStringList().indexOf(QStringLiteral("media"));
+        QVERIFY(media > 0);
+        QVERIFY(QMetaObject::invokeMethod(setup, "goTo", Q_ARG(QVariant, media)));
+        QTRY_COMPARE(setup->property("outputDevices").toStringList(),
+                     (QStringList{QStringLiteral("System default"), QStringLiteral("Speakers")}));
+        QVERIFY(listings > 0);
+        QCOMPARE(watches, 1);
+        QCOMPARE(setup->property("values").toMap().value(QStringLiteral("audio.outputDevice")).toInt(), 0);
+    }
+
+    void settingsStaysResponsiveWhileTheFirstDeviceListingIsStuck()
+    {
+        struct StuckFirstListing final : application::AudioDevicesPort {
+            std::shared_ptr<std::latch> release = std::make_shared<std::latch>(1);
+            std::shared_ptr<std::atomic<int>> listings = std::make_shared<std::atomic<int>>(0);
+            std::vector<application::SystemOutputDevice> outputs() const override
+            {
+                if (listings->fetch_add(1) == 0)
+                    release->wait();
+                return {{"dev-speakers", "Speakers", true}, {"dev-headset", "Headset", false}};
+            }
+            void setChangedCallback(std::function<void()>) override {}
+        };
+        auto stuck = std::make_shared<StuckFirstListing>();
+        std::vector<std::thread> threads;
+        const auto joinAll = qScopeGuard([&] {
+            if (!stuck->release->try_wait())
+                stuck->release->count_down();
+            for (auto &t : threads)
+                t.join();
+        });
+        prepare(false, [&](app::Application::Options &options) {
+            options.makeAudioDevices = [&] {
+                return std::make_unique<application::FirstListingInBackground>(
+                    stuck, [&](std::function<void()> work) { threads.emplace_back(std::move(work)); },
+                    [](std::function<void()> task) {
+                        QMetaObject::invokeMethod(QCoreApplication::instance(), std::move(task), Qt::QueuedConnection);
+                    });
+            };
+        });
+        engine->setInitialProperties(application->qmlProperties());
+        engine->loadFromModule("Hikari.Ui", "Main");
+        QVERIFY(!engine->rootObjects().isEmpty());
+        window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        QVariant made;
+        QVERIFY(QMetaObject::invokeMethod(window, "settingsWindow", Q_RETURN_ARG(QVariant, made)));
+        QObject *dialog = made.value<QObject *>();
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openDialog", Q_ARG(QVariant, QStringLiteral("audio")),
+                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(dialog->property("outputDevicesLooking").toBool());
+        QCOMPARE(dialog->property("outputDevices").toStringList(), QStringList{QStringLiteral("Looking for devices…")});
+        QQuickItem *choice = dialog->findChild<QQuickItem *>(QStringLiteral("setting_audio.outputDevice"));
+        QVERIFY(choice);
+        QVERIFY(!choice->isEnabled());
+        QElapsedTimer responsive;
+        responsive.start();
+        QTest::qWait(300);
+        QVERIFY2(responsive.elapsed() < 2000, "the event loop stalled while the listing was stuck");
+        QCOMPARE(application->audioRoute(), application::OutputRoute{});
+
+        stuck->release->count_down();
+        QTRY_VERIFY(!dialog->property("outputDevicesLooking").toBool());
+        QCOMPARE(dialog->property("outputDevices").toStringList(),
+                 (QStringList{QStringLiteral("System default"), QStringLiteral("Speakers"), QStringLiteral("Headset")}));
+        QVERIFY(choice->isEnabled());
+        QCOMPARE(dialog->property("values").toMap().value(QStringLiteral("audio.outputDevice")).toInt(), 0);
+        QCOMPARE(application->audioRoute(), (application::OutputRoute{"dev-speakers", "Speakers", true}));
     }
 
     void gettingStartedOpensAfterTheFirstFrame()

@@ -9,7 +9,7 @@ QtAudioDevices::QtAudioDevices(QObject *parent) : QObject(parent) {}
 
 QtAudioDevices::~QtAudioDevices() = default;
 
-void QtAudioDevices::watch() const
+void QtAudioDevices::watch()
 {
     if (m_devices)
         return;
@@ -22,7 +22,6 @@ void QtAudioDevices::watch() const
 
 std::vector<application::SystemOutputDevice> QtAudioDevices::outputs() const
 {
-    watch();
     std::vector<application::SystemOutputDevice> out;
     const QByteArray defaultId = QMediaDevices::defaultAudioOutput().id();
     for (const QAudioDevice &device : QMediaDevices::audioOutputs())
@@ -34,6 +33,8 @@ std::vector<application::SystemOutputDevice> QtAudioDevices::outputs() const
 void QtAudioDevices::setChangedCallback(std::function<void()> changed)
 {
     m_changed = std::move(changed);
+    if (m_changed)
+        watch();
 }
 
 }

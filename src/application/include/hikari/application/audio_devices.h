@@ -24,6 +24,8 @@ public:
     virtual ~AudioDevicesPort() = default;
     virtual std::vector<SystemOutputDevice> outputs() const = 0;
     virtual void setChangedCallback(std::function<void()> changed) = 0;
+    // False while the first listing is still under way; outputs() is empty until then.
+    virtual bool listed() const { return true; }
 };
 
 class NoAudioDevices final : public AudioDevicesPort {
@@ -43,7 +45,7 @@ public:
     FirstListingInBackground(FirstListingInBackground &&) = default;
     std::vector<SystemOutputDevice> outputs() const override;
     void setChangedCallback(std::function<void()> changed) override;
-    bool listed() const { return m_state->listed; }
+    bool listed() const override { return m_state->listed; }
 
 private:
     struct State {

@@ -37,6 +37,29 @@ DialogWindow {
     property var renderers: []
     property var rendererLabels: []
     property var outputDevices: []
+    property bool outputDevicesLooking: false
+    function loadOutputDevices() {
+        const r = app.audioOutputChoices()
+        outputDevicesLooking = r.looking
+        if (r.looking) {
+            //: Settings > Audio > Device, while the system's output devices are first listed
+            outputDevices = [qsTr("Looking for devices…")]
+            return
+        }
+        outputDevices = r.labels
+        if (values["audio.outputDevice"] !== r.index) {
+            const v = Object.assign({}, values)
+            v["audio.outputDevice"] = r.index
+            values = v
+        }
+    }
+    Connections {
+        target: dialog.app
+        function onAudioOutputsChanged() {
+            if (dialog.outputDevices.length > 0)
+                dialog.loadOutputDevices()
+        }
+    }
     property ToastStack notices: null
     property var tagButtonList: []
     property int shellWindow: 0
@@ -88,6 +111,7 @@ DialogWindow {
         renderers = r.renderers
         rendererLabels = r.rendererLabels
         outputDevices = r.outputDevices
+        outputDevicesLooking = false
         values = r.values
         hasProject = app.projectRoot(shellWindow).length > 0
         projectTab = hasProject && projectPage !== undefined
@@ -2010,7 +2034,10 @@ DialogWindow {
                             SettingChoice {
                                 setting: "audio.outputDevice"
                                 model: dialog.outputDevices
+                                enabled: !dialog.outputDevicesLooking
+                                displayText: dialog.outputDevicesLooking ? dialog.outputDevices[0] : currentText
                                 Accessible.name: qsTr("Device")
+                                onVisibleChanged: if (visible && dialog.outputDevices.length === 0) dialog.loadOutputDevices()
                             }
                         }
                         Loader {
