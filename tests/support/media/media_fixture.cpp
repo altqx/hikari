@@ -83,6 +83,17 @@ void drawKeyPoint(AVFrame *f, int index)
 // out over 30 to 35.
 constexpr int kFadeInFrom = 4, kFadeInTo = 9, kFadeOutFrom = 30, kFadeOutTo = 35;
 
+void drawSweep(AVFrame *f, int index)
+{
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < kWidth; ++x)
+            f->data[0][y * f->linesize[0] + x] = static_cast<std::uint8_t>(((x + 5 * index) ^ (y + 3 * index)) & 0xff);
+    for (int p = 1; p < 3; ++p)
+        for (int y = 0; y < kHeight / 2; ++y)
+            for (int x = 0; x < kWidth / 2; ++x)
+                f->data[p][y * f->linesize[p] + x] = static_cast<std::uint8_t>((x * p + y + index) & 0xff);
+}
+
 void drawFade(AVFrame *f, int index)
 {
     double shown = 1;
@@ -224,7 +235,7 @@ int writeTimedSubtitles(const std::string &out, const std::string &kind)
 int main(int argc, char **argv)
 {
     if (argc != 3)
-        return fail("usage: <out> <cfr|vfr|bframes|longgop|long|longaudio|audio|audiodelay|audioonly|tracks|unknown|color601|color709|color709full|colorhd|colorhdr|yuv10|keypoint|fade|subs-mp4|subs-mov|subs-ts>");
+        return fail("usage: <out> <cfr|vfr|bframes|longgop|slowseek|long|longaudio|audio|audiodelay|audioonly|tracks|unknown|color601|color709|color709full|colorhd|colorhdr|yuv10|keypoint|fade|subs-mp4|subs-mov|subs-ts>");
     const std::string out = argv[1], kind = argv[2];
     av_log_set_level(AV_LOG_ERROR); // the encoders' clipping notes are noise in the build log
     if (kind == "audioonly")
@@ -282,6 +293,11 @@ int main(int argc, char **argv)
     const bool keyPoint = kind == "keypoint";
     const bool fade = kind == "fade";
     const bool untagged = kind == "colorhd";
+    const bool slowSeek = kind == "slowseek";
+    if (slowSeek) {
+        kWidth = 1920;
+        kHeight = 1080;
+    }
     if (untagged) {
         kWidth = 1280;
         kHeight = 720;
@@ -292,7 +308,7 @@ int main(int argc, char **argv)
         kWidth = 64;
         kHeight = 48;
     }
-    const int frames = longVideo ? 24000 : longAudio ? 480 : kind == "longgop" ? 300 : color ? 12 : 48;
+    const int frames = longVideo ? 24000 : longAudio ? 480 : kind == "longgop" ? 300 : slowSeek ? 600 : color ? 12 : 48;
 
     AVFormatContext *fmt = nullptr;
     if (avformat_alloc_output_context2(&fmt, nullptr, container, out.c_str()) < 0)
@@ -308,7 +324,7 @@ int main(int argc, char **argv)
         enc->codec_tag = MKTAG(codecTag[0], codecTag[1], codecTag[2], codecTag[3]);
     enc->time_base = vfr ? AVRational{1, 1000} : AVRational{1001, 24000};
     enc->framerate = AVRational{24000, 1001};
-    enc->gop_size = kind == "longgop" ? 600 : 12; // 600 is MPEG-4's largest interval
+    enc->gop_size = kind == "longgop" || slowSeek ? 600 : 12; // 600 is MPEG-4's largest interval
     if (codecId == AV_CODEC_ID_MPEG1VIDEO) // MPEG-1 has no 24000/1001 timebase in a stream
         enc->time_base = AVRational{1001, 24000};
     enc->max_b_frames = kind == "bframes" ? 2 : 0;
@@ -442,6 +458,8 @@ int main(int argc, char **argv)
             drawKeyPoint(frame, i);
         else if (fade)
             drawFade(frame, i);
+        else if (slowSeek)
+            drawSweep(frame, i);
         else
             drawIndex(frame, i);
         frame->pts = vfr ? pts : i;

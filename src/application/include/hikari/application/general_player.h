@@ -20,7 +20,7 @@ enum class PlayerError {
     FormatError,
     AccessDenied,
     BackendFailure,
-    NoVideoFrame, // the media has video, but the player decoded none of it before the seek deadline
+    NoVideoFrame, // the media has video, but the player decoded none of it before its deadline
 };
 
 enum class PlaybackState { Stopped, Playing, Paused };
@@ -42,7 +42,8 @@ struct MediaDescription {
 };
 
 // The first video frame delivered after a time seek; no exact frame is promised. A player that
-// has decoded no frame of the open media fails a seek with NoVideoFrame at its deadline.
+// cannot decode the open media's first frame by its deadline fails a seek with NoVideoFrame;
+// the sought frame itself may take longer.
 struct SeekResult {
     std::uint64_t generation = 0;
     std::int64_t requestedUs = 0;
