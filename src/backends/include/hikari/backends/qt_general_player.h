@@ -65,6 +65,8 @@ private:
     void dropWaitingFrame();
     void failOpen(application::PlayerError error);
     void missFrameDeadline();
+    void awaitOpeningFrame();
+    void startSeek(std::int64_t us);
     application::MediaDescription describe() const;
     struct Engine;
     Engine &engine();
@@ -77,6 +79,7 @@ private:
     std::uint64_t m_epoch = 0;
     std::uint64_t m_delivered = 0;
     std::uint64_t m_mediaFrames = 0;
+    bool m_awaitingOpeningFrame = false;
     QTimer m_frameDeadline;
     Opened m_pendingOpen;
     struct PendingSeek {
