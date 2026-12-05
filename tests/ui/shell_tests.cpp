@@ -24037,6 +24037,10 @@ private slots:
 
     void settingsContentsRowsKeepTheirPlaceOnHoverAndSelection()
     {
+        QStyleHints *hints = QGuiApplication::styleHints();
+        const bool hoverHint = hints->useHoverEffects();
+        auto restoreHover = qScopeGuard([&] { hints->setUseHoverEffects(hoverHint); });
+        hints->setUseHoverEffects(true);
         auto &settings = *application->settingsStore();
         auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
         settings.setValue(QStringLiteral("appearance.followSystem"), false);
