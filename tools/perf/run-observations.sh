@@ -5,8 +5,8 @@
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
 #                                  [--only NAMES] [--diagnostics] [--drop-caches]
 #
-# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling and perf.app
-# (--only perf.core,perf.app picks some). The in-process ones run five
+# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app and
+# perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
 # repetitions of at least 200 timed operations after ten seconds of warmup,
 # reporting nearest-rank p95/p99/max per run (tests/support/perf). perf.app
 # starts the app 20 times per workload in the current session and times each
@@ -49,7 +49,7 @@ APP_BIN="$BUILD_DIR/src/app/hikarisub"
 OUT="${OUT:-$ROOT/docs/perf/observations/$(date +%F)/$LABEL}"
 REFERENCE_HOSTS="$ROOT/tests/perf/reference-hosts.json"
 wanted() { [[ -z "$ONLY" || "$ONLY" == *",$1,"* ]]; }
-for b in hikari_core_perf hikari_ui_perf hikari_subtitle_perf hikari_spelling_perf hikari_perf_app; do
+for b in hikari_core_perf hikari_ui_perf hikari_subtitle_perf hikari_spelling_perf hikari_perf_app hikari_perf_shell; do
     [[ -x "$PERF/$b" ]] || { echo "missing $PERF/$b" >&2; exit 1; }
 done
 [[ -x "$APP_BIN" ]] || { echo "missing $APP_BIN" >&2; exit 1; }
@@ -121,6 +121,8 @@ run_workload perf.core "$PERF/hikari_core_perf"
 run_workload perf.ui "$PERF/hikari_ui_perf" QT_QPA_PLATFORM=offscreen
 run_workload perf.subtitles "$PERF/hikari_subtitle_perf"
 run_workload perf.spelling "$PERF/hikari_spelling_perf"
+run_workload perf.shell "$PERF/hikari_perf_shell" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
+    --work "$ROOT/out/perf-shell/$LABEL" --video "$BUILD_DIR/tests/backends/media-fixtures/cfr.mkv"
 run_workload perf.app "$PERF/hikari_perf_app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- "${APP_ARGS[@]}"
 
 if ((DIAGNOSTICS)); then
