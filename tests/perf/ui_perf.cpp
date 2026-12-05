@@ -14,9 +14,16 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <string>
 
 using namespace hikari;
+
+namespace {
+
+constexpr std::size_t kCommitsBeforeNewHistory = 50;
+
+}
 
 int main(int argc, char **argv)
 {
@@ -69,24 +76,28 @@ int main(int argc, char **argv)
     application::Workspace workspace;
     workspace.add("perf");
     ui::ShellController shell(workspace);
-    application::EditSession session(core::loadAss(bytes).document);
+    const core::Document document = core::loadAss(bytes).document;
     std::vector<core::LineId> spread;
-    for (const auto *line : session.document().lines())
+    for (const auto *line : document.lines())
         spread.push_back(line->id);
-    shell.refresh(&session.document(), nullptr);
+    std::optional<application::EditSession> session;
     std::size_t commits = 0;
     results.push_back(perf::run({"ui.grid_model.commit_one_line.50k", 5, 200, perf::kWarmWarmup,
                                  [&] {
-                                     shell.refresh(&session.document(), nullptr);
-                                     shell.setDraft(session.draftRecord());
-                                     shell.setSelection(session.selection());
+                                     shell.refresh(&session->document(), nullptr);
+                                     shell.setDraft(session->draftRecord());
+                                     shell.setSelection(session->selection());
                                  },
                                  [&] {
+                                     if (commits % kCommitsBeforeNewHistory == 0) {
+                                         session.emplace(document);
+                                         shell.refresh(&session->document(), nullptr);
+                                     }
                                      const core::LineId line = spread[commits * 7'919 % spread.size()];
                                      const std::string number = std::to_string(commits++);
-                                     session.setSelection({line, {line}});
-                                     if (!session.editDraftText(line, u8"Edit " + std::u8string(number.begin(), number.end())) ||
-                                         !session.commitDraft())
+                                     session->setSelection({line, {line}});
+                                     if (!session->editDraftText(line, u8"Edit " + std::u8string(number.begin(), number.end())) ||
+                                         !session->commitDraft())
                                          std::abort();
                                  }}));
     const auto host = perf::currentHost();

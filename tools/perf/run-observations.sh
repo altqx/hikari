@@ -121,7 +121,7 @@ run_workload perf.core "$PERF/hikari_core_perf"
 run_workload perf.ui "$PERF/hikari_ui_perf" QT_QPA_PLATFORM=offscreen
 run_workload perf.subtitles "$PERF/hikari_subtitle_perf"
 run_workload perf.spelling "$PERF/hikari_spelling_perf"
-run_workload perf.app "$PERF/hikari_perf_app" -- "${APP_ARGS[@]}"
+run_workload perf.app "$PERF/hikari_perf_app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- "${APP_ARGS[@]}"
 
 if ((DIAGNOSTICS)); then
     # HIKARI_TEST_AUDIO_DEVICE is unset so the PortAudio test skips instead of playing a loud ramp.

@@ -245,7 +245,7 @@ void quitAfterPerfTraceEvent()
         return;
     application::perf_trace::after(event.toStdString(), [] {
         if (QCoreApplication *app = QCoreApplication::instance())
-            QMetaObject::invokeMethod(app, [] { QCoreApplication::quit(); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(app, [] { QCoreApplication::exit(0); }, Qt::QueuedConnection);
     });
 }
 

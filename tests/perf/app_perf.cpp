@@ -46,16 +46,20 @@ std::vector<std::pair<std::string, std::string>> userFolderEnvironment(const std
 #ifdef _WIN32
     environment.emplace_back("LOCALAPPDATA", root + "/local");
 #else
-    // The single-instance socket lives in XDG_RUNTIME_DIR; a private one keeps a running HikariSub from taking the
-    // launch. Wayland finds its socket there too, so WAYLAND_DISPLAY becomes absolute first.
-    const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    const QString wayland = qEnvironmentVariable("WAYLAND_DISPLAY");
-    if (!runtime.isEmpty() && !wayland.isEmpty() && !QDir::isAbsolutePath(wayland))
-        environment.emplace_back("WAYLAND_DISPLAY", (runtime + QLatin1Char('/') + wayland).toStdString());
+    // The single-instance socket lives in XDG_RUNTIME_DIR. A private one that links everything else (Wayland,
+    // PipeWire, Pulse, the session bus) keeps a running HikariSub from taking the launch.
     const std::string ownRuntime = root + "/runtime";
     QDir().mkpath(QString::fromStdString(ownRuntime));
     QFile::setPermissions(QString::fromStdString(ownRuntime),
                           QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    if (const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR"); !runtime.isEmpty()) {
+        const QDir real(runtime);
+        for (const QString &entry : real.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+            if (entry.startsWith(QLatin1String("io.github.altqx.HikariSub")))
+                continue;
+            QFile::link(real.filePath(entry), QString::fromStdString(ownRuntime) + QLatin1Char('/') + entry);
+        }
+    }
     environment.emplace_back("XDG_RUNTIME_DIR", ownRuntime);
 #endif
     return environment;

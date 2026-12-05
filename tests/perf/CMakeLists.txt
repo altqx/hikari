@@ -1,5 +1,5 @@
 add_executable(hikari_core_perf core_perf.cpp)
-target_link_libraries(hikari_core_perf PRIVATE hikari_perf_harness hikari_application hikari_core)
+target_link_libraries(hikari_core_perf PRIVATE hikari_perf_harness hikari_backends hikari_application hikari_core)
 add_test(NAME perf.core
     COMMAND hikari_core_perf "${CMAKE_BINARY_DIR}/perf-report-core.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
@@ -40,4 +40,4 @@ add_test(NAME perf.app
     COMMAND hikari_perf_app "${CMAKE_BINARY_DIR}/perf-report-app.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" --app $<TARGET_FILE:hikarisub>
             --work "${CMAKE_CURRENT_BINARY_DIR}/perf-app")
-set_tests_properties(perf.app PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE)
+set_tests_properties(perf.app PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

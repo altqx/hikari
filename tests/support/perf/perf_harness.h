@@ -25,6 +25,8 @@ struct BenchmarkResult {
     std::chrono::milliseconds warmup{0};
     std::vector<RunStats> runs;
     double p95SpreadPercent = 0; // (max p95 - min p95) / min p95 across runs
+    // One-shot readings, such as resident MiB after N steps; written as "observations".
+    std::map<std::string, double> observations;
 };
 
 struct BenchmarkSpec {

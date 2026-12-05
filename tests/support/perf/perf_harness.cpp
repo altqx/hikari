@@ -34,7 +34,7 @@ BenchmarkResult run(const BenchmarkSpec &spec)
         throw std::invalid_argument(spec.name + ": fewer than 1,000 timed operations");
     if (spec.warmup < kWarmWarmup)
         throw std::invalid_argument(spec.name + ": warm workloads need ten seconds of warmup");
-    BenchmarkResult result{spec.name, spec.warmup, {}, 0};
+    BenchmarkResult result{spec.name, spec.warmup, {}, 0, {}};
     if (spec.warmup.count() > 0) {
         const auto until = clock::now() + spec.warmup;
         while (clock::now() < until) {
@@ -202,8 +202,12 @@ bool writeReport(const std::string &path, const HostIdentity &host, bool calibra
     for (std::size_t b = 0; b < results.size(); ++b) {
         const auto &r = results[b];
         out << "  {\"name\": \"" << escape(r.name) << "\", \"warmupMs\": " << r.warmup.count()
-            << ", \"p95SpreadPercent\": " << r.p95SpreadPercent
-            << ", \"runs\": [";
+            << ", \"p95SpreadPercent\": " << r.p95SpreadPercent << ", \"observations\": {";
+        for (bool first = true; const auto &[key, value] : r.observations) {
+            out << (first ? "" : ", ") << "\"" << escape(key) << "\": " << value;
+            first = false;
+        }
+        out << "}, \"runs\": [";
         for (std::size_t i = 0; i < r.runs.size(); ++i) {
             const auto &s = r.runs[i];
             out << (i ? ", " : "") << "{\"operations\": " << s.operations << ", \"p50Us\": " << s.p50Us

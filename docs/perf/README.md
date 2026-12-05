@@ -36,13 +36,13 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 
 | Test | Binary | Workloads |
 | --- | --- | --- |
-| `perf.core` | `hikari_core_perf` | `core.ass_load.50k_lines`, `core.edit_session.commit.50k` (one Line's text edited and committed through `EditSession`), `core.frame_lookup.ntsc.x1000` |
+| `perf.core` | `hikari_core_perf` | `core.ass_load.50k_lines`, `core.edit_session.commit.50k` (one Line's text edited and committed through `EditSession`; a new history every 50 commits, untimed, because each step holds a whole Document), `core.edit_session.history.50k` (resident MiB after 100 commits; `--history-commits 500` on a host with the memory for it), `core.frame_lookup.ntsc.x1000` |
 | `perf.ui` | `hikari_ui_perf` | `ui.grid_paint.50k_lines.1280x720`, the two `ui.grid_filter.*` toggles, `ui.grid_model.commit_one_line.50k` (`ShellController::refresh` + `setDraft` + `setSelection` after one commit, the commit itself untimed) |
 | `perf.subtitles` | `hikari_subtitle_perf` | `subtitles.heavy.*` |
 | `perf.spelling` | `hikari_spelling_perf` | dictionary load, start, first and cached passes |
 | `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`) |
 
-`perf.app` starts the real `hikarisub` 20 times per workload, the contract's C/W rule, through `perf::runFresh` (`tests/support/perf/fresh_run.h`). Each start gets its own user, cache and runtime folders, so a running HikariSub never takes the launch. Run it inside `vx11` or another session with no other HikariSub windows.
+`perf.app` starts the real `hikarisub` 20 times per workload, the contract's C/W rule, through `perf::runFresh` (`tests/support/perf/fresh_run.h`). Each start gets its own user and cache folders, and a private `XDG_RUNTIME_DIR` that links everything in the real one except HikariSub's single-instance files, so a running HikariSub never takes the launch while Wayland, PipeWire and the session bus stay reachable. It runs offscreen unless `QT_QPA_PLATFORM` says otherwise; run it inside `vx11` for xcb.
 
 ### Trace probes
 
