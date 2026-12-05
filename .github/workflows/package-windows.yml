@@ -204,6 +204,22 @@ jobs:
           if (-not (Get-Command llvm-symbolizer -ErrorAction SilentlyContinue)) { $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH" }
           python tools/crash/symbolize.py $record --symbols out/symbols-check | Tee-Object out/evidence/crash/symbolized.txt
           if (-not (Select-String -Path out/evidence/crash/symbolized.txt -SimpleMatch -Quiet 'crashForTest')) { throw 'crashForTest was not symbolized' }
+          Remove-Item $record
+          $env:HIKARISUB_CRASH_TEST = 'rust-panic'
+          $env:HIKARISUB_USER_DIR = Join-Path $env:RUNNER_TEMP 'crash-user'
+          $proc = Start-Process -FilePath "$p/HikariSub.exe" -PassThru -RedirectStandardError out/evidence/crash/rust-stderr.txt -RedirectStandardOutput out/evidence/crash/rust-stdout.txt
+          if (-not $proc.WaitForExit(180000)) { $proc.Kill(); throw 'the Rust panic did not end the app' }
+          Remove-Item Env:HIKARISUB_CRASH_TEST, Env:HIKARISUB_USER_DIR
+          "exit $($proc.ExitCode)"
+          $line = Select-String -Path out/evidence/crash/rust-stderr.txt -Pattern '^HIKARISUB_CRASH_TEST=rust-panic: record at (.+)$' | Select-Object -First 1
+          if (-not $line) { Get-Content out/evidence/crash/rust-stderr.txt; throw 'no record path on stderr' }
+          $record = $line.Matches[0].Groups[1].Value.Trim()
+          if (-not (Test-Path $record)) { throw "no Rust panic record at $record" }
+          Copy-Item $record out/evidence/crash/rust-panic-record.txt
+          Get-Content $record
+          if (-not (Select-String -Path $record -Pattern '^mechanism panic$' -Quiet)) { throw 'the record is not a Rust panic' }
+          python tools/crash/symbolize.py $record --symbols out/symbols-check | Tee-Object out/evidence/crash/rust-symbolized.txt
+          if (-not (Select-String -Path out/evidence/crash/rust-symbolized.txt -SimpleMatch -Quiet 'panic_outside_guard')) { throw 'panic_outside_guard was not symbolized' }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

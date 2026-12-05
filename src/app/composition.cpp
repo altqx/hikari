@@ -9,7 +9,6 @@
 #include "hikari/app/plugin_test_harness.h"
 #include "hikari/app/local_only_network.h"
 #include "hikari/app/plugin_marketplace.h"
-#include "hikari/app/qt_workarounds.h"
 #include "hikari/app/docs_export.h"
 #include "hikari/app/forwarded_launches.h"
 #include "hikari/app/main_incubation.h"
@@ -26,6 +25,7 @@
 #include "hikari/backends/ai_mcp_bridge.h"
 #include "hikari/backends/legacy_spelling.h"
 #include "hikari/backends/process_metrics.h"
+#include "hikari-foundation-bridge/src/lib.rs.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -117,6 +117,8 @@ void crashForTest(const QByteArray &how, const QString &record)
     std::fflush(stderr);
     if (how == "abort")
         std::abort();
+    if (how == "rust-panic")
+        hikari::rust::panic_outside_guard();
     if (how == "hang") {
         QTimer::singleShot(3000, [] { QThread::msleep(15000); });
         return;
@@ -256,7 +258,6 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     started.start();
     // Read before QGuiApplication, which takes and unsets XDG_ACTIVATION_TOKEN.
     const QString activationToken = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
-    avoidQtRendererCrashes();
     QGuiApplication app(argc, argv);
     application::perf_trace::mark("qguiapp_ready");
     quitAfterPerfTraceEvent();

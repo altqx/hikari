@@ -20,7 +20,7 @@ struct Frame {
 
 struct Record {
     QString type;      // a signal name, an SEH code's name or 0x… code, kFreezeType or kSlowStartType
-    QString mechanism; // "signal", "seh" or "watchdog"
+    QString mechanism; // "signal", "seh", "watchdog" or "panic"
     QString version;
     QList<Frame> frames;
     int seconds = 0;   // a freeze only: how long the window has not answered
@@ -41,6 +41,8 @@ inline constexpr char kFreezeType[] = "APP_HANG";
 inline constexpr char kFreezeRenderThreadType[] = "APP_HANG_RENDER_THREAD";
 // A freeze before the window's first frame that ends within HangWatchdog::Config::startLimitMs.
 inline constexpr char kSlowStartType[] = "APP_SLOW_START";
+// A Rust panic that no bridge guard caught; the process aborts after the record is written.
+inline constexpr char kRustPanicType[] = "RUST_PANIC";
 
 inline constexpr char kBusy[] = "busy";
 inline constexpr char kStarved[] = "starved";
@@ -56,6 +58,9 @@ QString diagnose(qint64 freezeMs, std::optional<qint64> cpuMs, std::optional<dou
 void install(const QString &recordPath, const QString &programFolder, const QString &version);
 void uninstall();
 bool installed();
+// Writes the record of a Rust panic with the calling thread's stack, then returns; the caller aborts.
+// Does nothing before install() or once a record is being written.
+void recordPanic();
 
 // nullopt for anything that is not a valid record (a field outside its set, a module path).
 std::optional<Record> read(const QString &path);

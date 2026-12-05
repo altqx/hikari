@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::any::Any;
+use std::cell::Cell;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 
@@ -18,11 +19,36 @@ impl fmt::Display for Panicked {
 
 impl std::error::Error for Panicked {}
 
+thread_local! {
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+struct Entered;
+
+impl Entered {
+    fn new() -> Self {
+        DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Entered
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
 /// Runs `body` and turns a panic into `Err(Panicked)`, so no panic unwinds into C++ (Q781).
 pub fn guard<T>(body: impl FnOnce() -> T) -> Result<T, Panicked> {
+    let _entered = Entered::new();
     panic::catch_unwind(AssertUnwindSafe(body)).map_err(|payload| Panicked {
         message: payload_message(payload.as_ref()),
     })
+}
+
+/// Whether this thread is inside `guard`, so a panic here comes back as an error instead of ending the process.
+pub fn inside_guard() -> bool {
+    DEPTH.with(|depth| depth.get() > 0)
 }
 
 fn payload_message(payload: &(dyn Any + Send)) -> String {
@@ -56,6 +82,15 @@ mod tests {
         let at = 12;
         let caught = guard(|| -> u8 { panic!("offset {at}") }).unwrap_err();
         assert_eq!(caught.message, "offset 12");
+    }
+
+    #[test]
+    fn inside_guard_holds_only_while_the_body_runs() {
+        assert!(!inside_guard());
+        assert_eq!(guard(inside_guard), Ok(true));
+        assert_eq!(guard(|| guard(inside_guard)), Ok(Ok(true)));
+        let _ = guard(|| -> u8 { panic!("unwinds out") });
+        assert!(!inside_guard());
     }
 
     #[test]
