@@ -156,7 +156,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          submodules: false
+          submodules: true
 
       - name: Latest MSVC developer environment
         run: |
@@ -181,6 +181,16 @@ jobs:
             (python --version), (git --version))
           $ids | Out-File -Encoding utf8 out/evidence/host.txt
           Get-Content out/evidence/host.txt
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
 
       - name: Rust toolchain (rust-toolchain.toml)
         run: |
@@ -261,7 +271,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          submodules: false
+          submodules: true
 
       - name: Latest MSVC developer environment
         run: |
@@ -286,6 +296,16 @@ jobs:
             (python --version), (git --version))
           $ids | Out-File -Encoding utf8 out/evidence/host.txt
           Get-Content out/evidence/host.txt
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
 
       - name: Rust toolchain (rust-toolchain.toml)
         run: |

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs rustup from the pinned rustup-init when no rustup is on PATH or in $CARGO_HOME/bin, then the toolchain
-# rust-toolchain.toml pins. Prints the bin folder to put on PATH.
+# rust-toolchain.toml pins, with its components and targets. Prints the bin folder to put on PATH.
+# An existing rustup is used as it is, so a distro rustup with self-update off works too.
 #
 #   tools/rust/install-rustup.sh
 set -eu
@@ -27,7 +28,14 @@ if ! command -v rustup >/dev/null 2>&1; then
     "$tmp/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain none >&2
 fi
 
+toml_value() {
+    sed -n "s/^$1 = //p" "$root/rust-toolchain.toml" | tr -d '[]" ' | tr ',' "$2"
+}
+channel=$(toml_value channel ' ')
+components=$(toml_value components ',')
+targets=$(toml_value targets ',')
 cd "$root"
-rustup toolchain install >&2
+rustup toolchain install "$channel" --profile "$(toml_value profile ' ')" --component "$components" \
+    --target "$targets" >&2
 { rustup --version; rustc --version; cargo --version; } >&2
 dirname "$(command -v rustup)"

@@ -1,7 +1,12 @@
 hikari_rust_toolchain(HIKARI_RUST_CHANNEL)
 set(Rust_TOOLCHAIN "${HIKARI_RUST_CHANNEL}" CACHE STRING "The rustup toolchain rust-toolchain.toml pins" FORCE)
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/Thirdparty/corrosion/cmake/Corrosion.cmake")
+    message(FATAL_ERROR "Rust: the Corrosion submodule is missing; run `git submodule update --init` in "
+        "${PROJECT_SOURCE_DIR}")
+endif()
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/Thirdparty/corrosion/cmake")
 include(Corrosion)
+hikari_fetch_crates("${Rust_CARGO_CACHED}" "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml")
 
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-app-rs FROZEN)
 set(HIKARI_RUST_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
