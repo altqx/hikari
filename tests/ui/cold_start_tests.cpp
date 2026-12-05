@@ -28,13 +28,13 @@
 #endif
 
 #include <algorithm>
-#include <vector>
-#include <thread>
-#include <latch>
 #include <atomic>
 #include <functional>
+#include <latch>
 #include <memory>
+#include <thread>
 #include <utility>
+#include <vector>
 
 Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
 
