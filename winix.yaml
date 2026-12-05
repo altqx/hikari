@@ -13,7 +13,7 @@ exclude: [.git, .winix, .env, '*.pfx', '*.key', out]
 pipeline: [provision, build, test]
 tasks:
   provision:
-    script: ./tools/winix/msvc.ps1 cmake --workflow --preset provision
+    script: ./tools/rust/install-rustup.ps1; ./tools/winix/msvc.ps1 cmake --workflow --preset provision
     timeoutSeconds: 7200
     artifacts: [out/build/provision/provision-evidence]
   build:

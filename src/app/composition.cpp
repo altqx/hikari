@@ -18,11 +18,13 @@
 #include "hikari/app/style_manager_controller.h"
 #include "hikari/app/update_apply.h"
 #include "hikari/app/user_folder.h"
+#include "hikari/application/perf_trace.h"
 #include "hikari/application/recent_files.h"
 #include "hikari/application/settings.h"
 #include "hikari/application/update_check.h"
 #include "hikari/backends/ai_mcp_bridge.h"
 #include "hikari/backends/legacy_spelling.h"
+#include "hikari/backends/process_metrics.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -47,6 +49,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -225,6 +228,26 @@ UserFolder::Environment folderEnvironmentOf(const UpdateEnvironment &updateEnvir
         QFileInfo::exists(QCoreApplication::applicationDirPath() + QStringLiteral("/Automation/automation")));
 }
 
+void markMemory(std::string_view event)
+{
+    const auto memory = backends::processMemory(backends::currentProcessId());
+    application::perf_trace::mark(std::string("memory.").append(event),
+                                  "rss=" + std::to_string(memory.residentBytes) +
+                                      " peak=" + std::to_string(memory.peakResidentBytes) +
+                                      " private=" + std::to_string(memory.privateBytes));
+}
+
+void quitAfterPerfTraceEvent()
+{
+    const QString event = qEnvironmentVariable("HIKARISUB_PERF_QUIT_AFTER");
+    if (event.isEmpty())
+        return;
+    application::perf_trace::after(event.toStdString(), [] {
+        if (QCoreApplication *app = QCoreApplication::instance())
+            QMetaObject::invokeMethod(app, [] { QCoreApplication::exit(0); }, Qt::QueuedConnection);
+    });
+}
+
 int runWindow(int argc, char **argv, StartupMode mode, const application::StartupArguments &startup,
               UpdateInstaller::ExitAction &exitAction, const std::function<void()> &windowShown)
 {
@@ -233,6 +256,8 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     // Read before QGuiApplication, which takes and unsets XDG_ACTIVATION_TOKEN.
     const QString activationToken = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
     QGuiApplication app(argc, argv);
+    application::perf_trace::mark("qguiapp_ready");
+    quitAfterPerfTraceEvent();
     QGuiApplication::setApplicationName(QStringLiteral("HikariSub"));
     QGuiApplication::setOrganizationName(QStringLiteral("HikariSub"));
     QGuiApplication::setApplicationVersion(QStringLiteral(HIKARI_VERSION));
@@ -372,6 +397,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
          .complete =
              [&](QQuickWindow &mainWindow) {
                  QQuickWindow *window = &mainWindow;
+                 application::perf_trace::mark("window_complete");
                  if (startVideo)
                      openStartVideo(window, startPath);
                  forwarded.setWindow(window);
@@ -379,6 +405,14 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                      QTimer::singleShot(0, &app, [] { QCoreApplication::exit(0); });
                      return;
                  }
+                 if (application::perf_trace::enabled())
+                     QObject::connect(
+                         window, &QQuickWindow::frameSwapped, window,
+                         [] {
+                             application::perf_trace::mark("first_frame");
+                             markMemory("first_frame");
+                         },
+                         static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
                  QTimer::singleShot(0, &application, [&application] {
                      application.updates().startUp();
                      application.updates().checkOnStartup();

@@ -8384,8 +8384,6 @@ void Application::applySettings(const QVariantMap &values, bool resetAll)
         emit spellingChanged();
     if (wrote("program.font") || wrote("program.fontSize"))
         destroyDialogs();
-    if (std::ranges::any_of(written, [](const std::string &id) { return id.starts_with("updater."); }))
-        m_updates->reload();
     m_hotkeys->commitOptions();
 }
 
@@ -8758,7 +8756,6 @@ void Application::resetAllSettings()
     m_copyColumns = int(m_settings->integer("grid.copyColumns") | (m_settings->integer("grid.copyColumnTags") & core::column::Tags));
     m_pasteColumns = int(m_settings->integer("grid.pasteColumns") | (m_settings->integer("grid.pasteColumnTags") & core::column::Tags));
     m_gridFilter->settingsReset();
-    m_updates->reload();
     for (auto *views : allViews()) {
         views->shell->setAutoHideColumns(m_settings->boolean("grid.autoHideColumns"));
         views->shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
