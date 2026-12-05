@@ -2,6 +2,7 @@
 #include "perf_harness.h"
 
 #include "docking.h"
+#include "line_editor_controller.h"
 #include "line_grid.h"
 #include "theme.h"
 #include "hikari/app/application.h"
@@ -201,28 +202,41 @@ void showMiddleLine(Shell &shell)
     shell.nextFrameNs();
 }
 
-// One key into the edit box → the queued refresh ran → the next frame was swapped.
-perf::BenchmarkResult keystrokes(Shell &shell, const std::string &name)
+enum class Typing { Keys, Controller };
+
+// One character into the edit box → the queued refresh ran → the next frame was swapped. Keys go through the
+// QML edit box; Controller calls LineEditorController::textEdited as the edit box does, whatever layout is shown.
+perf::BenchmarkResult keystrokes(Shell &shell, const std::string &name, Typing typing)
 {
+    ui::LineEditorController &editor = shell.application->editor();
     QQuickItem *text = shell.item("lineText");
-    if (!text)
+    if (typing == Typing::Keys && !text)
         throw std::runtime_error("no lineText item");
     int typed = 0;
     const auto focusEnd = [&] {
+        if (typing != Typing::Keys)
+            return;
         text->forceActiveFocus();
         text->setProperty("cursorPosition", text->property("length"));
     };
     focusEnd();
     return perf::run({name, 5, 200, perf::kWarmWarmup,
                       [&] {
-                          QTest::keyClick(shell.window, Qt::Key(Qt::Key_A + typed % 26));
+                          const QString before = editor.text();
+                          const QChar letter = QChar(u'a' + typed % 26);
+                          if (typing == Typing::Keys)
+                              QTest::keyClick(shell.window, Qt::Key(Qt::Key_A + typed % 26));
+                          else
+                              editor.textEdited(before + letter, int(before.size()) + 1);
                           ++typed;
                           shell.nextFrameNs();
+                          if (editor.text() == before)
+                              throw std::runtime_error(name + ": the character did not reach the edit box");
                       },
                       [&] {
                           if (typed % 50 != 0)
                               return;
-                          shell.application->editor().discard();
+                          editor.discard();
                           shell.nextFrameNs();
                           focusEnd();
                       }});
@@ -342,7 +356,7 @@ int main(int argc, char **argv)
             Shell shell(QString::fromStdString(options.work + "/editor"));
             shell.application->openFile(writeScript(options, "mixed-50000", 50'000, perf::ScriptKind::Mixed));
             showMiddleLine(shell);
-            benchmarks.push_back(keystrokes(shell, "app.editor.keystroke.50k"));
+            benchmarks.push_back(keystrokes(shell, "app.editor.keystroke.50k", Typing::Keys));
         }
         if (!options.video.empty()) {
             Shell shell(QString::fromStdString(options.work + "/live"));
@@ -351,7 +365,7 @@ int main(int argc, char **argv)
             if (!waitUntil([&] { return shell.application->video().hasVideo(); }))
                 throw std::runtime_error("the video did not open");
             showMiddleLine(shell);
-            benchmarks.push_back(keystrokes(shell, "app.live_edit.keystroke.20k"));
+            benchmarks.push_back(keystrokes(shell, "app.live_edit.keystroke.20k", Typing::Controller));
         }
         {
             Shell shell(QString::fromStdString(options.work + "/memory"));
