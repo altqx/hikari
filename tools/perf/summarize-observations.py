@@ -39,6 +39,13 @@ FRESH_WORKLOADS = {
     "app.startup.new_user_folder": {"row": None},
     "app.quit.unreachable_runtime": {"row": None},
 }
+FRESH_WORKLOADS.update({
+    "app.open.1k": {"row": None}, "app.open.10k": {"row": None},
+    "app.open.50k": {"row": "G open → parsed, selectable visible grid, W", "boundMs": 2000,
+                     "measures": "openFile → the Grid painted the new Document and that frame was swapped, 20 samples "
+                                 "inside one running app (no native presentation trace)"},
+    "app.open.200k": {"row": None},
+})
 FRESH_MEASURES = ("spawn → first presented frame of the main window, 20 fresh processes (frameSwapped, not a "
                   "native presentation trace; the first frame is not proven input-ready)")
 
@@ -149,9 +156,11 @@ def main():
             report = json.load(open(report_path))
             cont = contention(run_dir, meta["name"], meta["pid"])
             for f in report.get("fresh", []):
-                main_span = next((x for x in f["spans"] if x["from"] == "spawn"), None)
+                main_span = next((x for x in f["spans"] if x["from"] == "spawn" or x["to"] == "grid_frame_swapped"),
+                                 None)
                 spec = FRESH_WORKLOADS.get(f["name"], {"row": None})
                 entry = {"workload": f["name"], "run": os.path.basename(run_dir), "failures": f["failures"],
+                         "process": f.get("process", "fresh"),
                          "spans": f["spans"], "memoryEvent": f["memoryEvent"], "residentMiB": f["residentMiB"],
                          "peakResidentMiB": f["peakResidentMiB"], "privateMiB": f["privateMiB"],
                          "calibrated": report["calibrated"], "contention": cont}
@@ -163,7 +172,7 @@ def main():
                         else "inconclusive"
                     entry["verdictDetail"] = (f"p95 {main_span['ms']['p95']:.0f} ms against {spec['row']} "
                                               f"{spec['boundMs']} ms: {'within' if within else 'OVER'}; measures "
-                                              + FRESH_MEASURES)
+                                              + spec.get("measures", FRESH_MEASURES))
                 fresh.append(entry)
             for b in report["benchmarks"]:
                 bench = {
@@ -257,18 +266,20 @@ def main():
               + ", ".join(f"{k} {v:.0f}%" for k, v in c["busiestOthers"]) + ".")
     w("")
     if fresh:
-        w("## Fresh-process workloads")
+        w("## Sampled workloads")
         w("")
-        w("Each workload starts the app 20 times (contract C/W rule) and reports nearest-rank p50 / p95 / max over "
-          "the samples. Memory is read inside the app at the event named.")
+        w("Each workload takes 20 samples (contract C/W rule) and reports nearest-rank p50 / p95 / max over them. "
+          "`fresh` starts the app once per sample; `in-process` repeats the action inside one running app (W). "
+          "Memory is read inside the app at the event named.")
         w("")
-        w("| Run | Workload | Span | p50 / p95 / max (ms) | Samples | Failed | Peak RSS p50 (MiB) | PSS / private p50 (MiB) | Contention | Verdict |")
-        w("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        w("| Run | Workload | Process | Span | p50 / p95 / max (ms) | Samples | Failed | Peak RSS p50 (MiB) | PSS / private p50 (MiB) | Contention | Verdict |")
+        w("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for f in fresh:
             for i, span in enumerate(f["spans"]):
                 d = span["ms"]
                 first = i == 0
                 w(f"| {f['run'] if first else ''} | {'`' + f['workload'] + '`' if first else ''} | "
+                  f"{f['process'] if first else ''} | "
                   f"{span['from']} → {span['to']} | {d['p50']:.1f} / {d['p95']:.1f} / {d['max']:.1f} | {d['samples']} | "
                   f"{f['failures'] if first else ''} | {f'{f['peakResidentMiB']['p50']:.1f}' if first else ''} | "
                   f"{f'{f['privateMiB']['p50']:.1f}' if first else ''} | "
