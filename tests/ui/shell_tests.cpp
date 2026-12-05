@@ -22871,7 +22871,8 @@ private slots:
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
         QCOMPARE(settings.integer("video.ffms2Seeking"), 2);
-        QCOMPARE(dialogItem("settingsDialog", "setting_video.ffms2Seeking")->property("currentIndex").toInt(), 2);
+        QVERIFY(!dialogItem("settingsDialog", "setting_video.ffms2Seeking"));
+        QVERIFY(!dialogItem("settingsDialog", "setting_video.gpuConversion"));
         QCOMPARE(dialogItem("settingsDialog", "setting_autosave.maxFiles")->property("value").toInt(), 3);
         QCOMPARE(dialogItem("settingsDialog", "setting_program.tabTextMaxChars")->property("value").toInt(), 40);
         QCOMPARE(dialogItem("settingsDialog", "setting_video.zoomPercent")->property("text").toString(), QStringLiteral("200"));
@@ -23043,8 +23044,6 @@ private slots:
               {"video.subtitleProvider", nullptr},
               {"video.previewSubtitlesAt", nullptr},
               {"video.disableLiveEditing", "Turn off the edits preview"},
-              {"video.ffms2Seeking", nullptr},
-              {"video.gpuConversion", "Convert video colours on the GPU"},
               {"video.acceptedAudioStream", nullptr},
               {"video.zoomModel", nullptr},
               {"video.scrollAction", nullptr},
@@ -24082,7 +24081,6 @@ private slots:
         answerSettingsQuestion("reset");
         QTRY_COMPARE(settings.integer("updater.nextCheck"), 0);
         QCOMPARE(settingsValues(dialog).value(QStringLiteral("automation.loadingMethod")).toInt(), -1);
-        QCOMPARE(dialogItem("settingsDialog", "setting_video.ffms2Seeking")->property("currentIndex").toInt(), 2);
         QCOMPARE(dialogItem("settingsDialog", "setting_audio.inactiveLinesDisplayMode")->property("currentIndex").toInt(), -1);
         QCOMPARE(dialogItem("settingsDialog", "setting_program.tabTextMaxChars")->property("value").toInt(), 20);
         QCOMPARE(dialogItem("settingsDialog", "setting_video.zoomPercent")->property("text").toString(), QStringLiteral("200"));

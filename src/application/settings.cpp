@@ -85,7 +85,7 @@ std::vector<SettingDefinition> &definitions()
         {"audio.leadOutValue", "AUDIO_LEAD_OUT_VALUE", Int, Profile, Mapped, true, std::int64_t{300}},
         {"audio.lineBoundariesThickness", "AUDIO_LINE_BOUNDARIES_THICKNESS", Int, Profile, Mapped, true, std::int64_t{2}},
         {"audio.link", "AUDIO_LINK", Bool, Profile, Mapped, true, false},
-        {"audio.lockScrollOnCursor", "AUDIO_LOCK_SCROLL_ON_CURSOR", Bool, Profile, Unresolved, true, false},
+        {"audio.lockScrollOnCursor", "AUDIO_LOCK_SCROLL_ON_CURSOR", Bool, Profile, Mapped, true, true},
         {"audio.markPlayTime", "AUDIO_MARK_PLAY_TIME", Int, Profile, Mapped, true, std::int64_t{1000}},
         {"audio.mergeEveryNWithSyllable", "AUDIO_MERGE_EVERY_N_WITH_SYLLABLE", Bool, Profile, Mapped, true, false},
         {"audio.nextLineOnCommit", "AUDIO_NEXT_LINE_ON_COMMIT", Bool, Profile, Mapped, true, true},
