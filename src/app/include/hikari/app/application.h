@@ -7,6 +7,7 @@
 #include "hikari/app/ai_plugins.h"
 #include "hikari/app/ai_scripts.h"
 #include "hikari/app/api_host.h"
+#include "hikari/app/attachment_files.h"
 #include "hikari/app/automation_hotkeys_controller.h"
 #include "hikari/app/settings_import_controller.h"
 #include "hikari/app/settings_import_store.h"
@@ -26,6 +27,7 @@
 #include "hikari/app/qc_notes_controller.h"
 #include "hikari/app/problems_controller.h"
 #include "hikari/app/reading_problems.h"
+#include "hikari/app/effects_problems.h"
 #include "hikari/app/font_collector_controller.h"
 #include "hikari/app/font_catalogs_controller.h"
 #include "hikari/app/matroska_controller.h"
@@ -142,6 +144,7 @@ class Application : public QObject {
     Q_OBJECT
 signals:
     void sideBarsRestored(int shellWindow);
+    void shellWindowRaiseRequested(int shellWindow);
     void closeFinished(bool done, const QString &problem);
     // A changed program font closed the Select dialog.
     void selectLinesDestroyed();
@@ -212,6 +215,8 @@ public:
         bool autoload = false;
         // The first start marks Getting started due.
         bool gettingStarted = false;
+        // Plugins and the MCP server start once shell window 0 has loaded, for a main window built in slices.
+        bool startServicesAfterMainWindow = false;
         // Aegisub 3.5's questions and warnings about the YCbCr Matrix and LayoutRes when a video opens.
         bool askVideoProperties = false;
         // Empty: in memory only.
@@ -1576,6 +1581,7 @@ private:
     application::RowMarks m_rowMarks;
     application::Problems m_problems;
     ReadingProblems m_readingProblems{m_problems};
+    EffectsProblems m_effectsProblems{m_problems};
     std::unique_ptr<backends::GitReader> m_git;
     std::unique_ptr<ApiHost> m_apiHost;
     std::unique_ptr<AiFeatures> m_ai;
@@ -1748,6 +1754,9 @@ private:
     std::vector<std::pair<std::shared_ptr<const std::vector<std::byte>>, std::vector<std::string>>> m_leasedFontNames;
     ui::GdiFontLeases m_gdiFonts;
     bool runFilter(const std::function<std::expected<void, application::CommandRefusal>(application::EditSession &)> &command);
+    bool bringTabForward(application::DocumentId tab);
+    bool attachFonts(application::DocumentId tab, const std::vector<AttachmentFile> &files);
+    bool attach(core::AttachmentKind kind, const std::vector<AttachmentFile> &files, bool replaceSameName);
     std::uint64_t m_seenGroupBreaks = 0;
     std::unique_ptr<application::RecoveryStore> m_recovery;
     std::unique_ptr<application::RecoveryStore> m_earlierSaves;
@@ -1798,6 +1807,7 @@ private:
     std::optional<int> m_closingWindow;
     std::optional<int> m_closeApproved;
     bool m_firstWindowHidden = false;
+    bool m_servicesAwaitMainWindow = false;
     QList<QPointer<QWindow>> m_hiddenFloating;
     int m_lastUsedWindow = 0;
     std::optional<application::StagedOpen> m_pendingOpen;
@@ -1839,7 +1849,7 @@ private:
     void restartSpellChecker();
     void spellingRefresh();
     std::optional<std::u16string> editorRaw(int role) const;
-    void syncReadingProblems();
+    void syncBuiltInProblems();
     std::optional<std::u16string> windowLineRaw(int shellWindow, int role) const;
     QVariantMap spellCheckState(int shellWindow, bool changed, const QString &problem = {});
     bool spellingTurnedOff(int shellWindow) const;

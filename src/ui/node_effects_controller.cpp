@@ -5,7 +5,6 @@
 #include "template_editor_controller.h"
 
 #include "hikari/application/node_graph_editing.h"
-#include "hikari/application/node_graph_library.h"
 #include "hikari/application/plugin_content.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/template_preview.h"
@@ -14,10 +13,13 @@
 #include <QCoreApplication>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QPointF>
+#include <QHash>
 #include <QSet>
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -229,7 +231,6 @@ QString stripped(std::u8string_view text)
     return out;
 }
 
-constexpr const char *kRandom = "math.random";
 constexpr const char *kLua = "lua.code";
 constexpr const char *kGroup = "groups.group";
 constexpr int kRecentCount = 5;
@@ -244,10 +245,22 @@ NodeEffectsController::NodeEffectsController(QObject *parent) : QObject(parent)
     m_commitTimer.setSingleShot(true);
     m_commitTimer.setInterval(800);
     connect(&m_commitTimer, &QTimer::timeout, this, &NodeEffectsController::commit);
+    m_applyingTick.setInterval(100);
+    connect(&m_applyingTick, &QTimer::timeout, this, &NodeEffectsController::applyingChanged);
     watchClipboard();
 }
 
-NodeEffectsController::~NodeEffectsController() = default;
+NodeEffectsController::~NodeEffectsController()
+{
+    stopPreview();
+    stopApplying();
+}
+
+void NodeEffectsController::setMeasure(application::TextMeasurePort *measure)
+{
+    stopPreview();
+    m_measure = measure;
+}
 
 void NodeEffectsController::setSessionSource(SessionSource source)
 {
@@ -265,6 +278,7 @@ void NodeEffectsController::retranslate()
 void NodeEffectsController::setLuaNodes(LuaNodesSource source)
 {
     m_luaNodes = std::move(source);
+    m_checkedMoveExpr.reset();
 }
 
 void NodeEffectsController::shareTrustWith(TemplateEditorController *editor)
@@ -296,6 +310,22 @@ void NodeEffectsController::setDelays(int previewMs, int commitMs)
     m_commitTimer.setInterval(commitMs);
 }
 
+void NodeEffectsController::setVideoFps(VideoFpsSource source)
+{
+    m_videoFps = std::move(source);
+    m_lastVideoFps = m_videoFps ? m_videoFps() : 0.0;
+    emit inspectorChanged();
+}
+
+void NodeEffectsController::videoFpsChanged()
+{
+    const double fps = m_videoFps ? m_videoFps() : 0.0;
+    if (fps == m_lastVideoFps)
+        return;
+    m_lastVideoFps = fps;
+    emit inspectorChanged();
+}
+
 application::EditSession *NodeEffectsController::session() const
 {
     return m_sessionSource ? m_sessionSource() : nullptr;
@@ -323,10 +353,18 @@ void NodeEffectsController::setShown(bool shown)
     if (m_shown == shown)
         return;
     m_shown = shown;
-    if (!shown)
+    if (!shown) {
         commit();
-    else
+        cancelPreview();
+        m_previewPending = false;
+        m_previewTimer.stop();
+        m_compareHeld = false;
+        setComparingSource(false);
+    } else {
+        const auto *s = session();
+        m_gridSelection = s ? s->selection().selected : std::set<core::LineId>{};
         refresh();
+    }
     emit changed();
     emit previewChanged();
     schedulePreview();
@@ -337,6 +375,10 @@ void NodeEffectsController::refresh()
     const auto *s = session();
     if (s != m_seenSession) {
         dropPending();
+        cancelPreview();
+        m_previewPending = false;
+        m_compareHeld = false;
+        setComparingSource(false);
         m_seenSession = s;
         m_seenRevision = 0;
         m_current.reset();
@@ -468,50 +510,24 @@ void NodeEffectsController::reload()
 void NodeEffectsController::updateSources()
 {
     m_sources.clear();
-    const core::Document *doc = document();
-    const application::DocumentGraph *g = currentGraph();
-    if (doc && g && typesetting()) {
-        std::optional<core::LineId> last;
-        for (const core::LineRecord *l : doc->lines()) {
-            if (application::isGeneratedBy(*l, g->name)) {
-                const auto owner = l->generatedFrom.value != 0 ? std::optional(l->generatedFrom) : last;
-                if (owner && std::ranges::find(m_sources, *owner) == m_sources.end())
-                    m_sources.push_back(*owner);
-                continue;
-            }
-            last = application::isTypesettingSource(*l) ? std::optional(l->id) : std::nullopt;
-            if (last && m_targets.contains(l->id) && std::ranges::find(m_sources, l->id) == m_sources.end())
+    m_candidates.clear();
+    if (document() && currentGraph()) {
+        const Choice &c = resolvedChoice();
+        for (const core::LineRecord *l : candidateLines()) {
+            m_candidates.push_back(l->id);
+            if (c.lines.contains(l->id) == typesetting())
                 m_sources.push_back(l->id);
         }
-        std::ranges::sort(m_sources, {}, [&](core::LineId id) {
-            const auto lines = doc->lines();
-            return std::ranges::find_if(lines, [&](const core::LineRecord *l) { return l->id == id; }) - lines.begin();
-        });
-    } else if (doc && g) {
-        for (const core::LineRecord *l : doc->lines())
-            if (application::isKaraokeLine(*l) && ((m_graph && m_graph->allStyles) || l->style == g->style))
-                m_sources.push_back(l->id);
     }
-    if (!m_source || std::ranges::find(m_sources, *m_source) == m_sources.end())
+    if (!m_source || std::ranges::find(m_candidates, *m_source) == m_candidates.end())
         m_source = m_sources.empty() ? activeSource() : std::optional(m_sources.front());
     followActiveLine();
-    std::erase_if(m_sourceSelection, [&](core::LineId id) { return std::ranges::find(m_sources, id) == m_sources.end(); });
-    if (m_selectEveryTarget && typesetting() && !m_sources.empty()) {
-        m_selectEveryTarget = false;
-        if (m_sourceSelection.empty())
-            m_sourceSelection.insert(m_sources.begin(), m_sources.end());
-    }
-}
-
-void NodeEffectsController::selectEveryTarget()
-{
-    m_selectEveryTarget = true;
-    updateSources();
+    const std::set<core::LineId> candidates(m_candidates.begin(), m_candidates.end());
+    std::erase_if(m_sourceSelection, [&](core::LineId id) { return !candidates.contains(id); });
 }
 
 void NodeEffectsController::setTargetLines(std::set<core::LineId> lines)
 {
-    m_targets = std::move(lines);
     m_sourceSelection.clear();
     m_seenActive.reset();
     refresh();
@@ -521,8 +537,10 @@ void NodeEffectsController::setTargetLines(std::set<core::LineId> lines)
                 setCurrent(g.line.value);
                 break;
             }
-    updateSources();
-    selectEveryTarget();
+    if (typesetting())
+        changeChoice([&](std::set<core::LineId> &chosen) { chosen.insert(lines.begin(), lines.end()); });
+    else
+        m_targets = std::move(lines);
     emit changed();
     schedulePreview();
 }
@@ -549,9 +567,11 @@ void NodeEffectsController::setCurrent(qulonglong id)
     m_path.clear();
     m_selection.clear();
     m_seenActive.reset();
+    dismissExportNotice();
+    m_compareHeld = false;
+    setComparingSource(false);
     emit selectionChanged();
     reload();
-    selectEveryTarget();
 }
 
 QString NodeEffectsController::name() const
@@ -591,9 +611,18 @@ QVariantList NodeEffectsController::nodes() const
     const std::optional<NodeGraph> v = view();
     if (!v)
         return out;
-    QSet<QString> broken;
-    for (const QVariant &p : problems())
-        broken.insert(p.toMap().value(QStringLiteral("viewNode")).toString());
+    const auto rank = [](const QString &s) {
+        return s == QStringLiteral("error") ? 3 : s == QStringLiteral("info") ? 1 : 2;
+    };
+    QHash<QString, QString> problemSeverity;
+    for (const QVariant &p : problems()) {
+        const QVariantMap row = p.toMap();
+        const QString nodeId = row.value(QStringLiteral("viewNode")).toString();
+        const QString raw = row.value(QStringLiteral("severity")).toString();
+        const QString sev = raw.isEmpty() ? QStringLiteral("warning") : raw;
+        if (!problemSeverity.contains(nodeId) || rank(sev) > rank(problemSeverity.value(nodeId)))
+            problemSeverity.insert(nodeId, sev);
+    }
     for (const GraphNode &n : v->nodes) {
         const application::NodeSpec *spec = application::nodeSpec(n.type);
         const auto ports = application::nodePorts(n);
@@ -601,7 +630,11 @@ QVariantList NodeEffectsController::nodes() const
         if (ports) {
             for (const application::PortSpec &p : ports->inputs) {
                 const bool wired = feeding(*v, n.id, p.name).has_value();
-                const bool hasField = spec && application::fieldSpec(*spec, p.name);
+                if (!wired && !application::readsInput(n, p.name))
+                    continue;
+                const application::FieldSpec *field = spec ? application::fieldSpec(*spec, p.name) : nullptr;
+                const bool hasField = field != nullptr;
+                const bool shown = hasField && std::ranges::contains(n.shown, p.name);
                 inputs << QVariantMap{{QStringLiteral("name"), qstr(p.name)},
                                       {QStringLiteral("type"), qstr(application::portTypeName(p.type))},
                                       {QStringLiteral("typeTitle"), portTypeTitle(p.type)},
@@ -611,7 +644,10 @@ QVariantList NodeEffectsController::nodes() const
                                       {QStringLiteral("changed"), hasField && n.fields.find(p.name) != nullptr},
                                       {QStringLiteral("fallback"),
                                        hasField ? constantText(application::nodeField(GraphNode{n.id, n.type}, p.name))
-                                                : QString()}};
+                                                : QString()},
+                                      {QStringLiteral("hasField"), hasField},
+                                      {QStringLiteral("shown"), shown},
+                                      {QStringLiteral("field"), shown && !wired ? shownFieldRow(*v, n, *field) : QVariantMap()}};
             }
             for (const application::PortSpec &p : ports->outputs)
                 outputs << QVariantMap{{QStringLiteral("name"), qstr(p.name)},
@@ -634,37 +670,45 @@ QVariantList NodeEffectsController::nodes() const
             }
         }
         QVariantList fieldRows;
-        if (spec)
-            for (const application::FieldSpec &f : spec->fields) {
-                using enum application::FieldKind;
-                const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const application::PortSpec &p) {
-                    return p.name == f.name;
-                });
-                if (isPort || f.kind == Graph || f.kind == Ports || (n.type == kLua && f.name == "code") ||
-                    (n.type == "tags.tag" && f.name == "tag"))
-                    continue;
-                const Json value = application::nodeField(n, f.name);
-                fieldRows << QVariantMap{{QStringLiteral("name"), qstr(f.name)},
-                                         {QStringLiteral("kind"), kindName(f.kind)},
-                                         {QStringLiteral("text"), constantText(value)},
-                                         {QStringLiteral("value"), variantOf(value)}};
+        for (const application::FieldSpec *f : application::cardFields(n)) {
+            const Json value = application::nodeField(n, f->name);
+            QString text = constantText(value);
+            if (n.type == "tags.tags" && f->name == "tags" && value.isArray()) {
+                QStringList names;
+                for (const Json &row : value.asArray())
+                    if (const Json *tag = row.isObject() ? row.find("tag") : nullptr; tag && tag->isString())
+                        names << QLatin1Char('\\') + qstr(tag->asString());
+                text = names.join(QStringLiteral(" "));
             }
+            fieldRows << QVariantMap{{QStringLiteral("name"), qstr(f->name)},
+                                     {QStringLiteral("kind"), kindName(f->kind)},
+                                     {QStringLiteral("text"), text},
+                                     {QStringLiteral("value"), variantOf(value)}};
+        }
         QString title = nodeTitle(n.type);
         if (n.type == "tags.tag")
             title += QStringLiteral(" \\") + constantText(application::nodeField(n, "tag"));
         const auto [x, y] = n.at.value_or(std::pair(0.0, 0.0));
+        const QString sev = problemSeverity.value(qstr(n.id));
         out << QVariantMap{{QStringLiteral("id"), qstr(n.id)},
                            {QStringLiteral("type"), qstr(n.type)},
                            {QStringLiteral("title"), title},
                            {QStringLiteral("fields"), fieldRows},
-                           {QStringLiteral("code"), n.type == kLua ? constantText(application::nodeField(n, "code")) : QString()},
+                           {QStringLiteral("code"), n.type == kLua
+                                                        ? constantText(application::nodeField(n, "code"))
+                                                        : application::isLuaNode(n)
+                                                              ? constantText(application::nodeField(n, "path_expression"))
+                                                              : QString()},
                            {QStringLiteral("known"), spec != nullptr},
                            {QStringLiteral("group"), n.type == kGroup},
-                           {QStringLiteral("lua"), n.type == kLua},
+                           {QStringLiteral("lua"), application::isLuaNode(n)},
                            {QStringLiteral("folds"), application::foldsUnwiredOutputs(n)},
                            {QStringLiteral("x"), x},
                            {QStringLiteral("y"), y},
-                           {QStringLiteral("problem"), broken.contains(qstr(n.id))},
+                           {QStringLiteral("problem"), !sev.isEmpty()},
+                           {QStringLiteral("problemSeverity"), sev},
+                           {QStringLiteral("bypass"), n.bypass},
+                           {QStringLiteral("collapsed"), n.collapsed},
                            {QStringLiteral("inputs"), inputs},
                            {QStringLiteral("outputs"), outputs}};
     }
@@ -684,15 +728,18 @@ QVariantList NodeEffectsController::wires() const
                 for (const application::PortSpec &p : ports->outputs)
                     if (p.name == w.from.port)
                         type = qstr(application::portTypeName(p.type));
+        QVariantList via;
+        for (const auto &[x, y] : w.via)
+            via << QPointF(x, y);
         out << QVariantMap{{QStringLiteral("fromNode"), qstr(w.from.node)}, {QStringLiteral("fromPort"), qstr(w.from.port)},
                            {QStringLiteral("toNode"), qstr(w.to.node)},     {QStringLiteral("toPort"), qstr(w.to.port)},
-                           {QStringLiteral("type"), type}};
+                           {QStringLiteral("type"), type},                  {QStringLiteral("via"), via}};
     }
     return out;
 }
 
 QVariantMap NodeEffectsController::problemRow(const std::string &node, const std::string &port,
-                                              const std::string &message) const
+                                              const std::string &message, const QString &severity) const
 {
     std::string prefix;
     for (const std::string &id : m_path)
@@ -705,7 +752,8 @@ QVariantMap NodeEffectsController::problemRow(const std::string &node, const std
     return {{QStringLiteral("node"), qstr(node)},
             {QStringLiteral("viewNode"), viewNode},
             {QStringLiteral("port"), qstr(port)},
-            {QStringLiteral("message"), qstr(message)}};
+            {QStringLiteral("message"), qstr(message)},
+            {QStringLiteral("severity"), severity}};
 }
 
 QVariantList NodeEffectsController::problems() const
@@ -713,15 +761,26 @@ QVariantList NodeEffectsController::problems() const
     QVariantList out;
     if (!m_graph)
         return out;
-    const auto add = [&](const std::string &node, const std::string &port, const std::string &message) {
-        out << problemRow(node, port, message);
+    const auto add = [&](const std::string &node, const std::string &port, const std::string &message,
+                         const QString &severity) {
+        out << problemRow(node, port, message, severity);
     };
     const std::vector<application::GraphProblem> found = application::validateGraph(*m_graph);
     for (const application::GraphProblem &p : found)
-        add(p.node, p.port, p.message);
-    if (found.empty())
+        add(p.node, p.port, p.message, QStringLiteral("error"));
+    if (found.empty()) {
+        const auto severityName = [](application::ProblemSeverity s) {
+            switch (s) {
+            case application::ProblemSeverity::Error: return QStringLiteral("error");
+            case application::ProblemSeverity::Warning: return QStringLiteral("warning");
+            case application::ProblemSeverity::Info:
+            case application::ProblemSeverity::Hint: return QStringLiteral("info");
+            }
+            return QStringLiteral("warning");
+        };
         for (const application::NodeEffectProblem &p : m_runProblems)
-            add(p.node, {}, p.message);
+            add(p.node, {}, p.message, m_runFailed ? QStringLiteral("error") : severityName(p.severity));
+    }
     return out;
 }
 
@@ -802,8 +861,8 @@ QVariantMap NodeEffectsController::inspector() const
             {QStringLiteral("known"), spec != nullptr},
             {QStringLiteral("category"), spec ? nodeCategoryTitle(spec->category) : QString()},
             {QStringLiteral("group"), n->type == kGroup},
-            {QStringLiteral("lua"), n->type == kLua},
-            {QStringLiteral("random"), n->type == kRandom},
+            {QStringLiteral("lua"), application::isLuaNode(*n)},
+            {QStringLiteral("random"), spec && application::fieldSpec(*spec, "seed") != nullptr},
             {QStringLiteral("graphSeed"), m_graph ? qint64(m_graph->seed) : 0},
             {QStringLiteral("fields"), fields},
             {QStringLiteral("inputs"), inputs},
@@ -818,8 +877,11 @@ QVariantList NodeEffectsController::catalogue()
 {
     QVariantList out;
     std::vector<application::NodeSpec> specs = application::nodeCatalogue();
-    for (application::PluginNode &plugin : application::pluginNodes())
+    QHash<QString, QString> pluginNames;
+    for (application::PluginNode &plugin : application::pluginNodes()) {
+        pluginNames.insert(qstr(plugin.spec.id), qstr(plugin.pluginName));
         specs.push_back(std::move(plugin.spec));
+    }
     for (const application::NodeSpec &spec : specs)
         out << QVariantMap{{QStringLiteral("type"), qstr(spec.id)},
                            {QStringLiteral("title"), nodeTitle(spec.id)},
@@ -829,7 +891,8 @@ QVariantList NodeEffectsController::catalogue()
                            {QStringLiteral("inputs"), portsList(spec.inputs)},
                            {QStringLiteral("outputs"), portsList(spec.outputs)},
                            {QStringLiteral("insideGroups"), spec.id == "groups.input" || spec.id == "groups.output"},
-                           {QStringLiteral("lua"), spec.id == kLua}};
+                           {QStringLiteral("lua"), spec.id == kLua},
+                           {QStringLiteral("plugin"), pluginNames.value(qstr(spec.id))}};
     return out;
 }
 
@@ -891,15 +954,6 @@ QVariantList NodeEffectsController::typesettingPresets()
     return out;
 }
 
-QStringList NodeEffectsController::library() const
-{
-    QStringList out;
-    if (!m_libraryFolder.empty())
-        for (const std::u8string &name : application::NodeGraphLibrary(m_libraryFolder).names())
-            out << qstr(name);
-    return out;
-}
-
 QVariantList NodeEffectsController::pluginLibrary()
 {
     QVariantList out;
@@ -922,12 +976,17 @@ QVariantList NodeEffectsController::sources() const
     const core::Document *doc = document();
     if (!doc)
         return out;
+    const std::set<core::LineId> candidates(m_candidates.begin(), m_candidates.end()),
+        chosen(m_sources.begin(), m_sources.end());
     const auto lines = doc->lines();
+    out.reserve(qsizetype(candidates.size()));
     for (std::size_t row = 0; row < lines.size(); ++row) {
         const core::LineRecord *l = lines[row];
-        if (std::ranges::find(m_sources, l->id) == m_sources.end())
+        if (!candidates.contains(l->id))
             continue;
         out << QVariantMap{{QStringLiteral("line"), qulonglong(l->id.value)},
+                           {QStringLiteral("chosen"), chosen.contains(l->id)},
+                           {QStringLiteral("actor"), qstr(l->actor)},
                            {QStringLiteral("number"), int(row) + 1},
                            {QStringLiteral("text"), stripped(l->text)},
                            {QStringLiteral("style"), qstr(l->style)},
@@ -940,7 +999,7 @@ QVariantList NodeEffectsController::sources() const
 
 void NodeEffectsController::setSource(qulonglong id)
 {
-    if (source() == id || std::ranges::none_of(m_sources, [&](core::LineId l) { return l.value == id; }))
+    if (source() == id || std::ranges::none_of(m_candidates, [&](core::LineId l) { return l.value == id; }))
         return;
     m_source = core::LineId{id};
     emit changed();
@@ -960,7 +1019,7 @@ void NodeEffectsController::setSourceSelection(const QVariantList &ids)
 {
     std::set<core::LineId> chosen;
     for (const QVariant &v : ids)
-        if (const core::LineId id{v.toULongLong()}; std::ranges::find(m_sources, id) != m_sources.end())
+        if (const core::LineId id{v.toULongLong()}; std::ranges::find(m_candidates, id) != m_candidates.end())
             chosen.insert(id);
     if (chosen == m_sourceSelection)
         return;
@@ -1017,6 +1076,10 @@ void NodeEffectsController::setPreviewOnVideo(bool on)
     if (m_previewOnVideo == on)
         return;
     m_previewOnVideo = on;
+    if (!on) {
+        m_compareHeld = false;
+        setComparingSource(false);
+    }
     emit changed();
     emit previewChanged();
     emit videoChanged();
@@ -1025,6 +1088,79 @@ void NodeEffectsController::setPreviewOnVideo(bool on)
 bool NodeEffectsController::videoPreview() const
 {
     return m_shown && m_previewOnVideo && m_preview && m_source && trusted();
+}
+
+qint64 NodeEffectsController::compareNowMs() const
+{
+    if (m_compareClock)
+        return m_compareClock();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void NodeEffectsController::setComparingSource(bool on)
+{
+    const bool next = on && videoPreview();
+    if (m_comparingSource == next)
+        return;
+    m_comparingSource = next;
+    emit compareChanged();
+    emit previewChanged();
+    emit videoChanged();
+}
+
+void NodeEffectsController::compareKeyPressed(bool autoRepeat)
+{
+    if (autoRepeat || m_compareHeld || !videoPreview())
+        return;
+    m_compareHeld = true;
+    m_compareWasOn = m_comparingSource;
+    m_comparePressedMs = compareNowMs();
+    setComparingSource(true);
+}
+
+void NodeEffectsController::compareKeyReleased(bool autoRepeat)
+{
+    if (autoRepeat || !m_compareHeld)
+        return;
+    m_compareHeld = false;
+    constexpr qint64 kCompareHoldMs = 300;
+    const bool held = compareNowMs() - m_comparePressedMs >= kCompareHoldMs;
+    setComparingSource(held ? false : !m_compareWasOn);
+}
+
+void NodeEffectsController::cancelCompareHold()
+{
+    if (!m_compareHeld)
+        return;
+    m_compareHeld = false;
+    setComparingSource(m_compareWasOn);
+}
+
+void NodeEffectsController::videoTimeChanged(qint64 ms)
+{
+    if (!m_shown || !m_previewOnVideo || !m_graph || m_sources.empty())
+        return;
+    const core::Document *doc = document();
+    if (!doc)
+        return;
+    const core::DocumentTime at(ms * 1000);
+    std::optional<core::LineId> found;
+    for (const core::LineRecord *l : doc->lines())
+        if (l->start.value <= at && at < l->end.value &&
+            std::ranges::find(m_sources, l->id) != m_sources.end()) {
+            found = l->id;
+            break;
+        }
+    if (!found || found == m_source)
+        return;
+    m_source = *found;
+    emit changed();
+    emit previewChanged();
+    cancelPreview();
+    m_previewTimer.stop();
+    runPreview();
 }
 
 QSize NodeEffectsController::previewResolution() const
@@ -1053,7 +1189,7 @@ QString NodeEffectsController::previewBlocked() const
         return QStringLiteral("noSource");
     if (!trusted())
         return QStringLiteral("untrusted");
-    if (!m_preview && (!m_runProblems.empty() || !application::validateGraph(*m_graph).empty()))
+    if (!m_preview && (hasRunErrors() || !application::validateGraph(*m_graph).empty()))
         return QStringLiteral("problems");
     if (m_sources.empty())
         return QStringLiteral("noSource");
@@ -1066,6 +1202,12 @@ std::optional<core::Document> NodeEffectsController::videoDocument(const core::D
         return std::nullopt;
     core::Document out = doc;
     std::int64_t from = std::numeric_limits<std::int64_t>::max(), to = std::numeric_limits<std::int64_t>::min();
+    for (const core::LineRecord *l : doc.lines())
+        if (l->id == *m_source) {
+            from = std::min<std::int64_t>(from, l->start.value.microseconds() / 1000);
+            to = std::max<std::int64_t>(to, l->end.value.microseconds() / 1000);
+            break;
+        }
     for (const core::LineRecord &l : m_preview->lines) {
         from = std::min<std::int64_t>(from, l.start.value.microseconds() / 1000);
         to = std::max<std::int64_t>(to, l.end.value.microseconds() / 1000);
@@ -1078,6 +1220,10 @@ std::optional<core::Document> NodeEffectsController::videoDocument(const core::D
             return l.generatedFrom == *m_source;
         return l.start.value.microseconds() / 1000 < to && l.end.value.microseconds() / 1000 > from;
     });
+    if (m_comparingSource) {
+        out.editLine(*m_source, [](core::LineRecord &line) { line.comment = false; });
+        return out;
+    }
     for (const core::LineId id : m_preview->applied)
         out.editLine(id, [](core::LineRecord &line) { line.comment = true; });
     if (m_preview->resolution)
@@ -1094,7 +1240,7 @@ bool NodeEffectsController::hasLua() const
     if (!m_graph)
         return false;
     const auto flat = application::flattenGraph(*m_graph);
-    return flat && std::ranges::any_of(flat->nodes, [](const GraphNode &n) { return n.type == kLua; });
+    return flat && std::ranges::any_of(flat->nodes, [](const GraphNode &n) { return application::isLuaNode(n); });
 }
 
 bool NodeEffectsController::hasPluginNodes() const
@@ -1133,8 +1279,7 @@ bool NodeEffectsController::editKeepingTrust(const std::function<bool()> &edit)
 
 bool NodeEffectsController::canApply() const
 {
-    return m_editable && m_graph && !m_newerFormat && !m_sources.empty() && trusted() &&
-           application::validateGraph(*m_graph).empty();
+    return !m_sources.empty() && canRun() && !m_applying;
 }
 
 bool NodeEffectsController::canApplySelected() const
@@ -1159,46 +1304,114 @@ application::NodeEffectOptions NodeEffectsController::options() const
     return o;
 }
 
+void NodeEffectsController::cancelPreview()
+{
+    ++m_previewGeneration;
+    if (m_previewJob)
+        m_previewJob->progress.stop = true;
+}
+
+void NodeEffectsController::stopPreview()
+{
+    cancelPreview();
+    m_previewPending = false;
+    m_previewTimer.stop();
+    if (m_previewThread.joinable())
+        m_previewThread.join();
+    m_previewJob.reset();
+}
+
 void NodeEffectsController::schedulePreview()
 {
+    cancelPreview();
     if (m_shown)
         m_previewTimer.start();
 }
 
 void NodeEffectsController::runPreview()
 {
+    if (m_applying)
+        return;
     const core::Document *doc = document();
     const application::DocumentGraph *g = currentGraph();
     if (!m_shown || !doc || !g || !m_graph || !m_source) {
+        cancelPreview();
+        m_previewPending = false;
         const bool had = m_preview.has_value();
         m_preview.reset();
         m_trace = {};
         m_runProblems.clear();
+        m_runFailed = false;
+        m_compareHeld = false;
+        setComparingSource(false);
         emit previewChanged();
         if (had)
             emit videoChanged();
         return;
     }
+    if (m_previewJob) {
+        cancelPreview();
+        m_previewPending = true;
+        return;
+    }
+    auto job = std::make_shared<PreviewJob>();
+    job->generation = ++m_previewGeneration;
+    m_previewJob = job;
+    m_previewPending = false;
     application::NodeEffectOptions o = options();
     o.sources = std::set<core::LineId>{*m_source};
     o.threads = 1;
-    application::NodeEffectRun run = application::runNodeEffect(*doc, g->name, g->style, *m_graph, o);
-    m_runProblems = run.problems;
-    if (run.ran && run.ok()) {
-        o.cache = nullptr;
-        m_trace = {};
-        o.trace = &m_trace;
-        application::runNodeEffect(*doc, g->name, g->style, *m_graph, o);
-        m_previewSeconds = run.seconds;
-        m_preview = std::move(run);
-        m_previewKept = false;
-    } else {
-        m_previewKept = m_preview.has_value();
+    m_previewThread = std::jthread([this, job, document = *doc, name = g->name, style = g->style,
+                                    graph = *m_graph, o = std::move(o)]() mutable {
+        o.progress = &job->progress;
+        application::NodeEffectRun run = application::runNodeEffect(document, name, style, graph, o);
+        application::NodeValueTrace trace;
+        if (!job->progress.stop && run.ran && !run.hasErrors()) {
+            o.cache = nullptr;
+            o.trace = &trace;
+            application::runNodeEffect(document, name, style, graph, o);
+        }
+        QMetaObject::invokeMethod(
+            this, [this, job, run = std::move(run), trace = std::move(trace)]() mutable {
+                finishPreview(*job, std::move(run), std::move(trace));
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void NodeEffectsController::finishPreview(const PreviewJob &job, application::NodeEffectRun run,
+                                          application::NodeValueTrace trace)
+{
+    if (m_previewJob.get() == &job)
+        m_previewJob.reset();
+    const bool stale = job.generation != m_previewGeneration || job.progress.stop || m_applying || !m_shown;
+    if (!stale) {
+        const bool runFailed = !run.ran;
+        const bool problemsChanged = m_runProblems != run.problems || m_runFailed != runFailed;
+        m_runProblems = std::move(run.problems);
+        m_runFailed = runFailed;
+        if (run.ran && !hasRunErrors()) {
+            m_trace = std::move(trace);
+            m_previewSeconds = run.seconds;
+            m_preview = std::move(run);
+            m_previewKept = false;
+        } else {
+            m_previewKept = m_preview.has_value();
+            if (!m_preview) {
+                m_compareHeld = false;
+                setComparingSource(false);
+            }
+        }
+        emit previewChanged();
+        if (problemsChanged) {
+            emit graphChanged();
+            emit changed();
+        }
+        emit inspectorChanged();
+        emit videoChanged();
     }
-    emit previewChanged();
-    emit graphChanged();
-    emit inspectorChanged();
-    emit videoChanged();
+    if (std::exchange(m_previewPending, false) && !m_applying && m_shown)
+        runPreview();
 }
 
 void NodeEffectsController::edit(const NodeGraph &root)
@@ -1242,8 +1455,10 @@ void NodeEffectsController::commit()
     }
     if (!s || !m_current || !m_graph)
         return;
-    if (editKeepingTrust([&] { return application::editGraph(*s, *m_current, *m_graph).has_value(); }))
+    if (editKeepingTrust([&] { return application::editGraph(*s, *m_current, withChoice(*m_graph)).has_value(); })) {
+        m_choices[*m_current].graphText = graphLineText();
         emit documentEdited();
+    }
     m_seenRevision = 0;
     refresh();
 }
@@ -1305,11 +1520,14 @@ void NodeEffectsController::removeSelected()
     std::optional<NodeGraph> v = view();
     if (!v || m_selection.isEmpty())
         return;
+    const int count = int(m_selection.size());
     for (const QString &id : std::as_const(m_selection))
         *v = application::withoutNode(std::move(*v), utf8(id));
     m_selection.clear();
     editView(*v);
+    commit();
     emit selectionChanged();
+    emit confirmed(QCoreApplication::translate("HikariSub.NodeEffects", "Deleted %n node(s)", "", count), true);
 }
 
 QString NodeEffectsController::wireProblem(const QString &fromNode, const QString &fromPort, const QString &toNode,
@@ -1579,22 +1797,19 @@ bool NodeEffectsController::addTypesettingGraph(int index)
             title = p.toMap().value(QStringLiteral("title")).toString();
     const std::u8string name = application::freeGraphName(*doc, wide(title));
     const std::u8string style = defaultStyle(*doc, m_sources, m_sources.empty() ? m_source : std::optional(m_sources.front()));
+    NodeGraph laidOut = application::laidOutGraph(*graph);
+    for (const core::LineRecord *l : doc->lines())
+        if (m_targets.contains(l->id) && application::isTypesettingSource(*l))
+            laidOut.sources.push_back(application::lineRef(*l));
     std::optional<core::LineId> added;
     const bool done = runGraphCommand([&](application::EditSession &s) {
-        const auto line = application::addGraph(s, name, style, application::laidOutGraph(*graph));
+        const auto line = application::addGraph(s, name, style, laidOut);
         added = line ? std::optional(*line) : std::nullopt;
         return added.has_value();
     });
     if (done)
         setCurrent(added->value);
     return done;
-}
-
-bool NodeEffectsController::addFromLibrary(const QString &libraryName)
-{
-    if (m_libraryFolder.empty())
-        return false;
-    return addLibraryGraph(application::NodeGraphLibrary(m_libraryFolder).load(wide(libraryName)), wide(libraryName));
 }
 
 bool NodeEffectsController::addFromPlugin(const QString &file)
@@ -1629,17 +1844,6 @@ bool NodeEffectsController::addLibraryGraph(const std::expected<application::Nod
     if (done)
         setCurrent(added->value);
     return done;
-}
-
-bool NodeEffectsController::saveToLibrary()
-{
-    commit();
-    const application::DocumentGraph *g = currentGraph();
-    if (!g || !m_graph || m_libraryFolder.empty())
-        return false;
-    const bool saved = application::NodeGraphLibrary(m_libraryFolder).save(g->name, *m_graph);
-    emit libraryChanged();
-    return saved;
 }
 
 QString NodeEffectsController::graphNameProblem(const QString &name) const
@@ -1697,6 +1901,14 @@ bool NodeEffectsController::exportKaraOK() const
     return !m_settings || m_settings->text(kExportFormat) != "stock";
 }
 
+void NodeEffectsController::dismissExportNotice()
+{
+    if (m_exportNotice.isEmpty())
+        return;
+    m_exportNotice.clear();
+    emit exportNoticeChanged();
+}
+
 QVariantList NodeEffectsController::exportAsTemplate(bool karaOK)
 {
     if (!m_current)
@@ -1707,16 +1919,33 @@ QVariantList NodeEffectsController::exportAsTemplate(bool karaOK)
     }
     const core::LineId line = *m_current;
     const auto format = karaOK ? application::TemplateFormat::KaraOK : application::TemplateFormat::Stock;
+    const bool trust = trusted();
     std::vector<application::NodeEffectProblem> blockers;
+    std::optional<application::TemplateExportResult> result;
     runGraphCommand([&](application::EditSession &s) {
-        auto exported = application::exportTemplateLines(s, line, format);
-        if (!exported)
+        auto exported = application::exportTemplateLines(s, line, format, trust);
+        if (!exported) {
             blockers = std::move(exported.error());
-        return exported.has_value();
+            return false;
+        }
+        result = *exported;
+        return true;
     });
+    const QString notice =
+        result && result->hasBuild
+            ? //: Shown in the Node effects mode bar after exporting a graph containing a Build node; %n is the number of template lines added
+              QCoreApplication::translate(
+                  "HikariSub.NodeEffects",
+                  "Exported %n template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.",
+                  "", result->lines)
+            : QString();
+    if (m_exportNotice != notice) {
+        m_exportNotice = notice;
+        emit exportNoticeChanged();
+    }
     QVariantList out;
     for (const application::NodeEffectProblem &p : blockers)
-        out << problemRow(p.node, {}, p.message);
+        out << problemRow(p.node, {}, p.message, QStringLiteral("error"));
     return out;
 }
 
@@ -1725,40 +1954,28 @@ bool NodeEffectsController::deleteGraph()
     if (!m_current)
         return false;
     const core::LineId line = *m_current;
+    const QString name = this->name();
+    const core::Document *doc = document();
+    const auto lines = doc ? std::ranges::count_if(doc->lines(), [&](const core::LineRecord *l) {
+        return application::isGeneratedBy(*l, wide(name));
+    }) : 0;
     dropPending();
-    return runGraphCommand([&](application::EditSession &s) { return application::deleteGraph(s, line).has_value(); });
+    if (!runGraphCommand([&](application::EditSession &s) { return application::deleteGraph(s, line).has_value(); }))
+        return false;
+    dismissExportNotice();
+    emit confirmed(lines == 0 ? QCoreApplication::translate("HikariSub.NodeEffects", "Deleted “%1”").arg(name)
+                              : QCoreApplication::translate("HikariSub.NodeEffects", "Deleted “%1” and its %n line(s)", "",
+                                                            int(lines)).arg(name),
+                   true);
+    return true;
 }
 
 bool NodeEffectsController::apply(bool selectedOnly)
 {
     commit();
-    const application::DocumentGraph *g = currentGraph();
-    auto *s = session();
-    if (!s || !g || !m_graph || !(selectedOnly ? canApplySelected() : canApply()))
+    if (!(selectedOnly ? canApplySelected() : canApply()))
         return false;
-    application::NodeEffectOptions o = options();
-    std::optional<application::NodeEffectRun> owners;
-    if (typesetting()) {
-        o.sources = selectedOnly ? m_sourceSelection : std::set<core::LineId>(m_sources.begin(), m_sources.end());
-    } else if (selectedOnly) {
-        owners = application::runNodeEffect(s->document(), g->name, g->style, *m_graph, o);
-        o.sources = m_sourceSelection;
-    }
-    const application::NodeEffectRun run = application::runNodeEffect(s->document(), g->name, g->style, *m_graph, o);
-    if (!run.ran || !run.ok()) {
-        m_lastApply = {{QStringLiteral("failed"), true}};
-        emit changed();
-        return false;
-    }
-    if (!application::applyNodeEffect(*s, run, owners ? &*owners : nullptr))
-        return false;
-    m_lastApply = {{QStringLiteral("lines"), qulonglong(run.lines.size())},
-                   {QStringLiteral("sources"), qulonglong(run.applied.size())},
-                   {QStringLiteral("ms"), run.seconds * 1000}};
-    emit documentEdited();
-    m_seenRevision = 0;
-    refresh();
-    return true;
+    return applyOn(selectedOnly ? m_sourceSelection : std::set<core::LineId>(m_sources.begin(), m_sources.end()));
 }
 
 }

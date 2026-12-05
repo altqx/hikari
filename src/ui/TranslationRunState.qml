@@ -27,19 +27,6 @@ ColumnLayout {
         id: fontSource
         visible: false
     }
-    Rectangle {
-        objectName: "translationRunTrack"
-        visible: runState.running
-        color: Theme.line
-        implicitHeight: 2
-        Layout.fillWidth: true
-        Rectangle {
-            objectName: "translationRunLine"
-            color: Theme.accent
-            height: parent.height
-            width: parent.width * Math.min(1, (runState.bar.progress.done || 0) / Math.max(1, runState.bar.progress.total || 0))
-        }
-    }
     RowLayout {
         objectName: "translationRunRow"
         visible: runState.running
@@ -63,6 +50,14 @@ ColumnLayout {
             flat: true
             onClicked: runState.bar.controller.stop()
         }
+    }
+    RunLine {
+        objectName: "translationRunTrack"
+        fillName: "translationRunLine"
+        visible: runState.running
+        Layout.fillWidth: true
+        Layout.bottomMargin: 4
+        progress: (runState.bar.progress.done || 0) / Math.max(1, runState.bar.progress.total || 0)
     }
     RowLayout {
         objectName: "translationRunNotice"

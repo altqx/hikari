@@ -160,6 +160,9 @@ public:
     }
     const StyleInfo *style(std::u8string_view name) const;
     std::optional<std::vector<std::u8string>> addedStyle(std::u8string_view name) const;
+    double resX() const { return m_resX; }
+    double resY() const { return m_resY; }
+    double xFactor() const { return m_factor; }
     // While set, line() measures nothing and lists each Style's texts it would measure, in order.
     using Measures = std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>>;
     void listMeasures(Measures *into) { m_listed = into; }

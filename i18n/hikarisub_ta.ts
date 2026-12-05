@@ -1435,6 +1435,10 @@
         <translation>ஒவ்வொரு அசையும்</translation>
     </message>
     <message>
+        <source>Click to split here</source>
+        <translation>இங்கே பிரிக்கச் சொடுக்கவும்</translation>
+    </message>
+    <message>
         <source>Hold the key: releasing it leaves a gap</source>
         <translation>விசையைப் பிடித்திருக்கவும்: விடுவித்தால் இடைவெளி விடப்படும்</translation>
     </message>
@@ -1968,8 +1972,8 @@ Output device: %2</source>
         <translation>%1 ரத்துசெய்யப்பட்டது</translation>
     </message>
     <message>
-        <source>%1 named problems</source>
-        <translation>%1 சிக்கல்களைக் குறிப்பிட்டது</translation>
+        <source>%1 reported problems</source>
+        <translation>%1 சிக்கல்களைப் புகாரளித்தது</translation>
     </message>
     <message>
         <source>%1 failed</source>
@@ -3209,7 +3213,7 @@ Output device: %2</source>
     </message>
     <message>
         <source>Change resolution only</source>
-        <translation>தெளிவுத்திறனை மட்டும் மாற்று</translation>
+        <translation type="vanished">தெளிவுத்திறனை மட்டும் மாற்று</translation>
     </message>
     <message>
         <source>Resample and stretch</source>
@@ -3325,11 +3329,11 @@ Output device: %2</source>
     </message>
     <message>
         <source>The video is %1 × %2 and the subtitles are %3 × %4.</source>
-        <translation>வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
+        <translation type="vanished">வீடியோ %1 × %2, வசன வரிகள் %3 × %4.</translation>
     </message>
     <message>
         <source>Resample the subtitles to the video? Subtitles › Resample subtitles does it later too.</source>
-        <translation>வசன வரிகளை வீடியோவுக்கு ஏற்ப மறுமாதிரியாக்கவா? வசன வரிகள் › வசன வரிகளை மறுமாதிரியாக்கு மூலம் பின்னரும் இதைச் செய்யலாம்.</translation>
+        <translation type="vanished">வசன வரிகளை வீடியோவுக்கு ஏற்ப மறுமாதிரியாக்கவா? வசன வரிகள் › வசன வரிகளை மறுமாதிரியாக்கு மூலம் பின்னரும் இதைச் செய்யலாம்.</translation>
     </message>
     <message>
         <source>Text keeps its proportions. Positions follow the new picture.</source>
@@ -6340,6 +6344,13 @@ Output device: %2</source>
             <numerusform>கோப்புறைக்கு நகலெடு %n கோப்புகளை நகலெடுக்கும்.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>வசன வரிகளுடன் இணை %n கோப்பைச் சேர்க்கும்.</numerusform>
+            <numerusform>வசன வரிகளுடன் இணை %n கோப்புகளைச் சேர்க்கும்.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Collecting fonts</source>
         <translation>எழுத்துருக்களைச் சேகரிக்கிறது</translation>
@@ -6374,6 +6385,10 @@ Output device: %2</source>
     <message>
         <source>Zip archive</source>
         <translation>Zip காப்பகம்</translation>
+    </message>
+    <message>
+        <source>Attach to subtitles</source>
+        <translation>வசன வரிகளுடன் இணை</translation>
     </message>
     <message>
         <source>Fonts from the MKV file are copied: there’s no file to link to.</source>
@@ -6468,8 +6483,23 @@ Output device: %2</source>
         <translation>தொடங்கு</translation>
     </message>
     <message>
+        <source>Adds each font file the subtitles use to their [Fonts] section, as one step you can undo.</source>
+        <translation>வசன வரிகள் பயன்படுத்தும் ஒவ்வொரு எழுத்துரு கோப்பையும் அவற்றின் [Fonts] பகுதியில் சேர்க்கும்; இதை ஒரே படியில் செயல்தவிர்க்கலாம்.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>“%1” இல் %n எழுத்துரு ஏற்கனவே இணைக்கப்பட்டுள்ளது.</numerusform>
+            <numerusform>“%1” இல் %n எழுத்துருக்கள் ஏற்கனவே இணைக்கப்பட்டுள்ளன.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Bold italic</source>
         <translation>தடிமன் சாய்வு</translation>
+    </message>
+    <message>
+        <source>Not with Attach to subtitles: fonts in the MKV file already travel with the video.</source>
+        <translation>வசன வரிகளுடன் இணை என்பதுடன் கிடைக்காது: MKV கோப்பிலுள்ள எழுத்துருக்கள் ஏற்கனவே வீடியோவுடன் செல்கின்றன.</translation>
     </message>
     <message>
         <source>Font and style</source>
@@ -6494,6 +6524,18 @@ Output device: %2</source>
     <message>
         <source>Stop</source>
         <translation>நிறுத்து</translation>
+    </message>
+    <message>
+        <source>Ready to attach to %1</source>
+        <translation>%1 உடன் இணைக்கத் தயார்</translation>
+    </message>
+    <message>
+        <source>Attach it, incomplete</source>
+        <translation>முழுமையற்றதாக இணை</translation>
+    </message>
+    <message>
+        <source>Attach fonts</source>
+        <translation>எழுத்துருக்களை இணை</translation>
     </message>
     <message>
         <source>Choose save folder</source>
@@ -6774,6 +6816,14 @@ Output device: %2</source>
         <translation>“%1” எழுத்துரு இணைக்கப்பட்டது.</translation>
     </message>
     <message>
+        <source>Attached font “%1”.</source>
+        <translation>“%1” எழுத்துரு இணைக்கப்பட்டது.</translation>
+    </message>
+    <message>
+        <source>Cannot attach font “%1”.</source>
+        <translation>“%1” எழுத்துருவை இணைக்க முடியாது.</translation>
+    </message>
+    <message>
         <source>Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.</source>
         <translation>“%1” எழுத்துருவை இணைக்க முடியவில்லை: டெவலப்பர் பயன்முறையை இயக்கவும், அல்லது எழுத்துருவின் இயக்ககத்தில் உள்ள கோப்புறையைப் பயன்படுத்தவும்.</translation>
     </message>
@@ -6784,6 +6834,10 @@ Output device: %2</source>
     <message>
         <source>Styles: %1</source>
         <translation>பாணிகள்: %1</translation>
+    </message>
+    <message>
+        <source>Attachments need ASS subtitles.</source>
+        <translation>இணைப்புகளுக்கு ASS வசன வரிகள் தேவை.</translation>
     </message>
     <message>
         <source>Select the folder where you want to link fonts</source>
@@ -6873,12 +6927,16 @@ Output device: %2</source>
         <translation>வீடியோ வசன வரிகளை %1 மூலம் காட்டுகிறது; அதன் வெளியீட்டை இந்தச் சரிபார்ப்பு உறுதிசெய்வதில்லை.</translation>
     </message>
     <message>
-        <source>The collected fonts alone reproduce every frame.</source>
-        <translation>சேகரித்த எழுத்துருக்கள் மட்டுமே ஒவ்வொரு சட்டகத்தையும் மீளுருவாக்குகின்றன.</translation>
+        <source>With the collected fonts alone, every frame looks as it does on this computer.</source>
+        <translation>சேகரித்த எழுத்துருக்களை மட்டும் கொண்டே ஒவ்வொரு சட்டகமும் இந்தக் கணினியில் தெரிவது போலவே தெரிகிறது.</translation>
     </message>
     <message>
         <source>found</source>
         <translation>காணப்பட்டது</translation>
+    </message>
+    <message>
+        <source>attached</source>
+        <translation>இணைக்கப்பட்டது</translation>
     </message>
     <message>
         <source>copied</source>
@@ -6905,8 +6963,16 @@ Output device: %2</source>
         <translation>%1 ஐ இணைக்க முடியாது.</translation>
     </message>
     <message>
+        <source>Cannot attach %1.</source>
+        <translation>%1 ஐ இணைக்க முடியாது.</translation>
+    </message>
+    <message>
         <source>Cannot copy %1.</source>
         <translation>%1 ஐ நகலெடுக்க முடியாது.</translation>
+    </message>
+    <message>
+        <source>Nothing was attached: “%1” cannot take attachments now.</source>
+        <translation>எதுவும் இணைக்கப்படவில்லை: “%1” இப்போது இணைப்புகளை ஏற்க முடியாது.</translation>
     </message>
     <message>
         <source>Some fonts do not contain all glyphs used in the text.</source>
@@ -6937,8 +7003,12 @@ Output device: %2</source>
         <translation>வெற்றிகரமாக முடிந்தது, %1 %2.</translation>
     </message>
     <message>
-        <source>Finished in %1ms</source>
-        <translation>%1ms இல் முடிந்தது</translation>
+        <source>Undo removes them from “%1” in one step.</source>
+        <translation>செயல்தவிர் அவற்றை “%1” இலிருந்து ஒரே படியில் நீக்கும்.</translation>
+    </message>
+    <message>
+        <source>Finished in %1</source>
+        <translation>%1 இல் முடிந்தது</translation>
     </message>
     <message>
         <source>Cancelled; nothing was written.</source>
@@ -6957,6 +7027,10 @@ Output device: %2</source>
         <translation>%1 எழுத்துருக்களின் அளவுகளும் பெயர்களும் பெறப்பட்டன, எடுத்த நேரம் %2 ms.</translation>
     </message>
     <message>
+        <source>Ready to attach %1 to “%2”.</source>
+        <translation>%1 ஐ “%2” உடன் இணைக்கத் தயார்.</translation>
+    </message>
+    <message>
         <source>Ready to add %1 to the archive “%2”.</source>
         <translation>%1 ஐ “%2” காப்பகத்தில் சேர்க்கத் தயார்.</translation>
     </message>
@@ -6969,8 +7043,16 @@ Output device: %2</source>
         <translation>%1 ஐ “%2” க்கு நகலெடுக்கத் தயார்.</translation>
     </message>
     <message>
+        <source>This collection is incomplete. It is attached only when you acknowledge that.</source>
+        <translation>இந்தச் சேகரிப்பு முழுமையடையவில்லை. நீங்கள் அதை ஏற்றுக்கொண்டால் மட்டுமே இது இணைக்கப்படும்.</translation>
+    </message>
+    <message>
         <source>This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.</source>
         <translation>இந்தச் சேகரிப்பு முழுமையடையவில்லை. நீங்கள் அதை ஏற்றுக்கொண்டால் மட்டுமே இது எழுதப்படும், அப்போது வெளியீடு முழுமையற்றது எனக் குறிக்கப்படும்.</translation>
+    </message>
+    <message>
+        <source>“%1” is already attached and was kept.</source>
+        <translation>“%1” ஏற்கனவே இணைக்கப்பட்டுள்ளது; அது மாற்றப்படவில்லை.</translation>
     </message>
     <message>
         <source>“%1” already exists in the folder and was kept.</source>
@@ -7751,8 +7833,8 @@ Failed to copy %2 fonts.</source>
         <translation>பாணி</translation>
     </message>
     <message>
-        <source>Hide selected lines (filter)</source>
-        <translation>தேர்ந்தெடுத்த வரிகளை மறை (வடிகட்டி)</translation>
+        <source>Filter hides selected lines</source>
+        <translation>வடிகட்டி தேர்ந்தெடுத்த வரிகளை மறைக்கும்</translation>
     </message>
     <message>
         <source>Hide comments</source>
@@ -9118,8 +9200,8 @@ Failed to copy %2 fonts.</source>
         <translation>வடிகட்டலை முடக்கு</translation>
     </message>
     <message>
-        <source>Hide selected lines</source>
-        <translation>தேர்ந்தெடுத்த வரிகளை மறை</translation>
+        <source>Hide selected lines now</source>
+        <translation>தேர்ந்தெடுத்த வரிகளை இப்போதே மறை</translation>
     </message>
     <message>
         <source>Hide lines with styles</source>
@@ -9498,8 +9580,8 @@ Failed to copy %2 fonts.</source>
         <translation>முந்தைய வரியுடன் நேரங்களைத் தொடர்ச்சியாக்கு</translation>
     </message>
     <message>
-        <source>Filtering: hide selected lines</source>
-        <translation>வடிப்பி: தேர்ந்தெடுத்த வரிகளை மறை</translation>
+        <source>Filter hides selected lines</source>
+        <translation>வடிகட்டி தேர்ந்தெடுத்த வரிகளை மறைக்கும்</translation>
     </message>
     <message>
         <source>Make line group</source>
@@ -10370,8 +10452,20 @@ Failed to copy %2 fonts.</source>
         <translation>நீக்கு</translation>
     </message>
     <message>
+        <source>Bypass</source>
+        <translation>தவிர்</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>சுருக்கு</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>குழுவாக்கு</translation>
+    </message>
+    <message>
+        <source>Put in a frame</source>
+        <translation>சட்டகத்தில் இடு</translation>
     </message>
     <message>
         <source>Go into the group</source>
@@ -10432,6 +10526,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>About this node</source>
         <translation>இந்தக் கணுவைப் பற்றி</translation>
+    </message>
+    <message>
+        <source>Compare with the source</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Global</source>
@@ -11836,6 +11934,33 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Cancel</source>
         <translation>ரத்துசெய்</translation>
+    </message>
+</context>
+<context>
+    <name>HikariSub.LuaTrust</name>
+    <message>
+        <source>This file runs Lua code with your rights.</source>
+        <translation>இந்தக் கோப்பு உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகிறது.</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>முன்னோட்டம்</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
+    </message>
+    <message>
+        <source>Lua trust</source>
+        <translation>Lua நம்பிக்கை</translation>
+    </message>
+    <message>
+        <source>Trusting the file lets its Lua code run when you preview and apply. It runs with your rights, so it can read, change and delete your files.</source>
+        <translation>கோப்பை நம்பினால், முன்னோட்டமிடும்போதும் பயன்படுத்தும்போதும் அதன் Lua குறியீடு இயங்கும். அது உங்கள் உரிமைகளுடன் இயங்குவதால் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் நீக்கவும் முடியும்.</translation>
+    </message>
+    <message>
+        <source>Lua trust in the guide</source>
+        <translation>வழிகாட்டியில் Lua நம்பிக்கை</translation>
     </message>
 </context>
 <context>
@@ -14054,6 +14179,17 @@ Failed to copy %2 fonts.</source>
         <source>Mark lines on the current frame</source>
         <translation>தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி</translation>
     </message>
+    <message>
+        <source>line %1</source>
+        <translation>வரி %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n வரி</numerusform>
+            <numerusform>%n வரிகள்</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.Matroska</name>
@@ -14121,6 +14257,14 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” bypassed: passes nothing through</source>
+        <translation>“%1” தவிர்க்கப்பட்டது: எதையும் கடத்தவில்லை</translation>
+    </message>
+    <message>
+        <source>“%1” bypassed: passes %2 through</source>
+        <translation>“%1” தவிர்க்கப்பட்டது: %2-ஐ அப்படியே கடத்துகிறது</translation>
+    </message>
+    <message>
         <source>Node effects</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14143,6 +14287,10 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Source lines</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>செயல்தவிர்</translation>
     </message>
     <message>
         <source>Select the lines a typesetting graph should run on.</source>
@@ -14195,6 +14343,15 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Frame</source>
+        <extracomment>The title a new frame on the node graph gets</extracomment>
+        <translation>சட்டகம்</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>தவிர்க்கப்பட்டது</translation>
+    </message>
+    <message>
         <source>Zoom out</source>
         <translation>சிறிதாக்கு</translation>
     </message>
@@ -14205,6 +14362,40 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Zoom in</source>
         <translation>பெரிதாக்கு</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the node “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the id of the graph&apos;s Lua node, e.g. &quot;In this graph, Lua code runs in the node “sweep”.&quot;</extracomment>
+        <translation>இந்த வரைபடத்தில், “%1” என்ற முனையில் Lua குறியீடு இயங்குகிறது.</translation>
+    </message>
+    <message>
+        <source>In this graph, Lua code runs in the nodes “%1”.</source>
+        <extracomment>Details of the Lua trust bar: the ids of the graph&apos;s Lua nodes, joined by ”, “ as in &quot;the nodes “sweep”, “glow”.&quot;</extracomment>
+        <translation>இந்த வரைபடத்தில், “%1” என்ற முனைகளில் Lua குறியீடு இயங்குகிறது.</translation>
+    </message>
+    <message>
+        <source>Applying node effect…</source>
+        <translation>நோட் விளைவைப் பயன்படுத்துகிறது…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n வரியில் %1</numerusform>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n வரிகளில் %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n கரோக்கி வரியில் %1</numerusform>
+            <numerusform>நோட் விளைவைப் பயன்படுத்துகிறது · %n கரோக்கி வரிகளில் %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>நிறுத்து</translation>
     </message>
     <message>
         <source>Has a problem</source>
@@ -14302,10 +14493,6 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Search nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Nodes with a %1 input, for %2 › %3</source>
         <extracomment>Over the Add node list after a wire is dropped in empty space: &quot;Nodes with a Tags input, for fade › tags&quot;</extracomment>
         <translation type="unfinished"></translation>
@@ -14313,6 +14500,90 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Recently added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>அனைத்தும்</translation>
+    </message>
+    <message>
+        <source>Maths</source>
+        <translation>கணிதம்</translation>
+    </message>
+    <message>
+        <source>Snippets</source>
+        <translation>துணுக்குகள்</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>செருகுநிரல்கள்</translation>
+    </message>
+    <message>
+        <source>This project</source>
+        <translation>இந்தத் திட்டப்பணி</translation>
+    </message>
+    <message>
+        <source>Yours</source>
+        <translation>உங்களுடையவை</translation>
+    </message>
+    <message>
+        <source>Snippets · %1</source>
+        <translation>துணுக்குகள் · %1</translation>
+    </message>
+    <message>
+        <source>Nodes that fit %1 › %2 → %3 › %4</source>
+        <extracomment>Over the Add node list when inserting into a wire: &quot;Nodes that fit sweep › colour → pop › colour&quot;</extracomment>
+        <translation>%1 › %2 → %3 › %4 க்குப் பொருந்தும் கணுக்கள்</translation>
+    </message>
+    <message>
+        <source>snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list, under a heading that already names its library</extracomment>
+        <translation>துணுக்கு</translation>
+    </message>
+    <message>
+        <source>%1 · snippet</source>
+        <extracomment>After a snippet&apos;s name in the Add node list: &quot;Yours · snippet&quot;</extracomment>
+        <translation>%1 · துணுக்கு</translation>
+    </message>
+    <message>
+        <source>%1 · plugin %2</source>
+        <extracomment>After a plugin node&apos;s name in the Add node list: &quot;Tags · plugin Sparkle&quot;</extracomment>
+        <translation>%1 · %2 செருகுநிரல்</translation>
+    </message>
+    <message>
+        <source>%1 · in its description</source>
+        <extracomment>After a node found only by its description in the Add node list: &quot;Units · in its description&quot;</extracomment>
+        <translation>%1 · அதன் விளக்கத்தில்</translation>
+    </message>
+    <message>
+        <source>Search nodes that fit</source>
+        <translation>பொருந்தும் கணுக்களைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Search nodes, snippets and plugins</source>
+        <translation>கணுக்கள், துணுக்குகள், செருகுநிரல்கள் ஆகியவற்றைத் தேடு</translation>
+    </message>
+    <message>
+        <source>Wired from %1 › %2</source>
+        <translation>%1 › %2 இலிருந்து இணைக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Inserts between %1 › %2 and %3 › %4</source>
+        <translation>%1 › %2 க்கும் %3 › %4 க்கும் இடையே செருகும்</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n முடிவு · Tab: அடுத்த வகை</numerusform>
+            <numerusform>%n முடிவுகள் · Tab: அடுத்த வகை</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Adds at the pointer</source>
+        <translation>சுட்டியின் இடத்தில் சேர்க்கும்</translation>
+    </message>
+    <message>
+        <source>Adds at the centre</source>
+        <translation>மையத்தில் சேர்க்கும்</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -14323,9 +14594,24 @@ Failed to copy %2 fonts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter adds %1 here, wired from %2 › %3</source>
-        <extracomment>Under the filtered Add node list: &quot;Enter adds Transform here, wired from fade › tags&quot;</extracomment>
-        <translation type="unfinished"></translation>
+        <source>No node fits this wire.</source>
+        <translation>இந்தக் கம்பிக்கு எந்தக் கணுவும் பொருந்தவில்லை.</translation>
+    </message>
+    <message>
+        <source>move</source>
+        <translation>நகர்த்து</translation>
+    </message>
+    <message>
+        <source>add</source>
+        <translation>சேர்</translation>
+    </message>
+    <message>
+        <source>add and keep open</source>
+        <translation>சேர்த்துத் திறந்தே வை</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>மூடு</translation>
     </message>
     <message>
         <source>%1 ms</source>
@@ -14405,8 +14691,20 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>அனைத்தையும் துண்டி</translation>
     </message>
     <message>
+        <source>Bypass</source>
+        <translation>தவிர்</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>சுருக்கு</translation>
+    </message>
+    <message>
         <source>Group</source>
         <translation>குழுவாக்கு</translation>
+    </message>
+    <message>
+        <source>Put in a frame</source>
+        <translation>சட்டகத்தில் இடு</translation>
     </message>
     <message>
         <source>About “%1”</source>
@@ -14430,6 +14728,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>அனைத்தையும் தெரிவுசெய்</translation>
     </message>
     <message>
+        <source>Add a frame</source>
+        <translation>சட்டகத்தைச் சேர்</translation>
+    </message>
+    <message>
         <source>Fit the graph</source>
         <translation>வரைபடத்தைப் பொருத்து</translation>
     </message>
@@ -14445,6 +14747,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Insert a node here…</source>
         <translation>இங்கே ஒரு கணுவைச் செருகு…</translation>
+    </message>
+    <message>
+        <source>Add a reroute point</source>
+        <translation>திசைமாற்றுப் புள்ளியைச் சேர்</translation>
     </message>
     <message>
         <source>%1 · %2</source>
@@ -14465,6 +14771,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>%1 க்கு மீட்டமை</translation>
     </message>
     <message>
+        <source>Show on the node</source>
+        <extracomment>A check row in an input&apos;s menu: edit the input&apos;s value on the node&apos;s card</extracomment>
+        <translation>கணுவில் காட்டு</translation>
+    </message>
+    <message>
         <source>Search inputs</source>
         <translation>உள்ளீடுகளைத் தேடு</translation>
     </message>
@@ -14479,6 +14790,11 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>No output can feed this input.</source>
         <translation>இந்த உள்ளீட்டுக்கு எந்த வெளியீடும் தர முடியாது.</translation>
+    </message>
+    <message>
+        <source>Delete the frame</source>
+        <extracomment>Removes the frame but keeps the nodes in it</extracomment>
+        <translation>சட்டகத்தை நீக்கு</translation>
     </message>
     <message>
         <source>Values from the last run show for one node at a time.</source>
@@ -14537,6 +14853,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>வீடியோவில் தேர்ந்தெடு</translation>
     </message>
     <message>
+        <source>Alpha %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Time %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Lua code</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14573,13 +14897,31 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation>px</translation>
     </message>
     <message>
+        <source>cs</source>
+        <extracomment>A unit after a karaoke time in the Node panel: centiseconds</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>ms</source>
         <extracomment>The unit after a time in the Node panel: milliseconds</extracomment>
         <translation type="unfinished">ms</translation>
     </message>
     <message>
+        <source>Lua, e.g. u.x + t * 80, u.y</source>
+        <extracomment>Placeholder in Move&apos;s optional Lua path expression field</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Enter a number</source>
         <translation>ஓர் எண்ணை உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Enter a whole number</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter alpha values 0–255 and times in ms</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Enter X and Y as numbers</source>
@@ -14588,6 +14930,19 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Enter a colour as #RRGGBB</source>
         <translation>வண்ணத்தை #RRGGBB ஆக உள்ளிடவும்</translation>
+    </message>
+    <message>
+        <source>Enter at least two points as x1, y1, x2, y2…</source>
+        <extracomment>A refused path list in the Node panel&apos;s Move node</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>≈ %n frame(s)</source>
+        <extracomment>Approximate smoothing window in video frames beside Audio peaks&apos; Smoothing field: &quot;≈ 2 frames&quot;</extracomment>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
     <message>
         <source>Enter a name</source>
@@ -14714,6 +15069,50 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>all styles</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>%n தேர்வுசெய்த வரி</numerusform>
+            <numerusform>%n தேர்வுசெய்த வரிகள்</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>தேர்வுசெய்த %n வரி கிடைக்கவில்லை</numerusform>
+            <numerusform>தேர்வுசெய்த %n வரிகள் கிடைக்கவில்லை</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text, actor or time</source>
+        <translation>உரை, நடிகர் அல்லது நேரம்</translation>
+    </message>
+    <message>
+        <source>Chosen</source>
+        <translation>தேர்வுசெய்தவை</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>காட்டு</translation>
+    </message>
+    <message>
+        <source>Choose all</source>
+        <extracomment>Ticks every Line of the Style the list shows, such as &quot;Choose all Sign&quot;</extracomment>
+        <translation>அனைத்தையும் தேர்வுசெய்</translation>
+    </message>
+    <message>
+        <source>Choose all %1</source>
+        <translation>%1 அனைத்தையும் தேர்வுசெய்</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>அழி</translation>
+    </message>
+    <message>
+        <source>Use the Grid’s selection</source>
+        <translation>கட்டத்தின் தேர்வைப் பயன்படுத்து</translation>
+    </message>
     <message>
         <source>1 selected line</source>
         <translation type="unfinished"></translation>
@@ -14730,15 +15129,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">வரி %1, %2</translation>
     </message>
     <message>
+        <source>Line %1</source>
+        <translation>வரி %1</translation>
+    </message>
+    <message>
         <source>Pick or add a graph to see the karaoke lines it applies to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No graph</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Target: selected lines</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -14797,16 +15196,12 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>This file’s node effects run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>This graph was saved by a newer HikariSub, so it opens read-only. Update HikariSub to edit it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Rename…</source>
-        <translation type="unfinished"></translation>
+        <translation>மறுபெயரிடு…</translation>
     </message>
     <message>
         <source>Duplicate</source>
@@ -14817,8 +15212,48 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Replace “%1” in this project’s library?</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் உள்ள “%1” ஐ மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace “%1” in your library?</source>
+        <translation>உங்கள் நூலகத்தில் உள்ள “%1” ஐ மாற்றவா?</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>மாற்று</translation>
+    </message>
+    <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>மூலங்கள்: %n தேர்வுசெய்த வரி</numerusform>
+            <numerusform>மூலங்கள்: %n தேர்வுசெய்த வரிகள்</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The file changed while applying; nothing changed.</source>
+        <translation>பயன்படுத்தும்போது கோப்பு மாறியது; எதுவும் மாற்றப்படவில்லை.</translation>
+    </message>
+    <message>
+        <source>Apply again</source>
+        <translation>மீண்டும் பயன்படுத்து</translation>
+    </message>
+    <message>
+        <source>Apply to the chosen lines</source>
+        <translation>தேர்வுசெய்த வரிகளுக்குப் பயன்படுத்து</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Keeps a copy of this graph in your user folder, to add to other files.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps a copy in the project’s .hikari folder, for everyone who opens the project.</source>
+        <translation>திட்டப்பணியைத் திறக்கும் அனைவருக்காகவும், திட்டப்பணியின் .hikari கோப்புறையில் ஒரு நகலை வைத்திருக்கும்.</translation>
     </message>
     <message>
         <source>Export as template lines</source>
@@ -14837,8 +15272,28 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Runs on every karaoke line of the graph’s style, ticked or not.</source>
+        <translation>தேர்வுசெய்யப்பட்டாலும் இல்லாவிட்டாலும், வரைபடத்தின் பாணியிலுள்ள ஒவ்வொரு கரோக்கி வரியிலும் இயங்கும்.</translation>
+    </message>
+    <message>
         <source>Apply to the selected lines</source>
         <translation type="unfinished">தேர்ந்தெடுத்த வரிகளுக்குப் பயன்படுத்து</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>%n சிக்கல் · சரிசெய்யும் வரை பயன்படுத்துதல் காத்திருக்கும்</numerusform>
+            <numerusform>%n சிக்கல்கள் · சரிசெய்யும் வரை பயன்படுத்துதல் காத்திருக்கும்</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s)</source>
+        <extracomment>Heads the node effects&apos; problems list when there are only non-blocking warnings; %n is how many</extracomment>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
     <message>
         <source>More options</source>
@@ -14857,6 +15312,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Apply to the line at the playhead</source>
+        <translation>இயக்க நிலையிலுள்ள வரிக்குப் பயன்படுத்து</translation>
+    </message>
+    <message>
         <source>These nodes have no form in a karaoke template, so the graph can’t be exported:</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14866,16 +15325,34 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="obsolete">ரத்துசெய்</translation>
+        <translation>ரத்துசெய்</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished">மறுபெயரிடு</translation>
+        <translation>மறுபெயரிடு</translation>
     </message>
     <message>
         <source>&lt;b&gt;Preview&lt;/b&gt; · line %1 · %2</source>
         <extracomment>Over the video: the node effects&apos; preview of Line %1, %2 &quot;not applied&quot; or &quot;last run that worked&quot;</extracomment>
         <translation type="obsolete">&lt;b&gt;முன்னோட்டம்&lt;/b&gt; · வரி %1 · %2</translation>
+    </message>
+    <message>
+        <source>Compare with the source (%1)</source>
+        <extracomment>Tooltip on the video preview badge; %1 is the bound key, such as &quot;&quot;</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare with the source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 · line %2</source>
+        <extracomment>Over the video while comparing with the source: %1 is &quot;Source&quot;, %2 is the line number</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>%1 · no source line here</source>
@@ -15070,6 +15547,13 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <source>Each syllable appears at its karaoke time and stays to the line’s end.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>%n கணு நீக்கப்பட்டது</numerusform>
+            <numerusform>%n கணுக்கள் நீக்கப்பட்டன</numerusform>
+        </translation>
+    </message>
     <message>
         <source>A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? &lt; &gt; |.</source>
         <translation type="unfinished"></translation>
@@ -15081,6 +15565,25 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>%1 copy</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Exported %n template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</source>
+        <extracomment>Shown in the Node effects mode bar after exporting a graph containing a Build node; %n is the number of template lines added</extracomment>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Deleted “%1”</source>
+        <translation>“%1” நீக்கப்பட்டது</translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>“%1” மற்றும் அதன் %n வரி நீக்கப்பட்டன</numerusform>
+            <numerusform>“%1” மற்றும் அதன் %n வரிகள் நீக்கப்பட்டன</numerusform>
+        </translation>
     </message>
     <message>
         <source>karaOK templates</source>
@@ -15125,6 +15628,124 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Step up</source>
         <translation>ஒரு படி கூட்டு</translation>
+    </message>
+    <message>
+        <source>Manage library…</source>
+        <translation>நூலகத்தை நிர்வகி…</translation>
+    </message>
+    <message>
+        <source>Manage library</source>
+        <translation>நூலகத்தை நிர்வகி</translation>
+    </message>
+    <message>
+        <source>Delete from the library</source>
+        <translation>நூலகத்திலிருந்து நீக்கு</translation>
+    </message>
+    <message>
+        <source>Delete “%1” from the library?</source>
+        <translation>“%1” ஐ நூலகத்திலிருந்து நீக்கவா?</translation>
+    </message>
+    <message>
+        <source>Files that use it keep their own copy.</source>
+        <translation>இதைப் பயன்படுத்தும் கோப்புகள் தங்கள் சொந்த நகலை வைத்திருக்கும்.</translation>
+    </message>
+    <message>
+        <source>This project already has “%1”. Rename one of them, then move it.</source>
+        <translation>இந்தத் திட்டப்பணியில் “%1” ஏற்கெனவே உள்ளது. அவற்றில் ஒன்றை மறுபெயரிட்டு, பிறகு நகர்த்தவும்.</translation>
+    </message>
+    <message>
+        <source>Yours already has “%1”. Rename one of them, then move it.</source>
+        <translation>உங்களுடையவற்றில் “%1” ஏற்கெனவே உள்ளது. அவற்றில் ஒன்றை மறுபெயரிட்டு, பிறகு நகர்த்தவும்.</translation>
+    </message>
+    <message>
+        <source>Saved graphs</source>
+        <translation>சேமித்த கிராஃப்கள்</translation>
+    </message>
+    <message>
+        <source>Move to yours</source>
+        <translation>உங்களுடையவற்றுக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Move to project</source>
+        <translation>திட்டப்பணிக்கு நகர்த்து</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>மூடு</translation>
+    </message>
+    <message>
+        <source>Saved to this project’s library</source>
+        <translation>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Saved to your library</source>
+        <translation>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது</translation>
+    </message>
+    <message>
+        <source>Another graph in this library has that name.</source>
+        <translation>இந்த நூலகத்தில் அந்தப் பெயரில் வேறொரு கிராஃப் ஏற்கெனவே உள்ளது.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>இந்தத் திட்டப்பணியின் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>உங்கள் நூலகத்தில் சேமிக்கப்பட்டது. அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணு ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+            <numerusform>%1 செருகுநிரலிலிருந்து ஒரு கிராஃப். அதன் %n கணுக்கள் ஒரே குழுவாகச் சேர்க்கப்படும்.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Frame title</source>
+        <translation>சட்டகத் தலைப்பு</translation>
+    </message>
+    <message>
+        <source>Tag %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show as input</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove tag %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Top</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Bottom</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drawing commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a tag</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -15234,6 +15855,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Several tags</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from 0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The units of the current line joined: each one’s tags as an override block, then its text (unwired, the unit’s own).</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15259,10 +15892,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>The values’ type.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>One number per output line, per unit (the same across repeats and frames) or per line.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15342,7 +15971,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); sine and cosine take a in degrees and round to millionths. One-input operations use a.</source>
+        <source>Source tags</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The unit’s values from the source line’s override tags, falling back to its Style.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Works out a number from its inputs. Op picks how.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15354,15 +15991,15 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished">குறிச்சொல்</translation>
     </message>
     <message>
-        <source>One override tag after `before`. pos and org take point, clip and iclip take point and point2 (or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text as it is, and the others take value.</source>
+        <source>One override tag after Before. Pick a tag; its value fields follow.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Several override tags after Before, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Move</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>\move after `before`, with its times when timed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15394,10 +16031,6 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The audio’s level over the unit’s span, or from start to end (absolute ms), read as the Hikari API’s audio.peaks reads it. level is the loudest sample from 0 to 1; low and high are the lowest and highest from -1 to 1. Without audio it gives 0 and the graph shows a problem.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Shape</source>
         <translation type="unfinished">வடிவம்</translation>
     </message>
@@ -15408,6 +16041,14 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     <message>
         <source>Join</source>
         <translation type="unfinished">இணை</translation>
+    </message>
+    <message>
+        <source>Build</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Gathers pieces into one line, spanning from the earliest piece start to the latest piece end. Unwired piece text uses the Emit’s unit text.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Emit</source>
@@ -15443,6 +16084,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Leave out units with no duration or only spaces.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep the source line’s first override block and inline tags on each unit; the graph’s tags win on conflicts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15498,6 +16143,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Rotate and scale the copies’ offsets around the unit’s position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Degrees counter-clockwise to rotate the offsets and add to angle.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Scale the offsets, in percent.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>How many particles.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15514,11 +16171,23 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>One layout for the whole run, per line, per unit (the same across repeats and frames) or per piece.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The span’s start; null: the unit’s start.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>The span’s end; null: the unit’s end.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The window, in ms, the level is averaged over; 0: no smoothing.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Whether to read the whole span or a moment in it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15570,6 +16239,30 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The third operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The fourth operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The fifth operand.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The first point.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The second point.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The easing (quadratic), for ease.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The relation.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15595,6 +16288,10 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>0: any value.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One number for the whole run, per line, per unit (the same across repeats and frames) or per piece.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15642,6 +16339,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Vector drawing commands for clip or iclip.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The tag rows, each a tag, its value and an optional input flag.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Where it starts, as [x, y].</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15655,6 +16364,30 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>When it ends.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Read from and to as offsets from the unit’s position, rotated and scaled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Degrees counter-clockwise to rotate the offsets.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move the whole line with \move, or each piece inside a Build through its shadow.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Points along the path, as x1, y1, x2, y2…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lua expression giving x, y from t (0 to 1), index, count and u.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How steps share the piece’s time: by distance or evenly.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -15686,6 +16419,18 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>What one built line holds: every piece from the source line, or one unit’s pieces.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What “Each piece” means for Random and Particles under this Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added to the graph’s seed for nodes under this Build.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Its place among the emits for one unit; ties keep graph order.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15699,6 +16444,227 @@ The preview&apos;s Lines and the run&apos;s time: &quot;6 lines · 3.8 ms&quot;<
     </message>
     <message>
         <source>Its inputs, each a name and a port type.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A plus B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;add&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A minus B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;subtract&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A times B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;multiply&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A divided by B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;divide&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What is left of A after taking away whole multiples of B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;modulo&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A to the power of B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;power&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The smaller of A and B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;minimum&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The larger of A and B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;maximum&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A down to a whole number.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;floor&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A up to a whole number.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ceil&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds A to the nearest whole number; halves go up.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;round&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A without its sign.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;absolute&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A with its sign flipped.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;negate&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The sine of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;sine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The cosine of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;cosine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps Value between Low and High.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;clamp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The point T of the way from A to B: 0 gives A, 1 gives B.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;lerp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moves Value from one range to the same place in another.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;map_range&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rounds Value to the nearest multiple of Step.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;snap&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>1 when A is above 0, -1 when it is below, 0 when it is 0.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;sign&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The part of A after the decimal point.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;fraction&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The square root of A. A below 0 gives 0 and a problem.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;square_root&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The natural log of A, rounded to millionths. A of 0 or less gives 0 and a problem.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;log&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Raises e to the power of A, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;exp&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The tangent of A degrees, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;tangent&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The angle of the point (X, Y) in degrees, counter-clockwise from the right, rounded to millionths.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;atan2&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How far it is from From to To.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;distance&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The direction from From to To in degrees, as \frz turns: up and right is 45.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;angle&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises smoothly from Low to High and back as Phase goes from 0 to 1, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_sine&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises straight from Low to High and back as Phase goes from 0 to 1, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_triangle&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Low for the first half as Phase goes from 0 to 1, High for the second, then repeats.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_square&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rises straight from Low to High as Phase goes from 0 to 1, then jumps back to Low.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;wave_saw&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keeps T between 0 and 1, then eases it by the curve.</source>
+        <extracomment>A line under the Calculate node&apos;s operation in the Node panel, on what the operation &quot;ease&quot; does. Input names (A, B, Value, T…) are the panel&apos;s untranslated labels; keep them as written</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The graph’s seed</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value for the whole graph run
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout for the whole graph run
+----------
+A Build node&apos;s scope choice in the Node panel: one value for the whole graph run</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each line</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per subtitle line
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per subtitle line
+----------
+A Build node&apos;s scope choice in the Node panel: one value per built line</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each unit</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per unit (syllable, character or furigana)
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per unit (syllable, character or furigana)
+----------
+A Build node&apos;s scope choice in the Node panel: one value per unit (syllable, character or furigana)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each piece</source>
+        <extracomment>A Random node&apos;s scope choice in the Node panel: one value per generated piece
+----------
+A Particles node&apos;s scope choice in the Node panel: one layout per generated piece
+----------
+A Build node&apos;s scope choice in the Node panel: one value per generated piece</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Span</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read across the whole span</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read around the span&apos;s start</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Middle</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read around the span&apos;s midpoint</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>End</source>
+        <extracomment>An Audio peaks anchor choice in the Node panel: read around the span&apos;s end</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -26108,7 +27074,7 @@ Styles deleted:
     </message>
     <message>
         <source>Templates</source>
-        <translation>வார்ப்புருக்கள்</translation>
+        <translation type="vanished">வார்ப்புருக்கள்</translation>
     </message>
     <message>
         <source>New</source>
@@ -26117,6 +27083,56 @@ Styles deleted:
     <message>
         <source>Line %1, %2</source>
         <translation>வரி %1, %2</translation>
+    </message>
+    <message>
+        <source>Apply templates</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்து</translation>
+    </message>
+    <message>
+        <source>In this file, 1 template runs Lua code.</source>
+        <translation>இந்தக் கோப்பில் 1 வார்ப்புரு Lua குறியீட்டை இயக்குகிறது.</translation>
+    </message>
+    <message>
+        <source>In this file, %1 templates run Lua code.</source>
+        <extracomment>Details of the Lua trust bar over the Template editor: &quot;In this file, 3 templates run Lua code.&quot;</extracomment>
+        <translation>இந்தக் கோப்பில் %1 வார்ப்புருக்கள் Lua குறியீட்டை இயக்குகின்றன.</translation>
+    </message>
+    <message>
+        <source>Applying templates · %1 %</source>
+        <extracomment>While the templates are applied: %1 how far the run is, in percent</extracomment>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது · %1 %</translation>
+    </message>
+    <message>
+        <source>Applying templates…</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்துகிறது…</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>நிறுத்து</translation>
+    </message>
+    <message>
+        <source>Show the line</source>
+        <translation>வரியைக் காட்டு</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>விவரங்கள்</translation>
+    </message>
+    <message>
+        <source>No templates in this file</source>
+        <translation>இந்தக் கோப்பில் வார்ப்புருக்கள் இல்லை</translation>
+    </message>
+    <message>
+        <source>New template</source>
+        <translation>புதிய வார்ப்புரு</translation>
+    </message>
+    <message>
+        <source>From a preset…</source>
+        <translation>ஒரு முன்னமைவிலிருந்து…</translation>
+    </message>
+    <message>
+        <source>Templates turn karaoke lines into effect lines when you apply them.</source>
+        <translation>வார்ப்புருக்களைப் பயன்படுத்தும்போது அவை கரோக்கி வரிகளை விளைவு வரிகளாக மாற்றுகின்றன.</translation>
     </message>
     <message>
         <source>Problem</source>
@@ -26168,7 +27184,7 @@ Styles deleted:
     </message>
     <message>
         <source>This file’s templates run Lua code with your rights. Preview them if you trust the file.</source>
-        <translation>இந்தக் கோப்பின் வார்ப்புருக்கள் உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகின்றன. இந்தக் கோப்பை நீங்கள் நம்பினால் அவற்றை முன்னோட்டமிடவும்.</translation>
+        <translation type="vanished">இந்தக் கோப்பின் வார்ப்புருக்கள் உங்கள் உரிமைகளுடன் Lua குறியீட்டை இயக்குகின்றன. இந்தக் கோப்பை நீங்கள் நம்பினால் அவற்றை முன்னோட்டமிடவும்.</translation>
     </message>
     <message>
         <source>No templates yet. Add one with New to preview it here.</source>
@@ -26221,11 +27237,11 @@ Styles deleted:
     </message>
     <message>
         <source>Apply</source>
-        <translation>பயன்படுத்து</translation>
+        <translation type="vanished">பயன்படுத்து</translation>
     </message>
     <message>
         <source>More ways to apply</source>
-        <translation>பயன்படுத்த மேலும் வழிகள்</translation>
+        <translation type="vanished">பயன்படுத்த மேலும் வழிகள்</translation>
     </message>
     <message>
         <source>Template for each syllable</source>
@@ -26272,7 +27288,7 @@ Styles deleted:
     </message>
     <message>
         <source>1 template line</source>
-        <extracomment>The Templates section&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
+        <extracomment>The Template editor&apos;s counts: &quot;2 template lines · 1 code line · 18 karaoke lines&quot;</extracomment>
         <translation>1 வார்ப்புரு வரி</translation>
     </message>
     <message numerus="yes">
@@ -26306,11 +27322,11 @@ Styles deleted:
     </message>
     <message>
         <source>This document has no template lines yet.</source>
-        <translation>இந்த ஆவணத்தில் இன்னும் வார்ப்புரு வரிகள் இல்லை.</translation>
+        <translation type="vanished">இந்த ஆவணத்தில் இன்னும் வார்ப்புரு வரிகள் இல்லை.</translation>
     </message>
     <message>
         <source>A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.</source>
-        <translation>வார்ப்புரு வரி என்பது, விளைவு “template” எனத் தொடங்கும் ஒரு கருத்து: பயன்படுத்து அதன் பாணியின் ஒவ்வொரு கரோக்கி வரியையும் புதிய வரிகளாக மாற்றுகிறது.</translation>
+        <translation type="vanished">வார்ப்புரு வரி என்பது, விளைவு “template” எனத் தொடங்கும் ஒரு கருத்து: பயன்படுத்து அதன் பாணியின் ஒவ்வொரு கரோக்கி வரியையும் புதிய வரிகளாக மாற்றுகிறது.</translation>
     </message>
     <message>
         <source>Code line: %1</source>
@@ -26357,11 +27373,11 @@ Styles deleted:
     </message>
     <message>
         <source>Only the selected lines are regenerated; the other lines’ output stays as it is.</source>
-        <translation>தேர்ந்தெடுத்த வரிகள் மட்டுமே மீண்டும் உருவாக்கப்படும்; மற்ற வரிகளின் வெளியீடு அப்படியே இருக்கும்.</translation>
+        <translation type="vanished">தேர்ந்தெடுத்த வரிகள் மட்டுமே மீண்டும் உருவாக்கப்படும்; மற்ற வரிகளின் வெளியீடு அப்படியே இருக்கும்.</translation>
     </message>
     <message>
         <source>Select a karaoke line, or a line generated from one since the file was opened.</source>
-        <translation>ஒரு கரோக்கி வரியை, அல்லது கோப்பு திறக்கப்பட்டதிலிருந்து அதிலிருந்து உருவாக்கப்பட்ட ஒரு வரியைத் தேர்ந்தெடுக்கவும்.</translation>
+        <translation type="vanished">ஒரு கரோக்கி வரியை, அல்லது கோப்பு திறக்கப்பட்டதிலிருந்து அதிலிருந்து உருவாக்கப்பட்ட ஒரு வரியைத் தேர்ந்தெடுக்கவும்.</translation>
     </message>
     <message>
         <source>Template for each line</source>
@@ -26378,6 +27394,10 @@ Styles deleted:
     <message>
         <source>Uses karaOK template syntax. Switch Template language to karaOK to use it.</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing runs until you trust the file’s Lua: choose Preview in the bar above.</source>
+        <translation>கோப்பின் Lua-வை நம்பும் வரை எதுவும் இயங்காது: மேலே உள்ள பட்டையில் முன்னோட்டத்தைத் தேர்ந்தெடுக்கவும்.</translation>
     </message>
     <message>
         <source>The new line goes above the first karaoke line, with that line’s style.</source>
@@ -26939,6 +27959,34 @@ Styles deleted:
         <translation>karaskel இன் மாறிகள் உட்பட, எல்லா உலகளாவிய மாறிகளும்</translation>
     </message>
     <message>
+        <source>%1, line %2: %3</source>
+        <translation>%1, வரி %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Where a template stopped: %1 the template&apos;s Effect, %2 Lua&apos;s message</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1 (மேலும் %n சிக்கல்).</numerusform>
+            <numerusform>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1 (மேலும் %n சிக்கல்கள்).</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Templates applied with problems: %1.</source>
+        <translation>வார்ப்புருக்கள் சிக்கல்களுடன் பயன்படுத்தப்பட்டன: %1.</translation>
+    </message>
+    <message>
+        <source>Templates not applied: %1.</source>
+        <translation>வார்ப்புருக்கள் பயன்படுத்தப்படவில்லை: %1.</translation>
+    </message>
+    <message>
+        <source>the templater stopped before it finished</source>
+        <translation>வார்ப்புரு இயக்கி முடிப்பதற்கு முன்பே நின்றுவிட்டது</translation>
+    </message>
+    <message>
         <source>%1 (%2)</source>
         <extracomment>A plugin&apos;s karaoke preset in the Template editor: the preset&apos;s title, then the plugin&apos;s name.</extracomment>
         <translation type="unfinished"></translation>
@@ -26946,14 +27994,6 @@ Styles deleted:
     <message>
         <source>The templater stopped before it finished.</source>
         <translation>வார்ப்புரு இயக்கி முடிப்பதற்கு முன்பே நின்றுவிட்டது.</translation>
-    </message>
-    <message>
-        <source>The template language this file sets.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The template language this file’s templates use. Choose one to set it in the file.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Template language</source>

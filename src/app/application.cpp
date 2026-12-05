@@ -681,6 +681,21 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                     views->templateEditor->applied(
                         report.toStdString(), ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
             });
+    connect(m_automation.get(), &AutomationShell::karaokeRunStarted, this, [this](quint64 document) {
+        const application::DocumentId id{document};
+        if (!m_files->session(id))
+            return;
+        for (auto *views : allViews())
+            views->templateEditor->runStarted(ui::TemplateEditorController::DocumentKey{document, m_files->generation(id)});
+    });
+    connect(m_automation.get(), &AutomationShell::karaokeRunEnded, this,
+            [this](quint64 document, const QString &ended, const QString &text, int runId) {
+                const application::DocumentId id{document};
+                const auto generation = m_files->session(id) ? m_files->generation(id) : 0;
+                for (auto *views : allViews())
+                    views->templateEditor->runEnded(ended, text, runId,
+                                                    ui::TemplateEditorController::DocumentKey{document, generation});
+            });
     m_settingsFile = options.settingsFile;
     m_userFolder = options.userFolder;
     m_readingDictionary = readingDictionaryPath(options.readingDictionaryDir);
@@ -882,7 +897,8 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     m_ai = std::make_unique<AiFeatures>(*m_settings, std::move(aiPorts));
     m_aiMcp = std::make_unique<AiMcp>(*m_settings, *m_ai,
                                       m_userFolder.isEmpty() ? QString() : backends::ai::mcpEndpointFile(m_userFolder),
-                                      [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); });
+                                      [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); },
+                                      options.startServicesAfterMainWindow ? AiMcp::Start::Held : AiMcp::Start::Now);
     m_aiMcpServers = std::make_unique<AiMcpServers>(*m_settings, *m_ai);
     m_aiSettings = std::make_unique<AiSettings>(*m_ai, m_aiMcp.get(), m_aiMcpServers.get());
     m_review = std::make_unique<ReviewController>(ReviewController::Wiring{
@@ -1050,7 +1066,9 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     });
     connect(m_pluginRuntime.get(), &PluginRuntime::aiToolsChanged, m_ai.get(),
             [this] { m_ai->setPluginTools(m_pluginRuntime->aiTools()); });
-    QMetaObject::invokeMethod(m_pluginRuntime.get(), &PluginRuntime::sync, Qt::QueuedConnection);
+    m_servicesAwaitMainWindow = options.startServicesAfterMainWindow;
+    if (!m_servicesAwaitMainWindow)
+        QMetaObject::invokeMethod(m_pluginRuntime.get(), &PluginRuntime::sync, Qt::QueuedConnection);
     connect(m_pluginManager.get(), &PluginManager::pluginsChanged, this, &Application::readPluginDictionaries);
     QMetaObject::invokeMethod(this, &Application::readPluginDictionaries, Qt::QueuedConnection);
     connect(m_pluginManager.get(), &PluginManager::pluginsChanged, this, &Application::showPluginContent);
@@ -1306,6 +1324,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
             std::vector<FontCollectorController::Tab> out;
             for (const auto id : m_workspace.allTabs()) {
                 FontCollectorController::Tab tab;
+                tab.id = id;
                 if (auto *session = m_files->session(id))
                     tab.document = std::make_shared<core::Document>(session->document());
                 if (const auto destination = m_files->destination(id))
@@ -1316,9 +1335,13 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
             }
             return out;
         };
-        hooks.currentTab = [this] { return currentTab(); };
-        const auto goTo = [this](int tab, const std::function<bool(const core::LineRecord &, int)> &match) {
-            selectTab(tab);
+        hooks.currentTab = [this] { return m_workspace.editingTarget(); };
+        hooks.attach = [this](application::DocumentId tab, const std::vector<AttachmentFile> &files) {
+            return attachFonts(tab, files);
+        };
+        const auto goTo = [this](application::DocumentId tab, const std::function<bool(const core::LineRecord &, int)> &match) {
+            if (!bringTabForward(tab))
+                return;
             if (auto *session = targetSession()) {
                 const auto lines = session->document().lines();
                 for (int i = 0; i < int(lines.size()); ++i)
@@ -1328,8 +1351,8 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                     }
             }
         };
-        hooks.goToLine = [goTo](int tab, int line) { goTo(tab, [line](const core::LineRecord &, int i) { return i == line; }); };
-        hooks.goToStyle = [goTo](int tab, const QString &style) {
+        hooks.goToLine = [goTo](application::DocumentId tab, int line) { goTo(tab, [line](const core::LineRecord &, int i) { return i == line; }); };
+        hooks.goToStyle = [goTo](application::DocumentId tab, const QString &style) {
             const std::u16string name = style.toStdU16String();
             goTo(tab, [name](const core::LineRecord &l, int) { return core::toUtf16(l.style) == name; });
         };
@@ -2375,11 +2398,22 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
     auto *effects = v.nodeEffects.get();
     effects->setSessionSource([this, shellWindow] { return windowSession(shellWindow); });
     effects->setLibraryFolder(std::filesystem::path(m_userFolder.toStdU16String()) / u"node-effects");
+    if (m_projects)
+        effects->setProjectFolder(std::filesystem::path(m_projects->root(shellWindow).toStdU16String()));
     effects->setSettings(&m_settings->settings());
     connect(effects, &ui::NodeEffectsController::documentEdited, this, [this] { refreshViews(); });
     connect(effects, &ui::NodeEffectsController::videoChanged, this, [this, active, effects] {
         if (active() && (activeMedia().videoShowsTemplate || effects->videoPreview()))
             showVideoSubtitles();
+    });
+    connect(v.media->video.get(), &ui::VideoController::changed, effects, [this, active, effects] {
+        if (!active() || !effects->shown())
+            return;
+        const auto &video = activeMedia().video->session();
+        const auto frame = video.reportedFrame();
+        const auto at = frame ? video.frameStart(*frame) : std::nullopt;
+        if (at)
+            effects->videoTimeChanged(at->microseconds() / 1000);
     });
     effects->shareTrustWith(v.templateEditor.get());
     v.editor->addBeforeHistoryMove([effects] { effects->commit(); });
@@ -2392,6 +2426,13 @@ void Application::makeNodeEffects(WindowViews &v, int shellWindow)
             return std::nullopt;
         return audio->box().audio();
     });
+    effects->setVideoFps([this] {
+        const auto &video = activeMedia().video->session();
+        const float frameMs =
+            video.state() == application::VideoSession::State::Ready ? video.legacyTimebase().frameDuration() : 0.f;
+        return frameMs > 0.f ? 1000.0 / frameMs : 0.0;
+    });
+    connect(v.media->video.get(), &ui::VideoController::changed, effects, &ui::NodeEffectsController::videoFpsChanged);
 }
 
 void Application::makeKanjiTimer(WindowViews &v, int shellWindow)
@@ -2804,7 +2845,7 @@ void Application::refreshViews()
     }
     m_rowMarks.keepOnly(m_workspace.documents());
     m_problems.keepOnly(m_workspace.documents());
-    syncReadingProblems();
+    syncBuiltInProblems();
     m_languageServers->sync();
     shell().setRowMarks(rowMarksOf(target));
     refreshFrameMarks();
@@ -5835,7 +5876,7 @@ int spellingRoleOf(const application::EditSession *session)
 
 }
 
-void Application::syncReadingProblems()
+void Application::syncBuiltInProblems()
 {
     m_readingProblems.setSettings(ReadingProblems::Settings{
         .shown = m_settings->boolean("problems.reading"),
@@ -5847,6 +5888,7 @@ void Application::syncReadingProblems()
     for (const application::DocumentId id : m_workspace.documents())
         open.emplace_back(id, m_files->session(id));
     m_readingProblems.sync(open);
+    m_effectsProblems.sync(open);
 }
 
 std::optional<std::u16string> Application::editorRaw(int role) const
@@ -7627,8 +7669,13 @@ void Application::shellWindowLoaded(QQuickWindow *window)
     const auto id = shellWindowOf(window);
     if (!id)
         return;
-    if (*id == 0)
+    if (*id == 0) {
         m_firstWindow = window;
+        if (std::exchange(m_servicesAwaitMainWindow, false)) {
+            QMetaObject::invokeMethod(m_pluginRuntime.get(), &PluginRuntime::sync, Qt::QueuedConnection);
+            m_aiMcp->start();
+        }
+    }
     const auto keepPlace = [this, window, id = *id] { notePlace(*window, m_windowPlaces[id]); };
     for (const auto changed : {&QWindow::xChanged, &QWindow::yChanged, &QWindow::widthChanged, &QWindow::heightChanged})
         connect(window, changed, this, keepPlace);
@@ -7939,7 +7986,7 @@ void Application::settingChanged(const QString &id)
         for (auto *views : allViews())
             views->editor->optionsChanged();
         refreshVideo();
-        syncReadingProblems();
+        syncBuiltInProblems();
     }
     else if (id == QLatin1String("grid.cpsWarning") || id == QLatin1String("grid.cpsError") ||
              id == QLatin1String("grid.lineLength") || id == QLatin1String("grid.maxLines")) {
@@ -7947,10 +7994,10 @@ void Application::settingChanged(const QString &id)
             views->shell->setReadingLimits(application::profileReadingLimits(m_settings->settings()));
             views->editor->optionsChanged();
         }
-        syncReadingProblems();
+        syncBuiltInProblems();
     }
     else if (id == QLatin1String("problems.reading"))
-        syncReadingProblems();
+        syncBuiltInProblems();
     else if (id == QLatin1String("editor.hideTags") && !m_resettingSettings)
         for (auto *views : allViews())
             views->editor->setShowTags(!m_settings->boolean("editor.hideTags"));

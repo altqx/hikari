@@ -1,7 +1,7 @@
 qt_add_library(hikari_ui STATIC line_table_model.cpp line_table_model.h line_grid.cpp line_grid.h line_grid_accessible.cpp line_grid_accessible.h
     shell_controller.cpp shell_controller.h line_editor_controller.cpp line_editor_controller.h diff_html.cpp diff_html.h
     automation_dialog_controller.cpp automation_dialog_controller.h script_dialog_memory.cpp script_dialog_memory.h video_presenter.cpp video_presenter.h
-    automation_manager_controller.cpp automation_manager_controller.h template_editor_controller.cpp template_editor_controller.h node_effects_controller.cpp node_effects_controller.h node_effects_controller_form.cpp node_effects_controller_canvas.cpp node_field_values.cpp node_field_values.h node_catalogue_text.cpp node_catalogue_text.h
+    automation_manager_controller.cpp automation_manager_controller.h template_editor_controller.cpp template_editor_controller.h node_effects_controller.cpp node_effects_controller.h node_effects_controller_form.cpp node_effects_controller_canvas.cpp node_effects_controller_library.cpp node_effects_controller_sources.cpp node_field_values.cpp node_field_values.h node_catalogue_text.cpp node_catalogue_text.h code_spans.cpp code_spans.h
     automation_services_qt.cpp automation_services_qt.h video_controller.cpp video_controller.h
     automation_runs.cpp automation_runs.h log_controller.cpp log_controller.h karaoke_report.cpp karaoke_report.h tag_buttons_controller.cpp tag_buttons_controller.h
     line_measures.cpp line_measures.h grid_filter_controller.cpp grid_filter_controller.h
@@ -11,7 +11,7 @@ qt_add_library(hikari_ui STATIC line_table_model.cpp line_table_model.h line_gri
     settings_store.cpp settings_store.h settings_files.cpp settings_files.h project_file.cpp project_file.h project_credentials.cpp project_credentials.h toml_file.cpp toml_file.h list_files.cpp list_files.h dialog_placement.cpp dialog_placement.h
     audio_controller.cpp audio_controller.h audio_display_item.cpp audio_display_item.h
     visual_tools_controller.cpp visual_tools_controller.h command_names.cpp command_names.h shape_editor.cpp shape_editor.h
-    tag_list_controller.cpp tag_list_controller.h
+    tag_list_controller.cpp tag_list_controller.h snippet_walk.cpp snippet_walk.h
     all_tags_editor.cpp all_tags_editor.h time_field_mask.cpp time_field_mask.h
     script_resolution_prompt.cpp script_resolution_prompt.h
     number_field_mouse.cpp number_field_mouse.h key_router.cpp key_router.h wheel_scroll.cpp wheel_scroll.h)
@@ -30,8 +30,8 @@ list(APPEND hikari_ui_qml_files QuickPick.qml QuickPickRow.qml QuickOpen.qml Inp
 list(APPEND hikari_ui_qml_files ChangeAlignmentMenu.qml AlignDistributeMenu.qml PhantomMenu.qml CycleValuesPage.qml)
 list(APPEND hikari_ui_qml_files TagListPopup.qml EditorTagList.qml)
 list(APPEND hikari_ui_qml_files TagButton.qml TagButtonEditor.qml)
-list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeMinimap.qml NodeInspector.qml NodeFieldEditor.qml ScrubField.qml
-    NodeSourceLines.qml NodeModeBar.qml NodePresetMenu.qml NodeLibraryMenu.qml)
+list(APPEND hikari_ui_qml_files NodeGraphCanvas.qml NodePort.qml NodeAddPopup.qml NodeCanvasMenus.qml NodeCanvasFrames.qml NodeCanvasReroutes.qml NodeMinimap.qml LuaTrustBar.qml NodeInspector.qml NodeFieldEditor.qml NodeTagListEditor.qml ScrubField.qml
+    NodeSourceLines.qml NodeModeBar.qml NodePresetMenu.qml NodeLibraryMenu.qml NodeLibraryDialog.qml NodeAddPreview.qml)
 target_link_libraries(hikari_ui PUBLIC hikari_application hikari_themes Qt6::Quick PRIVATE Qt6::QuickControls2 KDAB::kddockwidgets)
 find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS ShaderTools)
 target_sources(hikari_ui PRIVATE ycbcr_node.cpp ycbcr_node.h)
@@ -66,7 +66,7 @@ list(APPEND hikari_ui_qml_files AlignToVideoDialog.qml)
 list(APPEND hikari_ui_qml_files TrackColourDialog.qml FindFadeDialog.qml VideoPointPicker.qml)
 list(APPEND hikari_ui_qml_files LyricsImportDialog.qml)
 list(APPEND hikari_ui_qml_files TextImportDialog.qml)
-list(APPEND hikari_ui_qml_files ExportDialog.qml ExportReport.qml RunCard.qml)
+list(APPEND hikari_ui_qml_files ExportDialog.qml ExportReport.qml RunCard.qml RunLine.qml)
 list(APPEND hikari_ui_qml_files SettingsImportDialog.qml SettingsImportReview.qml)
 list(APPEND hikari_ui_qml_files GettingStartedDialog.qml)
 list(APPEND hikari_ui_qml_files FontCatalogBar.qml FontCatalogWindow.qml FontsFromSubtitlesDialog.qml)

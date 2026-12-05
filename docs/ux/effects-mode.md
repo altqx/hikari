@@ -32,17 +32,17 @@ Apply is disabled with no graph and while a run is applying.
 
 ## The canvas
 
-- The ground is `bg` with a 1-unit dot every 20 units in `muted` at 35 %.
-- A node is `panel`, radius 6, 180–200 wide, with a 1-unit `line` boundary; the selected one has a 2-unit `accent` one. Its title row (26 high) holds the title in semibold and the id in `muted` monospace at the trailing end; ports are 22-unit rows, inputs at the left edge, outputs at the right, a constant written in monospace at the trailing end.
+- The ground is `bg` with a 1-unit dot every 20 units in `muted` at 35 % (solid `line` in high contrast).
+- A node is `panel`, radius 6, 180 wide, growing in 20-unit steps to fit its longest row up to 260 and eliding past that, with a 1-unit `line` boundary; the selected one has a 2-unit `accent` one. Its title row (26 high) holds the title in semibold and the id in `muted` monospace at the trailing end; ports are 22-unit rows, inputs at the left edge, outputs at the right, a constant written in monospace at the trailing end.
 - Ports keep NE2's shapes: Units a diamond, Tags a square, every other type a circle; an input that reads its field is hollow. Wires are 1.6-unit curves in their output's type colour; the selected node's wires are 2.4 units in `accent`. High contrast keeps the shapes and draws wires in `text`.
 
 ## Problems
 
 Q732.
 
-- **The pill.** "No problems" on `raised` when the graph validates; "2 problems" with the `notice-warning` glyph, `danger` text and a 1-unit `danger` edge when it doesn't.
-- **The list.** The pill opens a popover (`panel`, radius 6, the popup shadow) headed in `muted` "2 problems · Apply waits until they're fixed". Each row starts with the glyph of its severity: `notice-error` in `danger` for an error, `notice-warning` in `warning` for a warning (a problem with no severity is a warning), and `notice-info` in `accent` for information. Then come the node id in semibold and its port or field ("sweep · at"), and under it in `muted` what's wrong. Choosing a row selects and centres the node.
-- **On the canvas.** A node with a problem has a 2-unit `danger` edge and the `notice-warning` glyph in `danger` before its title.
+- **The pill.** "No problems" on `raised` when there are none; "%n problem(s)" (counting all problems) in the **worst** severity present when there are any: error → `danger` + `notice-error`, warning → `warning` + `notice-warning`, info → `accent` + `notice-info` (a problem with no severity stays a warning), with text and a 1-unit edge in that role.
+- **The list.** The pill opens a popover (`panel`, radius 6, the popup shadow) headed in `muted` "%n problem(s)" (counting all problems), adding " · Apply waits until they're fixed" only when an error is present. Only errors hold Apply back and stop the preview. Each row starts with the glyph of its severity: `notice-error` in `danger` for an error, `notice-warning` in `warning` for a warning (a problem with no severity stays a warning), and `notice-info` in `accent` for information. Then come the node id in semibold and its port or field ("sweep · at"), and under it in `muted` what's wrong. Choosing a row selects and centres the node.
+- **On the canvas.** A node with a problem has a 2-unit edge and a glyph before its title in the worst severity on that node: error → `danger` + `notice-error`, warning → `warning` + `notice-warning`, info → `accent` + `notice-info`.
 - **In the Node panel.** A Problems section lists the node's own problems the same way.
 
 ## The preview badge
@@ -54,8 +54,10 @@ Q733. A pill at the video's top left, 10 units in: `raised`, radius 12, a 1-unit
 Q734. When the file's templates or graphs hold Lua that isn't trusted yet, one 34-unit bar sits under the Graph's header and the Template editor's, on `warning` at 16 % over `panel`:
 
 - the `notice-warning` glyph in `warning`;
-- "This file's templates and graphs run Lua code with your rights. Preview them if you trust the file.";
+- "This file runs Lua code with your rights." in `text`, short enough for a 510-unit panel;
 - **Preview** (primary) and **Details** (quiet).
+
+High contrast has no tint: the bar is `panel` with a 1-unit `warning` edge. **Details** opens a popover by the button with two sentences, what trusting allows and which code asks for it (in the Graph, the graph's Lua nodes by id; in the Template editor, how many templates run), and a "Lua trust in the guide" link to the guide's `#lua-trust` section.
 
 The canvas is dimmed and the video's badge reads "Preview off until you trust this file". Trusting in either panel covers both, as [node-effects.md](../node-effects.md#the-node-effects-mode) says.
 

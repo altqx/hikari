@@ -474,7 +474,8 @@ FocusScope {
                     required property var modelData
                     Layout.fillWidth: true
                     Label {
-                        Layout.maximumWidth: implicitWidth
+                        objectName: "reviewElsewhereName"
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         textFormat: Text.PlainText

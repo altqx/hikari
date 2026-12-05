@@ -188,7 +188,10 @@ hikari_add_qttest(hikari_ui_file_session_popups_tests SOURCES file_session_popup
 target_include_directories(hikari_ui_file_session_popups_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 set_tests_properties(hikari_ui_file_session_popups_tests.bars.offscreen
     hikari_ui_file_session_popups_tests.bars2.offscreen PROPERTIES PROCESSORS 2)
-hikari_add_qttest(hikari_ui_cold_start_tests SOURCES cold_start_tests.cpp LIBRARIES hikari_composition)
+find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS QmlPrivate)
+hikari_add_qttest(hikari_ui_cold_start_tests SOURCES cold_start_tests.cpp LIBRARIES hikari_composition Qt6::QmlPrivate)
+target_compile_definitions(hikari_ui_cold_start_tests PRIVATE HIKARI_PLUGIN_HELPER="$<TARGET_FILE:hikari_plugin_helper>")
+add_dependencies(hikari_ui_cold_start_tests hikari_plugin_helper)
 hikari_add_qttest(hikari_ui_grammar_tests SOURCES grammar_ui_tests.cpp LIBRARIES hikari_composition)
 target_compile_definitions(hikari_ui_grammar_tests PRIVATE HIKARI_HARPER_LS="${HIKARI_HARPER_LS}")
 foreach(mode offscreen xvfb native)
@@ -203,6 +206,7 @@ target_compile_definitions(hikari_ui_open_reload_tests PRIVATE
     HIKARI_LYRICS_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/lyrics")
 hikari_add_qttest(hikari_ui_recovery_tests SOURCES recovery_tests.cpp LIBRARIES hikari_composition)
 hikari_add_qttest(hikari_ui_attachments_tests SOURCES attachments_tests.cpp LIBRARIES hikari_composition)
+target_include_directories(hikari_ui_attachments_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 target_compile_definitions(hikari_ui_attachments_tests PRIVATE
     HIKARI_ATTACHMENT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/attachments")
 hikari_add_qttest(hikari_ui_automation_hotkeys_tests SOURCES automation_hotkeys_ui_tests.cpp LIBRARIES hikari_composition)
@@ -265,7 +269,9 @@ add_dependencies(hikari_ui_template_editor_tests hikari_lua_helper hikari_automa
 hikari_add_qttest(hikari_ui_node_effects_controller_tests SOURCES node_effects_controller_tests.cpp
     LIBRARIES hikari_ui OFFSCREEN_ONLY)
 target_compile_definitions(hikari_ui_node_effects_controller_tests PRIVATE
-    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets"
+    HIKARI_QM_DIR="${CMAKE_BINARY_DIR}/i18n/qm")
+add_dependencies(hikari_ui_node_effects_controller_tests hikari_lrelease)
 target_include_directories(hikari_ui_node_effects_controller_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_node_canvas_tests SOURCES node_canvas_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
 target_compile_definitions(hikari_ui_node_canvas_tests PRIVATE
@@ -275,11 +281,25 @@ hikari_add_qttest(hikari_ui_node_form_tests SOURCES node_form_tests.cpp LIBRARIE
 target_compile_definitions(hikari_ui_node_form_tests PRIVATE
     HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
 target_include_directories(hikari_ui_node_form_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
+hikari_add_qttest(hikari_ui_node_compare_tests SOURCES node_compare_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
+target_compile_definitions(hikari_ui_node_compare_tests PRIVATE
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
+target_include_directories(hikari_ui_node_compare_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
+hikari_add_qttest(hikari_ui_node_sources_tests SOURCES node_sources_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
+target_compile_definitions(hikari_ui_node_sources_tests PRIVATE
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets")
+target_include_directories(hikari_ui_node_sources_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
+hikari_add_qttest(hikari_ui_node_add_tests SOURCES node_add_tests.cpp LIBRARIES hikari_ui hikari_uiplugin OFFSCREEN_ONLY)
+target_compile_definitions(hikari_ui_node_add_tests PRIVATE
+    HIKARI_KARAOKE_PRESET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-presets"
+    HIKARI_EN_CATALOG="${CMAKE_BINARY_DIR}/i18n/qm/hikarisub_en.qm")
+add_dependencies(hikari_ui_node_add_tests hikari_lrelease)
+target_include_directories(hikari_ui_node_add_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_tag_list_controller_tests SOURCES tag_list_controller_tests.cpp LIBRARIES hikari_ui OFFSCREEN_ONLY)
 target_include_directories(hikari_ui_tag_list_controller_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/ui")
 hikari_add_qttest(hikari_ui_template_editor_shell_tests SOURCES template_editor_shell_tests.cpp
     LIBRARIES hikari_composition
-    PARTS editing previews=aFileRunsNoCodeUntilTheUserPreviewsIt)
+    PARTS editing previews=aFileRunsNoCodeUntilTheUserPreviewsIt outcomes=anApplyWithAProblemNamesItAndShowsTheLine)
 target_include_directories(hikari_ui_template_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 target_compile_definitions(hikari_ui_template_editor_shell_tests PRIVATE
     HIKARI_KARAOKE_CORPUS="${PROJECT_SOURCE_DIR}/tests/backends/karaoke-corpus")
@@ -365,7 +385,10 @@ hikari_add_qttest(hikari_ui_file_layouts_tests SOURCES file_layouts_tests.cpp
           positions=aPanelPositionTheEngineCannotReadIsRefused places=aWindowPlaceNoWindowCanHaveIsRefused recovery=aRecoveredCopyKeepsItsArrangement)
 target_include_directories(hikari_ui_file_layouts_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 hikari_add_qttest(hikari_ui_translation_preset_tests SOURCES translation_preset_tests.cpp
-    LIBRARIES hikari_composition KDAB::kddockwidgets)
+    LIBRARIES hikari_composition KDAB::kddockwidgets
+    PARTS modes tabs=tabCrossesFromTheOriginalToTheTranslation grid=anUntranslatedLineNamesPasteAll
+          focus=movingTagsFocusRaisesTheLineEditorTab)
+target_include_directories(hikari_ui_translation_preset_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 hikari_add_qttest(hikari_ui_typesetting_preset_tests SOURCES typesetting_preset_tests.cpp
     LIBRARIES hikari_composition KDAB::kddockwidgets)
 hikari_add_qttest(hikari_ui_export_dialog_tests SOURCES export_dialog_tests.cpp
@@ -410,6 +433,7 @@ add_dependencies(hikari_ui_crash_report_tests hikari_crash_probe)
 hikari_add_qttest(hikari_ui_crash_report_session_tests SOURCES crash_report_session_tests.cpp
     LIBRARIES hikari_composition KDAB::kddockwidgets Qt6::QuickTest)
 target_include_directories(hikari_ui_crash_report_session_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
+target_compile_definitions(hikari_ui_crash_report_session_tests PRIVATE HIKARI_VERSION="${HIKARI_VERSION}")
 hikari_add_qttest(hikari_ui_analytics_session_tests SOURCES analytics_session_tests.cpp
     LIBRARIES hikari_composition KDAB::kddockwidgets Qt6::QuickTest)
 target_include_directories(hikari_ui_analytics_session_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
@@ -536,7 +560,8 @@ endif()
 hikari_add_qttest(hikari_ui_spelling_tests SOURCES spelling_ui_tests.cpp LIBRARIES hikari_ui)
 target_include_directories(hikari_ui_spelling_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 target_include_directories(hikari_ui_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
-hikari_add_qttest(hikari_ui_settings_store_tests SOURCES settings_store_tests.cpp LIBRARIES hikari_ui)
+hikari_add_qttest(hikari_ui_settings_store_tests SOURCES settings_store_tests.cpp
+                  LIBRARIES hikari_ui $<$<PLATFORM_ID:Windows>:Rstrtmgr>)
 hikari_add_qttest(hikari_ui_preset_tiers_tests SOURCES preset_tiers_tests.cpp LIBRARIES hikari_ui)
 hikari_add_qttest(hikari_ui_shell_menu_placement_tests SOURCES shell_menu_placement_tests.cpp LIBRARIES hikari_ui)
 hikari_add_qttest(hikari_ui_project_file_tests SOURCES project_file_tests.cpp LIBRARIES hikari_ui)

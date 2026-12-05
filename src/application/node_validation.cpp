@@ -1,6 +1,8 @@
 #include "hikari/application/node_graph.h"
+#include "hikari/application/node_tags.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -96,6 +98,39 @@ std::optional<std::string> listProblem(const GraphNode &node)
                 return "holds a value that is not a colour as #RRGGBB";
         return std::nullopt;
     }
+    if (node.type == "tags.tag") {
+        if (const Json *fade = node.fields.find("fade"))
+            return nodeTagValueProblem(*nodeTagSpec("fade"), *fade);
+        return std::nullopt;
+    }
+    if (node.type == "tags.tags") {
+        const Json rows = nodeField(node, "tags");
+        for (const Json &row : rows.asArray()) {
+            if (!row.isObject())
+                return "holds a row that is not an object";
+            for (const Json::Member &m : row.asObject())
+                if (m.key != "tag" && m.key != "value" && m.key != "input")
+                    return "has an unknown key \"" + m.key + "\"";
+            const Json *tag = row.find("tag");
+            if (!tag || !tag->isString())
+                return "holds a row without a tag";
+            const TagSpec *spec = nodeTagSpec(tag->asString());
+            if (!spec)
+                return "holds an unknown tag \"" + tag->asString() + "\"";
+            if (const Json *asInput = row.find("input"); asInput && !asInput->isBool())
+                return "has an input flag that is not true or false";
+            const Json *val = row.find("value");
+            if (!val) {
+                const Json *asInput = row.find("input");
+                if (asInput && asInput->isBool() && asInput->asBool())
+                    continue;
+                return "holds a row without a value";
+            }
+            if (auto why = nodeTagValueProblem(*spec, *val))
+                return tag->asString() + " " + *why;
+        }
+        return std::nullopt;
+    }
     if (node.type != "values.choose")
         return std::nullopt;
     const Json values = nodeField(node, "values");
@@ -124,7 +159,17 @@ bool isLoopNode(std::string_view type)
 
 bool needsUnits(std::string_view type)
 {
-    return isLoopNode(type) || type == "text.join" || type == "output.emit";
+    return isLoopNode(type) || type == "text.join" || type == "output.build" || type == "output.emit";
+}
+
+int sourceStage(const GraphNode &node, std::string_view port)
+{
+    return node.type == "output.build" && port == "units" ? 1 : 0;
+}
+
+int targetStage(const GraphNode &node, std::string_view port)
+{
+    return node.type == "output.build" && port != "units" ? 1 : 0;
 }
 constexpr std::string_view kLuaTypes[] = {"Number", "Text", "Colour", "Alpha", "Time", "Point", "Bool", "Tags"};
 
@@ -151,6 +196,11 @@ struct Level {
                 add(id, {}, "has an id another node has");
                 continue;
             }
+            if (node.bypass) {
+                if (auto resolved = nodePorts(node))
+                    ports.emplace(node.id, std::move(*resolved));
+                continue;
+            }
             const NodeSpec *spec = nodeSpec(node.type);
             if (!spec) {
                 add(id, {}, pluginNodeProblem(node.type).value_or("has the unknown type \"" + node.type + "\""));
@@ -172,7 +222,12 @@ struct Level {
             if (!fieldsOk)
                 continue;
             if (auto why = listProblem(node))
-                add(id, node.type == "values.choose" ? "values" : "colours", *why);
+                add(id,
+                    node.type == "values.choose" ? "values"
+                    : node.type == "tags.tag"    ? "fade"
+                    : node.type == "tags.tags"   ? "tags"
+                                                 : "colours",
+                    *why);
             if (node.type == "groups.input" || node.type == "groups.output") {
                 if (!inGroup)
                     add(id, {}, "belongs inside a group");
@@ -181,6 +236,17 @@ struct Level {
             }
             if (node.type == "lua.code" && nodeField(node, "code").asString().empty())
                 add(id, "code", "is empty");
+            if (node.type == "tags.move" && nodeField(node, "mode") == Json("pieces")) {
+                const Json expr = nodeField(node, "path_expression");
+                const bool hasExpr = expr.isString() &&
+                                     expr.asString().find_first_not_of(" \t\r\n") != std::string::npos;
+                if (!hasExpr) {
+                    const Json path = nodeField(node, "path");
+                    if (auto parsed = parseMovePath(path.isString() ? std::string_view(path.asString()) : std::string_view{});
+                        !parsed)
+                        add(id, "path", parsed.error());
+                }
+            }
             auto resolved = nodePorts(node);
             if (!resolved) {
                 GraphProblem p = resolved.error();
@@ -247,6 +313,8 @@ struct Level {
                     "takes " + std::string(portTypeName(in->type)) + ", not " + std::string(portTypeName(out->type)));
         }
         for (const GraphNode &node : graph.nodes) {
+            if (node.bypass)
+                continue;
             if (needsUnits(node.type) && ports.contains(node.id) && !fed.contains({node.id, "units"}))
                 add(prefix + node.id, "units", "needs units wired in");
             if (node.type == "units.array" && ports.contains(node.id) && nodeField(node, "shape") == Json("path") &&
@@ -276,33 +344,55 @@ struct Flow {
 
     std::set<std::string> chainFrom(const std::string &node) const
     {
-        std::set<std::string> chain;
-        for (std::optional<GraphEnd> at = feeding(node, "units"); at && chain.insert(at->node).second;)
-            at = feeding(at->node, "units");
+        std::set<std::string> chain, seen;
+        bool collapsed = false;
+        for (std::optional<GraphEnd> at = feeding(node, "units"); at && seen.insert(at->node).second;
+             at = feeding(at->node, "units")) {
+            const GraphNode *src = byId.at(at->node);
+            if (src->type == "output.build") {
+                if (nodeField(*src, "per") != Json("unit"))
+                    break;
+                collapsed = true;
+                continue;
+            }
+            if (!collapsed || src->type == "units.for_each")
+                chain.insert(at->node);
+        }
         return chain;
     }
 
     bool cycles()
     {
-        std::map<std::string, int> state;
-        std::function<bool(const std::string &)> visit = [&](const std::string &id) {
-            int &s = state[id];
+        using Vertex = std::pair<std::string, int>;
+        std::map<Vertex, int> state;
+        std::function<bool(const Vertex &)> visit = [&](const Vertex &v) {
+            int &s = state[v];
             if (s == 1) {
-                problems.push_back({id, {}, "is wired into a loop"});
+                problems.push_back({v.first, {}, "is wired into a loop"});
                 return true;
             }
             if (s == 2)
                 return false;
             s = 1;
-            for (const GraphWire &w : graph.wires)
-                if (w.to.node == id && visit(w.from.node))
+            const GraphNode *node = byId.at(v.first);
+            if (v.second == 1 && node->type == "output.build" && visit({v.first, 0}))
+                return true;
+            for (const GraphWire &w : graph.wires) {
+                if (w.to.node != v.first || targetStage(*node, w.to.port) != v.second)
+                    continue;
+                const GraphNode *from = byId.at(w.from.node);
+                if (visit({w.from.node, sourceStage(*from, w.from.port)}))
                     return true;
-            state[id] = 2;
+            }
+            state[v] = 2;
             return false;
         };
-        for (const GraphNode &node : graph.nodes)
-            if (visit(node.id))
+        for (const GraphNode &node : graph.nodes) {
+            if (visit({node.id, 0}))
                 return true;
+            if (node.type == "output.build" && visit({node.id, 1}))
+                return true;
+        }
         return false;
     }
 
@@ -313,7 +403,7 @@ struct Flow {
         if (!from || from->port == "units" || !seen.emplace(consumer, std::string(port)).second)
             return;
         const GraphNode *source = byId.at(from->node);
-        if (isDomainNode(*source)) {
+        if (isDomainNode(*source) || source->type == "output.build") {
             if (!domain.contains(source->id))
                 problems.push_back({consumer, std::string(port),
                                     "reads " + source->id + "." + from->port + " outside its units"});
@@ -329,10 +419,12 @@ struct Flow {
     void scopes()
     {
         for (const GraphNode &node : graph.nodes) {
-            const bool own = node.type == "output.emit" || node.type == "text.join";
+            const bool own = node.type == "output.emit" || node.type == "output.build" || node.type == "text.join";
             if (!own && !isLoopNode(node.type))
                 continue;
             std::set<std::string> domain = chainFrom(node.id);
+            if (node.type == "output.build")
+                domain.insert(node.id);
             const auto ports = nodePorts(node);
             std::set<std::pair<std::string, std::string>> seen;
             for (const PortSpec &in : ports->inputs)
@@ -342,6 +434,93 @@ struct Flow {
     }
 };
 
+}
+
+bool isLuaNode(const GraphNode &node)
+{
+    if (node.type == "lua.code")
+        return true;
+    if (node.type != "tags.move" || nodeField(node, "mode") != Json("pieces"))
+        return false;
+    const Json expr = nodeField(node, "path_expression");
+    return expr.isString() && expr.asString().find_first_not_of(" \t\r\n") != std::string::npos;
+}
+
+std::expected<std::vector<std::pair<double, double>>, std::string> parseMovePath(std::string_view text)
+{
+    auto trim = [](std::string_view s) {
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
+            s.remove_prefix(1);
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+            s.remove_suffix(1);
+        return s;
+    };
+    text = trim(text);
+    if (text.empty())
+        return std::unexpected("needs at least two points as x1, y1, x2, y2…");
+    std::vector<double> values;
+    for (std::size_t pos = 0;;) {
+        const std::size_t comma = text.find(',', pos);
+        const std::string_view token = trim(text.substr(pos, comma == std::string_view::npos ? comma : comma - pos));
+        if (token.empty())
+            return std::unexpected("has an empty coordinate in the path");
+        std::string_view num = token;
+        if (num.starts_with('+'))
+            num.remove_prefix(1);
+        double v = 0;
+        const auto [end, ec] = std::from_chars(num.data(), num.data() + num.size(), v);
+        if (ec != std::errc{} || end != num.data() + num.size() || !std::isfinite(v))
+            return std::unexpected("has a coordinate that is not a finite number");
+        values.push_back(v);
+        if (comma == std::string_view::npos)
+            break;
+        pos = comma + 1;
+    }
+    if (values.size() < 4 || (values.size() % 2) != 0)
+        return std::unexpected("needs at least two points as x1, y1, x2, y2…");
+    std::vector<std::pair<double, double>> points;
+    points.reserve(values.size() / 2);
+    for (std::size_t i = 0; i < values.size(); i += 2)
+        points.emplace_back(values[i], values[i + 1]);
+    return points;
+}
+
+bool wireMakesLoop(const NodeGraph &graph, const GraphWire &wire)
+{
+    std::map<std::string, const GraphNode *, std::less<>> byId;
+    for (const GraphNode &n : graph.nodes)
+        byId.emplace(n.id, &n);
+    const auto fromIt = byId.find(wire.from.node), toIt = byId.find(wire.to.node);
+    if (fromIt == byId.end() || toIt == byId.end())
+        return false;
+    using Vertex = std::pair<std::string, int>;
+    const Vertex goal{wire.from.node, sourceStage(*fromIt->second, wire.from.port)};
+    const Vertex start{wire.to.node, targetStage(*toIt->second, wire.to.port)};
+    std::set<Vertex> reached;
+    std::function<bool(const Vertex &)> downstream = [&](const Vertex &v) {
+        if (v == goal)
+            return true;
+        if (!reached.insert(v).second)
+            return false;
+        const auto cur = byId.find(v.first);
+        if (cur == byId.end())
+            return false;
+        if (v.second == 0 && cur->second->type == "output.build" && downstream({v.first, 1}))
+            return true;
+        for (const GraphWire &w : graph.wires) {
+            if (w.from.node != v.first)
+                continue;
+            if (w.to.node == wire.to.node && w.to.port == wire.to.port)
+                continue;
+            if (sourceStage(*cur->second, w.from.port) != v.second)
+                continue;
+            const auto next = byId.find(w.to.node);
+            if (next != byId.end() && downstream({w.to.node, targetStage(*next->second, w.to.port)}))
+                return true;
+        }
+        return false;
+    };
+    return downstream(start);
 }
 
 std::vector<GraphProblem> validateGraph(const NodeGraph &graph)
@@ -363,6 +542,12 @@ std::vector<GraphProblem> validateGraph(const NodeGraph &graph)
     if (flow.cycles())
         return problems;
     flow.scopes();
+    for (const GraphNode &node : flat->nodes) {
+        if (needsUnits(node.type) && !flow.feeding(node.id, "units"))
+            problems.push_back({node.id, "units", "needs units wired in"});
+        if (node.type == "units.array" && nodeField(node, "shape") == Json("path") && !flow.feeding(node.id, "path"))
+            problems.push_back({node.id, "path", "needs a drawing wired in for a path"});
+    }
     if (std::ranges::none_of(flat->nodes, [](const GraphNode &n) { return n.type == "output.emit"; }))
         problems.push_back({{}, {}, "the graph has no Emit node, so it writes no Line"});
     return problems;

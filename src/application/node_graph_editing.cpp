@@ -1,5 +1,8 @@
 #include "hikari/application/node_graph_editing.h"
 
+#include "hikari/application/node_math.h"
+#include "hikari/application/node_tags.h"
+
 #include <algorithm>
 #include <functional>
 #include <iterator>
@@ -66,7 +69,7 @@ std::expected<void, CommandRefusal> runOnGraphLine(EditSession &session, core::L
     return session.run(command);
 }
 
-constexpr double kColumn = 240, kGap = 28, kMargin = 40, kHeader = 46, kPortRow = 22;
+constexpr double kColumn = 300, kGap = 28, kMargin = 40, kHeader = 32, kRow = 22;
 
 std::size_t shownOutputs(const NodeGraph &graph, const GraphNode &node, const NodePorts &ports)
 {
@@ -75,14 +78,22 @@ std::size_t shownOutputs(const NodeGraph &graph, const GraphNode &node, const No
     const auto wired = std::ranges::count_if(ports.outputs, [&](const PortSpec &p) {
         return std::ranges::any_of(graph.wires, [&](const GraphWire &w) { return w.from.node == node.id && w.from.port == p.name; });
     });
-    return static_cast<std::size_t>(wired) + 1;
+    return static_cast<std::size_t>(wired);
 }
 
 double heightOf(const NodeGraph &graph, const GraphNode &node)
 {
     const auto ports = nodePorts(node);
-    const std::size_t rows = ports ? std::max(ports->inputs.size(), shownOutputs(graph, node, *ports)) : 1;
-    return kHeader + kPortRow * static_cast<double>(std::max<std::size_t>(rows, 1));
+    std::size_t rows = cardFields(node).size() + (isLuaNode(node) ? 1 : 0);
+    if (ports) {
+        const std::size_t outputs = shownOutputs(graph, node, *ports);
+        const auto inputs = std::ranges::count_if(ports->inputs, [&](const PortSpec &p) {
+            return readsInput(node, p.name) ||
+                   std::ranges::any_of(graph.wires, [&](const GraphWire &w) { return w.to.node == node.id && w.to.port == p.name; });
+        });
+        rows += static_cast<std::size_t>(inputs) + outputs + (outputs < ports->outputs.size() ? 1 : 0);
+    }
+    return kHeader + kRow * static_cast<double>(std::max<std::size_t>(rows, 1));
 }
 
 }
@@ -105,17 +116,7 @@ std::optional<RefusedWire> wireRefusal(const NodeGraph &graph, const GraphWire &
         return RefusedWire{WireRefusal::NotAnInput};
     if (!portTypesConnect(out->type, in->type))
         return RefusedWire{WireRefusal::Types, out->type, in->type};
-    std::set<std::string> reached;
-    std::function<bool(const std::string &)> downstream = [&](const std::string &node) {
-        if (node == wire.from.node)
-            return true;
-        if (!reached.insert(node).second)
-            return false;
-        return std::ranges::any_of(graph.wires, [&](const GraphWire &w) {
-            return w.from.node == node && !feeds(w, wire.to) && downstream(w.to.node);
-        });
-    };
-    if (downstream(wire.to.node))
+    if (wireMakesLoop(graph, wire))
         return RefusedWire{WireRefusal::Loop};
     return std::nullopt;
 }
@@ -204,6 +205,11 @@ NodeGraph copiedNodes(const NodeGraph &graph, std::span<const std::string> nodes
     NodeGraph clip = laidOutGraph(graph);
     std::erase_if(clip.nodes, [&](const GraphNode &n) { return !chosen(n.id); });
     std::erase_if(clip.wires, [&](const GraphWire &w) { return !chosen(w.from.node) || !chosen(w.to.node); });
+    std::vector<GraphFrame> frames;
+    for (std::size_t f = 0; f < clip.frames.size(); ++f)
+        if (std::ranges::any_of(nodesInFrame(clip, f), chosen))
+            frames.push_back(clip.frames[f]);
+    clip.frames = std::move(frames);
     return clip;
 }
 
@@ -246,13 +252,20 @@ PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double,
         out.ids.push_back(id);
         graph.nodes.push_back(std::move(n));
     }
+    const auto shifted = [&](std::pair<double, double> p) { return std::pair(at.first + p.first - left, at.second + p.second - top); };
     for (GraphWire w : clip.wires) {
         const auto from = renamed.find(w.from.node), to = renamed.find(w.to.node);
         if (from == renamed.end() || to == renamed.end())
             continue;
         w.from.node = from->second;
         w.to.node = to->second;
+        for (auto &point : w.via)
+            point = shifted(point);
         graph.wires.push_back(std::move(w));
+    }
+    for (GraphFrame f : clip.frames) {
+        f.at = shifted(f.at);
+        graph.frames.push_back(std::move(f));
     }
     out.graph = std::move(graph);
     return out;
@@ -261,9 +274,138 @@ PastedNodes withPasted(NodeGraph graph, const NodeGraph &clip, std::pair<double,
 NodeGraph withNodesMoved(NodeGraph graph, std::span<const std::string> nodes, double dx, double dy)
 {
     graph = laidOutGraph(std::move(graph));
+    const auto moving = [&](std::string_view id) { return std::ranges::find(nodes, id) != nodes.end(); };
     for (GraphNode &n : graph.nodes)
-        if (n.at && std::ranges::find(nodes, n.id) != nodes.end())
+        if (n.at && moving(n.id))
             n.at = std::pair(n.at->first + dx, n.at->second + dy);
+    for (GraphWire &w : graph.wires)
+        if (moving(w.from.node) && moving(w.to.node))
+            for (auto &[x, y] : w.via) {
+                x += dx;
+                y += dy;
+            }
+    return graph;
+}
+
+namespace {
+
+bool inFrame(const GraphFrame &frame, std::pair<double, double> p)
+{
+    return p.first >= frame.at.first && p.first < frame.at.first + frame.size.first && p.second >= frame.at.second
+           && p.second < frame.at.second + frame.size.second;
+}
+
+GraphWire *wireInto(NodeGraph &graph, const GraphEnd &to)
+{
+    const auto it = std::ranges::find_if(graph.wires, [&](const GraphWire &w) { return w.to.node == to.node && w.to.port == to.port; });
+    return it == graph.wires.end() ? nullptr : &*it;
+}
+
+}
+
+std::vector<std::string> nodesInFrame(const NodeGraph &graph, std::size_t frame)
+{
+    std::vector<std::string> out;
+    if (frame >= graph.frames.size())
+        return out;
+    for (const GraphNode &n : graph.nodes)
+        if (n.at && inFrame(graph.frames[frame], *n.at))
+            out.push_back(n.id);
+    return out;
+}
+
+NodeGraph withFrame(NodeGraph graph, GraphFrame frame)
+{
+    graph.frames.push_back(std::move(frame));
+    return graph;
+}
+
+NodeGraph withFrameMoved(NodeGraph graph, std::size_t frame, double dx, double dy)
+{
+    if (frame >= graph.frames.size())
+        return graph;
+    graph = laidOutGraph(std::move(graph));
+    GraphFrame &f = graph.frames[frame];
+    for (GraphNode &n : graph.nodes)
+        if (n.at && inFrame(f, *n.at))
+            n.at = std::pair(n.at->first + dx, n.at->second + dy);
+    for (GraphWire &w : graph.wires)
+        for (auto &point : w.via)
+            if (inFrame(f, point))
+                point = std::pair(point.first + dx, point.second + dy);
+    f.at = std::pair(f.at.first + dx, f.at.second + dy);
+    return graph;
+}
+
+NodeGraph withFrameReshaped(NodeGraph graph, std::size_t frame, std::pair<double, double> at, std::pair<double, double> size)
+{
+    if (frame < graph.frames.size()) {
+        graph.frames[frame].at = at;
+        graph.frames[frame].size = size;
+    }
+    return graph;
+}
+
+NodeGraph withFrameRenamed(NodeGraph graph, std::size_t frame, std::string title)
+{
+    if (frame < graph.frames.size())
+        graph.frames[frame].title = std::move(title);
+    return graph;
+}
+
+NodeGraph withoutFrame(NodeGraph graph, std::size_t frame)
+{
+    if (frame < graph.frames.size())
+        graph.frames.erase(graph.frames.begin() + std::ptrdiff_t(frame));
+    return graph;
+}
+
+NodeGraph withReroute(NodeGraph graph, const GraphEnd &to, std::size_t index, std::pair<double, double> point)
+{
+    if (GraphWire *w = wireInto(graph, to))
+        w->via.insert(w->via.begin() + std::ptrdiff_t(std::min(index, w->via.size())), point);
+    return graph;
+}
+
+NodeGraph withRerouteMoved(NodeGraph graph, const GraphEnd &to, std::size_t index, std::pair<double, double> point)
+{
+    if (GraphWire *w = wireInto(graph, to); w && index < w->via.size())
+        w->via[index] = point;
+    return graph;
+}
+
+NodeGraph withoutReroute(NodeGraph graph, const GraphEnd &to, std::size_t index)
+{
+    if (GraphWire *w = wireInto(graph, to); w && index < w->via.size())
+        w->via.erase(w->via.begin() + std::ptrdiff_t(index));
+    return graph;
+}
+
+NodeGraph withNodesBypassed(NodeGraph graph, std::span<const std::string> nodes, bool bypass)
+{
+    for (GraphNode &n : graph.nodes)
+        if (std::ranges::find(nodes, n.id) != nodes.end())
+            n.bypass = bypass;
+    return graph;
+}
+
+NodeGraph withInputShown(NodeGraph graph, const std::string &node, const std::string &input, bool shown)
+{
+    for (GraphNode &n : graph.nodes) {
+        if (n.id != node)
+            continue;
+        std::erase(n.shown, input);
+        if (shown)
+            n.shown.push_back(input);
+    }
+    return graph;
+}
+
+NodeGraph withNodesCollapsed(NodeGraph graph, std::span<const std::string> nodes, bool collapsed)
+{
+    for (GraphNode &n : graph.nodes)
+        if (std::ranges::find(nodes, n.id) != nodes.end())
+            n.collapsed = collapsed;
     return graph;
 }
 
@@ -299,6 +441,8 @@ void setInner(GraphNode &group, const NodeGraph &inner)
 {
     const json::Json whole = graphJson(inner);
     json::Json fields = json::Json::object({{"nodes", *whole.find("nodes")}, {"wires", *whole.find("wires")}});
+    if (const json::Json *frames = whole.find("frames"))
+        fields["frames"] = *frames;
     group.fields["graph"] = std::move(fields);
 }
 
@@ -359,6 +503,7 @@ std::optional<NodeGraph> groupedNodes(const NodeGraph &graph, std::span<const st
     outer.seed = graph.seed;
     outer.allStyles = graph.allStyles;
     outer.target = graph.target;
+    outer.frames = graph.frames;
     double left = 0, right = 0, top = 0, sumX = 0, sumY = 0;
     bool first = true;
     for (const GraphNode &n : graph.nodes) {
@@ -431,9 +576,118 @@ std::optional<NodeGraph> groupedNodes(const NodeGraph &graph, std::span<const st
     return outer;
 }
 
+std::optional<NodeGraph> withSnippet(NodeGraph graph, const NodeGraph &snippet, std::string_view groupId,
+                                     std::pair<double, double> at)
+{
+    if (snippet.nodes.empty() || !isNodeId(groupId) || nodeOf(graph, groupId))
+        return std::nullopt;
+    NodeGraph inner = laidOutGraph(snippet);
+    double left = 0, right = 0, top = 0;
+    bool first = true;
+    for (const GraphNode &n : inner.nodes) {
+        const auto [x, y] = n.at.value_or(std::pair(0.0, 0.0));
+        left = first ? x : std::min(left, x);
+        right = first ? x : std::max(right, x);
+        top = first ? y : std::min(top, y);
+        first = false;
+    }
+    GraphNode in{freeNodeId(inner, "in"), "groups.input"}, out{freeNodeId(inner, "out"), "groups.output"};
+    in.fields["ports"] = json::Json::array();
+    out.fields["ports"] = json::Json::array();
+    in.at = std::pair(left - kColumn, top);
+    out.at = std::pair(right + kColumn, top);
+    inner.nodes.push_back(std::move(in));
+    inner.nodes.push_back(std::move(out));
+    GraphNode group{std::string(groupId), "groups.group"};
+    group.at = at;
+    setInner(group, inner);
+    graph.nodes.push_back(std::move(group));
+    return graph;
+}
+
 bool foldsUnwiredOutputs(const GraphNode &node)
 {
-    return node.type == "units.info";
+    return node.type == "units.info" || node.type == "units.source_tags";
+}
+
+std::vector<const FieldSpec *> cardFields(const GraphNode &node)
+{
+    std::vector<const FieldSpec *> shown;
+    const NodeSpec *spec = nodeSpec(node.type);
+    if (!spec)
+        return shown;
+    const auto ports = nodePorts(node);
+    for (const FieldSpec &f : spec->fields) {
+        const bool isPort = ports && std::ranges::any_of(ports->inputs, [&](const PortSpec &p) { return p.name == f.name; });
+        const bool inTitle = (node.type == "lua.code" && f.name == "code") ||
+                             (node.type == "tags.move" && f.name == "path_expression") ||
+                             (node.type == "tags.tag" && f.name == "tag");
+        if (!isPort && !inTitle && f.kind != FieldKind::Graph && f.kind != FieldKind::Ports && readsInput(node, f.name))
+            shown.push_back(&f);
+    }
+    return shown;
+}
+
+namespace {
+
+const node_math::Operation *calculation(const GraphNode &node)
+{
+    if (node.type != "math.calculate")
+        return nullptr;
+    const json::Json op = nodeField(node, "op");
+    return node_math::operation(op.isString() ? op.asString() : std::string());
+}
+
+}
+
+bool readsInput(const GraphNode &node, std::string_view name)
+{
+    if (node.type == "tags.tag") {
+        if (name == "tag" || name == "before")
+            return true;
+        const json::Json tag = nodeField(node, "tag");
+        const TagSpec *spec = tag.isString() ? nodeTagSpec(tag.asString()) : nullptr;
+        if (!spec)
+            return false;
+        using enum TagValueKind;
+        switch (spec->kind) {
+        case Number:
+        case Integer:
+            return name == "value";
+        case Alpha:
+            return name == "alpha";
+        case Colour:
+            return name == "colour";
+        case Point:
+            return name == "point";
+        case Clip:
+            return name == "point" || name == "point2" || name == "drawing";
+        case Font:
+        case Style:
+        case Raw:
+            return name == "text";
+        case Fade7:
+            return name == "fade";
+        }
+        return false;
+    }
+    const NodeSpec *spec = nodeSpec(node.type);
+    const FieldSpec *f = spec ? fieldSpec(*spec, name) : nullptr;
+    if (!f || !f->shownWhen)
+        return true;
+    const json::Json value = nodeField(node, f->shownWhen->field);
+    return std::ranges::any_of(f->shownWhen->values, [&](const json::Json &v) {
+        return v.isNumber() && value.isNumber() ? v.asNumber() == value.asNumber() : v == value;
+    });
+}
+
+std::string_view inputLabel(const GraphNode &node, std::string_view name)
+{
+    const node_math::Operation *operation = calculation(node);
+    if (!operation)
+        return name;
+    const auto it = std::ranges::find(operation->inputs, name, &node_math::OperationInput::port);
+    return it == operation->inputs.end() ? name : it->label;
 }
 
 NodeGraph laidOutGraph(NodeGraph graph)
@@ -445,8 +699,10 @@ NodeGraph laidOutGraph(NodeGraph graph)
         int d = 0;
         if (guard < static_cast<int>(graph.nodes.size()))
             for (const GraphWire &w : graph.wires)
-                if (w.to.node == id && nodeOf(graph, w.from.node))
-                    d = std::max(d, depthOf(w.from.node, guard + 1) + 1);
+                if (w.to.node == id)
+                    if (const GraphNode *from = nodeOf(graph, w.from.node);
+                        from && !(from->type == "output.build" && w.from.port != "units"))
+                        d = std::max(d, depthOf(w.from.node, guard + 1) + 1);
         depth[id] = d;
         return d;
     };

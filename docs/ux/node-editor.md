@@ -154,6 +154,20 @@ A reroute point is a 6-unit dot on a wire that the wire bends through. Double-cl
 | A node has a problem | “Preview · line 46 · last run that worked”, as now; with no earlier run, “Preview · fix the problems to see it” |
 | Lua isn't trusted | “Preview off until you trust this file”, as now |
 
+## Compare with the source
+
+Part 6 ([More for the graph](../node-effects.md#more-for-the-graph)). One key flips the video between the graph's output and the source Line as it was, without the graph's Lines. A short press (under 300 ms) toggles; holding shows the source until the key is let go.
+
+- **Key.** `\` by default, in the Node graph context and, while the mode is shown, the Video context, so it works with either focused. Wherever the key is shown, its text comes from the bound key, so JIS and European layouts show their own.
+- **The badge** is the Compare button: the whole pill is a checkable, flat button with the tooltip “Compare with the source (\)”, the key taken from the hotkey. Checked, it reads “Source · line 46” with its dot in `muted`.
+- **Scrubbing.** While the preview is on, dragging the seek bar or stepping frames shows the preview for the frame the video stops on: a newer frame replaces a run still in progress, so the video never waits on an old frame.
+
+## The Node panel for part 6
+
+- **Math.** `calculate` shows only the inputs its operation uses, directly under the operation, with their names from [the math set](../node-effects.md#the-math-set), and one `muted` line under the operation on what it does.
+- **Tags.** `tag` shows one editor for the chosen tag, by its kind; a drawing uses part 2's monospace drawing field. `tags` (several tags) is a list in part 2's row pattern: the tag combo and its editor, then Show as input and Remove as icon buttons at the row's trailing edge. A two-field editor (a point, two points) wraps inside its row. + Add a tag sits under the list.
+- **Peaks, Array, Move, Random, Particles, For each.** Their new fields use the part 2 controls: `smoothing` a scrub field in ms with a plural `muted` suffix, “≈ %n frame(s)”, while a video is open, `anchor` segmented, `scope` a combo (its four labels don't fit a segmented control at the panel's widths), `relative` and `keep_tags` checks, and `rotation` and `scale` scrub fields that show only with `relative`, directly under it. Build's `scope` is a combo like Random's and its `seed` a whole-number scrub field, as Random's is. Move's `path` is a text field that takes `x1, y1, x2, y2…`, and its Lua path a monospace field. While the file's Lua isn't trusted, the Lua path stays readable and editable, and one `muted` line under it reuses Source lines' string: “Nothing runs until you trust the file’s Lua: choose Preview in the notice above.” A syntax problem still shows, since loading isn't running, and the trust line sits under the problem line; either one, when malformed, shows part 2's problem line under the field.
+
 ## Feedback
 
 ne-12. A toast, with Undo where it can be undone as a plugin update's has ([plugins.md](../plugins.md)), confirms three things:
@@ -170,7 +184,7 @@ ne-13. The library has three tiers, as [ADR 0030](../adr/0030-open-a-folder-as-a
 
 1. **This project:** `.hikari/node-effects/<name>.json` in the window's Project, shown only when there is one.
 2. **Yours:** the user folder's `node-effects` folder, as now.
-3. **Plugins:** graphs a plugin ships. The heading stays hidden for now: a manifest key for plugin graphs is future work outside #1436.
+3. **Plugins:** graphs a plugin ships. The heading stays hidden for now: a manifest key for plugin graphs is future work outside #1436. They stay the last group under a separator, as now, and Manage library… doesn't list them, since a plugin owns its graphs.
 
 From the library ▸ and Insert from the library ▸ list the tiers under headings. Save to the library… asks which tier when there is a Project. **Manage library…**, the last row of From the library ▸, opens a dialog listing each tier's graphs with Rename… and Delete, and Move to project or Move to yours.
 
@@ -213,7 +227,7 @@ ne-10. A new hotkey context, **Node graph**, holds the canvas's keys. Settings �
 
 Escape (cancel a drag or close a popup), Space (pan with a drag), and the Add popup's and Source lines' list keys stay fixed. Typing a letter without Ctrl or Alt still opens Add node with that letter; Shift+A opens it empty.
 
-The new context is `NodeGraphHotkey` after `AudioHotkey` in `HotkeyWindow`, with the 6xxx id range; the next free id is 6029. The implementing PR checks that Ctrl+Shift+E and Ctrl+Shift+G are still free at its main merge, and recounts the rows `hotkeys_tests` and `settings_import` expect.
+The new context is `NodeGraphHotkey` after `AudioHotkey` in `HotkeyWindow`, with the 6xxx id range; the next free id is 6029. Part 6 adds **6029 Compare with the source** (Node graph, `\`) and the same command in the Video context, `\` by default, enabled only while the mode is shown, as **2046**. The implementing PR checks that Ctrl+Shift+E and Ctrl+Shift+G are still free at its main merge, and recounts the rows `hotkeys_tests` and `settings_import` expect.
 
 ## The graph format
 
@@ -229,19 +243,19 @@ ne-11. The format stays 1. Every key below is optional and add-only, and is writ
 | `sources` | the graph, `target` `lines` | Line references `{"start": "0:01:02.34", "end": "0:01:04.10", "style": "Sign", "text": "<hash>"}` |
 | `skip` | the graph, `target` `karaoke` | Line references in the same shape, for Lines left out |
 
-node-effects.md gets these rows when the code lands.
+node-effects.md has the `sources` and `skip` rows (part 4); the other rows land with part 5.
 
 ## Quiet restyle
 
 #1205 area 8, the [Node effects mode](effects-mode.md) design (Q730–Q734), is built with these parts rather than on its own: the canvas look and the Lua trust bar with part 1, the Node panel with part 2, and the window arrangement, the mode bar, the problems pill and list, and the preview badge with part 4. Fixed with it:
 
-- the node card is 180–200 wide (now a fixed 156), radius 6, with 26-unit title rows and 22-unit port rows;
+- the node card is 180 wide, growing in 20-unit steps to fit its longest row up to 260 (it was a fixed 156), radius 6, with 26-unit title rows and 22-unit port rows;
 - the typesetting graph's empty text says “lines”, not “karaoke lines”;
 - the empty canvas's “From the library” loses its “…”, since it opens a submenu ([context-menus.md](context-menus.md)).
 
 ## Implementing
 
-Five PR-sized parts for two packs. Pack 1 builds parts 1 then 5; pack 2 builds parts 2, 3 then 4. Each pack puts its new `NodeEffectsController` methods in its own source file, so the only file both packs change is `node_effects_controller.h`, with add-only rows. New strings follow [the translations rule](../localisation.md), and RF reviews each part against the gate board.
+Eight PR-sized parts for two packs. Pack 1 builds parts 1, 5 then 6a; pack 2 builds parts 2, 3, 4 then 6b; 6c goes to whichever pack is free first. Each pack puts its new `NodeEffectsController` methods in its own source file, so the only file both packs change is `node_effects_controller.h`, with add-only rows. New strings follow [the translations rule](../localisation.md), and RF reviews each part against the gate board.
 
 | Part | Pack | What | Files |
 | --- | --- | --- | --- |
@@ -250,8 +264,13 @@ Five PR-sized parts for two packs. Pack 1 builds parts 1 then 5; pack 2 builds p
 | 3. Adding and the library | 2 | The one Add popup, chips, preview, Shift+Enter, snippets, library tiers, Manage library…, the save confirmations and toasts | `NodeAddPopup.qml`, `NodeLibraryMenu.qml`, new `NodeLibraryDialog.qml`, `node_graph_library.cpp/.h` (rename, tiers), new `node_effects_controller_library.cpp`, `node_graph_library` tests |
 | 4. Source lines | 2 | The picker, filters and keys, Use the Grid's selection, Sources on the mode bar, Apply on the ticked Lines, `sources` and `skip` in the format, the window arrangement, the mode bar, the problems pill and the preview badge | `NodeSourceLines.qml`, `NodeModeBar.qml`, `Main.qml` (`nodeEffectsLayout` and Typesetting graph…), `node_graph.cpp/.h` (the two keys), `node_effects.cpp` (runs on the choice), new `node_effects_controller_sources.cpp`, `node_effects_tests.cpp` |
 | 5. Bypass, collapse, frames and reroutes | 1 | The four features, their menu rows and keys from part 1, `bypass`, `collapsed`, `shown`, `via` and `frames` in the format, the bypass problem, Values on the node | `NodeGraphCanvas.qml`, `NodeCanvasMenus.qml`, `node_graph.cpp/.h` (five keys), `node_effects.cpp` and `node_validation.cpp` (bypass), new `src/app/effects_problems.cpp/.h` (the `effects` problems source), `node_graph_editing.cpp/.h`, `node_effects_controller_canvas.cpp`, `node-effects.md` (the format rows), `node_effects_tests.cpp` |
+| 6a. More for the graph: the engine | 1, after part 5 | The math set, peaks controls, relative placement, every tag and Several tags, keep tags and Source tags, rectangle clips and time rounding, scoped randomness | `node_catalogue.cpp`, `node_effects.cpp`, `node_validation.cpp`, `src/ui/node_catalogue_text.cpp`, `node_effects_tests.cpp` (with `NodeEffects.PiecesOfOneUnitShareTheirFrames`) |
+| 6b. Build, moving pieces and Compare | 2, after part 4, 6a and #1532 | Build with its scope and seed, Move in `pieces` mode with point paths and Lua paths under the trust bar, Compare with the source and its keys, the Node panel for part 6 | `node_catalogue.cpp` and `node_effects.cpp` (Build, pieces, the Lua path through `lua_node_helper`), `typesetting_line.cpp` (piece places), `NodeFieldEditor.qml` and `NodeInspector.qml`, the preview badge, `node_effects_controller.cpp/.h` (compare, scrub), `hotkeys.h/.cpp`, `command_names.cpp`, new `tests/ui/node_compare_tests.cpp` |
+| 6c. The templater compile | whichever pack is free first, after 6b | The export runtime, Build and moving pieces compiled to `code once` functions, Random and Particles through the runtime, the new export problems, and the equality test | `node_effects.cpp` (`exportTemplateLines`), new `src/application/node_export_runtime.lua` (embedded), new `tests/data/node-export/` fixtures, `KaraokePresets` tests (`BuildExportsGiveTheEngineLines`) |
 
 Two files are shared. `node_effects_controller.h` takes add-only rows from both packs. `node_graph.cpp`'s reader and writer get part 5's keys first (pack 1), and part 4 (pack 2) merges them before adding `sources` and `skip`.
+
+Part 6 waits on parts 4 and 5. 6a starts once part 5 is on main, since both change the engine in `node_effects.cpp` (a bypassed Build passes its units through, as [Bypass](#bypass) says). 6b starts once part 4, 6a and part 1d ([#1532](https://github.com/altqx/hikari/pull/1532), the Lua trust bar its Lua paths run under) are on main: Compare uses part 4's preview badge, and the pieces' preview runs on part 4's chosen Lines. 6c starts once 6b is on main, since it compiles what 6b builds; whichever pack finishes first takes it. None adds a format key.
 
 ## Decisions
 
@@ -263,3 +282,25 @@ The owner picked from the node editor gate board on 2026-11-24 ([#1436](https://
 | Q815 | ne-7 A | One Add popup for every way in, at the pointer, with categories open, chips, Snippets, a preview and Shift+Enter |
 | Q816 | ne-9 | Left-drag on empty canvas draws a selection box; middle-drag or Space+drag pans |
 | Q817 | ne-1–6, ne-10–14 | Every other recommendation: node and canvas menus (ne-1, ne-2 A), wires and ports as objects (ne-3), the form Node panel (ne-4 A), values on the node by choice (ne-5), editing several nodes (ne-6), the Node graph keys (ne-10), bypass, collapse, frames and reroutes in format 1 (ne-11), toasts with Undo (ne-12), library tiers and Manage library (ne-13), zoom controls and an optional minimap (ne-14) |
+
+The owner answered the part 6 questions on 2026-12-01 ([More for the graph](../node-effects.md#more-for-the-graph)):
+
+| Q | Decision |
+| --- | --- |
+| Q822 | B: Build and moving pieces compile into templater code, with an equality test against the engine (part 6c) |
+| Q823 | B: a moving piece's path can be a Lua expression, run under the Lua trust bar; the export reuses its text |
+| Q824 | A: peaks smoothing in milliseconds, with “≈ N frames” shown when a video is open |
+| Q825 | A: Several tags rows are constants, each of which can be shown as an input port |
+| Q826 | A: every generated time is rounded once, to centiseconds, half up, at the Emit or Build |
+| Q827 | Build has its own scope and seed |
+
+## Procedural textures in the Node panel
+
+[#1623](https://github.com/altqx/hikari/issues/1623) ([Procedural textures](../node-effects.md#procedural-textures)). The texture nodes use the [Node panel](#the-node-panel)'s controls:
+
+- **Choices.** `kind`, `output`, `mode` and `layers` are segmented controls. `shape`, `region` and `op` are combos, and `scope` is the combo Random uses.
+- **Numbers.** `size`, `cell`, `tolerance` and `padding` are scrub fields in px. `octaves` and `levels` are whole-number scrub fields, and `seed` is one as Random's is. `roughness`, `jitter`, `amount`, `low`, `high`, `ratio` and `threshold` are sliders from 0 to 1. `period` is a scrub field in ms. `octaves` dims `roughness` and `detail` while it is 1.
+- **`colours`** is Clip gradient's gradient editor.
+- **The swatch.** Under the fields, a texture node shows its texture as a greyscale swatch over the current source Line's region, 64 px high and the panel's width. Texture levels and Trace draw their thresholds on it as bands, in the level colours. The swatch is redrawn after each run; while the graph has a problem it keeps the last run that worked, dimmed.
+- **The size readout** sits under `levels`, in `muted`: “4 levels · 5.3 KB per Line”. Past 256 KB per Line it is the node's problem line instead.
+- **The Texture port** on the canvas is a circle in a colour of its own (`Theme.ports`), with the high-contrast shapes rule as the other types.

@@ -239,7 +239,7 @@ private slots:
                                  "window-minimize", "window-maximize", "window-restore", "window-close",
                                  "settings-grid", "notices", "language", "restore-default"})
             QVERIFY2(referenced.contains(QLatin1String(role)), role);
-        static const QRegularExpression card(QStringLiteral(R"(^[A-Z]+\d+[a-z]? #\d+(, [A-Z]+\d+[a-z]? #\d+)*$)"));
+        static const QRegularExpression card(QStringLiteral(R"(^(?:[A-Z]+\d+[a-z]? )?#\d+(, (?:[A-Z]+\d+[a-z]? )?#\d+)*$)"));
         int pending = 0;
         for (const auto &value : manifest.value(QLatin1String("icons")).toArray()) {
             const auto icon = value.toObject();
@@ -252,7 +252,7 @@ private slots:
                 QVERIFY2(referenced.contains(role), qPrintable(role + QStringLiteral(" has no surface and is not pending")));
             }
         }
-        QCOMPARE(pending, 5);
+        QCOMPARE(pending, 54);
     }
 
     static bool isStandInGlyph(const QString &literal)
@@ -852,13 +852,13 @@ Rectangle {
             QStringLiteral("tree-select"), QStringLiteral("insert-before"), QStringLiteral("insert-after"),
             QStringLiteral("swap-lines"), QStringLiteral("join-lines"), QStringLiteral("join-keep-first"),
             QStringLiteral("join-keep-last"), QStringLiteral("split-words"), QStringLiteral("split-wraps"),
-            QStringLiteral("select-visible"), QStringLiteral("translation-shift"), QStringLiteral("ui-colours"),
+            QStringLiteral("select-visible"), QStringLiteral("translation-shift"),
             QStringLiteral("layout-restore"), QStringLiteral("restore-default"),
             QStringLiteral("translation-mode"), QStringLiteral("comment-original"), QStringLiteral("moving-tags"),
             QStringLiteral("style-apply"),
             QStringLiteral("chevron-left"), QStringLiteral("chevron-right"),
             QStringLiteral("settings-grid"), QStringLiteral("notices"),
-            QStringLiteral("select-all"), QStringLiteral("preview-text"),
+            QStringLiteral("select-all"),
             QStringLiteral("dialog-memory"), QStringLiteral("getting-started"), QStringLiteral("ai-send"),
             QStringLiteral("review-keep"), QStringLiteral("tab-close-right"), QStringLiteral("convert-folds"),
             QStringLiteral("explorer"), QStringLiteral("group-by-name"), QStringLiteral("gradient-by-line"),

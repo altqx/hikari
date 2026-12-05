@@ -27,6 +27,11 @@ struct PortSpec {
 // while no wire reaches it.
 enum class FieldKind { Number, Integer, Text, Bool, Colour, Alpha, Time, Point, Choice, List, Ports, Graph };
 
+struct FieldCondition {
+    std::string field;
+    std::vector<json::Json> values;
+};
+
 struct FieldSpec {
     std::string name;
     FieldKind kind = FieldKind::Number;
@@ -36,6 +41,8 @@ struct FieldSpec {
     std::optional<double> minimum, maximum;
     // What the number counts in, as the Node panel writes it after the value: "px", "°"; empty for none.
     std::string unit;
+    // The field (and any input port of its name) is shown only while `field` holds one of `values`.
+    std::optional<FieldCondition> shownWhen;
 };
 
 struct NodeSpec {
@@ -72,6 +79,19 @@ std::optional<std::string> pluginOfNodeType(std::string_view type);
 void setPluginNodes(std::vector<PluginNode> nodes, std::map<std::string, std::string> unavailable);
 std::vector<PluginNode> pluginNodes();
 const PluginNode *pluginNode(std::string_view type);
+// While it lives, its thread sees the plugin nodes there were when it was made, so a run
+// validates, flattens and compiles against one set even if plugins change meanwhile.
+class PluginNodesHeld {
+public:
+    PluginNodesHeld();
+    ~PluginNodesHeld();
+    PluginNodesHeld(const PluginNodesHeld &) = delete;
+    PluginNodesHeld &operator=(const PluginNodesHeld &) = delete;
+
+private:
+    std::map<std::string, const PluginNode *, std::less<>> m_byType;
+    const std::map<std::string, const PluginNode *, std::less<>> *m_outer;
+};
 // Why a plugin node type can't run: its plugin is unavailable or not installed.
 std::optional<std::string> pluginNodeProblem(std::string_view type);
 const FieldSpec *fieldSpec(const NodeSpec &spec, std::string_view name);

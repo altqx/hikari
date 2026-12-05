@@ -561,7 +561,7 @@ void PluginProcess::fire(std::int64_t id)
     const auto same = [id](const Unit &u) { return u.kind == Unit::Kind::Timer && u.timer == id; };
     if (!last && ((m_running && same(*m_running)) || std::ranges::any_of(m_queue, same)))
         return;
-    if (m_state != State::Ready || m_queue.size() >= m_limits.maxQueued)
+    if ((m_state != State::Ready && m_state != State::Starting) || m_queue.size() >= m_limits.maxQueued)
         return;
     m_queue.push_back(Unit{.kind = Unit::Kind::Timer, .timer = id, .last = last});
     next();

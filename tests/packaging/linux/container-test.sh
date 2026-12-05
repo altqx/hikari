@@ -43,10 +43,20 @@ install_pkgs()
         arch) pacman -S --noconfirm --needed "$@" > /dev/null ;;
     esac
 }
+# download.opensuse.org's mirrors can lag its repomd.xml while Tumbleweed publishes.
+refresh_zypper()
+{
+    for wait in 30 60 120 240 0; do
+        zypper -q --non-interactive refresh > /dev/null && return 0
+        [ "$wait" = 0 ] && return 1
+        zypper -q --non-interactive clean --metadata > /dev/null
+        sleep "$wait"
+    done
+}
 case $family in
     deb) apt-get update -qq > /dev/null ;;
     arch) pacman -Syu --noconfirm > /dev/null ;;
-    zypper) zypper -q --non-interactive refresh > /dev/null ;;
+    zypper) refresh_zypper ;;
 esac
 
 case $family in

@@ -4,6 +4,7 @@
 #include "docking.h"
 #include "line_editor_controller.h"
 #include "line_table_model.h"
+#include "qtest_parts.h"
 #include "shell_controller.h"
 #include "theme.h"
 #include "workspace_layout.h"
@@ -986,5 +987,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TranslationPresetTest)
+HIKARI_QTEST_MAIN_IN_PARTS(TranslationPresetTest)
 #include "translation_preset_tests.moc"

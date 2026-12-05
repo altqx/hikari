@@ -57,7 +57,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `effects.edit` | read | 1 | Edits a graph in steps (add, connect, disconnect, remove, set) and gives the new graph with its problems; nothing in the Document changes. |
 | `effects.preview` | read | 1 | Runs a graph on the Document's karaoke Lines and gives the Lines it would write; nothing is applied. Lua nodes don't run. |
 | `effects.save` | write | 1 | Writes a graph to the Document as one undo step: into a new graph Line, or in place of a graph Line's. |
-| `effects.apply` | write | 1 | Runs a graph Line and writes its Lines as one undo step, replacing those it wrote before; the karaoke Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. |
+| `effects.apply` | write | 1 | Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. |
 | `plugins.list` | read | 1 | The installed plugins with their state, trust tier and commands. |
 | `plugins.manifest` | read | 1 | An installed plugin's hikari-plugin.json. |
 | `plugins.scaffold` | write | 1 | Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed. |
@@ -1268,7 +1268,7 @@ Writes a graph to the Document as one undo step: into a new graph Line, or in pl
 
 Write. Since version 1.
 
-Runs a graph Line and writes its Lines as one undo step, replacing those it wrote before; the karaoke Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor.
+Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor.
 
 **Parameters**
 
@@ -1276,7 +1276,7 @@ Runs a graph Line and writes its Lines as one undo step, replacing those it wrot
 | --- | --- | --- | --- |
 | `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
 | `line` | [LineId](#lineid) | yes | The graph Line. |
-| `sources` | array of [LineId](#lineid) |  | Only these karaoke Lines; all of them when omitted. 1 to 100000 items. |
+| `sources` | array of [LineId](#lineid) |  | Only these Lines. Without it, the graph's chosen Lines: a typesetting graph's sources, or a karaoke graph's karaoke Lines but those it skips. 1 to 100000 items. |
 
 **Result**
 

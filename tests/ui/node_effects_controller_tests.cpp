@@ -1,3 +1,4 @@
+#include "code_spans.h"
 #include "node_catalogue_text.h"
 #include "node_effects_controller.h"
 #include "template_editor_controller.h"
@@ -10,12 +11,14 @@
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/typesetting_graphs.h"
 #include "hikari/core/ass_load.h"
+#include "hikari/core/ass_save.h"
 
 #include <QClipboard>
 #include <QFile>
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QtTest>
 
 #include <algorithm>
@@ -92,6 +95,16 @@ QVariantMap inputNamed(const QVariantMap &node, const QString &name)
     return {};
 }
 
+std::vector<std::string> linesText(const application::EditSession &s)
+{
+    std::vector<std::string> out;
+    for (const core::LineRecord *l : s.document().lines()) {
+        const std::u8string text = core::legacy::assLineText(*l);
+        out.emplace_back(text.begin(), text.end());
+    }
+    return out;
+}
+
 std::vector<core::LineId> lineIds(const application::EditSession &s)
 {
     std::vector<core::LineId> out;
@@ -137,6 +150,7 @@ class NodeEffectsControllerTests : public QObject {
     std::unique_ptr<NodeEffectsController> m_controller;
 
     NodeEffectsController &controller() { return *m_controller; }
+    void waitForApply() { QTRY_VERIFY(controller().applying().isEmpty()); }
 
 private slots:
     void init()
@@ -153,6 +167,41 @@ private slots:
     {
         const auto missing = ui::untranslatedCatalogueText(application::nodeCatalogue());
         QVERIFY2(missing.empty(), missing.empty() ? "" : missing.front().c_str());
+    }
+
+    void everyCatalogueTextShowsItsCodeSpansWithoutBackticks()
+    {
+        int spans = 0;
+        for (const QString language : {QString(), QStringLiteral("ko_KR"), QStringLiteral("pl"), QStringLiteral("ta"),
+                                       QStringLiteral("th_TH")}) {
+            QTranslator translator;
+            if (!language.isEmpty()) {
+                QVERIFY(translator.load(QStringLiteral(HIKARI_QM_DIR "/hikarisub_%1.qm").arg(language)));
+                QCoreApplication::installTranslator(&translator);
+            }
+            auto remove = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+            for (const application::NodeSpec &node : application::nodeCatalogue()) {
+                QStringList texts{ui::nodeSummary(node.id)};
+                for (const application::FieldSpec &field : node.fields)
+                    texts << ui::nodeFieldSummary(node.id, field.name);
+                for (const QString &text : texts) {
+                    const QString where = language + QStringLiteral(" ") + QString::fromStdString(node.id) + QStringLiteral(": ") + text;
+                    const auto marks = text.count(u'`');
+                    QVERIFY2(marks % 2 == 0, qPrintable(where));
+                    const QString rich = ui::codeSpansRichText(text, Qt::gray);
+                    QVERIFY2(!rich.contains(u'`'), qPrintable(where));
+                    QCOMPARE(rich.count(QStringLiteral("background-color")), marks / 2);
+                    QCOMPARE(rich.count(QStringLiteral("<span")), rich.count(QStringLiteral("</span>")));
+                    QVERIFY2(!ui::withoutCodeMarks(text).contains(u'`'), qPrintable(where));
+                    spans += int(marks / 2);
+                }
+            }
+        }
+        QVERIFY(spans > 0);
+        QCOMPARE(ui::codeSpansRichText(QStringLiteral("\\t over `tags` <after> `before`"), QColor(0x223344)),
+                 QStringLiteral("\\t over <span style=\"background-color:#223344;\">&#8239;<span style=\"font-family:monospace;\">tags</span>&#8239;</span>"
+                                " &lt;after&gt; <span style=\"background-color:#223344;\">&#8239;<span style=\"font-family:monospace;\">before</span>&#8239;</span>"));
+        QCOMPARE(ui::withoutCodeMarks(QStringLiteral("\\t over `tags`")), QStringLiteral("\\t over tags"));
     }
 
     void aFileWithoutGraphsOffersPresets()
@@ -342,10 +391,55 @@ private slots:
         QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
         const std::size_t before = m_session->historySize();
         QVERIFY(controller().apply(false));
+        waitForApply();
         QCOMPARE(m_session->historySize(), before + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Apply node effect"));
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 3);
         QVERIFY(controller().lastApply().value(QStringLiteral("lines")).toInt() > 0);
+    }
+
+    void applyRunsOnAThreadAndShowsItsProgress()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QSignalSpy progress(&controller(), &NodeEffectsController::applyingChanged);
+        QVERIFY(controller().apply(false));
+        QVERIFY(controller().applying().contains(QStringLiteral("done")));
+        QVERIFY(!controller().canApply());
+        QVERIFY(!controller().apply(false));
+        waitForApply();
+        QVERIFY(progress.count() >= 2);
+        QVERIFY(controller().canApply());
+    }
+
+    void stopAppliesNothing()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        const std::size_t before = m_session->historySize();
+        QVERIFY(controller().apply(false));
+        controller().stopApplying();
+        waitForApply();
+        QCOMPARE(m_session->historySize(), before);
+        QVERIFY(controller().lastApply().isEmpty());
+    }
+
+    void aFileChangedWhileApplyingKeepsItsLines()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QVERIFY(controller().apply(false));
+        QVERIFY(setLineText(*m_session, dialogue[2], u8"{\\k20}edited"));
+        const std::size_t before = m_session->historySize();
+        const auto edited = linesText(*m_session);
+        waitForApply();
+        QCOMPARE(m_session->historySize(), before);
+        QCOMPARE(linesText(*m_session), edited);
+        QVERIFY(controller().lastApply().value(QStringLiteral("changedMeanwhile")).toBool());
+
+        QVERIFY(controller().applyAgain());
+        waitForApply();
+        QCOMPARE(m_session->historySize(), before + 1);
+        QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 3);
+        QVERIFY(!controller().applyAgain());
     }
 
     void exportAddsTemplateLinesOrNamesTheNodesThatBlockIt()
@@ -360,13 +454,13 @@ private slots:
         });
         QCOMPARE(templates, 2);
 
-        const QString random = controller().addNode(QStringLiteral("math.random"), 40, 40);
-        QVERIFY(controller().connectPorts(random, QStringLiteral("value"), QStringLiteral("place"), QStringLiteral("b")).isEmpty());
+        const QString peaks = controller().addNode(QStringLiteral("audio.peaks"), 40, 40);
+        QVERIFY(controller().connectPorts(peaks, QStringLiteral("level"), QStringLiteral("place"), QStringLiteral("b")).isEmpty());
         const std::size_t edited = m_session->historySize();
         const QVariantList blockers = controller().exportAsTemplate(false);
         QCOMPARE(blockers.size(), 1);
-        QCOMPARE(blockers.front().toMap().value(QStringLiteral("node")).toString(), random);
-        QCOMPARE(blockers.front().toMap().value(QStringLiteral("viewNode")).toString(), random);
+        QCOMPARE(blockers.front().toMap().value(QStringLiteral("node")).toString(), peaks);
+        QCOMPARE(blockers.front().toMap().value(QStringLiteral("viewNode")).toString(), peaks);
         QCOMPARE(m_session->historySize(), edited + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Edit graph"));
     }
@@ -444,6 +538,79 @@ private slots:
         QCOMPARE(historyNames(*m_session).back(), std::string("Delete graph"));
     }
 
+    void theLibraryHasAProjectTierAndSnippets()
+    {
+        QTemporaryDir dir;
+        controller().setLibraryFolder(std::filesystem::path(dir.filePath(QStringLiteral("user")).toStdU16String()));
+        QCOMPARE(controller().library().size(), 1);
+        QVERIFY(!controller().hasProjectLibrary());
+        controller().setProjectFolder(std::filesystem::path(dir.filePath(QStringLiteral("show")).toStdU16String()));
+        QVERIFY(controller().hasProjectLibrary());
+        QCOMPARE(controller().library().front().toMap().value(QStringLiteral("tier")), QStringLiteral("project"));
+
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        const QString name = controller().name();
+        QSignalSpy confirmed(&controller(), &NodeEffectsController::confirmed);
+        QVERIFY(controller().saveToLibrary(QStringLiteral("project")));
+        QCOMPARE(confirmed.size(), 1);
+        QCOMPARE(confirmed.front().at(0).toString(), QStringLiteral("Saved to this project’s library"));
+        QVERIFY(QFile::exists(dir.filePath(QStringLiteral("show/.hikari/node-effects/%1.json").arg(name))));
+        QVERIFY(controller().libraryHolds(QStringLiteral("project"), name));
+        QVERIFY(!controller().libraryHolds(QStringLiteral("user"), name));
+        QVERIFY(controller().saveToLibrary(QStringLiteral("user")));
+        QCOMPARE(confirmed.back().at(0).toString(), QStringLiteral("Saved to your library"));
+
+        QVERIFY(!controller().moveInLibrary(QStringLiteral("user"), name));
+        QVERIFY(controller().removeFromLibrary(QStringLiteral("user"), name));
+        QVERIFY(controller().moveInLibrary(QStringLiteral("project"), name));
+        QVERIFY(controller().libraryHolds(QStringLiteral("user"), name));
+        QVERIFY(!controller().libraryHolds(QStringLiteral("project"), name));
+        QCOMPARE(controller().libraryNameProblem(QStringLiteral("user"), name, QStringLiteral("a/b")).isEmpty(), false);
+        QVERIFY(controller().renameInLibrary(QStringLiteral("user"), name, QStringLiteral("Romaji fade")));
+        QCOMPARE(controller().snippets().size(), 1);
+        QCOMPARE(controller().snippets().front().toMap().value(QStringLiteral("name")), QStringLiteral("Romaji fade"));
+
+        const qsizetype nodes = controller().nodes().size();
+        const QString group = controller().addSnippet(QStringLiteral("user"), QStringLiteral("Romaji fade"), 500, 80);
+        QCOMPARE(group, QStringLiteral("Romaji_fade"));
+        QCOMPARE(controller().nodes().size(), nodes + 1);
+        QCOMPARE(controller().selection(), QStringList{group});
+        QCOMPARE(nodeNamed(controller(), group).value(QStringLiteral("x")).toDouble(), 500.0);
+        QVERIFY(controller().addSnippet(QStringLiteral("project"), QStringLiteral("Romaji fade"), 0, 0).isEmpty());
+        QVERIFY(controller().problems().isEmpty());
+    }
+
+    void deletingSaysWhatWentWithAnUndo()
+    {
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        QSignalSpy confirmed(&controller(), &NodeEffectsController::confirmed);
+        const qsizetype nodes = controller().nodes().size();
+        const std::size_t before = m_session->historySize();
+        const QStringList two = {controller().nodes().at(0).toMap().value(QStringLiteral("id")).toString(),
+                                 controller().nodes().at(1).toMap().value(QStringLiteral("id")).toString()};
+        controller().setSelection(two);
+        controller().removeSelected();
+        QCOMPARE(m_session->historySize(), before + 1);
+        QCOMPARE(confirmed.size(), 1);
+        QVERIFY(confirmed.back().at(0).toString().startsWith(QStringLiteral("Deleted 2 node")));
+        QVERIFY(confirmed.back().at(1).toBool());
+        QVERIFY(m_session->undo());
+        controller().refresh();
+        QCOMPARE(controller().nodes().size(), nodes);
+
+        QVERIFY(controller().apply(false));
+        waitForApply();
+        const int lines = controller().lastApply().value(QStringLiteral("lines")).toInt();
+        QVERIFY(lines > 0);
+        const QString name = controller().name();
+        QVERIFY(controller().deleteGraph());
+        QVERIFY(confirmed.back().at(0).toString().startsWith(QStringLiteral("Deleted “%1” and its %2 line").arg(name).arg(lines)));
+        QVERIFY(controller().newGraph());
+        const QString empty = controller().name();
+        QVERIFY(controller().deleteGraph());
+        QCOMPARE(confirmed.back().at(0).toString(), QStringLiteral("Deleted “%1”").arg(empty));
+    }
+
     void luaWaitsForTheTemplateEditorsTrustChoice()
     {
         TemplateEditorController editor;
@@ -509,12 +676,14 @@ private slots:
         controller().setTargetLines({dialogue[0], dialogue[2]});
         QVERIFY(controller().addTypesettingGraph(1));
         QVERIFY(controller().typesetting());
-        QCOMPARE(controller().sources().size(), 2);
-        QCOMPARE(controller().sourceSelection().size(), 2);
+        QCOMPARE(controller().sources().size(), qsizetype(dialogue.size()));
+        QCOMPARE(controller().chosenCount(), 2);
         QVERIFY(controller().problems().isEmpty());
         QTRY_VERIFY(!controller().previewLines().isEmpty());
+        controller().commit();
         const std::size_t before = m_session->historySize();
-        QVERIFY(controller().apply(true));
+        QVERIFY(controller().apply(false));
+        waitForApply();
         QCOMPARE(m_session->historySize(), before + 1);
         QCOMPARE(historyNames(*m_session).back(), std::string("Apply node effect"));
         QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 2);
@@ -522,6 +691,131 @@ private slots:
         const auto at = std::ranges::find_if(lines, [&](const core::LineRecord *l) { return l->id == dialogue[2]; });
         QVERIFY(at != lines.end() && (*at)->comment);
         QVERIFY(application::isGeneratedBy(**(at + 1), u8"Typewriter"));
+    }
+
+    void thePreviewMovesToAChosenLineWhenTheChoiceChanges()
+    {
+        const auto dialogue = lineIds(*m_session);
+        m_session->setSelection({dialogue[1], {dialogue[1]}, {}, {}});
+        controller().refresh();
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        QCOMPARE(controller().chosenCount(), 0);
+        QCOMPARE(controller().source(), qulonglong(dialogue[1].value));
+
+        controller().setChosen({qulonglong(dialogue[3].value)}, true);
+        QCOMPARE(controller().source(), qulonglong(dialogue[3].value));
+
+        controller().setSource(qulonglong(dialogue[0].value));
+        controller().refresh();
+        QCOMPARE(controller().source(), qulonglong(dialogue[0].value));
+
+        controller().setChosen({qulonglong(dialogue[1].value)}, true);
+        QCOMPARE(controller().source(), qulonglong(dialogue[1].value));
+    }
+
+    void theChoiceIsPartOfTheGraphAndFollowsItsLines()
+    {
+        const auto dialogue = lineIds(*m_session);
+        controller().setTargetLines({dialogue[0]});
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        const std::size_t before = m_session->historySize();
+        controller().setChosen({qulonglong(dialogue[2].value)}, true);
+        QCOMPARE(controller().chosenCount(), 2);
+        controller().commit();
+        QCOMPARE(m_session->historySize(), before + 1);
+        QCOMPARE(historyNames(*m_session).back(), std::string("Edit graph"));
+        const core::LineId graphLine{controller().current()};
+        const std::u8string &text = lineOf(m_session->document(), graphLine)->text;
+        const auto graph = application::parseGraph(std::string(text.begin(), text.end()));
+        QVERIFY(graph);
+        QCOMPARE(graph->sources.size(), std::size_t(2));
+        QVERIFY(graph->sources[1] == application::lineRef(*lineOf(m_session->document(), dialogue[2])));
+
+        QVERIFY(setLineText(*m_session, dialogue[2], u8"{\\k20}edited"));
+        controller().refresh();
+        QCOMPARE(controller().chosenCount(), 2);
+        NodeEffectsController reopened;
+        reopened.setSessionSource([this] { return &*m_session; });
+        reopened.setShown(true);
+        QCOMPARE(reopened.chosenCount(), 2);
+        QCOMPARE(reopened.chosenNotFound(), 0);
+
+        QVERIFY(m_session->undo());
+        QVERIFY(m_session->undo());
+        controller().refresh();
+        QCOMPARE(controller().chosenCount(), 1);
+    }
+
+    void referencesThatMatchNoLineAreCountedUntilTheChoiceChanges()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        const core::LineId graphLine{controller().current()};
+        const std::u8string &text = lineOf(m_session->document(), graphLine)->text;
+        auto graph = application::parseGraph(std::string(text.begin(), text.end()));
+        QVERIFY(graph);
+        graph->skip = {application::GraphLineRef{"0:09:00.00", "0:09:01.00", "Romaji", "0123456789abcdef"},
+                       application::lineRef(*lineOf(m_session->document(), dialogue[1]))};
+        QVERIFY(application::editGraph(*m_session, graphLine, *graph).has_value());
+        controller().refresh();
+        QCOMPARE(controller().sources().size(), 3);
+        QCOMPARE(controller().chosenCount(), 2);
+        QCOMPARE(controller().chosenNotFound(), 1);
+        controller().chooseStyle(QString());
+        QCOMPARE(controller().chosenCount(), 3);
+        QCOMPARE(controller().chosenNotFound(), 0);
+        controller().clearChosen();
+        QCOMPARE(controller().chosenCount(), 0);
+        QVERIFY(!controller().canApply());
+    }
+
+    void aKaraokeGraphAppliesOnlyToItsTickedLines()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QVERIFY(controller().apply(false));
+        waitForApply();
+        controller().setChosen({qulonglong(dialogue[1].value)}, false);
+        QCOMPARE(controller().chosenCount(), 2);
+        controller().commit();
+        const auto outputOf = [&](core::LineId source) {
+            return std::ranges::count_if(m_session->document().lines(),
+                                         [&](const core::LineRecord *l) { return l->generatedFrom == source; });
+        };
+        const auto keptBefore = outputOf(dialogue[1]);
+        QVERIFY(setLineText(*m_session, dialogue[0], u8"{\\k40}ki{\\k35}ra"));
+        controller().refresh();
+        QVERIFY(controller().apply(false));
+        waitForApply();
+        QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 2);
+        QCOMPARE(outputOf(dialogue[1]), keptBefore);
+    }
+
+    void useTheGridsSelectionTicksTheLinesSelectedBeforeTheModeOpened()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addTypesettingGraph(shakeIndex()));
+        controller().setShown(false);
+        m_session->setSelection({dialogue[1], {dialogue[1], dialogue[3]}, {}, {}});
+        controller().setShown(true);
+        m_session->setSelection({dialogue[0], {dialogue[0]}, {}, {}});
+        controller().refresh();
+        QVERIFY(controller().canUseGridSelection());
+        controller().useGridSelection();
+        QCOMPARE(controller().chosenCount(), 2);
+        QVERIFY(!controller().canUseGridSelection());
+    }
+
+    void applyAtThePlayheadRunsOnTheLineUnderIt()
+    {
+        const auto dialogue = lineIds(*m_session);
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("01-classic-fill.ass"))));
+        QVERIFY(!controller().applyAt(7800));
+        QVERIFY(controller().applyAt(5500));
+        waitForApply();
+        QCOMPARE(controller().lastApply().value(QStringLiteral("sources")).toInt(), 1);
+        QVERIFY(lineOf(m_session->document(), dialogue[1])->comment);
+        QVERIFY(!lineOf(m_session->document(), dialogue[0])->comment);
     }
 
     void anUndoUnderAPendingEditIsNotOverwritten()
@@ -588,6 +882,7 @@ private slots:
         controller().setTargetLines({dialogue[1]});
         QVERIFY(controller().addTypesettingGraph(shakeIndex()));
         QVERIFY(controller().apply(false));
+        waitForApply();
 
         NodeEffectsController reopened;
         reopened.setSessionSource([this] { return &*m_session; });
@@ -622,7 +917,7 @@ private slots:
         const auto dialogue = lineIds(*m_session);
         m_session->setSelection({dialogue[2], {dialogue[2]}, {}, {}});
         QVERIFY(controller().addTypesettingGraph(shakeIndex()));
-        QVERIFY(controller().sources().isEmpty());
+        QCOMPARE(controller().chosenCount(), 0);
         QCOMPARE(controller().source(), qulonglong(dialogue[2].value));
         QTRY_VERIFY(controller().videoPreview());
         QCOMPARE(controller().previewBlocked(), QStringLiteral("noSource"));
@@ -748,6 +1043,152 @@ private slots:
         QVERIFY(controller().leaveGroup());
         QVERIFY(controller().path().isEmpty());
         QVERIFY(controller().problems().isEmpty());
+    }
+
+    void movePathExpressionCountsAsLuaForTrustAndLuaNodes()
+    {
+        TemplateEditorController editor;
+        editor.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&editor);
+        QVERIFY(controller().newGraph());
+
+        const QString mv = controller().addNode(QStringLiteral("tags.move"), 200, 100);
+        QVERIFY(!controller().hasLua());
+        QVERIFY(controller().luaNodes().isEmpty());
+
+        controller().setSelection({mv});
+        QVERIFY(controller().setSelectedField(QStringLiteral("mode"), QStringLiteral("pieces")));
+        QVERIFY(controller().setSelectedField(QStringLiteral("path"), QStringLiteral("0, 0, 100, 0")));
+        QVERIFY(!controller().hasLua());
+        QVERIFY(controller().luaNodes().isEmpty());
+        QVERIFY(controller().trusted());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x + t * 50, u.y")));
+        QVERIFY(controller().hasLua());
+        QCOMPARE(controller().luaNodes(), QStringList{mv});
+        QVERIFY(!controller().trusted());
+        QVERIFY(controller().inspector().value(QStringLiteral("lua")).toBool());
+        QVERIFY(nodeNamed(controller(), mv).value(QStringLiteral("lua")).toBool());
+
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QString()));
+        QVERIFY(!controller().hasLua());
+        QVERIFY(controller().luaNodes().isEmpty());
+        QVERIFY(controller().trusted());
+    }
+
+    void audioPeaksWithoutAudioIsAWarningAndStillPreviews()
+    {
+        const auto presets = controller().presets();
+        const auto pulse = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Audio pulse");
+        });
+        QVERIFY(pulse != presets.end());
+        QVERIFY(controller().addPreset(pulse->toMap().value(QStringLiteral("index")).toInt()));
+        QTRY_VERIFY(!controller().problems().isEmpty());
+        const QVariantMap problem = controller().problems().first().toMap();
+        QCOMPARE(problem.value(QStringLiteral("severity")).toString(), QStringLiteral("warning"));
+        QCOMPARE(problem.value(QStringLiteral("message")).toString(), QStringLiteral("No audio to read, so the levels are 0."));
+        QVERIFY(controller().canApply());
+        QVERIFY(controller().previewBlocked().isEmpty());
+        QTRY_VERIFY(!controller().previewLines().isEmpty());
+        const QVariantMap peak = nodeNamed(controller(), QStringLiteral("peak"));
+        QVERIFY(peak.value(QStringLiteral("problem")).toBool());
+        QCOMPARE(peak.value(QStringLiteral("problemSeverity")).toString(), QStringLiteral("warning"));
+        QVERIFY(controller().apply(false));
+        waitForApply();
+        QVERIFY(!controller().lastApply().value(QStringLiteral("failed")).toBool());
+        QVERIFY(controller().lastApply().value(QStringLiteral("lines")).toInt() > 0);
+    }
+
+    void errorAndWarningBlockApplyAndPreview()
+    {
+        controller().setShown(false);
+        const auto presets = controller().presets();
+        const auto pulse = std::ranges::find_if(presets, [](const QVariant &p) {
+            return p.toMap().value(QStringLiteral("title")).toString() == QStringLiteral("Audio pulse");
+        });
+        QVERIFY(pulse != presets.end());
+        QVERIFY(controller().addPreset(pulse->toMap().value(QStringLiteral("index")).toInt()));
+        const QString bad = controller().addNode(QStringLiteral("math.calculate"), 0, 0);
+        QVERIFY(!bad.isEmpty());
+        controller().setField(bad, QStringLiteral("op"), QStringLiteral("square_root"));
+        controller().setField(bad, QStringLiteral("a"), -1.0);
+        QCOMPARE(controller().connectPorts(bad, QStringLiteral("result"), QStringLiteral("grow"), QStringLiteral("b")), QString());
+        controller().setShown(true);
+        QTRY_COMPARE(controller().problems().size(), 2);
+        QStringList severities;
+        for (const QVariant &p : controller().problems())
+            severities << p.toMap().value(QStringLiteral("severity")).toString();
+        QVERIFY(severities.contains(QStringLiteral("error")));
+        QVERIFY(severities.contains(QStringLiteral("warning")));
+        QTRY_VERIFY(!controller().canApply());
+        QCOMPARE(controller().previewBlocked(), QStringLiteral("problems"));
+        QVERIFY(controller().previewLines().isEmpty());
+        QCOMPARE(nodeNamed(controller(), bad).value(QStringLiteral("problemSeverity")).toString(), QStringLiteral("error"));
+        QCOMPARE(nodeNamed(controller(), QStringLiteral("peak")).value(QStringLiteral("problemSeverity")).toString(),
+                 QStringLiteral("warning"));
+    }
+
+    void bypassedNodeDoesNotBlockApplyOrPreview()
+    {
+        QVERIFY(controller().addPreset(0));
+        QString tagNode;
+        for (const QVariant &n : controller().nodes()) {
+            const QVariantMap m = n.toMap();
+            if (m.value(QStringLiteral("type")).toString().startsWith(QStringLiteral("tags."))) {
+                tagNode = m.value(QStringLiteral("id")).toString();
+                break;
+            }
+        }
+        QVERIFY(!tagNode.isEmpty());
+        controller().setBypassed({tagNode}, true);
+        QTRY_VERIFY(nodeNamed(controller(), tagNode).value(QStringLiteral("bypass")).toBool());
+        QTRY_VERIFY(!controller().previewLines().isEmpty());
+        QVERIFY(controller().problems().isEmpty());
+        QVERIFY(controller().canApply());
+        QVERIFY(controller().previewBlocked().isEmpty());
+    }
+
+    void buildExportShowsFontNoticeAndRespectsLuaTrust()
+    {
+        TemplateEditorController editor;
+        editor.setSessionSource([this] { return &*m_session; });
+        controller().shareTrustWith(&editor);
+        QVERIFY(controller().newGraph());
+
+        const QString build = controller().addNode(QStringLiteral("output.build"), 220, 0);
+        QCOMPARE(controller().connectPorts(QStringLiteral("syl"), QStringLiteral("units"), build, QStringLiteral("units")), QString());
+        QCOMPARE(controller().connectPorts(build, QStringLiteral("units"), QStringLiteral("emit"), QStringLiteral("units")), QString());
+
+        QVERIFY(controller().exportNotice().isEmpty());
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QCOMPARE(controller().exportNotice(),
+                 QStringLiteral("Exported 3 template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently."));
+
+        controller().dismissExportNotice();
+        QVERIFY(controller().exportNotice().isEmpty());
+
+        const QString mv = controller().addNode(QStringLiteral("tags.move"), 110, 120);
+        controller().setSelection({mv});
+        QVERIFY(controller().setSelectedField(QStringLiteral("mode"), QStringLiteral("pieces")));
+        QVERIFY(controller().setSelectedField(QStringLiteral("path_expression"), QStringLiteral("u.x + t * 50, u.y")));
+        QCOMPARE(controller().connectPorts(mv, QStringLiteral("tags"), build, QStringLiteral("tags")), QString());
+        QVERIFY(!controller().trusted());
+
+        const QVariantList blockers = controller().exportAsTemplate(false);
+        QCOMPARE(blockers.size(), 1);
+        QCOMPARE(blockers.front().toMap().value(QStringLiteral("node")).toString(), mv);
+        QVERIFY(controller().exportNotice().isEmpty());
+
+        controller().trustDocument();
+        QVERIFY(controller().trusted());
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QVERIFY(!controller().exportNotice().isEmpty());
+
+        QVERIFY(controller().addPreset(presetIndex(QStringLiteral("10-palette.ass"))));
+        QVERIFY(controller().exportNotice().isEmpty());
+        QVERIFY(controller().exportAsTemplate(false).isEmpty());
+        QVERIFY(controller().exportNotice().isEmpty());
     }
 };
 

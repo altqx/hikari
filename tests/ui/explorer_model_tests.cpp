@@ -5,6 +5,7 @@
 #include <QAbstractItemModelTester>
 #include <QDir>
 #include <QFile>
+#include <QFileSystemWatcher>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -286,6 +287,18 @@ private slots:
         QTRY_VERIFY(rowNamed(model, "raws") >= 0);
         QVERIFY(model.rowAt(rowNamed(model, "raws")).value(QStringLiteral("expanded")).toBool());
         QTRY_VERIFY(rowNamed(model, "ep04.mkv") >= 0);
+    }
+
+    void aRemovedOpenFolderLeavesItsParentEvenWhenOnlyItsOwnWatchHears()
+    {
+        ExplorerModel model;
+        model.setFolder(m_root);
+        model.setExpanded(rowNamed(model, "raws"), true);
+        auto *watcher = model.findChild<QFileSystemWatcher *>();
+        QVERIFY(watcher);
+        QVERIFY(watcher->removePath(m_root));
+        QVERIFY(QDir(at("raws")).removeRecursively());
+        QTRY_COMPARE(rowNamed(model, "raws"), -1);
     }
 
     void aNewRootStartsOverAndNoRootIsEmpty()

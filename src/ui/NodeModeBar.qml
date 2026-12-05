@@ -3,6 +3,7 @@ pragma Translator: "HikariSub.NodeEffects"
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Hikari.Ui
 
 Rectangle {
@@ -10,11 +11,16 @@ Rectangle {
     objectName: "nodeModeBar"
     required property NodeEffectsController controller
     property AppQuickInput quickInput: null
+    required property MessageHost messages
+    property VideoController video: null
     signal leave()
+    signal sourcesRequested()
+    signal manageLibrary()
     signal problemChosen(string node)
     implicitHeight: column.implicitHeight
     color: Theme.panel
     readonly property bool editable: controller.editable && !controller.newerFormat
+    readonly property bool applying: controller.applying.done !== undefined
 
     function exportAs(karaOK) {
         const blockers = root.controller.exportAsTemplate(karaOK)
@@ -34,6 +40,27 @@ Rectangle {
                 root.controller.renameGraph(text)
         })
     }
+    function saveToLibrary(tier) {
+        const name = root.controller.name
+        if (!root.controller.libraryHolds(tier, name)) {
+            root.controller.saveToLibrary(tier)
+            return
+        }
+        root.messages.ask({
+            title: qsTr("Save to the library"),
+            text: tier === "project" ? qsTr("Replace “%1” in this project’s library?").arg(name)
+                                     : qsTr("Replace “%1” in your library?").arg(name),
+            severity: "warning",
+            from: root,
+            choices: [
+                { id: "replace", text: qsTr("Replace"), role: "destructive" },
+                { id: "cancel", text: qsTr("Cancel"), role: "reject", isDefault: true }
+            ]
+        }, answer => {
+            if (answer === "replace")
+                root.controller.saveToLibrary(tier)
+        })
+    }
     function milliseconds(ms) {
         return qsTr("%1 ms").arg(ms < 10 ? ms.toFixed(1) : Math.round(ms))
     }
@@ -51,10 +78,9 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.preferredHeight: 36
             Layout.leftMargin: 8
             Layout.rightMargin: 8
-            Layout.topMargin: 4
-            Layout.bottomMargin: 4
             spacing: 6
 
             Icon {
@@ -96,11 +122,6 @@ Rectangle {
                 implicitWidth: 1
                 implicitHeight: 20
                 color: Theme.line
-            }
-            Label {
-                objectName: "nodeTarget"
-                visible: root.controller.hasGraph && root.controller.typesetting
-                text: qsTr("Target: selected lines")
             }
             Label {
                 visible: root.controller.hasGraph && !root.controller.typesetting
@@ -156,26 +177,19 @@ Rectangle {
                     root.controller.commit()
                 }
             }
+            Button {
+                objectName: "nodeSources"
+                visible: root.controller.hasGraph
+                flat: true
+                //: Opens Source lines; %n is how many Lines the graph runs on
+                text: qsTr("Sources: %n chosen line(s)", "", root.controller.chosenCount)
+                onClicked: root.sourcesRequested()
+            }
 
             Item {
                 Layout.fillWidth: true
             }
 
-            Button {
-                id: problemsButton
-                objectName: "nodeProblems"
-                visible: root.controller.hasGraph
-                flat: true
-                enabled: root.controller.problems.length > 0
-                icon.source: root.controller.problems.length > 0 ? IconTheme.image("problem", Theme.danger, Theme.danger, false) : ""
-                icon.color: "transparent"
-                text: root.controller.problems.length === 0 ? qsTr("No problems")
-                      : root.controller.problems.length === 1 ? qsTr("1 problem")
-                      : qsTr("%n problems", "", root.controller.problems.length)
-                down: problemsPopup.visible
-                onClicked: problemsPopup.open()
-                Accessible.role: Accessible.ButtonDropDown
-            }
             Label {
                 objectName: "nodeLastApply"
                 visible: text !== ""
@@ -184,6 +198,8 @@ Rectangle {
                 Layout.maximumWidth: 320
                 text: {
                     const a = root.controller.lastApply
+                    if (a.changedMeanwhile)
+                        return qsTr("The file changed while applying; nothing changed.")
                     if (a.failed)
                         return qsTr("Apply stopped with a problem; nothing changed.")
                     if (a.lines === undefined)
@@ -192,24 +208,85 @@ Rectangle {
                     return qsTr("Applied: %n lines from %1 in %2", "", a.lines).arg(root.karaokeLines(a.sources), root.milliseconds(a.ms))
                 }
             }
+            Button {
+                objectName: "nodeApplyAgain"
+                visible: root.controller.lastApply.changedMeanwhile === true
+                flat: true
+                text: qsTr("Apply again")
+                enabled: !root.applying
+                onClicked: root.controller.applyAgain()
+            }
+            T.Button {
+                id: problemsButton
+                objectName: "nodeProblems"
+                readonly property var list: root.controller.problems
+                readonly property int count: list.length
+                readonly property bool hasError: list.some(p => p.severity === "error")
+                readonly property bool hasWarning: list.some(p => (p.severity ?? "warning") === "warning")
+                readonly property color pillColor: hasError ? Theme.danger : hasWarning ? Theme.warning : Theme.accent
+                readonly property string pillIcon: hasError ? "notice-error" : hasWarning ? "notice-warning" : "notice-info"
+                visible: root.controller.hasGraph
+                enabled: count > 0
+                implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                implicitHeight: Theme.controlHeight
+                leftPadding: 10
+                rightPadding: 10
+                focusPolicy: Qt.StrongFocus
+                down: problemsPopup.visible
+                text: count === 0 ? qsTr("No problems") : count === 1 ? qsTr("1 problem") : qsTr("%n problems", "", count)
+                onClicked: problemsPopup.open()
+                Accessible.role: Accessible.ButtonDropDown
+                background: Rectangle {
+                    radius: height / 2
+                    color: Theme.raised
+                    border.width: problemsButton.count > 0 ? 1 : 0
+                    border.color: problemsButton.pillColor
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        visible: problemsButton.enabled && (problemsButton.hovered || problemsButton.down)
+                        color: problemsButton.down ? Theme.pressed : Theme.hover
+                    }
+                    FocusRing { control: problemsButton; radius: parent.radius + 1 }
+                }
+                contentItem: RowLayout {
+                    spacing: 5
+                    Icon {
+                        visible: problemsButton.count > 0
+                        iconRole: problemsButton.pillIcon
+                        size: 14
+                        color: problemsButton.pillColor
+                        accentColor: problemsButton.pillColor
+                    }
+                    Label {
+                        objectName: "nodeProblemsText"
+                        textFormat: Text.PlainText
+                        text: problemsButton.text
+                        color: problemsButton.count > 0 ? problemsButton.pillColor : Theme.text
+                    }
+                }
+            }
             RowLayout {
                 spacing: 0
                 PrimaryButton {
+                    id: applyButton
                     objectName: "nodeApply"
+                    joinedEdges: Qt.RightEdge
                     text: qsTr("Apply")
-                    enabled: root.controller.typesetting ? root.controller.canApplySelected : root.controller.canApply
-                    onClicked: root.controller.apply(root.controller.typesetting)
-                    Accessible.description: root.controller.typesetting ? qsTr("Apply to the selected lines")
-                                                                        : qsTr("Apply to every karaoke line")
+                    enabled: root.controller.canApply
+                    onClicked: root.controller.apply(false)
+                    Accessible.description: qsTr("Apply to the chosen lines")
                 }
                 PrimaryButton {
                     id: applyArrow
                     objectName: "nodeApplyArrow"
+                    joinedEdges: Qt.LeftEdge
                     implicitWidth: 24
                     leftPadding: 4
                     rightPadding: 4
                     text: "⌄"
-                    enabled: root.controller.canApply
+                    enabled: root.controller.hasGraph && root.editable && !root.applying
+                    quiet: !applyButton.enabled
                     onClicked: applyMenu.popup(applyArrow, applyArrow.width - applyMenu.width, applyArrow.height)
                     Accessible.name: qsTr("Apply options")
                     Accessible.role: Accessible.ButtonMenu
@@ -231,30 +308,7 @@ Rectangle {
         }
 
         RowLayout {
-            objectName: "nodeTrustNotice"
-            visible: root.controller.hasGraph && root.controller.hasLua && !root.controller.trusted
-            Layout.fillWidth: true
-            Layout.margins: 8
-            spacing: 8
-            Icon {
-                iconRole: "notice-warning"
-                color: Theme.warning
-                accentColor: Theme.warning
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: qsTr("This file’s node effects run Lua code with your rights. Preview them if you trust the file.")
-            }
-            Button {
-                objectName: "nodeTrustButton"
-                text: qsTr("Preview")
-                icon.source: IconTheme.image("play-line", IconTheme.normal, IconTheme.accent, false)
-                icon.color: "transparent"
-                onClicked: root.controller.trustDocument()
-            }
-        }
-        RowLayout {
+            id: newerNotice
             objectName: "nodeNewerNotice"
             visible: root.controller.newerFormat
             Layout.fillWidth: true
@@ -268,6 +322,38 @@ Rectangle {
                 wrapMode: Text.Wrap
                 text: qsTr("This graph was saved by a newer HikariSub, so it opens read-only. Update HikariSub to edit it.")
             }
+        }
+
+        RowLayout {
+            id: exportNotice
+            objectName: "nodeExportNotice"
+            visible: !root.controller.newerFormat && root.controller.exportNotice !== ""
+            Layout.fillWidth: true
+            Layout.margins: 8
+            spacing: 8
+            Icon {
+                iconRole: "notice-info"
+            }
+            Label {
+                objectName: "nodeExportNoticeText"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: root.controller.exportNotice
+            }
+            Button {
+                objectName: "nodeExportNoticeDismiss"
+                flat: true
+                text: qsTr("Dismiss")
+                onClicked: root.controller.dismissExportNotice()
+            }
+        }
+
+        Rectangle {
+            visible: newerNotice.visible || exportNotice.visible
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: Theme.line
         }
     }
 
@@ -287,8 +373,10 @@ Rectangle {
             enabled: root.controller.editable
         }
         NodeLibraryMenu {
+            id: libraryMenu
             controller: root.controller
-            enabled: root.controller.editable && (root.controller.library.length > 0 || root.controller.pluginLibrary.length > 0)
+            enabled: root.controller.editable && !libraryMenu.empty
+            onManage: root.manageLibrary()
         }
         MenuSeparator {}
         ShellMenuItem {
@@ -307,11 +395,33 @@ Rectangle {
         }
         ShellMenuItem {
             objectName: "nodeMenuSave"
+            visible: !root.controller.hasProjectLibrary
+            height: visible ? implicitHeight : 0
             iconRole: "save-as"
             text: qsTr("Save to the library")
             help: qsTr("Keeps a copy of this graph in your user folder, to add to other files.")
             enabled: root.controller.hasGraph
-            onTriggered: root.controller.saveToLibrary()
+            onTriggered: root.saveToLibrary("user")
+        }
+        ShellMenu {
+            objectName: "nodeMenuSaveTier"
+            iconRole: "save-as"
+            title: qsTr("Save to the library")
+            enabled: root.controller.hasGraph && root.controller.hasProjectLibrary
+            ShellMenuItem {
+                objectName: "nodeMenuSaveProject"
+                iconRole: "save-as"
+                text: qsTr("This project")
+                help: qsTr("Keeps a copy in the project’s .hikari folder, for everyone who opens the project.")
+                onTriggered: root.saveToLibrary("project")
+            }
+            ShellMenuItem {
+                objectName: "nodeMenuSaveYours"
+                iconRole: "save-as"
+                text: qsTr("Yours")
+                help: qsTr("Keeps a copy of this graph in your user folder, to add to other files.")
+                onTriggered: root.saveToLibrary("user")
+            }
         }
         ShellMenu {
             objectName: "nodeMenuExport"
@@ -353,7 +463,8 @@ Rectangle {
             visible: !root.controller.typesetting
             height: visible ? implicitHeight : 0
             text: qsTr("Apply to every karaoke line")
-            onTriggered: root.controller.apply(false)
+            help: qsTr("Runs on every karaoke line of the graph’s style, ticked or not.")
+            onTriggered: root.controller.applyToEvery()
         }
         ShellMenuItem {
             objectName: "nodeApplySelected"
@@ -365,6 +476,13 @@ Rectangle {
                   : qsTr("Select karaoke lines in “Source lines” first.")
             enabled: root.controller.canApplySelected
             onTriggered: root.controller.apply(true)
+        }
+        ShellMenuItem {
+            objectName: "nodeApplyPlayhead"
+            iconRole: "play-line"
+            text: qsTr("Apply to the line at the playhead")
+            enabled: root.video !== null && root.video.timeMs >= 0
+            onTriggered: root.controller.applyAt(root.video.timeMs)
         }
     }
 
@@ -417,36 +535,69 @@ Rectangle {
         id: problemsPopup
         objectName: "nodeProblemsPopup"
         parent: problemsButton
-        y: problemsButton.height
+        y: problemsButton.height + 4
         x: problemsButton.width - width
         width: 420
         padding: 8
+        background: PopoverBackground { radius: Theme.popupRadius }
         contentItem: ColumnLayout {
-            spacing: 6
+            spacing: 2
+            Label {
+                objectName: "nodeProblemsHeading"
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.bottomMargin: 4
+                color: Theme.muted
+                wrapMode: Text.Wrap
+                //: Heads the node effects' problems list; %n is how many problems the graph has
+                text: problemsButton.hasError ? qsTr("%n problem(s) · Apply waits until they’re fixed", "", problemsButton.count)
+                      //: Heads the node effects' problems list when there are only non-blocking warnings; %n is how many
+                      : qsTr("%n problem(s)", "", problemsButton.count)
+            }
             Repeater {
-                model: root.controller.problems
+                model: problemsButton.list
                 delegate: ItemDelegate {
                     id: problem
                     required property var modelData
                     required property int index
+                    readonly property string where: modelData.node + (modelData.port !== "" ? " · " + modelData.port : "")
                     objectName: "nodeProblem_" + index
                     Layout.fillWidth: true
-                    Accessible.name: label.text
+                    Accessible.name: where + ": " + modelData.message
                     contentItem: RowLayout {
-                        spacing: 6
+                        spacing: 8
                         Icon {
+                            objectName: "nodeProblemGlyph"
+                            readonly property string severity: problem.modelData.severity ?? "warning"
+                            readonly property bool isError: severity === "error"
+                            readonly property bool isInfo: severity === "info"
                             Layout.alignment: Qt.AlignTop
-                            iconRole: "problem"
-                            color: Theme.danger
-                            accentColor: Theme.danger
+                            Layout.topMargin: 1
+                            iconRole: isError ? "notice-error" : isInfo ? "notice-info" : "notice-warning"
+                            size: 14
+                            color: isError ? Theme.danger : isInfo ? Theme.accent : Theme.warning
+                            accentColor: color
                         }
-                        Label {
-                            id: label
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            textFormat: Text.StyledText
-                            text: "<b>" + Qt.escapeHtml(problem.modelData.node + (problem.modelData.port !== "" ? " › " + problem.modelData.port : ""))
-                                  + ":</b> " + Qt.escapeHtml(problem.modelData.message)
+                            spacing: 2
+                            Label {
+                                objectName: "nodeProblemWhere"
+                                Layout.fillWidth: true
+                                visible: problem.where !== ""
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                font.weight: Font.DemiBold
+                                text: problem.where
+                            }
+                            Label {
+                                objectName: "nodeProblemMessage"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: Theme.muted
+                                text: problem.modelData.message.charAt(0).toUpperCase() + problem.modelData.message.slice(1)
+                            }
                         }
                     }
                     onClicked: {

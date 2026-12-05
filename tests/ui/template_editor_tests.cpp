@@ -316,8 +316,13 @@ class TemplateEditorTests : public QObject {
         view->setInitialProperties({{QStringLiteral("controller"), QVariant::fromValue(editor.get())}});
         view->loadFromModule("Hikari.Ui", "TemplateEditor");
         QVERIFY(view->rootObject());
-        view->setResizeMode(QQuickView::SizeRootObjectToView);
-        view->resize(width, 1000);
+        auto *root = qobject_cast<QQuickItem *>(view->rootObject());
+        root->setSize(QSizeF(width, 1000));
+        auto *toolbar = root->property("toolbar").value<QQuickItem *>();
+        QVERIFY(toolbar);
+        toolbar->setParentItem(view->contentItem());
+        toolbar->setY(1000);
+        view->resize(width, 1000 + 40);
         view->show();
         QVERIFY(QTest::qWaitForWindowExposed(view.get()));
     }
@@ -574,13 +579,11 @@ private slots:
         showPanel();
         QVERIFY(!editor->karaOKMode());
         QVERIFY(!editor->modeInFile());
-        QCOMPARE(object(QStringLiteral("templateMode"))->property("currentIndex").toInt(), 1);
         const std::string before = bytesOf(session->document());
         QVERIFY(editor->setKaraOKMode(true));
         QVERIFY(editor->karaOKMode());
         QVERIFY(editor->modeInFile());
         QCOMPARE(session->document().scriptInfo(u8"Karaoke Templater"), std::optional<std::u8string>(u8"karaOK"));
-        QCOMPARE(object(QStringLiteral("templateMode"))->property("currentIndex").toInt(), 0);
         QVERIFY(!editor->setKaraOKMode(true));
         QVERIFY(editor->setKaraOKMode(false));
         QCOMPARE(session->document().scriptInfo(u8"Karaoke Templater"),
@@ -2903,8 +2906,8 @@ private slots:
             QStringLiteral(" karaoke lines")));
         click(row("templateRow_", 1));
         QCOMPARE(editor->current(), rows[1].toMap().value(QStringLiteral("id")).toULongLong());
-        QCOMPARE(object(QStringLiteral("templateLineTitle"))->property("title").toString(),
-                 QStringLiteral("Line %1").arg(rows[1].toMap().value(QStringLiteral("number")).toInt()));
+        QVERIFY(row("templateRow_", 1)->property("current").toBool());
+        QVERIFY(!row("templateRow_", 0)->property("current").toBool());
         auto *text = item(QStringLiteral("templateText"));
         QTRY_COMPARE(text->property("text").toString(), editor->text());
         QCOMPARE(textOf(QStringLiteral("templateEffect")), editor->effect());
@@ -2946,13 +2949,15 @@ private slots:
         };
         QTRY_COMPARE(waved(), editor->problemRange());
         QVERIFY(!item(QStringLiteral("templateApply"))->isEnabled());
-        QCOMPARE(textOf(QStringLiteral("templateStatus")), QStringLiteral("Apply is off while a template has a problem."));
+        QCOMPARE(object(QStringLiteral("templateApplyHint"))->property("why").toString(),
+                 QStringLiteral("Apply is off while a template has a problem."));
         QVERIFY(item(QStringLiteral("templatePreviewKept"))->isVisible());
         const QVariantList rows = editor->templates();
         for (qsizetype i = 0; i < rows.size(); ++i)
             if (rows[i].toMap().value(QStringLiteral("id")).toULongLong() == editor->current()) {
-                QVERIFY(row("templateRowProblem_", i)->isVisible());
-                QCOMPARE(row("templateRowStatus_", i)->property("text").toString(), QStringLiteral("Problem"));
+                QCOMPARE(row("templateRowEffect_", i)->property("color").value<QColor>(),
+                         object(QStringLiteral("templateOutcomeIcon"))->property("color").value<QColor>());
+                QCOMPARE(row("templateRow_", i)->property("status").toString(), QStringLiteral("Problem"));
             }
         editor->setText(text);
         QTRY_VERIFY_WITH_TIMEOUT(!item(QStringLiteral("templateProblem"))->isVisible(), 20'000);
@@ -2966,11 +2971,13 @@ private slots:
         activate(*firstKaraoke());
         editor->setShown(true);
         showPanel();
-        auto *notice = item(QStringLiteral("templatePreviewTrust"));
+        auto *notice = item(QStringLiteral("templateTrustBar"));
         QTRY_VERIFY(notice->isVisible());
-        QVERIFY(!item(QStringLiteral("templatePreviewEmpty"))->isVisible());
+        QCOMPARE(notice->property("asking").toString(), QStringLiteral("In this file, %1 templates run Lua code.").arg(editor->templateCount()));
+        QCOMPARE(textOf(QStringLiteral("templatePreviewEmpty")),
+                 QStringLiteral("Nothing runs until you trust the file’s Lua: choose Preview in the bar above."));
         QCOMPARE(templater->previews, 0);
-        click(item(QStringLiteral("templatePreviewTrustButton")));
+        click(notice->findChild<QQuickItem *>(QStringLiteral("luaTrustPreview")));
         QVERIFY(editor->trusted());
         QVERIFY(previewCame());
         QTRY_VERIFY(!notice->isVisible());
@@ -3097,9 +3104,11 @@ private slots:
         editor->setShown(true);
         showPanel();
         QCOMPARE(editor->templateCount(), 0);
-        QTRY_VERIFY(item(QStringLiteral("templatePreviewEmpty"))->isVisible());
-        QTRY_VERIFY(textOf(QStringLiteral("templatePreviewEmpty")).startsWith(QStringLiteral("No templates yet")));
-        QVERIFY(!textOf(QStringLiteral("templatePreviewEmpty")).contains(QStringLiteral("problem")));
+        QTRY_VERIFY(item(QStringLiteral("templateEmpty"))->isVisible());
+        QCOMPARE(textOf(QStringLiteral("templateEmptyTitle")), QStringLiteral("No templates in this file"));
+        QVERIFY(!item(QStringLiteral("templateBody"))->isVisible());
+        QVERIFY(!editor->hasProblems());
+        QVERIFY(!item(QStringLiteral("templateOutcome"))->isVisible());
     }
 
     void markupInTheFileIsShownAsText()
@@ -3130,19 +3139,21 @@ private slots:
         QVERIFY(QTest::qWaitFor([&] { return !editor->previewPending(); }, 20'000));
         editor->requestValues();
         QTest::qWait(500);
-        int seen = 0;
+        QStringList where;
         const std::function<void(QQuickItem *)> walk = [&](QQuickItem *at) {
             for (QQuickItem *child : at->childItems()) {
                 const QString text = child->property("text").toString();
                 if (child->inherits("QQuickText") && text.contains(QLatin1String("<img"))) {
-                    ++seen;
+                    where << child->objectName() + QLatin1Char('/') + (child->parentItem() ? child->parentItem()->objectName() : QString());
                     QCOMPARE(child->property("textFormat").toInt(), int(Qt::PlainText));
                 }
                 walk(child);
             }
         };
         walk(view->rootObject());
-        QVERIFY(seen >= 3);
+        QVERIFY2(where.contains(QStringLiteral("templateRowEffect_0/")) &&
+                     where.contains(QStringLiteral("/templatePreviewTitle")),
+                 qPrintable(where.join(QStringLiteral(", "))));
         auto *popup = item(QStringLiteral("templateStyle"))->property("popup").value<QObject *>();
         QVERIFY(popup);
         QMetaObject::invokeMethod(popup, "open");
@@ -3280,15 +3291,7 @@ private slots:
         QVERIFY(textOf(QStringLiteral("templateStatus")).endsWith(QStringLiteral("Undo removes them in one step.")));
         QVERIFY(session->undo());
         QCOMPARE(bytesOf(session->document()), before);
-        activate(*firstKaraoke());
-        QTRY_VERIFY(item(QStringLiteral("templateApplyArrow"))->isEnabled());
-        QTRY_VERIFY(editor->canApplySelected());
-        click(item(QStringLiteral("templateApplyArrow")));
-        auto *menu = object(QStringLiteral("templateApplyMenu"));
-        QTRY_VERIFY(menu->property("opened").toBool());
-        QVERIFY(QMetaObject::invokeMethod(object(QStringLiteral("templateApplySelected")), "triggered"));
-        QCOMPARE(templater->applies, 2);
-        QVERIFY(templater->lastSelectedOnly);
+        QCOMPARE(textOf(QStringLiteral("templateApply")), QStringLiteral("Apply templates"));
     }
 
     void atItsMinimumWidthThePreviewFolds()
@@ -3304,9 +3307,16 @@ private slots:
         click(item(QStringLiteral("templatePreviewTitle")));
         QTRY_VERIFY(item(QStringLiteral("templatePreviewList"))->isVisible());
         auto *text = item(QStringLiteral("templateText"));
-        QVERIFY(text->mapToScene(QPointF(text->width(), 0)).x() <= 360);
-        auto *apply = item(QStringLiteral("templateApplyArrow"));
-        QVERIFY(apply->mapToScene(QPointF(apply->width(), 0)).x() <= 360);
+        const auto widthOf = [&](const char *name) { return item(QString::fromLatin1(name))->width(); };
+        QVERIFY2(text->mapToScene(QPointF(text->width(), 0)).x() <= 360,
+                 qPrintable(QStringLiteral("text x %1 w %2; list %3; scroller %4; line %5; preview %6; body %7")
+                                .arg(text->mapToScene(QPointF(0, 0)).x()).arg(text->width())
+                                .arg(widthOf("templateListColumn")).arg(widthOf("templateScroller"))
+                                .arg(widthOf("templateLine")).arg(widthOf("templatePreview"))
+                                .arg(widthOf("templateBody"))));
+        auto *list = item(QStringLiteral("templateListColumn"));
+        QVERIFY(list->width() < 220);
+        QVERIFY(text->mapToScene(QPointF(0, 0)).x() >= list->mapToScene(QPointF(list->width(), 0)).x());
     }
 
     void presetsAreTheirFilesInOrder()
@@ -3566,7 +3576,8 @@ private slots:
     {
         openDocument(presetFixture(), true);
         showPanel();
-        click(item(QStringLiteral("templateNew")));
+        QTRY_VERIFY(item(QStringLiteral("templateEmpty"))->isVisible());
+        click(item(QStringLiteral("templateNewTemplate")));
         auto *menu = object(QStringLiteral("templateNewMenu"));
         QTRY_VERIFY(menu->property("opened").toBool());
         auto *presetMenu = object(QStringLiteral("templatePresetMenu"));

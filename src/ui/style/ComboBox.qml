@@ -6,6 +6,10 @@ F.ComboBox {
     id: control
     leftPadding: control.mirrored ? 26 : 8
     rightPadding: control.mirrored ? 8 : 26
+    // Fusion's inner field pads its text 4 px above and below; only the text line itself may grow the box.
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             contentItem.contentHeight + topPadding + bottomPadding,
+                             implicitIndicatorHeight + topPadding + bottomPadding)
     delegate: F.MenuItem {
         id: choice
         required property var model

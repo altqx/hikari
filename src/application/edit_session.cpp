@@ -2,6 +2,9 @@
 
 #include "hikari/core/line_groups.h"
 
+#include <absl/container/flat_hash_map.h>
+#include <boost/dynamic_bitset.hpp>
+
 #include <algorithm>
 #include <atomic>
 
@@ -148,6 +151,80 @@ bool sameFields(const core::LineRecord &a, const core::LineRecord &b)
            a.startFrame == b.startFrame && a.endFrame == b.endFrame && a.extra == b.extra;
 }
 
+bool sameLine(const core::LineRecord &a, const core::LineRecord &b)
+{
+    return sameFields(a, b) && a.bookmark == b.bookmark && a.visibility == b.visibility && a.group == b.group &&
+           a.outerGroups == b.outerGroups && a.unconfirmed == b.unconfirmed;
+}
+
+struct LinesTouched {
+    std::size_t lines = 0;
+    std::size_t row = 0;
+};
+
+boost::dynamic_bitset<> outsideLongestIncreasingRun(const std::vector<std::size_t> &order)
+{
+    std::vector<std::size_t> tails;
+    std::vector<std::ptrdiff_t> previous(order.size(), -1);
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto at = std::ranges::lower_bound(tails, order[i], {}, [&](std::size_t t) { return order[t]; }) - tails.begin();
+        if (at > 0)
+            previous[i] = std::ptrdiff_t(tails[std::size_t(at) - 1]);
+        if (std::size_t(at) == tails.size())
+            tails.push_back(i);
+        else
+            tails[std::size_t(at)] = i;
+    }
+    boost::dynamic_bitset<> moved(order.size());
+    moved.set();
+    for (auto i = tails.empty() ? std::ptrdiff_t(-1) : std::ptrdiff_t(tails.back()); i >= 0; i = previous[std::size_t(i)])
+        moved.reset(std::size_t(i));
+    return moved;
+}
+
+LinesTouched linesTouched(const core::Document &before, const core::Document &after)
+{
+    const auto old = before.lines();
+    absl::flat_hash_map<std::uint64_t, std::size_t> oldRow;
+    oldRow.reserve(old.size());
+    for (std::size_t row = 0; row < old.size(); ++row)
+        oldRow.emplace(old[row]->id.value, row);
+
+    LinesTouched touched;
+    const auto touch = [&](std::size_t row) {
+        ++touched.lines;
+        touched.row = row + 1;
+    };
+    boost::dynamic_bitset<> kept(old.size());
+    std::vector<std::size_t> keptOrder;
+    std::vector<std::size_t> keptRows;
+    const auto now = after.lines();
+    for (std::size_t row = 0; row < now.size(); ++row) {
+        const auto it = oldRow.find(now[row]->id.value);
+        if (it == oldRow.end()) {
+            touch(row);
+            continue;
+        }
+        kept.set(it->second);
+        if (!sameLine(*old[it->second], *now[row])) {
+            touch(row);
+            continue;
+        }
+        keptOrder.push_back(it->second);
+        keptRows.push_back(row);
+    }
+    const auto moved = outsideLongestIncreasingRun(keptOrder);
+    for (std::size_t i = 0; i < moved.size(); ++i)
+        if (moved[i])
+            touch(keptRows[i]);
+    for (std::size_t row = 0; row < old.size(); ++row)
+        if (!kept[row])
+            touch(row);
+    if (touched.lines != 1)
+        touched.row = 0;
+    return touched;
+}
+
 constexpr std::int64_t kMarginMax = 9999;
 
 std::optional<DraftProblem> problemOf(const core::LineRecord &line)
@@ -251,12 +328,14 @@ void EditSession::pushState(core::Document document, std::string name, std::opti
     if (amending && *amending == contentId() && m_cursor > 0 && m_cursor + 1 == m_states.size()) {
         m_states[m_cursor].document = std::move(document);
         m_states[m_cursor].content = ContentId{m_nextContent++};
+        recordTouched(m_states[m_cursor], m_states[m_cursor - 1].document);
         ++m_revision;
         return;
     }
     while (m_states.size() > m_cursor + 1)
         m_states.pop_back();
     m_states.push_back(State{std::move(document), ContentId{m_nextContent++}, m_selection, std::move(name)});
+    recordTouched(m_states.back(), m_states[m_states.size() - 2].document);
     if (m_states.size() > kHistoryCapacity)
         m_states.pop_front(); // the saved identity survives its entry
     m_cursor = m_states.size() - 1;
@@ -489,6 +568,13 @@ bool EditSession::redo()
     return true;
 }
 
+void EditSession::recordTouched(State &step, const core::Document &before)
+{
+    const auto touched = linesTouched(before, step.document);
+    step.touchedLines = touched.lines;
+    step.touchedRow = touched.row;
+}
+
 bool EditSession::foldSteps(ContentId base, ContentId last, std::string name)
 {
     const auto indexOf = [this](ContentId content) {
@@ -501,6 +587,7 @@ bool EditSession::foldSteps(ContentId base, ContentId last, std::string name)
     if (from == end || to == end || to <= from || (cursor > from && cursor < to))
         return false;
     m_states[to].name = std::move(name);
+    recordTouched(m_states[to], m_states[from].document);
     m_states.erase(m_states.begin() + from + 1, m_states.begin() + to);
     if (cursor >= to)
         m_cursor -= std::size_t(to - from - 1);
@@ -511,7 +598,8 @@ std::vector<EditSession::HistoryStep> EditSession::history() const
 {
     std::vector<HistoryStep> out;
     for (std::size_t i = 0; i < m_states.size(); ++i) {
-        HistoryStep step{m_states[i].name, m_states[i].selection.active, 0, m_states[i].content};
+        HistoryStep step{m_states[i].name, m_states[i].selection.active, 0, m_states[i].content, m_states[i].touchedLines,
+                         m_states[i].touchedRow};
         if (step.active) {
             const auto lines = m_states[i].document.lines();
             for (std::size_t row = 0; row < lines.size(); ++row)

@@ -384,6 +384,58 @@ TEST_F(LuaNodeHelperTest, AGraphWithALuaNodeRunsEndToEndInTheSandboxedHelper)
     EXPECT_EQ(lua.starts(), 1);
 }
 
+TEST_F(LuaNodeHelperTest, MovePathExpressionRunsEndToEndInTheSandboxedHelper)
+{
+    const auto moveGraph = [](std::string_view expr) {
+        return R"json({"format": 1, "seed": 0, "nodes": [
+            {"id": "syl", "type": "units.for_each"},
+            {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path_expression": ")json" +
+               std::string(expr) + R"json("}},
+            {"id": "build", "type": "output.build"},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "syl.units", "to": "build.units"},
+            {"from": "mv.tags", "to": "build.tags"},
+            {"from": "build.units", "to": "emit.units"}]})json";
+    };
+
+    LuaNodeHelper lua(real());
+    const core::Document goodDoc = documentWithGraph(moveGraph("u.x + t * 100 + (index - 1) * 5, u.y + math.sin(t * math.pi) * 20"));
+    const auto refused = runGraph(goodDoc, lua, false);
+    ASSERT_TRUE(refused);
+    EXPECT_FALSE(refused->ran);
+    ASSERT_EQ(refused->problems.size(), 1u);
+    EXPECT_EQ(refused->problems[0].node, "mv");
+    EXPECT_EQ(refused->problems[0].message, "runs only once you trust this Document's Lua");
+    EXPECT_EQ(lua.starts(), 0);
+
+    EXPECT_FALSE(checkMovePathExpression(&lua, "u.x + t * 10, u.y").has_value());
+    const auto badSyntax = checkMovePathExpression(&lua, "u.x +");
+    ASSERT_TRUE(badSyntax.has_value());
+    EXPECT_FALSE(badSyntax->empty());
+
+    const auto ok = runGraph(goodDoc, lua, true);
+    ASSERT_TRUE(ok);
+    EXPECT_TRUE(ok->ran);
+    EXPECT_TRUE(ok->problems.empty()) << ok->problems.front().message;
+    ASSERT_EQ(ok->lines.size(), 3u);
+    const std::string line0(ok->lines[0].text.begin(), ok->lines[0].text.end());
+    EXPECT_NE(line0.find("\\1a&HFF&\\3a&HFF&\\bord0\\4c"), std::string::npos) << line0;
+    EXPECT_NE(line0.find("\\t("), std::string::npos) << line0;
+
+    const core::Document oneValueDoc = documentWithGraph(moveGraph("42"));
+    const auto oneValue = runGraph(oneValueDoc, lua, true);
+    ASSERT_TRUE(oneValue);
+    ASSERT_FALSE(oneValue->problems.empty());
+    EXPECT_NE(oneValue->problems.front().message.find("two numbers"), std::string::npos);
+
+    const core::Document sandboxDoc = documentWithGraph(moveGraph("os.clock(), 0"));
+    const auto sandboxed = runGraph(sandboxDoc, lua, true);
+    ASSERT_TRUE(sandboxed);
+    ASSERT_FALSE(sandboxed->problems.empty());
+    EXPECT_EQ(lua.starts(), 1);
+}
+
 #ifdef _WIN32
 TEST(LuaNodeSandbox, ALuaNodeRunInAPerUserInstallLeavesTheBridgeThereLoadableForLowRightsAgents)
 {

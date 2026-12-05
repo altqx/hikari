@@ -17,6 +17,13 @@ Pane {
     readonly property Item toolbar: headerBar
     readonly property font monoFont: Qt.font({ family: "monospace", pixelSize: Qt.application.font.pixelSize })
     property int anchorRow: -1
+    property string styleFilter: ""
+    property string textFilter: ""
+    property bool chosenOnly: false
+    readonly property var allRows: controller.sources
+    readonly property var styles: [...new Set(allRows.map(r => r.style))]
+    readonly property var rows: allRows.filter(r => (styleFilter === "" || r.style === styleFilter)
+                                                   && (!chosenOnly || r.chosen) && matches(r))
 
     function time(ms) {
         const cs = Math.floor(Math.max(0, ms) / 10)
@@ -26,8 +33,17 @@ Pane {
     function lineCount(n) {
         return n === 1 ? qsTr("1 line") : qsTr("%n lines", "", n)
     }
+    function matches(r) {
+        const q = textFilter.trim().toLowerCase()
+        return q === "" || r.text.toLowerCase().includes(q) || r.actor.toLowerCase().includes(q) || time(r.startMs).includes(q)
+    }
+    function tickCurrent() {
+        const picked = rows.filter(r => r.selected || r.line === controller.source)
+        if (picked.length > 0)
+            controller.setChosen(picked.map(r => r.line), !picked.every(r => r.chosen))
+    }
     function pick(row, modifiers) {
-        const rows = controller.sources
+        const rows = root.rows
         const id = rows[row].line
         if (modifiers & Qt.ShiftModifier && anchorRow >= 0) {
             const from = Math.min(anchorRow, row), to = Math.max(anchorRow, row)
@@ -158,9 +174,13 @@ Pane {
                       : qsTr("The graph writes no lines for line %1.").arg(root.controller.sourceNumber)
             }
             Rectangle {
+                readonly property real rowHeight: previewList.count > 0 ? previewList.contentHeight / previewList.count : 0
                 visible: root.controller.previewLines.length > 0
                 Layout.fillWidth: true
-                implicitHeight: Math.min(previewList.contentHeight, 120) + 2
+                Layout.fillHeight: true
+                Layout.minimumHeight: Math.min(previewList.contentHeight, 2 * rowHeight) + 2
+                Layout.preferredHeight: Math.min(previewList.contentHeight, 120) + 2
+                Layout.maximumHeight: Layout.preferredHeight
                 color: Theme.field
                 border.width: 1
                 border.color: Theme.line
@@ -211,27 +231,112 @@ Pane {
             color: Theme.line
         }
 
-        RowLayout {
+        ColumnLayout {
+            objectName: "nodeSourceHead"
             visible: root.controller.hasGraph
             Layout.fillWidth: true
             Layout.margins: 10
             Layout.bottomMargin: 4
-            spacing: 8
-            Label {
-                text: qsTr("Source lines")
-                font.bold: true
-            }
-            Label {
-                objectName: "nodeSourceSummary"
+            spacing: 6
+            RowLayout {
                 Layout.fillWidth: true
-                color: Theme.muted
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: !root.controller.typesetting
-                      //: Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
-                      ? (root.controller.sources.length === 1 ? qsTr("1 karaoke line") : qsTr("%n karaoke lines", "", root.controller.sources.length))
-                        + ", " + (root.controller.allStyles ? qsTr("all styles") : root.controller.style)
-                      : (root.controller.sources.length === 1 ? qsTr("1 selected line") : qsTr("%n selected lines", "", root.controller.sources.length))
+                spacing: 8
+                Label {
+                    text: qsTr("Source lines")
+                    font.bold: true
+                }
+                Label {
+                    objectName: "nodeSourceSummary"
+                    Layout.fillWidth: true
+                    color: Theme.muted
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: !root.controller.typesetting
+                          //: Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
+                          ? (root.allRows.length === 1 ? qsTr("1 karaoke line") : qsTr("%n karaoke lines", "", root.allRows.length))
+                            + ", " + (root.controller.allStyles ? qsTr("all styles") : root.controller.style)
+                          : qsTr("%n chosen line(s)", "", root.controller.chosenCount)
+                }
+            }
+            RowLayout {
+                objectName: "nodeSourcesNotFound"
+                visible: root.controller.chosenNotFound > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Icon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 1
+                    iconRole: "notice-warning"
+                    size: 14
+                    color: Theme.warning
+                    accentColor: Theme.warning
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Theme.warning
+                    //: References the file keeps to chosen Lines that match no Line any more
+                    text: qsTr("%n chosen line(s) weren’t found", "", root.controller.chosenNotFound)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                ComboBox {
+                    id: styleFilterBox
+                    objectName: "nodeSourceStyle"
+                    visible: root.styles.length > 1
+                    Layout.preferredWidth: 120
+                    readonly property string allStyles: qsTr("All styles")
+                    model: [allStyles].concat(root.styles)
+                    currentIndex: root.styleFilter === "" ? 0 : root.styles.indexOf(root.styleFilter) + 1
+                    displayText: root.styleFilter === "" ? allStyles : root.styleFilter
+                    onActivated: index => root.styleFilter = index === 0 ? "" : root.styles[index - 1]
+                    Accessible.name: qsTr("Style")
+                }
+                TextField {
+                    objectName: "nodeSourceFilter"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Text, actor or time")
+                    text: root.textFilter
+                    onTextEdited: root.textFilter = text
+                    Accessible.name: placeholderText
+                }
+                SegmentedButtons {
+                    objectName: "nodeSourceShown"
+                    choices: [{ text: qsTr("All"), name: "nodeSourceShownAll" }, { text: qsTr("Chosen"), name: "nodeSourceShownChosen" }]
+                    currentIndex: root.chosenOnly ? 1 : 0
+                    onActivated: index => root.chosenOnly = index === 1
+                    Accessible.name: qsTr("Show")
+                }
+            }
+            Flow {
+                Layout.fillWidth: true
+                Layout.leftMargin: -chooseAll.leftPadding
+                spacing: 4
+                Button {
+                    id: chooseAll
+                    objectName: "nodeSourceChooseAll"
+                    flat: true
+                    enabled: root.controller.editable && root.controller.chosenCount < root.allRows.length
+                    //: Ticks every Line of the Style the list shows, such as "Choose all Sign"
+                    text: root.styleFilter === "" ? qsTr("Choose all") : qsTr("Choose all %1").arg(root.styleFilter)
+                    onClicked: root.controller.chooseStyle(root.styleFilter)
+                }
+                Button {
+                    objectName: "nodeSourceClear"
+                    flat: true
+                    enabled: root.controller.editable && root.controller.chosenCount > 0
+                    text: qsTr("Clear")
+                    onClicked: root.controller.clearChosen()
+                }
+                Button {
+                    objectName: "nodeSourceUseGrid"
+                    flat: true
+                    enabled: root.controller.editable && root.controller.canUseGridSelection
+                    text: qsTr("Use the Grid’s selection")
+                    onClicked: root.controller.useGridSelection()
+                }
             }
         }
 
@@ -241,17 +346,19 @@ Pane {
             visible: root.controller.hasGraph
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: count > 0 ? Math.min(count, 3) * contentHeight / count : 0
             clip: true
-            model: root.controller.sources
+            model: root.rows
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: true
-            currentIndex: root.controller.sources.findIndex(s => s.line === root.controller.source)
+            currentIndex: root.rows.findIndex(s => s.line === root.controller.source)
             highlightMoveDuration: 0
             ScrollBar.vertical: ScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Source lines")
             Keys.onUpPressed: event => { if (currentIndex > 0) root.pick(currentIndex - 1, event.modifiers) }
             Keys.onDownPressed: event => { if (currentIndex < count - 1) root.pick(currentIndex + 1, event.modifiers) }
+            Keys.onSpacePressed: root.tickCurrent()
             delegate: Rectangle {
                 id: sourceRow
                 required property var modelData
@@ -265,6 +372,8 @@ Pane {
                 Accessible.role: Accessible.ListItem
                 Accessible.name: qsTr("Line %1, %2").arg(modelData.number, modelData.text)
                 Accessible.selected: modelData.selected
+                Accessible.checkable: true
+                Accessible.checked: modelData.chosen
                 Rectangle {
                     visible: sourceRow.current
                     width: 3
@@ -277,16 +386,33 @@ Pane {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     spacing: 10
+                    CheckBox {
+                        objectName: "nodeSourceTick_" + sourceRow.index
+                        checked: sourceRow.modelData.chosen
+                        enabled: root.controller.editable
+                        focusPolicy: Qt.NoFocus
+                        onToggled: root.controller.setChosen([sourceRow.modelData.line], checked)
+                        Accessible.name: qsTr("Line %1").arg(sourceRow.modelData.number)
+                    }
                     Label {
                         Layout.preferredWidth: 28
                         horizontalAlignment: Text.AlignRight
                         text: sourceRow.modelData.number
                         color: Theme.muted
+                        font: root.monoFont
                     }
                     Label {
                         text: root.time(sourceRow.modelData.startMs)
                         color: Theme.muted
                         font: root.monoFont
+                    }
+                    Label {
+                        objectName: "nodeSourceStyle_" + sourceRow.index
+                        Layout.preferredWidth: 72
+                        text: sourceRow.modelData.style
+                        color: Theme.muted
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
                     }
                     Label {
                         Layout.fillWidth: true
@@ -297,6 +423,7 @@ Pane {
                 }
                 MouseArea {
                     id: sourceMouse
+                    z: -1
                     anchors.fill: parent
                     hoverEnabled: true
                     onClicked: mouse => {

@@ -82,6 +82,8 @@ public:
     Q_INVOKABLE bool rehearsing() const { return m_rehearsing; }
     void setRehearsing(bool on) { m_rehearsing = on; }
 
+    // Global's menu-bar commands, in menu order; Settings › Shortcuts lists them first.
+    Q_INVOKABLE void setMenuOrder(const QStringList &symbols);
     Q_INVOKABLE void beginOptions();
     Q_INVOKABLE void filter(int mode);
     // As HotkeyList::filterSource and filterConflicts.
@@ -146,6 +148,7 @@ private:
     void logInvalid() const;
     void split(const application::HotkeyMap &combined);
     application::HotkeyMap listed() const;
+    application::HotkeyList::Order listOrder() const;
     void relistMacros();
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -154,6 +157,7 @@ private:
     application::HotkeyMap m_live;
     application::HotkeyMap m_installed;
     std::function<bool(int id)> m_hidden;
+    std::vector<int> m_menuOrder;
     application::HotkeyMap m_copy;
     std::unique_ptr<application::HotkeyList> m_list;
     int m_installedTagButtons = 0;

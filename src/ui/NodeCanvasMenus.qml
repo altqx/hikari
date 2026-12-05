@@ -12,9 +12,13 @@ Item {
     property point at: Qt.point(0, 0)
     property var wire: null
     property var port: null
+    property int frame: -1
     readonly property var single: nodes.length === 1 ? canvas.nodeById(nodes[0]) : null
     readonly property bool editable: canvas.editable
 
+    function every(flag) {
+        return nodes.length > 0 && nodes.every(id => canvas.nodeById(id)?.[flag] === true)
+    }
     function portName(node, port) {
         //: A node's port in a heading: "pop › scale"
         return qsTr("%1 › %2").arg(node, port)
@@ -33,9 +37,15 @@ Item {
         at = point
         wireMenu.popup(canvas.keyTarget, point.x, point.y)
     }
+    function openFrame(index, point) {
+        frame = index
+        at = point
+        frameMenu.popup(canvas.keyTarget, point.x, point.y)
+    }
     function openPort(node, entry, input, point) {
         port = { node: node, name: entry.name, type: entry.type, typeTitle: entry.typeTitle, input: input,
-                 wired: entry.wired, changed: input && entry.changed, fallback: input ? entry.fallback : "" }
+                 wired: entry.wired, changed: input && entry.changed, fallback: input ? entry.fallback : "",
+                 hasField: input && entry.hasField === true, shown: input && entry.shown === true }
         at = point
         portMenu.popup(canvas.keyTarget, point.x, point.y)
     }
@@ -86,12 +96,36 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeMenuDisconnect"
-            iconRole: "unload"
+            iconRole: "node-disconnect"
             text: qsTr("Disconnect all")
             enabled: menus.editable
             onTriggered: {
                 for (const id of menus.nodes)
                     menus.controller.disconnectAll(id)
+            }
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuBypass"
+            text: qsTr("Bypass")
+            command: "NODE_GRAPH_BYPASS"
+            checkable: true
+            checked: menus.every("bypass")
+            enabled: menus.editable
+            onTriggered: {
+                menus.controller.setBypassed(menus.nodes, !menus.every("bypass"))
+                checked = Qt.binding(() => menus.every("bypass"))
+            }
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuCollapse"
+            text: qsTr("Collapse")
+            command: "NODE_GRAPH_COLLAPSE"
+            checkable: true
+            checked: menus.every("collapsed")
+            enabled: menus.editable
+            onTriggered: {
+                menus.controller.setCollapsed(menus.nodes, !menus.every("collapsed"))
+                checked = Qt.binding(() => menus.every("collapsed"))
             }
         }
         MenuSeparator {}
@@ -102,6 +136,14 @@ Item {
             command: "NODE_GRAPH_GROUP"
             enabled: menus.editable
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_GROUP")
+        }
+        ShellMenuItem {
+            objectName: "nodeMenuFrame"
+            iconRole: "node-frame"
+            text: qsTr("Put in a frame")
+            command: "NODE_GRAPH_FRAME"
+            enabled: menus.editable
+            onTriggered: menus.canvas.putInFrame(menus.nodes)
         }
         MenuSeparator {}
         ShellMenuItem {
@@ -153,6 +195,14 @@ Item {
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_SELECT_ALL")
         }
         ShellMenuItem {
+            objectName: "nodeCanvasMenuFrame"
+            iconRole: "node-frame"
+            text: qsTr("Add a frame")
+            command: "NODE_GRAPH_FRAME"
+            enabled: menus.editable
+            onTriggered: menus.canvas.addFrameAt(menus.at)
+        }
+        ShellMenuItem {
             objectName: "nodeCanvasMenuFit"
             iconRole: "zoom-reset"
             text: qsTr("Fit the graph")
@@ -161,7 +211,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodeCanvasMenuZoom"
-            iconRole: "zoom"
+            iconRole: "zoom-reset"
             text: qsTr("Zoom to 100 %")
             command: "NODE_GRAPH_ZOOM_100"
             onTriggered: menus.canvas.runHotkey("NODE_GRAPH_ZOOM_100")
@@ -184,6 +234,13 @@ Item {
             enabled: menus.editable
             onTriggered: menus.canvas.openInsert(menus.wire, menus.at)
         }
+        ShellMenuItem {
+            objectName: "nodeWireMenuReroute"
+            iconRole: "node-reroute"
+            text: qsTr("Add a reroute point")
+            enabled: menus.editable
+            onTriggered: menus.canvas.addRerouteAt(menus.wire, menus.at)
+        }
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeWireMenuGoFrom"
@@ -200,7 +257,7 @@ Item {
         MenuSeparator {}
         ShellMenuItem {
             objectName: "nodeWireMenuDisconnect"
-            iconRole: "unload"
+            iconRole: "node-disconnect"
             text: qsTr("Disconnect")
             command: "NODE_GRAPH_DELETE"
             enabled: menus.editable
@@ -225,7 +282,7 @@ Item {
         }
         ShellMenuItem {
             objectName: "nodePortMenuDisconnect"
-            iconRole: "unload"
+            iconRole: "node-disconnect"
             visible: menus.port !== null && menus.port.wired
             height: visible ? implicitHeight : 0
             text: qsTr("Disconnect")
@@ -242,6 +299,17 @@ Item {
             text: menus.port ? (menus.port.fallback !== "" ? qsTr("Reset to %1").arg(menus.port.fallback) : qsTr("Reset to the default")) : ""
             enabled: menus.editable
             onTriggered: menus.controller.resetField(menus.port.node, menus.port.name)
+        }
+        ShellMenuItem {
+            objectName: "nodePortMenuShow"
+            visible: menus.port !== null && menus.port.hasField
+            height: visible ? implicitHeight : 0
+            //: A check row in an input's menu: edit the input's value on the node's card
+            text: qsTr("Show on the node")
+            checkable: true
+            checked: menus.port !== null && menus.port.shown
+            enabled: menus.editable
+            onTriggered: menus.controller.setShown(menus.port.node, menus.port.name, !menus.port.shown)
         }
     }
 
@@ -333,6 +401,29 @@ Item {
                     onClicked: connectPopup.choose(index)
                 }
             }
+        }
+    }
+
+    ShellMenu {
+        id: frameMenu
+        objectName: "nodeFrameMenu"
+        ShellMenuItem {
+            objectName: "nodeFrameMenuRename"
+            iconRole: "edit"
+            text: qsTr("Rename…")
+            enabled: menus.editable
+            onTriggered: menus.canvas.startFrameRename(menus.frame)
+        }
+        MenuSeparator {}
+        ShellMenuItem {
+            objectName: "nodeFrameMenuDelete"
+            iconRole: "delete"
+            //: Removes the frame but keeps the nodes in it
+            text: qsTr("Delete the frame")
+            command: "NODE_GRAPH_DELETE"
+            danger: true
+            enabled: menus.editable
+            onTriggered: menus.canvas.removeFrame(menus.frame)
         }
     }
 }

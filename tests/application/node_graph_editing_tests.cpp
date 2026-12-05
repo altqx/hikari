@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <string>
 
 using namespace hikari;
@@ -112,6 +113,61 @@ TEST(NodeGraphEditing, RemovingOrRenamingANodeTakesItsWiresAlong)
     EXPECT_FALSE(withNodeRenamed(graph, "k", "has space"));
 }
 
+TEST(NodeGraphEditing, CalculateShowsOnlyTheInputsItsOperationReads)
+{
+    GraphNode calc{"calc", "math.calculate"};
+    const auto fieldNames = [&] {
+        std::vector<std::string> out;
+        for (const FieldSpec *f : cardFields(calc))
+            out.push_back(f->name);
+        return out;
+    };
+    EXPECT_TRUE(readsInput(calc, "a") && readsInput(calc, "b"));
+    EXPECT_FALSE(readsInput(calc, "c") || readsInput(calc, "p") || readsInput(calc, "ease"));
+    EXPECT_EQ(fieldNames(), std::vector<std::string>{"op"});
+    calc.fields["op"] = json::Json("map_range");
+    EXPECT_TRUE(readsInput(calc, "e"));
+    EXPECT_EQ(inputLabel(calc, "a"), "value");
+    EXPECT_EQ(inputLabel(calc, "d"), "to low");
+    calc.fields["op"] = json::Json("angle");
+    EXPECT_TRUE(readsInput(calc, "p") && readsInput(calc, "q"));
+    EXPECT_FALSE(readsInput(calc, "a"));
+    calc.fields["op"] = json::Json("ease");
+    EXPECT_EQ(inputLabel(calc, "a"), "t");
+    EXPECT_EQ(fieldNames(), (std::vector<std::string>{"op", "ease"}));
+    const GraphNode fade{"f", "tags.fade"};
+    EXPECT_TRUE(readsInput(fade, "in"));
+    EXPECT_EQ(inputLabel(fade, "in"), "in");
+    GraphNode tag{"t", "tags.tag"};
+    EXPECT_TRUE(readsInput(tag, "value"));
+    EXPECT_FALSE(readsInput(tag, "point"));
+    tag.fields["tag"] = json::Json("pos");
+    EXPECT_TRUE(readsInput(tag, "point"));
+    EXPECT_FALSE(readsInput(tag, "value"));
+    EXPECT_EQ(inputLabel(tag, "point"), "point");
+    tag.fields["tag"] = json::Json("clip");
+    EXPECT_TRUE(readsInput(tag, "point") && readsInput(tag, "point2") && readsInput(tag, "drawing"));
+    tag.fields["tag"] = json::Json("fade");
+    EXPECT_TRUE(readsInput(tag, "fade"));
+    EXPECT_FALSE(readsInput(tag, "value"));
+
+    PluginNode plugin{"example.cond", "Example", "Conditional", "", {}};
+    plugin.spec.id = pluginNodeType("example.cond", "cond");
+    plugin.spec.category = "example.cond";
+    FieldSpec flag{"relative", FieldKind::Bool, json::Json(false), "Relative."};
+    FieldSpec angle{"rotation", FieldKind::Number, json::Json(0), "Angle."};
+    angle.shownWhen = FieldCondition{"relative", {json::Json(true)}};
+    plugin.spec.fields = {flag, angle};
+    setPluginNodes({plugin}, {});
+    GraphNode cond{"c", plugin.spec.id};
+    EXPECT_FALSE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 1u);
+    cond.fields["relative"] = json::Json(true);
+    EXPECT_TRUE(readsInput(cond, "rotation"));
+    EXPECT_EQ(cardFields(cond).size(), 2u);
+    setPluginNodes({}, {});
+}
+
 TEST(NodeGraphEditing, ANodePutOnAWireTakesItsPlace)
 {
     NodeGraph graph = palette();
@@ -208,6 +264,118 @@ TEST(NodeGraphEditing, MovingSeveralNodesLeavesTheOthers)
     EXPECT_EQ(moved.nodes[2].at, graph.nodes[2].at);
 }
 
+TEST(NodeGraphEditing, BypassAndCollapseAreSetOnTheChosenNodesOnly)
+{
+    NodeGraph graph;
+    graph.nodes.push_back({"fade", "tags.fade"});
+    graph.nodes.push_back({"fade2", "tags.fade"});
+    graph.nodes.push_back({"fade3", "tags.fade"});
+    const std::vector<std::string> two{"fade", "fade3"};
+    const NodeGraph bypassed = withNodesBypassed(graph, two, true);
+    EXPECT_TRUE(bypassed.nodes[0].bypass);
+    EXPECT_FALSE(bypassed.nodes[1].bypass);
+    EXPECT_TRUE(bypassed.nodes[2].bypass);
+    EXPECT_FALSE(bypassed.nodes[0].collapsed);
+    EXPECT_FALSE(withNodesBypassed(bypassed, two, false).nodes[2].bypass);
+
+    const NodeGraph collapsed = withNodesCollapsed(graph, std::vector<std::string>{"fade2"}, true);
+    EXPECT_FALSE(collapsed.nodes[0].collapsed);
+    EXPECT_TRUE(collapsed.nodes[1].collapsed);
+    EXPECT_FALSE(collapsed.nodes[1].bypass);
+    EXPECT_FALSE(withNodesCollapsed(collapsed, std::vector<std::string>{"fade2"}, false).nodes[1].collapsed);
+}
+
+TEST(NodeGraphEditing, ShowingAnInputAddsItOnceAndHidingItTakesItOff)
+{
+    NodeGraph graph;
+    graph.nodes.push_back({"pop", "tags.fade"});
+    graph.nodes.push_back({"pop2", "tags.fade"});
+    const NodeGraph shown = withInputShown(withInputShown(graph, "pop", "in", true), "pop", "out", true);
+    EXPECT_EQ(shown.nodes[0].shown, (std::vector<std::string>{"in", "out"}));
+    EXPECT_TRUE(shown.nodes[1].shown.empty());
+    EXPECT_EQ(withInputShown(shown, "pop", "in", true).nodes[0].shown, (std::vector<std::string>{"out", "in"}));
+    EXPECT_EQ(withInputShown(shown, "pop", "in", false).nodes[0].shown, (std::vector<std::string>{"out"}));
+    EXPECT_EQ(withInputShown(graph, "pop", "in", false).nodes[0].shown, std::vector<std::string>{});
+}
+
+namespace {
+
+std::optional<std::pair<double, double>> at(const NodeGraph &graph, std::string_view id)
+{
+    const auto it = std::ranges::find(graph.nodes, id, &GraphNode::id);
+    return it == graph.nodes.end() ? std::nullopt : it->at;
+}
+
+NodeGraph twoNodesAndAWire()
+{
+    return graphOf(R"({"format": 1, "nodes": [
+        {"id": "n", "type": "values.number", "at": [100, 100]},
+        {"id": "sum", "type": "math.calculate", "at": [400, 100]},
+        {"id": "far", "type": "values.number", "at": [900, 600]}],
+        "wires": [{"from": "n.value", "to": "sum.a", "via": [[250, 150]]}]})");
+}
+
+}
+
+TEST(NodeGraphEditing, AFrameHoldsTheNodesWhosePositionFallsInIt)
+{
+    NodeGraph graph = withFrame(twoNodesAndAWire(), GraphFrame{"Intro", {80, 60}, {500, 200}});
+    EXPECT_EQ(nodesInFrame(graph, 0), (std::vector<std::string>{"n", "sum"}));
+    EXPECT_TRUE(nodesInFrame(graph, 1).empty());
+
+    const NodeGraph moved = withFrameMoved(graph, 0, 40, -20);
+    EXPECT_EQ(moved.frames[0].at, std::pair(120.0, 40.0));
+    EXPECT_EQ(at(moved, "n"), std::pair(140.0, 80.0));
+    EXPECT_EQ(at(moved, "sum"), std::pair(440.0, 80.0));
+    EXPECT_EQ(at(moved, "far"), std::pair(900.0, 600.0));
+    EXPECT_EQ(moved.wires[0].via, (std::vector<std::pair<double, double>>{{290, 130}}));
+
+    const NodeGraph reshaped = withFrameReshaped(graph, 0, {80, 60}, {200, 200});
+    EXPECT_EQ(nodesInFrame(reshaped, 0), std::vector<std::string>{"n"});
+    EXPECT_EQ(withFrameRenamed(graph, 0, "Outro").frames[0].title, "Outro");
+
+    const NodeGraph gone = withoutFrame(graph, 0);
+    EXPECT_TRUE(gone.frames.empty());
+    EXPECT_EQ(gone.nodes.size(), 3u);
+    EXPECT_EQ(graphText(withoutFrame(graph, 3)), graphText(graph));
+}
+
+TEST(NodeGraphEditing, ReroutePointsSitOnTheWireIntoAnInputInOrder)
+{
+    const GraphEnd into{"sum", "a"};
+    const NodeGraph first = withReroute(twoNodesAndAWire(), into, 0, {180, 120});
+    EXPECT_EQ(first.wires[0].via, (std::vector<std::pair<double, double>>{{180, 120}, {250, 150}}));
+    const NodeGraph last = withReroute(first, into, 9, {320, 140});
+    EXPECT_EQ(last.wires[0].via.back(), std::pair(320.0, 140.0));
+    EXPECT_EQ(withRerouteMoved(last, into, 1, {260, 160}).wires[0].via[1], std::pair(260.0, 160.0));
+    EXPECT_EQ(withoutReroute(last, into, 0).wires[0].via,
+              (std::vector<std::pair<double, double>>{{250, 150}, {320, 140}}));
+    EXPECT_EQ(graphText(withReroute(last, GraphEnd{"sum", "b"}, 0, {0, 0})), graphText(last));
+}
+
+TEST(NodeGraphEditing, MovingBothEndsOfAWireMovesItsReroutePoints)
+{
+    const NodeGraph graph = twoNodesAndAWire();
+    const std::vector<std::string> both{"n", "sum"}, one{"n"};
+    EXPECT_EQ(withNodesMoved(graph, both, 10, 20).wires[0].via[0], std::pair(260.0, 170.0));
+    EXPECT_EQ(withNodesMoved(graph, one, 10, 20).wires[0].via[0], std::pair(250.0, 150.0));
+}
+
+TEST(NodeGraphEditing, CopyTakesTheFramesOfTheCopiedNodesAndPasteMovesThemWithTheReroutes)
+{
+    NodeGraph graph = withFrame(twoNodesAndAWire(), GraphFrame{"Intro", {80, 60}, {500, 200}});
+    graph = withFrame(std::move(graph), GraphFrame{"Far", {880, 580}, {300, 200}});
+    const std::vector<std::string> both{"n", "sum"};
+    const NodeGraph clip = copiedNodes(graph, both);
+    ASSERT_EQ(clip.frames.size(), 1u);
+    EXPECT_EQ(clip.frames[0].title, "Intro");
+
+    const PastedNodes pasted = withPasted(graph, clip, {1100, 100});
+    ASSERT_EQ(pasted.graph.frames.size(), 3u);
+    EXPECT_EQ(pasted.graph.frames[2].at, std::pair(1080.0, 60.0));
+    EXPECT_EQ(pasted.graph.wires.back().via, (std::vector<std::pair<double, double>>{{1250, 150}}));
+}
+
 TEST(NodeGraphEditing, AFieldIsSetOnSeveralNodesOrTakenOffThem)
 {
     NodeGraph graph;
@@ -262,6 +430,7 @@ TEST(NodeGraphEditing, LayoutLeavesNoRoomForFoldedOutputs)
     graph.nodes.push_back({"info", "units.info"});
     graph.nodes.push_back({"place", "values.number"});
     ASSERT_TRUE(foldsUnwiredOutputs(graph.nodes.front()));
+    EXPECT_TRUE(foldsUnwiredOutputs(GraphNode{"src", "units.source_tags"}));
     const NodeGraph laid = laidOutGraph(graph);
     EXPECT_LT(laid.nodes.back().at->second - laid.nodes.front().at->second, 150.0);
 }
@@ -319,4 +488,53 @@ TEST(NodeGraphEditing, AGroupsGraphIsEditedInPlace)
     EXPECT_EQ(nodeField(graphAt(*edited, path)->nodes.front(), "b").asNumber(), 2);
     const std::vector<std::string> nowhere{"emit"};
     EXPECT_FALSE(graphAt(*grouped, nowhere));
+}
+
+TEST(NodeGraphEditing, ASnippetGoesInAsOneGroupAtThePointer)
+{
+    const NodeGraph snippet = palette();
+    const auto added = withSnippet(palette(), snippet, "Romaji_fade", {300, 120});
+    ASSERT_TRUE(added);
+    EXPECT_FALSE(withSnippet(palette(), snippet, "emit", {0, 0})) << "the id is taken";
+    EXPECT_FALSE(withSnippet(palette(), NodeGraph{}, "empty", {0, 0}));
+    ASSERT_EQ(added->nodes.size(), palette().nodes.size() + 1);
+    const GraphNode &group = added->nodes.back();
+    EXPECT_EQ(group.type, "groups.group");
+    EXPECT_EQ(group.at, std::pair(300.0, 120.0));
+    EXPECT_EQ(added->wires.size(), palette().wires.size());
+    const std::vector<std::string> path{"Romaji_fade"};
+    const auto inner = graphAt(*added, path);
+    ASSERT_TRUE(inner);
+    EXPECT_EQ(inner->nodes.size(), snippet.nodes.size() + 2) << "the snippet's nodes, the Group input and the Group output";
+    EXPECT_EQ(inner->wires.size(), snippet.wires.size());
+    EXPECT_TRUE(validateGraph(*added).empty());
+}
+
+TEST(NodeGraphEditing, BuildTwoStageWiringAllowsPieceTimesIntoTagsAndRefusesLoops)
+{
+    NodeGraph g;
+    g.nodes = {{"syl", "units.for_each"},
+               {"frames", "units.frames"},
+               {"tr", "tags.transform"},
+               {"rep", "units.repeat"},
+               {"tag", "tags.tag"},
+               {"build", "output.build"}};
+    g.wires = {{{"syl", "units"}, {"frames", "units"}}, {{"frames", "units"}, {"build", "units"}}};
+
+    const GraphWire toTr{{"build", "piece_start"}, {"tr", "t1"}};
+    const GraphWire fromTr{{"tr", "tags"}, {"build", "tags"}};
+    EXPECT_EQ(wireRefusal(g, toTr), std::nullopt);
+    const NodeGraph g1 = withWire(g, toTr);
+    EXPECT_EQ(wireRefusal(g1, fromTr), std::nullopt);
+    const NodeGraph g2 = withWire(g, fromTr);
+    EXPECT_EQ(wireRefusal(g2, toTr), std::nullopt);
+
+    const auto backIntoUnits = wireRefusal(g, {{"build", "piece_start"}, {"frames", "start"}});
+    ASSERT_TRUE(backIntoUnits);
+    EXPECT_EQ(backIntoUnits->reason, WireRefusal::Loop);
+
+    NodeGraph g3 = withWire(withWire(g, {{"build", "units"}, {"rep", "units"}}), {{"rep", "j"}, {"tag", "value"}});
+    const auto unitsToTags = wireRefusal(g3, {{"tag", "tags"}, {"build", "tags"}});
+    ASSERT_TRUE(unitsToTags);
+    EXPECT_EQ(unitsToTags->reason, WireRefusal::Loop);
 }

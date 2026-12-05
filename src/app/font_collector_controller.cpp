@@ -3,6 +3,7 @@
 #include "hikari/backends/desktop_handoff.h"
 #include "hikari/backends/font_collector_output.h"
 #include "hikari/backends/libass_font_service.h"
+#include "hikari/core/ass_attachments.h"
 #include "hikari/core/ass_save.h"
 #include "settings_store.h"
 
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <utility>
 
 namespace hikari::app {
@@ -145,6 +147,10 @@ QString noteText(const Note &n)
         return QCoreApplication::translate("HikariSub.Fonts", "Cannot zip font “%1”.").arg(a);
     case K::Linked:
         return QCoreApplication::translate("HikariSub.Fonts", "Linked font “%1”.").arg(a);
+    case K::Attached:
+        return QCoreApplication::translate("HikariSub.Fonts", "Attached font “%1”.").arg(a);
+    case K::CannotAttach:
+        return QCoreApplication::translate("HikariSub.Fonts", "Cannot attach font “%1”.").arg(a);
     case K::CannotLink:
 #ifdef _WIN32
         return QCoreApplication::translate("HikariSub.Fonts", "Couldn’t link font “%1”: turn on Developer Mode, or use a folder on the font’s drive.").arg(a);
@@ -272,6 +278,7 @@ void FontCollectorController::clearRows()
     m_facesToCheck = 0;
     m_filesToWrite = 0;
     m_filesCopiedInstead = 0;
+    m_attachWarnings.clear();
     emit rowsChanged();
 }
 
@@ -280,8 +287,8 @@ void FontCollectorController::chooseRow(int index)
     if (index < 0 || index >= int(m_faces.size()) || !m_hooks.goToLine)
         return;
     const auto [tab, line] = m_faces[std::size_t(index)].firstUse;
-    if (tab >= 0 && line >= 0)
-        m_hooks.goToLine(tab, line);
+    if (const auto id = runTab(tab); id && line >= 0)
+        m_hooks.goToLine(*id, line);
 }
 
 void FontCollectorController::setStage(Stage stage)
@@ -307,12 +314,13 @@ void FontCollectorController::open()
 {
     if (m_stage == Working)
         return;
-    m_action = std::clamp(m_settings.integer("fontCollector.action"), 0, 3);
+    m_action = std::clamp(m_settings.integer("fontCollector.action"), 0, int(CollectorAction::Attach));
     const QString projectFolder = m_hooks.projectFontFolder ? m_hooks.projectFontFolder() : QString();
     m_directory = projectFolder.isEmpty() ? m_settings.text("fontCollector.directory") : projectFolder;
     m_useSubsDirectory = m_settings.boolean("fontCollector.useSubsDirectory");
     m_fromMkv = m_settings.boolean("fontCollector.fromMkv");
-    m_fromMkvEnabled = application::fontsFromMkvEnabled(currentVideo().toStdU16String());
+    m_fromMkvEnabled = m_action != int(CollectorAction::Attach) &&
+                       application::fontsFromMkvEnabled(currentVideo().toStdU16String());
     clearLog();
     clearRows();
     m_review.reset();
@@ -326,12 +334,13 @@ void FontCollectorController::open()
 
 void FontCollectorController::changeOptions(int action, bool useSubsDirectory)
 {
-    m_action = std::clamp(action, 0, 3);
+    m_action = std::clamp(action, 0, int(CollectorAction::Attach));
     m_useSubsDirectory = useSubsDirectory;
     m_settings.set("fontCollector.action", m_action);
     m_settings.set("fontCollector.useSubsDirectory", m_useSubsDirectory);
     m_settings.sync();
-    m_fromMkvEnabled = m_action != 0 && application::fontsFromMkvEnabled(currentVideo().toStdU16String());
+    m_fromMkvEnabled = m_action != int(CollectorAction::Check) && m_action != int(CollectorAction::Attach) &&
+                       application::fontsFromMkvEnabled(currentVideo().toStdU16String());
     emit settingsChanged();
 }
 
@@ -345,11 +354,17 @@ void FontCollectorController::setFromMkv(bool on)
     emit settingsChanged();
 }
 
+QString FontCollectorController::subtitlesName() const
+{
+    return m_copyPath.isEmpty() ? QCoreApplication::translate("HikariSub.Documents", "Untitled") : pathName(m_copyPath);
+}
+
 QString FontCollectorController::currentVideo() const
 {
+    const auto current = m_hooks.currentTab ? m_hooks.currentTab() : std::nullopt;
     const auto tabs = m_hooks.tabs ? m_hooks.tabs() : std::vector<Tab>{};
-    const int current = m_hooks.currentTab ? m_hooks.currentTab() : -1;
-    return current >= 0 && current < int(tabs.size()) ? tabs[std::size_t(current)].video : QString();
+    const auto tab = std::ranges::find(tabs, current, [](const Tab &t) { return std::optional(t.id); });
+    return tab == tabs.end() ? QString() : tab->video;
 }
 
 QVariantMap FontCollectorController::chooserStart(const QString &path) const
@@ -379,10 +394,17 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
     clearRows();
     m_review.reset();
     const auto tabs = m_hooks.tabs ? m_hooks.tabs() : std::vector<Tab>{};
-    const int current = m_hooks.currentTab ? m_hooks.currentTab() : -1;
+    const auto current = m_hooks.currentTab ? m_hooks.currentTab() : std::nullopt;
+    const auto currentTab = std::ranges::find(tabs, current, [](const Tab &t) { return std::optional(t.id); });
+    const QString currentPath = currentTab == tabs.end() ? QString() : currentTab->path;
+    if (m_action == int(CollectorAction::Attach))
+        allTabs = false;
     m_documents.clear();
+    m_runTabs.clear();
+    for (const auto &tab : tabs)
+        m_runTabs.push_back(tab.id);
     for (int i = 0; i < int(tabs.size()); ++i) {
-        if (!allTabs && i != current)
+        if (!allTabs && tabs[std::size_t(i)].id != current)
             continue;
         application::CollectorDocument d;
         d.tab = i;
@@ -399,14 +421,24 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
     m_runAllTabs = allTabs;
     m_runZip = false;
     m_mkvVideos.clear();
-    for (int i = 0; i < int(tabs.size()); ++i)
-        if (allTabs || i == current)
-            m_mkvVideos.push_back(tabs[std::size_t(i)].video);
+    for (const auto &tab : tabs)
+        if (allTabs || tab.id == current)
+            m_mkvVideos.push_back(tab.video);
     if (m_action == 0) {
         if (m_runMkv)
             runMkvPrepare();
         else
             runPrepare();
+        return {};
+    }
+    if (m_runAction == CollectorAction::Attach) {
+        if (m_documents.empty() || !m_documents.front().ass)
+            return {{QStringLiteral("message"), QCoreApplication::translate("HikariSub.Fonts", "Attachments need ASS subtitles.")},
+                    {QStringLiteral("missingPath"), false}};
+        m_canSaveFolder = false;
+        m_copyPath = currentPath;
+        emit stageChanged();
+        runPrepare();
         return {};
     }
     const auto refuse = [](const QString &message, bool missingPath = false) {
@@ -419,13 +451,12 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
     m_directory = path;
     m_settings.set("fontCollector.directory", path);
     emit settingsChanged();
-    const QString subsPath = current >= 0 && current < int(tabs.size()) ? tabs[std::size_t(current)].path : QString();
     if (path.isEmpty() && !m_useSubsDirectory)
         return refuse(m_action == int(CollectorAction::LinkToFolder)
                           ? QCoreApplication::translate("HikariSub.Fonts", "Select the folder where you want to link fonts")
                           : QCoreApplication::translate("HikariSub.Fonts", "Select the folder where you want to copy fonts"),
                       true);
-    if (!m_runMkv && m_useSubsDirectory && subsPath.isEmpty())
+    if (!m_runMkv && m_useSubsDirectory && currentPath.isEmpty())
         return refuse(QCoreApplication::translate("HikariSub.Fonts", "No subtitles loaded. Load subtitles or deselect this option."));
     const QString pathValue = normalizePath(path);
     const bool zip = m_action == int(CollectorAction::Zip);
@@ -433,7 +464,7 @@ QVariantMap FontCollectorController::start(const QString &path, bool allTabs)
         return refuse(QCoreApplication::translate("HikariSub.Fonts", "Choose a name for the archive"), true);
     QString copypath;
     if (m_useSubsDirectory) {
-        const QString sourcePath = m_runMkv ? currentVideo() : subsPath;
+        const QString sourcePath = m_runMkv ? currentVideo() : currentPath;
         const QString rest = pathName(sourcePath);
         const QString fontDir =
             pathJoin(pathDir(sourcePath), QCoreApplication::translate("HikariSub.Fonts",
@@ -632,14 +663,16 @@ void FontCollectorController::logRenderer(const CollectorReview &review)
              kWarning);
     send(problems, kWarning);
     if (reproduced)
-        send(QCoreApplication::translate("HikariSub.Fonts", "The collected fonts alone reproduce every frame.") + u'\n', kNormal);
+        send(QCoreApplication::translate("HikariSub.Fonts", "With the collected fonts alone, every frame looks as it does on this computer.") + u'\n', kNormal);
 }
 
 void FontCollectorController::logSummary(const CollectorReview &review, const CollectorResult &result)
 {
     const bool checkFonts = review.action == CollectorAction::Check;
     const bool linking = review.action == CollectorAction::LinkToFolder;
+    const bool attach = review.action == CollectorAction::Attach;
     const QString verb = checkFonts ? QCoreApplication::translate("HikariSub.Fonts", "found")
+                         : attach   ? QCoreApplication::translate("HikariSub.Fonts", "attached")
                                     : QCoreApplication::translate("HikariSub.Fonts", "copied");
     const int copiedInstead = linking ? result.foundCount - result.linkedCount : 0;
     const QString copiedLine =
@@ -654,9 +687,13 @@ void FontCollectorController::logSummary(const CollectorReview &review, const Co
         if (result.notFoundCount)
             message += QCoreApplication::translate("HikariSub.Fonts", "Not found %1.").arg(fonts(result.notFoundCount)) + u'\n';
         if (result.notCopiedCount)
-            message += (linking ? QCoreApplication::translate("HikariSub.Fonts", "Cannot link %1.")
-                                : QCoreApplication::translate("HikariSub.Fonts", "Cannot copy %1."))
+            message += (linking  ? QCoreApplication::translate("HikariSub.Fonts", "Cannot link %1.")
+                        : attach ? QCoreApplication::translate("HikariSub.Fonts", "Cannot attach %1.")
+                                 : QCoreApplication::translate("HikariSub.Fonts", "Cannot copy %1."))
                            .arg(fonts(result.notCopiedCount)) + u'\n';
+        if (attach && !result.written && !result.cancelled && result.notCopiedCount)
+            message += QCoreApplication::translate("HikariSub.Fonts", "Nothing was attached: “%1” cannot take attachments now.")
+                           .arg(subtitlesName()) + u'\n';
         if (!result.allGlyphs)
             message += QCoreApplication::translate("HikariSub.Fonts", "Some fonts do not contain all glyphs used in the text.") + u'\n';
         if (!review.rendererComplete())
@@ -678,11 +715,14 @@ void FontCollectorController::logSummary(const CollectorReview &review, const Co
                  u'\n' + copiedLine,
              kSuccess);
     }
+    if (attach && result.written)
+        send(QCoreApplication::translate("HikariSub.Fonts", "Undo removes them from “%1” in one step.").arg(subtitlesName()) + u'\n',
+             kNormal);
 }
 
 void FontCollectorController::logFinished()
 {
-    send(QStringLiteral("\n") + QCoreApplication::translate("HikariSub.Fonts", "Finished in %1ms").arg(srtTime(m_elapsed)), kNormal);
+    send(QStringLiteral("\n") + QCoreApplication::translate("HikariSub.Fonts", "Finished in %1").arg(srtTime(m_elapsed)), kNormal);
 }
 
 void FontCollectorController::prepared(std::expected<CollectorReview, application::FontError> review)
@@ -742,7 +782,9 @@ void FontCollectorController::prepared(std::expected<CollectorReview, applicatio
     }
     const int files = int(m_review->files.size());
     QString ready = QStringLiteral("\n") +
-                    (m_runAction == CollectorAction::Zip
+                    (m_runAction == CollectorAction::Attach
+                         ? QCoreApplication::translate("HikariSub.Fonts", "Ready to attach %1 to “%2”.").arg(fonts(files), subtitlesName())
+                     : m_runAction == CollectorAction::Zip
                          ? QCoreApplication::translate("HikariSub.Fonts", "Ready to add %1 to the archive “%2”.")
                                .arg(fonts(files), m_copyPath)
                      : m_runAction == CollectorAction::LinkToFolder
@@ -750,9 +792,24 @@ void FontCollectorController::prepared(std::expected<CollectorReview, applicatio
                          : QCoreApplication::translate("HikariSub.Fonts", "Ready to copy %1 to “%2”.").arg(fonts(files), m_copyPath)) +
                     u'\n';
     send(ready, kNormal);
+    if (m_runAction == CollectorAction::Attach) {
+        qint64 attached = 0;
+        if (!m_documents.empty() && m_documents.front().document)
+            for (const auto &attachment : core::attachments(*m_documents.front().document))
+                attached += qint64(attachment.size);
+        std::vector<AttachmentFile> files;
+        for (const auto &file : m_review->files)
+            files.push_back({qs(file.name), file.bytes});
+        m_attachWarnings = attachmentWarnings(true, attached, files);
+        for (const QString &warning : std::as_const(m_attachWarnings))
+            send(warning + u'\n', kWarning);
+    }
     if (!m_review->complete())
-        send(QCoreApplication::translate("HikariSub.Fonts",
-                                         "This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.") + u'\n',
+        send(m_runAction == CollectorAction::Attach
+                 ? QCoreApplication::translate("HikariSub.Fonts",
+                                               "This collection is incomplete. It is attached only when you acknowledge that.") + u'\n'
+                 : QCoreApplication::translate("HikariSub.Fonts",
+                                               "This collection is incomplete. It is written only when you acknowledge that, and the output is then labelled incomplete.") + u'\n',
              kWarning);
     emit logChanged();
     setStage(Review);
@@ -760,6 +817,8 @@ void FontCollectorController::prepared(std::expected<CollectorReview, applicatio
 
 QStringList FontCollectorController::existingFiles() const
 {
+    if (m_stage == Review && m_review && m_review->action == CollectorAction::Attach)
+        return attachedFiles();
     if (m_stage != Review || m_runZip || m_copyPath.isEmpty())
         return {};
     QStringList names;
@@ -781,12 +840,70 @@ QStringList FontCollectorController::existingFiles() const
     return existing;
 }
 
+std::optional<application::DocumentId> FontCollectorController::runTab(int tab) const
+{
+    if (tab < 0 || tab >= int(m_runTabs.size()))
+        return std::nullopt;
+    return m_runTabs[std::size_t(tab)];
+}
+
+QStringList FontCollectorController::attachedFiles() const
+{
+    const auto id = runTab(m_documents.empty() ? -1 : m_documents.front().tab);
+    const auto tabs = m_hooks.tabs ? m_hooks.tabs() : std::vector<Tab>{};
+    const auto tab = std::ranges::find(tabs, id, [](const Tab &t) { return std::optional(t.id); });
+    if (tab == tabs.end() || !tab->document)
+        return {};
+    std::set<std::string> attached;
+    for (const auto &attachment : core::attachments(*tab->document))
+        if (attachment.kind == core::AttachmentKind::Font)
+            attached.insert(attachment.name);
+    QStringList names;
+    for (const auto &file : m_review->files) {
+        const QByteArray utf8 = qs(file.name).toUtf8();
+        const std::u8string name = core::attachmentName(
+            core::AttachmentKind::Font, std::u8string_view(reinterpret_cast<const char8_t *>(utf8.constData()), std::size_t(utf8.size())));
+        if (attached.contains(std::string(name.begin(), name.end())))
+            names << qs(file.name);
+    }
+    names.removeDuplicates();
+    return names;
+}
+
 void FontCollectorController::logKept()
 {
     for (const QString &name : std::as_const(m_kept))
-        send(QCoreApplication::translate("HikariSub.Fonts", "“%1” already exists in the folder and was kept.").arg(name) + u'\n',
+        send((m_runAction == CollectorAction::Attach
+                  ? QCoreApplication::translate("HikariSub.Fonts", "“%1” is already attached and was kept.")
+                  : QCoreApplication::translate("HikariSub.Fonts", "“%1” already exists in the folder and was kept."))
+                     .arg(name) + u'\n',
              kNormal);
     m_kept.clear();
+}
+
+namespace {
+
+class AttachCollectorOutput final : public application::CollectorOutput {
+public:
+    using Attach = std::function<bool(const std::vector<AttachmentFile> &)>;
+    explicit AttachCollectorOutput(Attach attach) : m_attach(std::move(attach)) {}
+    bool open() override { return true; }
+    bool folderFailed() const override { return false; }
+    bool put(const std::u16string &name, const std::vector<std::byte> &bytes) override
+    {
+        m_files.push_back({QString::fromStdU16String(name), std::make_shared<const std::vector<std::byte>>(bytes)});
+        return true;
+    }
+    bool label(const std::string &) override { return true; }
+    bool unlabel() override { return true; }
+    bool commit() override { return m_attach(m_files); }
+    void discard() override { m_files.clear(); }
+
+private:
+    Attach m_attach;
+    std::vector<AttachmentFile> m_files;
+};
+
 }
 
 void FontCollectorController::apply(bool acknowledged, bool keepExisting)
@@ -810,6 +927,14 @@ void FontCollectorController::apply(bool acknowledged, bool keepExisting)
     join();
     m_cancel = false;
     m_clock.start();
+    if (m_review->action == CollectorAction::Attach) {
+        AttachCollectorOutput output([this, tab = runTab(m_documents.empty() ? -1 : m_documents.front().tab)](
+                                         const std::vector<AttachmentFile> &files) {
+            return tab && m_hooks.attach && m_hooks.attach(*tab, files);
+        });
+        applied(m_collector->apply(*m_review, output, acknowledged));
+        return;
+    }
     setStage(Working);
     const CollectorReview review = *m_review;
     const QString path = m_copyPath;
@@ -859,7 +984,7 @@ void FontCollectorController::applied(CollectorResult result)
         logSummary(review, result);
     }
     logFinished();
-    m_canSaveFolder = true;
+    m_canSaveFolder = review.action != CollectorAction::Attach;
     emit logChanged();
     setStage(Done);
 }
@@ -1166,22 +1291,25 @@ void FontCollectorController::logDoubleClicked(int position)
                 return;
             const QString style = line.mid(3).left(line.mid(3).indexOf(tabs));
             const auto it = block.styles.find(style.toStdU16String());
-            if (it != block.styles.end() && !it->second.empty() && m_hooks.goToStyle) {
-                m_hooks.goToStyle(word.toInt() - 1, style);
+            const auto tab = runTab(word.toInt() - 1);
+            if (it != block.styles.end() && !it->second.empty() && tab && m_hooks.goToStyle) {
+                m_hooks.goToStyle(*tab, style);
                 emit styleRequested(style);
             }
         } else {
             const int line = word.toInt() - 1;
             const auto it = block.lines.find(line);
-            if (it != block.lines.end() && !it->second.empty() && m_hooks.goToLine)
-                m_hooks.goToLine(it->second[0], line);
+            const auto tab = it == block.lines.end() || it->second.empty() ? std::nullopt : runTab(it->second[0]);
+            if (tab && m_hooks.goToLine)
+                m_hooks.goToLine(*tab, line);
         }
     } else if (!word.isEmpty()) {
         const QString line = text.left(end).section(QLatin1Char('\n'), -1) + text.mid(end).section(QLatin1Char('\n'), 0, 0);
         if (const auto style = styleOf(line)) {
             const auto it = block.styles.find(style->toStdU16String());
-            if (it != block.styles.end() && !it->second.empty() && m_hooks.goToStyle) {
-                m_hooks.goToStyle(it->second[0], *style);
+            const auto tab = it == block.styles.end() || it->second.empty() ? std::nullopt : runTab(it->second[0]);
+            if (tab && m_hooks.goToStyle) {
+                m_hooks.goToStyle(*tab, *style);
                 emit styleRequested(*style);
             }
         }

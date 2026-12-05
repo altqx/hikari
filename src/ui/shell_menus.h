@@ -93,6 +93,21 @@ public:
         at.setX(std::max(std::min(at.x(), available.right() - size.width()), available.left()));
         return at;
     }
+    Q_INVOKABLE bool buildAll(QObject *root) const
+    {
+        bool builtAny = false;
+        for (bool built = true; built && root;) {
+            built = false;
+            for (QObject *menu : root->findChildren<QObject *>()) {
+                const auto *items = menu->property("lazyItems").value<QObject *>();
+                if (menu->property("lazyContent").value<QObject *>() && (!items || !items->property("placed").toBool())) {
+                    QMetaObject::invokeMethod(menu, "build");
+                    built = builtAny = true;
+                }
+            }
+        }
+        return builtAny;
+    }
     Q_INVOKABLE void menuShowing()
     {
         m_pointerAtShow = QCursor::pos();

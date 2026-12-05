@@ -9,15 +9,24 @@ Pane {
     id: root
     required property TemplateEditorController controller
     property VideoController video: null
+    property var automation: null
+    signal showLineRequested(var id)
+    signal detailsRequested(int runId)
+    signal trustGuideRequested()
     implicitWidth: 520
     implicitHeight: 640
     padding: 0
     readonly property size minimumSize: Qt.size(360, 260)
     readonly property bool narrow: width < 520
+    readonly property int fieldColumns: scroller.width < 300 ? 2 : scroller.width < 520 ? 4 : 6
     property bool previewUnfolded: false
     readonly property Item toolbar: headerBar
 
     readonly property font monoFont: Qt.font({ family: "monospace", pixelSize: Qt.application.font.pixelSize })
+    readonly property font smallMonoFont: Qt.font({ family: "monospace",
+                                                    pixelSize: Math.max(10, Qt.application.font.pixelSize - 1) })
+    readonly property font smallFont: Qt.font({ family: Qt.application.font.family,
+                                                pixelSize: Math.max(10, Qt.application.font.pixelSize - 1) })
 
     function milliseconds(seconds) {
         const ms = seconds * 1000
@@ -35,6 +44,12 @@ Pane {
     }
     function karaokeLineCount(n) {
         return counted(n, qsTr("1 karaoke line"), qsTr("%n karaoke lines", "", n))
+    }
+    function rowNote(row) {
+        const actor = row.actor || ""
+        if (row.kind === "code" && root.controller.effectParts(row.effect).className === "once")
+            return actor
+        return actor === "" ? row.style : row.style + " · " + actor
     }
     function rowStatus(row) {
         if (row.seconds < 0)
@@ -94,7 +109,30 @@ Pane {
             Accessible.checkable: true
             Accessible.checked: checked
         }
+        Item {
+            objectName: "templateApplyHint"
+            readonly property string why: !applyButton.enabled && root.controller.hasProblems
+                                           ? qsTr("Apply is off while a template has a problem.") : ""
+            implicitWidth: applyButton.implicitWidth
+            implicitHeight: applyButton.implicitHeight
+            Layout.leftMargin: 6
+            HoverHandler {
+                id: applyHover
+            }
+            ToolTip.visible: applyHover.hovered && why !== ""
+            ToolTip.delay: 600
+            ToolTip.text: why
+            PrimaryButton {
+                id: applyButton
+                objectName: "templateApply"
+                text: qsTr("Apply templates")
+                enabled: root.controller.canApply
+                onClicked: root.controller.apply(false)
+                Accessible.description: qsTr("Apply to every karaoke line")
+            }
+        }
     }
+
 
     component SectionTitle: RowLayout {
         id: sectionTitle
@@ -102,11 +140,15 @@ Pane {
         property string note
         spacing: 8
         Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Math.ceil(implicitWidth)
             text: sectionTitle.title
             font.bold: true
+            elide: Text.ElideRight
         }
         Label {
             Layout.fillWidth: true
+            Layout.preferredWidth: 0
             text: sectionTitle.note
             textFormat: Text.PlainText // AutoText would fetch an <img> in a Line's field
             color: Theme.muted
@@ -136,10 +178,37 @@ Pane {
         implicitHeight: 1
         color: Theme.line
     }
+    component PresetItem: ShellMenuItem {
+        required property var modelData
+        required property int index
+        readonly property bool usable: !modelData.karaOK || root.controller.karaOKPresetsUsable
+        iconRole: modelData.karaOK ? "notice-info" : "template-editor"
+        text: modelData.title
+        enabled: usable
+        help: modelData.description
+        reason: usable ? "" : qsTr("Uses karaOK template syntax. Switch Template language to karaOK to use it.")
+        ToolTip.visible: hovered
+        ToolTip.text: modelData.description
+        onTriggered: root.controller.insertPreset(index)
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        LuaTrustBar {
+            id: trustBar
+            objectName: "templateTrustBar"
+            visible: root.controller.available && !root.controller.trusted && root.controller.templateCount > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            asking: root.controller.templateCount === 1
+                    ? qsTr("In this file, 1 template runs Lua code.")
+                    //: Details of the Lua trust bar over the Template editor: "In this file, 3 templates run Lua code."
+                    : qsTr("In this file, %1 templates run Lua code.").arg(root.controller.templateCount)
+            onTrustRequested: root.controller.trustDocument()
+            onGuideRequested: root.trustGuideRequested()
+        }
 
         Label {
             objectName: "templateUnavailable"
@@ -151,748 +220,787 @@ Pane {
             text: qsTr("The karaoke templater runs on an open subtitle file once the built-in Karaoke Templater has loaded.")
         }
 
-        Flickable {
-            id: scroller
-            objectName: "templateScroller"
-            visible: root.controller.available
+        ColumnLayout {
+            id: applyingRow
+            objectName: "templateApplying"
+            visible: root.controller.applying && root.automation !== null && root.automation.running
+            readonly property bool known: root.automation !== null && root.automation.progressKnown
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            contentWidth: width
-            contentHeight: body.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
-
-            ColumnLayout {
-                id: body
-                width: scroller.width
-                spacing: 0
-
-                ColumnLayout {
+            spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 8
+                Layout.preferredHeight: Theme.headerHeight
+                spacing: 8
+                Label {
+                    objectName: "templateApplyingText"
                     Layout.fillWidth: true
-                    Layout.margins: 12
-                    spacing: 8
-                    RowLayout {
-                        Layout.fillWidth: true
-                        SectionTitle {
-                            objectName: "templateSummary"
-                            Layout.fillWidth: true
-                            title: qsTr("Templates")
-                            note: root.controller.templateCount + root.controller.codeCount === 0 ? ""
-                                  //: The Templates section's counts: "2 template lines · 1 code line · 18 karaoke lines"
-                                  : [root.counted(root.controller.templateCount, qsTr("1 template line"),
-                                                  qsTr("%n template lines", "", root.controller.templateCount)),
-                                     root.counted(root.controller.codeCount, qsTr("1 code line"),
-                                                  qsTr("%n code lines", "", root.controller.codeCount)),
-                                     root.karaokeLineCount(root.controller.karaokeCount)].join(" · ")
-                        }
-                        ComboBox {
-                            id: modeBox
-                            objectName: "templateMode"
-                            enabled: root.controller.editable
-                            model: ["karaOK", "Aegisub 3.2.2"]
-                            currentIndex: root.controller.karaOKMode ? 0 : 1
-                            onActivated: index => {
-                                root.controller.setKaraOKMode(index === 0)
-                                currentIndex = Qt.binding(() => root.controller.karaOKMode ? 0 : 1)
-                            }
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 600
-                            ToolTip.text: root.controller.modeInFile
-                                          ? qsTr("The template language this file sets.")
-                                          : qsTr("The template language this file’s templates use. Choose one to set it in the file.")
-                            Accessible.name: qsTr("Template language")
-                            Accessible.description: ToolTip.text
-                        }
-                        Button {
-                            id: newButton
-                            objectName: "templateNew"
-                            text: qsTr("New")
-                            icon.source: IconTheme.image("add", enabled ? IconTheme.normal : IconTheme.disabled,
-                                                         enabled ? IconTheme.accent : IconTheme.disabled, false)
-                            icon.color: "transparent"
-                            highlighted: root.controller.templateCount + root.controller.codeCount === 0
-                            enabled: root.controller.editable
-                            down: newMenu.visible
-                            onClicked: newMenu.popup(newButton, newButton.width - newMenu.width, newButton.height)
-                            Accessible.role: Accessible.ButtonMenu
-                        }
-                    }
-
-                    Label {
-                        objectName: "templateEmpty"
-                        visible: root.controller.templateCount + root.controller.codeCount === 0
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 12
-                        wrapMode: Text.Wrap
-                        textFormat: Text.StyledText
-                        text: "<b>" + qsTr("This document has no template lines yet.") + "</b><br>"
-                              + qsTr("A template line is a Comment whose Effect starts with “template”: Apply turns each karaoke line of its Style into new lines.")
-                    }
-
-                    Rectangle {
-                        visible: root.controller.templateCount + root.controller.codeCount > 0
-                        Layout.fillWidth: true
-                        implicitHeight: templateRows.implicitHeight + 2
-                        color: Theme.field
-                        border.width: 1
-                        border.color: Theme.line
-                        Column {
-                            id: templateRows
-                            objectName: "templateList"
-                            x: 1
-                            y: 1
-                            width: parent.width - 2
-                            Repeater {
-                                model: root.controller.templates
-                                delegate: Rectangle {
-                                    id: templateRow
-                                    required property var modelData
-                                    required property int index
-                                    readonly property bool current: modelData.id === root.controller.current
-                                    readonly property bool hasProblem: modelData.problem === true
-                                    objectName: "templateRow_" + index
-                                    width: templateRows.width
-                                    implicitHeight: rowLine.implicitHeight + 10
-                                    color: current ? Theme.select : rowMouse.containsMouse ? Theme.raised : "transparent"
-                                    Accessible.role: Accessible.ListItem
-                                    Accessible.name: qsTr("Line %1, %2").arg(modelData.number, modelData.effect)
-                                    Accessible.selected: current
-                                    Rectangle {
-                                        visible: templateRow.current
-                                        width: 3
-                                        height: parent.height
-                                        color: templateRow.hasProblem ? Theme.danger : Theme.accent
-                                    }
-                                    RowLayout {
-                                        id: rowLine
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 6
-                                        anchors.rightMargin: 8
-                                        spacing: 8
-                                        Item {
-                                            implicitWidth: 14
-                                            implicitHeight: 14
-                                            Icon {
-                                                objectName: "templateRowProblem_" + templateRow.index
-                                                anchors.centerIn: parent
-                                                visible: templateRow.hasProblem
-                                                iconRole: "problem"
-                                                size: 14
-                                                color: Theme.danger
-                                                accentColor: Theme.danger
-                                            }
-                                            Rectangle {
-                                                objectName: "templateRowChanged_" + templateRow.index
-                                                anchors.centerIn: parent
-                                                visible: !templateRow.hasProblem && templateRow.modelData.changed
-                                                width: 6
-                                                height: 6
-                                                radius: 3
-                                                color: Theme.accent
-                                            }
-                                        }
-                                        Label {
-                                            Layout.preferredWidth: 28
-                                            horizontalAlignment: Text.AlignRight
-                                            text: templateRow.modelData.number
-                                            color: Theme.muted
-                                        }
-                                        Label {
-                                            Layout.preferredWidth: root.narrow ? -1 : 170
-                                            Layout.fillWidth: root.narrow
-                                            elide: Text.ElideRight
-                                            font: root.monoFont
-                                            textFormat: Text.StyledText
-                                            text: {
-                                                const effect = templateRow.modelData.effect
-                                                const space = effect.indexOf(" ")
-                                                const head = space < 0 ? effect : effect.slice(0, space)
-                                                const rest = space < 0 ? "" : effect.slice(space)
-                                                return "<b><font color=\"" + Theme.syntax[9] + "\">" + Qt.escapeHtml(head)
-                                                       + "</font></b><font color=\"" + Theme.syntax[10] + "\">"
-                                                       + Qt.escapeHtml(rest) + "</font>"
-                                            }
-                                        }
-                                        Label {
-                                            visible: !root.narrow
-                                            Layout.preferredWidth: 44
-                                            elide: Text.ElideRight
-                                            text: templateRow.modelData.style
-                                            textFormat: Text.PlainText
-                                        }
-                                        Label {
-                                            visible: !root.narrow
-                                            Layout.fillWidth: true
-                                            elide: Text.ElideRight
-                                            font: root.monoFont
-                                            color: Theme.muted
-                                            text: templateRow.modelData.text
-                                            textFormat: Text.PlainText
-                                        }
-                                        Label {
-                                            objectName: "templateRowStatus_" + templateRow.index
-                                            horizontalAlignment: Text.AlignRight
-                                            font.bold: templateRow.hasProblem
-                                            color: templateRow.hasProblem ? Theme.danger : Theme.muted
-                                            text: templateRow.hasProblem ? qsTr("Problem") : root.rowStatus(templateRow.modelData)
-                                        }
-                                    }
-                                    MouseArea {
-                                        id: rowMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: root.controller.current = templateRow.modelData.id
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    //: While the templates are applied: %1 how far the run is, in percent
+                    text: applyingRow.known ? qsTr("Applying templates · %1 %").arg(Math.round(root.automation.progress))
+                                            : qsTr("Applying templates…")
+                    textFormat: Text.PlainText
+                    font.features: { "tnum": 1 }
+                    color: Theme.muted
+                    elide: Text.ElideRight
                 }
-
-                Rule {}
-
-                ColumnLayout {
-                    objectName: "templateLine"
-                    visible: root.controller.current !== 0
-                    Layout.fillWidth: true
-                    Layout.margins: 12
-                    spacing: 8
-                    SectionTitle {
-                        objectName: "templateLineTitle"
-                        Layout.fillWidth: true
-                        title: qsTr("Line %1").arg(root.controller.currentNumber)
-                        note: root.controller.effect
-                    }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: root.narrow ? 4 : 6
-                        columnSpacing: 8
-                        rowSpacing: 6
-                        Label {
-                            text: qsTr("Effect")
-                            Layout.columnSpan: root.narrow ? 4 : 1
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.columnSpan: root.narrow ? 4 : 1
-                            spacing: 0
-                            TextField {
-                                id: effectField
-                                objectName: "templateEffect"
-                                Layout.fillWidth: true
-                                font: root.monoFont
-                                enabled: root.controller.editable
-                                text: root.controller.effect
-                                onTextEdited: root.controller.setEffect(text)
-                                onEditingFinished: root.controller.commit()
-                                Accessible.name: qsTr("Effect")
-                            }
-                            ToolButton {
-                                id: effectPickerButton
-                                objectName: "templateEffectPicker"
-                                implicitHeight: effectField.implicitHeight
-                                implicitWidth: 22
-                                padding: 0
-                                enabled: root.controller.editable
-                                down: effectPicker.visible
-                                text: qsTr("Choose what the template runs for")
-                                display: AbstractButton.IconOnly
-                                Accessible.name: text
-                                Accessible.role: Accessible.ButtonDropDown
-                                ToolTip.text: text
-                                ToolTip.visible: hovered
-                                contentItem: Label {
-                                    text: "⌄"
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    color: Theme.muted
-                                }
-                                onClicked: effectPicker.visible ? effectPicker.close() : effectPicker.open()
-                            }
-                        }
-                        Label {
-                            text: qsTr("Style")
-                        }
-                        ComboBox {
-                            id: styleBox
-                            objectName: "templateStyle"
-                            Layout.fillWidth: root.narrow
-                            Layout.preferredWidth: root.narrow ? -1 : 120
-                            enabled: root.controller.editable
-                            model: root.controller.styles
-                            currentIndex: root.controller.styles.indexOf(root.controller.style)
-                            displayText: root.controller.style
-                            delegate: ItemDelegate {
-                                required property string modelData
-                                required property int index
-                                width: styleBox.width
-                                highlighted: styleBox.highlightedIndex === index
-                                contentItem: Label {
-                                    text: parent.modelData
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            onActivated: index => root.controller.setStyle(textAt(index))
-                            Accessible.name: qsTr("Style")
-                        }
-                        Label {
-                            text: qsTr("Layer")
-                        }
-                        SpinBox {
-                            id: layerBox
-                            objectName: "templateLayer"
-                            Layout.preferredWidth: 80
-                            enabled: root.controller.editable
-                            editable: true
-                            from: -10000000
-                            to: 10000000
-                            value: root.controller.layer
-                            onValueModified: root.controller.setLayer(value)
-                            Accessible.name: qsTr("Layer")
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: Math.max(64, textField.implicitHeight + 2)
-                        color: Theme.field
-                        border.width: 1
-                        border.color: textField.activeFocus ? Theme.focus
-                                      : root.controller.problemRange.length > 0 ? Theme.danger : Theme.line
-                        TextArea {
-                            id: textField
-                            objectName: "templateText"
-                            anchors.fill: parent
-                            anchors.margins: 1
-                            background: null
-                            wrapMode: TextEdit.Wrap
-                            font: root.monoFont
-                            enabled: root.controller.editable
-                            property bool loading: false
-                            // The highlighter's formatting notifies the same text again, later.
-                            property string seen: ""
-                            function load() {
-                                if (text === root.controller.text)
-                                    return
-                                loading = true
-                                const at = cursorPosition
-                                text = root.controller.text
-                                seen = text
-                                cursorPosition = Math.min(at, length)
-                                loading = false
-                            }
-                            Component.onCompleted: load()
-                            Connections {
-                                target: root.controller
-                                function onChanged() { textField.load() }
-                            }
-                            onTextChanged: {
-                                if (loading || text === seen)
-                                    return
-                                seen = text
-                                root.controller.setText(text)
-                                completion.update()
-                            }
-                            onCursorPositionChanged: if (completion.visible) completion.update()
-                            onActiveFocusChanged: {
-                                if (!activeFocus) {
-                                    completion.close()
-                                    root.controller.commit()
-                                }
-                            }
-                            Keys.onPressed: event => {
-                                if (!completion.visible)
-                                    return
-                                if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                                    completion.step(event.key === Qt.Key_Down ? 1 : -1)
-                                    event.accepted = true
-                                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                                           || event.key === Qt.Key_Tab) {
-                                    completion.insert(completion.chosen)
-                                    event.accepted = true
-                                } else if (event.key === Qt.Key_Escape) {
-                                    completion.close()
-                                    event.accepted = true
-                                }
-                            }
-                            Accessible.name: qsTr("Template text")
-                            Accessible.description: root.controller.problem
-
-                            EditorHighlighter {
-                                id: textMarks
-                                objectName: "templateTextHighlighter"
-                                document: textField.textDocument
-                                runs: {
-                                    root.controller.currentIsCode
-                                    return root.controller.colourRuns(textField.text)
-                                }
-                                colours: Theme.syntax
-                                ranges: root.controller.problemRange
-                                colour: Theme.danger
-                            }
-                        }
-                    }
-
-                    RowLayout {
-                        objectName: "templateProblem"
-                        visible: root.controller.problem !== ""
-                        Layout.fillWidth: true
-                        spacing: 6
-                        Icon {
-                            Layout.alignment: Qt.AlignTop
-                            iconRole: "problem"
-                            color: Theme.danger
-                            accentColor: Theme.danger
-                        }
-                        Label {
-                            objectName: "templateProblemText"
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            textFormat: Text.StyledText
-                            HoverHandler {
-                                id: problemHover
-                            }
-                            ToolTip {
-                                id: problemTip
-                                objectName: "templateProblemToolTip"
-                                visible: problemHover.hovered && root.controller.problem.indexOf("\n") >= 0
-                                text: root.controller.problem
-                                contentItem: Label {
-                                    text: problemTip.text
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                            text: {
-                                const range = root.controller.problemRange
-                                const where = range.length === 2 ? textField.text.slice(range[0], range[1]) : ""
-                                const line = (root.controller.currentIsCode ? qsTr("Code line: %1") : qsTr("Template line: %1"))
-                                             .arg(root.controller.currentNumber)
-                                //: A template's problem: "Template line: 3, in !math.rnd(1,5)!: attempt to call a nil value"
-                                // Lua's message without its chunk name ([string "…"]:1:).
-                                const said = root.controller.problem.split("\n")[0].replace(/\[string ".*?"\]:\d+: /, "")
-                                return where !== "" ? qsTr("%1, in %2: %3").arg("<b>" + line + "</b>", "<tt>" + Qt.escapeHtml(where) + "</tt>",
-                                                                                  Qt.escapeHtml(said))
-                                                    : "<b>" + line + "</b>: " + Qt.escapeHtml(said)
-                            }
-                        }
-                    }
-
-                    Flow {
-                        objectName: "templateHint"
-                        Layout.fillWidth: true
-                        spacing: 4
-                        KeyCap { key: "$" }
-                        Label {
-                            text: qsTr("inserts a variable,")
-                            color: Theme.muted
-                        }
-                        KeyCap { key: "!" }
-                        Label {
-                            text: qsTr("starts a Lua expression. Both open a list of what fits.")
-                            color: Theme.muted
-                        }
-                    }
+                Button {
+                    objectName: "templateApplyingStop"
+                    text: qsTr("Stop")
+                    flat: true
+                    enabled: root.automation !== null && !root.automation.cancelling
+                    onClicked: root.automation.cancelRun()
                 }
+            }
+            RunLine {
+                objectName: "templateApplyingTrack"
+                fillName: "templateApplyingLine"
+                Layout.fillWidth: true
+                progress: applyingRow.known ? root.automation.progress / 100 : 0
+            }
+        }
 
-                Rule {
-                    visible: root.controller.current !== 0
-                }
+        RowLayout {
+            id: outcomeRow
+            objectName: "templateOutcome"
+            readonly property var outcome: root.controller.outcome
+            visible: !applyingRow.visible && outcome.kind !== undefined
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 8
+            Layout.topMargin: 4
+            Layout.bottomMargin: 4
+            spacing: 8
+            Icon {
+                objectName: "templateOutcomeIcon"
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 4
+                iconRole: "notice-warning"
+                color: Theme.danger
+                accentColor: Theme.danger
+            }
+            Label {
+                objectName: "templateOutcomeText"
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                text: outcomeRow.outcome.text ?? ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            Button {
+                objectName: "templateShowLine"
+                visible: outcomeRow.outcome.line !== undefined
+                Layout.alignment: Qt.AlignTop
+                text: qsTr("Show the line")
+                flat: true
+                onClicked: root.showLineRequested(outcomeRow.outcome.line)
+            }
+            Button {
+                objectName: "templateDetails"
+                visible: (outcomeRow.outcome.runId ?? 0) > 0
+                Layout.alignment: Qt.AlignTop
+                text: qsTr("Details")
+                flat: true
+                onClicked: root.detailsRequested(outcomeRow.outcome.runId)
+            }
+        }
 
-                ColumnLayout {
-                    id: previewSection
-                    objectName: "templatePreview"
-                    Layout.fillWidth: true
-                    Layout.margins: 12
-                    spacing: 8
-                    readonly property bool folded: root.narrow && !root.previewUnfolded
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Label {
-                            objectName: "templatePreviewFold"
-                            visible: root.narrow
-                            text: previewSection.folded ? "›" : "⌄"
-                            color: Theme.muted
-                        }
-                        SectionTitle {
-                            objectName: "templatePreviewTitle"
-                            Layout.fillWidth: true
-                            title: root.controller.source === 0 ? qsTr("Preview")
-                                                                : qsTr("Preview on line %1").arg(root.controller.sourceNumber)
-                            note: root.controller.source === 0 ? ""
-                                  : root.controller.sourceStyle + " · " + root.controller.sourceText
-                        }
-                        Label {
-                            objectName: "templatePreviewKept"
-                            visible: root.controller.previewKept
-                            text: qsTr("Kept from the last run that worked")
-                            color: Theme.warning
-                            font.bold: true
-                        }
-                        Label {
-                            objectName: "templatePreviewSummary"
-                            visible: !root.controller.previewKept && root.controller.hasPreview
-                            //: The preview's Lines and the run's time: "6 lines · 3.8 ms"
-                            text: root.lineCount(root.controller.previewLines.length) + " · "
-                                  + root.milliseconds(root.controller.previewMs / 1000)
-                            color: Theme.muted
-                        }
-                        TapHandler {
-                            enabled: root.narrow
-                            onTapped: root.previewUnfolded = !root.previewUnfolded
-                        }
-                    }
-                    RowLayout {
-                        id: trustRow
-                        objectName: "templatePreviewTrust"
-                        visible: !previewSection.folded && !root.controller.trusted && root.controller.source !== 0
-                                 && root.controller.templateCount > 0
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Label {
-                            objectName: "templatePreviewTrustText"
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            color: Theme.muted
-                            text: qsTr("This file’s templates run Lua code with your rights. Preview them if you trust the file.")
-                        }
-                        Button {
-                            objectName: "templatePreviewTrustButton"
-                            text: qsTr("Preview")
-                            icon.source: IconTheme.image("play-line", enabled ? IconTheme.normal : IconTheme.disabled,
-                                                         enabled ? IconTheme.accent : IconTheme.disabled, false)
-                            icon.color: "transparent"
-                            onClicked: root.controller.trustDocument()
-                        }
-                    }
-                    Label {
-                        objectName: "templatePreviewEmpty"
-                        visible: !previewSection.folded && !trustRow.visible
-                                 && (root.controller.source === 0 || !root.controller.hasPreview)
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        color: Theme.muted
-                        text: root.controller.templateCount === 0
-                              ? qsTr("No templates yet. Add one with New to preview it here.")
-                              : root.controller.sourceUnknown
-                              ? qsTr("These templates made the active line without a karaoke line. Apply them to the whole file to preview it.")
-                              : root.controller.source === 0
-                              ? qsTr("Select a karaoke line to preview the templates on it.")
-                              : root.controller.previewPending
-                                ? qsTr("Running the templates on line %1…").arg(root.controller.sourceNumber)
-                                : qsTr("No preview of line %1: the templates stopped with a problem.")
-                                  .arg(root.controller.sourceNumber)
-                    }
-                    Rectangle {
-                        visible: !previewSection.folded && root.controller.hasPreview
-                        Layout.fillWidth: true
-                        implicitHeight: previewRows.implicitHeight + 2
-                        color: Theme.field
-                        border.width: 1
-                        border.color: Theme.line
-                        Column {
-                            id: previewRows
-                            objectName: "templatePreviewList"
-                            x: 1
-                            y: 1
-                            width: parent.width - 2
-                            opacity: root.controller.previewKept ? 0.6 : 1
-                            RowLayout {
-                                width: previewRows.width
-                                spacing: 8
-                                Label {
-                                    Layout.leftMargin: 8
-                                    Layout.preferredWidth: 16
-                                    //: The preview's column: the Line's layer
-                                    text: qsTr("L")
-                                    color: Theme.muted
-                                }
-                                Label {
-                                    Layout.preferredWidth: 72
-                                    text: qsTr("Start")
-                                    color: Theme.muted
-                                }
-                                Label {
-                                    Layout.preferredWidth: 72
-                                    text: qsTr("End")
-                                    color: Theme.muted
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Text")
-                                    color: Theme.muted
-                                }
-                            }
-                            Repeater {
-                                model: root.controller.previewLines
-                                delegate: Item {
-                                    id: previewRow
-                                    required property var modelData
-                                    required property int index
-                                    objectName: "templatePreviewRow_" + index
-                                    width: previewRows.width
-                                    implicitHeight: previewLine.implicitHeight + 6
-                                    Accessible.role: Accessible.ListItem
-                                    Accessible.name: modelData.start + " " + modelData.end + " " + modelData.text
-                                    Rectangle {
-                                        visible: previewRow.modelData.own
-                                        width: 3
-                                        height: parent.height
-                                        color: Theme.accent
-                                    }
-                                    RowLayout {
-                                        id: previewLine
-                                        anchors.fill: parent
-                                        spacing: 8
-                                        Label {
-                                            Layout.leftMargin: 8
-                                            Layout.preferredWidth: 16
-                                            text: previewRow.modelData.layer
-                                        }
-                                        Label {
-                                            Layout.preferredWidth: 72
-                                            text: previewRow.modelData.start
-                                        }
-                                        Label {
-                                            Layout.preferredWidth: 72
-                                            text: previewRow.modelData.end
-                                        }
-                                        Label {
-                                            Layout.fillWidth: true
-                                            Layout.rightMargin: 8
-                                            elide: Text.ElideRight
-                                            font: root.monoFont
-                                            color: Theme.muted
-                                            text: previewRow.modelData.text
-                                            textFormat: Text.PlainText
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        Label {
+            id: statusLabel
+            objectName: "templateStatus"
+            visible: root.controller.available && !applyingRow.visible && !outcomeRow.visible && text !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 8
+            Layout.topMargin: 4
+            Layout.bottomMargin: 4
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Theme.muted
+            text: {
+                const c = root.controller
+                const applied = c.lastApply
+                if (applied.lines !== undefined && applied.problems > 0)
+                    //: After an Apply with problems: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines")
+                    return qsTr("Applied with problems: %n lines from %1; the log lists the problems. Undo removes them in one step.",
+                                "", applied.lines).arg(root.karaokeLineCount(applied.karaokeLines))
+                if (applied.lines !== undefined)
+                    //: After Apply: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines"), %2 the run's time
+                    return qsTr("Applied: %n lines from %1 in %2 s. Undo removes them in one step.", "", applied.lines)
+                           .arg(root.karaokeLineCount(applied.karaokeLines), applied.seconds.toFixed(2))
+                if (c.changedCount === 0)
+                    return ""
+                if (root.narrow)
+                    return qsTr("Changes not applied")
+                return c.changedCount === 1
+                       ? qsTr("Line %1 changed since the last Apply; the generated lines are older.").arg(c.changedNumber)
+                       : qsTr("%n template lines changed since the last Apply; the generated lines are older.",
+                              "", c.changedCount)
             }
         }
 
         Rule {
-            visible: root.controller.available
+            visible: applyingRow.visible || outcomeRow.visible || statusLabel.visible
+        }
+
+        ColumnLayout {
+            id: emptyState
+            objectName: "templateEmpty"
+            visible: root.controller.available && root.controller.templateCount + root.controller.codeCount === 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: 12
+            spacing: 8
+            Item {
+                Layout.fillHeight: true
+            }
+            Icon {
+                Layout.alignment: Qt.AlignHCenter
+                iconRole: "template-editor"
+                size: 24
+                color: Theme.muted
+                accentColor: Theme.accent
+            }
+            Label {
+                objectName: "templateEmptyTitle"
+                Layout.alignment: Qt.AlignHCenter
+                text: qsTr("No templates in this file")
+                color: Theme.muted
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 8
+                Button {
+                    id: newTemplateButton
+                    objectName: "templateNewTemplate"
+                    text: qsTr("New template")
+                    enabled: root.controller.editable
+                    down: newMenu.visible && newMenu.from === newTemplateButton
+                    onClicked: newMenu.openFrom(newTemplateButton)
+                    Accessible.role: Accessible.ButtonMenu
+                }
+                Button {
+                    id: fromPresetButton
+                    objectName: "templateFromPreset"
+                    text: qsTr("From a preset…")
+                    flat: true
+                    enabled: root.controller.editable
+                    down: presetPicker.visible
+                    onClicked: presetPicker.popup(fromPresetButton, 0, fromPresetButton.height)
+                    Accessible.role: Accessible.ButtonMenu
+                }
+            }
+            Label {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: 380
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                color: Theme.muted
+                text: qsTr("Templates turn karaoke lines into effect lines when you apply them.")
+            }
+            Item {
+                Layout.fillHeight: true
+            }
         }
 
         RowLayout {
-            objectName: "templateFooter"
-            visible: root.controller.available
+            objectName: "templateBody"
+            visible: root.controller.available && !emptyState.visible
             Layout.fillWidth: true
-            Layout.margins: 10
-            spacing: 6
-            Icon {
-                visible: root.controller.hasProblems
-                iconRole: "problem"
-                color: Theme.danger
-                accentColor: Theme.danger
-            }
-            Rectangle {
-                visible: !root.controller.hasProblems && Object.keys(root.controller.lastApply).length === 0
-                         && root.controller.changedCount > 0
-                implicitWidth: 6
-                implicitHeight: 6
-                radius: 3
-                color: Theme.accent
-            }
-            Label {
-                objectName: "templateStatus"
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                text: {
-                    const c = root.controller
-                    const applied = c.lastApply
-                    if (c.hasProblems)
-                        return qsTr("Apply is off while a template has a problem.")
-                    if (applied.lines !== undefined && applied.problems > 0)
-                        //: After an Apply with problems: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines")
-                        return qsTr("Applied with problems: %n lines from %1; the log lists the problems. Undo removes them in one step.",
-                                    "", applied.lines).arg(root.karaokeLineCount(applied.karaokeLines))
-                    if (applied.lines !== undefined)
-                        //: After Apply: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines"), %2 the run's time
-                        return qsTr("Applied: %n lines from %1 in %2 s. Undo removes them in one step.", "", applied.lines)
-                               .arg(root.karaokeLineCount(applied.karaokeLines), applied.seconds.toFixed(2))
-                    if (c.changedCount === 0)
-                        return ""
-                    if (root.narrow)
-                        return qsTr("Changes not applied")
-                    return c.changedCount === 1
-                           ? qsTr("Line %1 changed since the last Apply; the generated lines are older.").arg(c.changedNumber)
-                           : qsTr("%n template lines changed since the last Apply; the generated lines are older.",
-                                  "", c.changedCount)
-                }
-            }
-            Row {
-                spacing: 0
-                Button {
-                    id: applyButton
-                    objectName: "templateApply"
-                    text: qsTr("Apply")
-                    highlighted: true
-                    enabled: root.controller.canApply
-                    onClicked: root.controller.apply(false)
-                    Accessible.description: qsTr("Apply to every karaoke line")
-                }
-                Button {
-                    id: applyArrow
-                    objectName: "templateApplyArrow"
-                    implicitWidth: 20
-                    implicitHeight: applyButton.implicitHeight
-                    padding: 0
-                    highlighted: true
-                    enabled: root.controller.canApply
-                    down: applyMenu.visible
-                    text: qsTr("More ways to apply")
-                    display: AbstractButton.IconOnly
-                    Accessible.name: text
-                    Accessible.role: Accessible.ButtonMenu
-                    ToolTip.text: text
-                    ToolTip.visible: hovered
-                    contentItem: Label {
-                        text: "⌄"
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        color: applyArrow.palette.buttonText
-                    }
-                    onClicked: applyMenu.popup(applyButton, 0, applyButton.height)
-                }
-            }
-        }
-    }
+            Layout.fillHeight: true
+            spacing: 0
 
-    ShellMenu {
-        id: applyMenu
-        objectName: "templateApplyMenu"
-        ShellMenuItem {
-            objectName: "templateApplyAll"
-            iconRole: "karaoke"
-            text: qsTr("Apply to every karaoke line")
-            onTriggered: root.controller.apply(false)
+            ColumnLayout {
+                objectName: "templateListColumn"
+                readonly property int fixedWidth: root.narrow ? 150 : 220
+                Layout.fillWidth: false
+                Layout.minimumWidth: fixedWidth
+                Layout.preferredWidth: fixedWidth
+                Layout.maximumWidth: fixedWidth
+                Layout.fillHeight: true
+                spacing: 0
+                Flickable {
+                    id: listScroller
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: templateRows.implicitHeight + 12
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    Column {
+                        id: templateRows
+                        objectName: "templateList"
+                        x: 6
+                        y: 6
+                        width: listScroller.width - 12
+                        spacing: 2
+                        Repeater {
+                            model: root.controller.templates
+                            delegate: Rectangle {
+                                id: templateRow
+                                required property var modelData
+                                required property int index
+                                readonly property bool current: modelData.id === root.controller.current
+                                readonly property bool hasProblem: modelData.problem === true
+                                readonly property string status: hasProblem ? qsTr("Problem") : root.rowStatus(modelData)
+                                objectName: "templateRow_" + index
+                                width: templateRows.width
+                                implicitHeight: rowLines.implicitHeight + 10
+                                radius: Theme.radius
+                                color: current ? Theme.select : rowMouse.containsMouse ? Theme.raised : "transparent"
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: qsTr("Line %1, %2").arg(modelData.number, modelData.effect)
+                                Accessible.description: status
+                                Accessible.selected: current
+                                ToolTip.visible: rowMouse.containsMouse
+                                ToolTip.delay: 600
+                                ToolTip.text: status === "" ? qsTr("Line %1").arg(modelData.number)
+                                                            : qsTr("Line %1").arg(modelData.number) + " · " + status
+                                ColumnLayout {
+                                    id: rowLines
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    spacing: 1
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Label {
+                                            objectName: "templateRowEffect_" + templateRow.index
+                                            Layout.fillWidth: true
+                                            text: templateRow.modelData.effect
+                                            textFormat: Text.PlainText
+                                            font.weight: Font.DemiBold
+                                            color: templateRow.hasProblem ? Theme.danger : Theme.text
+                                            elide: Text.ElideRight
+                                        }
+                                        Rectangle {
+                                            objectName: "templateRowChanged_" + templateRow.index
+                                            visible: !templateRow.hasProblem && templateRow.modelData.changed
+                                            implicitWidth: 6
+                                            implicitHeight: 6
+                                            radius: 3
+                                            color: Theme.accent
+                                        }
+                                    }
+                                    Label {
+                                        objectName: "templateRowNote_" + templateRow.index
+                                        Layout.fillWidth: true
+                                        visible: text !== ""
+                                        text: root.rowNote(templateRow.modelData)
+                                        textFormat: Text.PlainText
+                                        font: root.smallMonoFont
+                                        color: Theme.muted
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                MouseArea {
+                                    id: rowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: root.controller.current = templateRow.modelData.id
+                                }
+                            }
+                        }
+                    }
+                }
+                Label {
+                    objectName: "templateSummary"
+                    Layout.topMargin: 6
+                    property string note: root.controller.templateCount + root.controller.codeCount === 0 ? ""
+                          //: The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
+                          : [root.counted(root.controller.templateCount, qsTr("1 template line"),
+                                          qsTr("%n template lines", "", root.controller.templateCount)),
+                             root.counted(root.controller.codeCount, qsTr("1 code line"),
+                                          qsTr("%n code lines", "", root.controller.codeCount)),
+                             root.karaokeLineCount(root.controller.karaokeCount)].join(" · ")
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 14
+                    Layout.rightMargin: 8
+                    text: note
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font: root.smallFont
+                }
+                Button {
+                    id: newButton
+                    objectName: "templateNew"
+                    Layout.margins: 6
+                    text: qsTr("New")
+                    flat: true
+                    icon.source: IconTheme.image("add", enabled ? IconTheme.normal : IconTheme.disabled,
+                                                 enabled ? IconTheme.accent : IconTheme.disabled, false)
+                    icon.color: "transparent"
+                    enabled: root.controller.editable
+                    down: newMenu.visible && newMenu.from === newButton
+                    onClicked: newMenu.openFrom(newButton)
+                    Accessible.role: Accessible.ButtonMenu
+                }
+            }
+
+            Rectangle {
+                Layout.fillHeight: true
+                implicitWidth: 1
+                color: Theme.line
+            }
+
+            Flickable {
+                id: scroller
+                objectName: "templateScroller"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: body.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+
+                ColumnLayout {
+                    id: body
+                    width: scroller.width
+                    spacing: 0
+
+
+                        ColumnLayout {
+                            objectName: "templateLine"
+                            visible: root.controller.current !== 0
+                            Layout.fillWidth: true
+                            Layout.margins: 12
+                            spacing: 8
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: root.fieldColumns
+                                columnSpacing: 8
+                                rowSpacing: 6
+                                Label {
+                                    text: qsTr("Effect")
+                                    Layout.columnSpan: root.fieldColumns === 4 ? 4 : 1
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.columnSpan: root.fieldColumns === 4 ? 4 : 1
+                                    spacing: 0
+                                    TextField {
+                                        id: effectField
+                                        objectName: "templateEffect"
+                                        Layout.fillWidth: true
+                                        font: root.monoFont
+                                        enabled: root.controller.editable
+                                        text: root.controller.effect
+                                        onTextEdited: root.controller.setEffect(text)
+                                        onEditingFinished: root.controller.commit()
+                                        Accessible.name: qsTr("Effect")
+                                    }
+                                    ToolButton {
+                                        id: effectPickerButton
+                                        objectName: "templateEffectPicker"
+                                        implicitHeight: effectField.implicitHeight
+                                        implicitWidth: 22
+                                        padding: 0
+                                        enabled: root.controller.editable
+                                        down: effectPicker.visible
+                                        text: qsTr("Choose what the template runs for")
+                                        display: AbstractButton.IconOnly
+                                        Accessible.name: text
+                                        Accessible.role: Accessible.ButtonDropDown
+                                        ToolTip.text: text
+                                        ToolTip.visible: hovered
+                                        contentItem: Label {
+                                            text: "⌄"
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                            color: Theme.muted
+                                        }
+                                        onClicked: effectPicker.visible ? effectPicker.close() : effectPicker.open()
+                                    }
+                                }
+                                Label {
+                                    text: qsTr("Style")
+                                }
+                                ComboBox {
+                                    id: styleBox
+                                    objectName: "templateStyle"
+                                    Layout.fillWidth: root.fieldColumns < 6
+                                    Layout.preferredWidth: root.fieldColumns < 6 ? -1 : 120
+                                    enabled: root.controller.editable
+                                    model: root.controller.styles
+                                    currentIndex: root.controller.styles.indexOf(root.controller.style)
+                                    displayText: root.controller.style
+                                    delegate: ItemDelegate {
+                                        required property string modelData
+                                        required property int index
+                                        width: styleBox.width
+                                        highlighted: styleBox.highlightedIndex === index
+                                        contentItem: Label {
+                                            text: parent.modelData
+                                            textFormat: Text.PlainText
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    onActivated: index => root.controller.setStyle(textAt(index))
+                                    Accessible.name: qsTr("Style")
+                                }
+                                Label {
+                                    text: qsTr("Layer")
+                                }
+                                SpinBox {
+                                    id: layerBox
+                                    objectName: "templateLayer"
+                                    Layout.preferredWidth: 80
+                                    enabled: root.controller.editable
+                                    editable: true
+                                    from: -10000000
+                                    to: 10000000
+                                    value: root.controller.layer
+                                    onValueModified: root.controller.setLayer(value)
+                                    Accessible.name: qsTr("Layer")
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: Math.max(64, textField.implicitHeight + 2)
+                                color: Theme.field
+                                border.width: 1
+                                border.color: textField.activeFocus ? Theme.focus
+                                              : root.controller.problemRange.length > 0 ? Theme.danger : Theme.line
+                                Rectangle {
+                                    objectName: "templateFailingLine"
+                                    readonly property var range: root.controller.outcomeRange
+                                    readonly property rect from: {
+                                        textField.text
+                                        textField.width
+                                        return range.length === 2 ? textField.positionToRectangle(range[0]) : Qt.rect(0, 0, 0, 0)
+                                    }
+                                    readonly property rect to: {
+                                        textField.text
+                                        textField.width
+                                        return range.length === 2 ? textField.positionToRectangle(range[1]) : Qt.rect(0, 0, 0, 0)
+                                    }
+                                    visible: range.length === 2
+                                    x: 1
+                                    y: textField.y + from.y
+                                    width: parent.width - 2
+                                    height: to.y + to.height - from.y
+                                    color: Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.18)
+                                }
+                                TextArea {
+                                    id: textField
+                                    objectName: "templateText"
+                                    anchors.fill: parent
+                                    anchors.margins: 1
+                                    background: null
+                                    wrapMode: TextEdit.Wrap
+                                    font: root.monoFont
+                                    enabled: root.controller.editable
+                                    property bool loading: false
+                                    // The highlighter's formatting notifies the same text again, later.
+                                    property string seen: ""
+                                    function load() {
+                                        if (text === root.controller.text)
+                                            return
+                                        loading = true
+                                        const at = cursorPosition
+                                        text = root.controller.text
+                                        seen = text
+                                        cursorPosition = Math.min(at, length)
+                                        loading = false
+                                    }
+                                    Component.onCompleted: load()
+                                    Connections {
+                                        target: root.controller
+                                        function onChanged() { textField.load() }
+                                    }
+                                    onTextChanged: {
+                                        if (loading || text === seen)
+                                            return
+                                        seen = text
+                                        root.controller.setText(text)
+                                        completion.update()
+                                    }
+                                    onCursorPositionChanged: if (completion.visible) completion.update()
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus) {
+                                            completion.close()
+                                            root.controller.commit()
+                                        }
+                                    }
+                                    Keys.onPressed: event => {
+                                        if (!completion.visible)
+                                            return
+                                        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                                            completion.step(event.key === Qt.Key_Down ? 1 : -1)
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                                   || event.key === Qt.Key_Tab) {
+                                            completion.insert(completion.chosen)
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Escape) {
+                                            completion.close()
+                                            event.accepted = true
+                                        }
+                                    }
+                                    Accessible.name: qsTr("Template text")
+                                    Accessible.description: root.controller.problem
+
+                                    EditorHighlighter {
+                                        id: textMarks
+                                        objectName: "templateTextHighlighter"
+                                        document: textField.textDocument
+                                        runs: {
+                                            root.controller.currentIsCode
+                                            return root.controller.colourRuns(textField.text)
+                                        }
+                                        colours: Theme.syntax
+                                        ranges: root.controller.problemRange
+                                        colour: Theme.danger
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                objectName: "templateProblem"
+                                visible: root.controller.problem !== ""
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Icon {
+                                    Layout.alignment: Qt.AlignTop
+                                    iconRole: "problem"
+                                    color: Theme.danger
+                                    accentColor: Theme.danger
+                                }
+                                Label {
+                                    objectName: "templateProblemText"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.StyledText
+                                    HoverHandler {
+                                        id: problemHover
+                                    }
+                                    ToolTip {
+                                        id: problemTip
+                                        objectName: "templateProblemToolTip"
+                                        visible: problemHover.hovered && root.controller.problem.indexOf("\n") >= 0
+                                        text: root.controller.problem
+                                        contentItem: Label {
+                                            text: problemTip.text
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                    text: {
+                                        const range = root.controller.problemRange
+                                        const where = range.length === 2 ? textField.text.slice(range[0], range[1]) : ""
+                                        const line = (root.controller.currentIsCode ? qsTr("Code line: %1") : qsTr("Template line: %1"))
+                                                     .arg(root.controller.currentNumber)
+                                        //: A template's problem: "Template line: 3, in !math.rnd(1,5)!: attempt to call a nil value"
+                                        // Lua's message without its chunk name ([string "…"]:1:).
+                                        const said = root.controller.problem.split("\n")[0].replace(/\[string ".*?"\]:\d+: /, "")
+                                        return where !== "" ? qsTr("%1, in %2: %3").arg("<b>" + line + "</b>", "<tt>" + Qt.escapeHtml(where) + "</tt>",
+                                                                                          Qt.escapeHtml(said))
+                                                            : "<b>" + line + "</b>: " + Qt.escapeHtml(said)
+                                    }
+                                }
+                            }
+
+                            Flow {
+                                objectName: "templateHint"
+                                Layout.fillWidth: true
+                                spacing: 4
+                                KeyCap { key: "$" }
+                                Label {
+                                    text: qsTr("inserts a variable,")
+                                    color: Theme.muted
+                                }
+                                KeyCap { key: "!" }
+                                Label {
+                                    text: qsTr("starts a Lua expression. Both open a list of what fits.")
+                                    color: Theme.muted
+                                }
+                            }
+                        }
+
+                        Rule {
+                            visible: root.controller.current !== 0
+                        }
+
+                        ColumnLayout {
+                            id: previewSection
+                            objectName: "templatePreview"
+                            Layout.fillWidth: true
+                            Layout.margins: 12
+                            spacing: 8
+                            readonly property bool folded: root.narrow && !root.previewUnfolded
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Label {
+                                    objectName: "templatePreviewFold"
+                                    visible: root.narrow
+                                    text: previewSection.folded ? "›" : "⌄"
+                                    color: Theme.muted
+                                }
+                                SectionTitle {
+                                    objectName: "templatePreviewTitle"
+                                    Layout.fillWidth: true
+                                    title: root.controller.source === 0 ? qsTr("Preview")
+                                                                        : qsTr("Preview on line %1").arg(root.controller.sourceNumber)
+                                    note: root.controller.source === 0 ? ""
+                                          : root.controller.sourceStyle + " · " + root.controller.sourceText
+                                }
+                                Label {
+                                    objectName: "templatePreviewKept"
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    elide: Text.ElideRight
+                                    visible: root.controller.previewKept
+                                    text: qsTr("Kept from the last run that worked")
+                                    color: Theme.warning
+                                    font.bold: true
+                                }
+                                Label {
+                                    objectName: "templatePreviewSummary"
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    elide: Text.ElideRight
+                                    visible: !root.controller.previewKept && root.controller.hasPreview
+                                    //: The preview's Lines and the run's time: "6 lines · 3.8 ms"
+                                    text: root.lineCount(root.controller.previewLines.length) + " · "
+                                          + root.milliseconds(root.controller.previewMs / 1000)
+                                    color: Theme.muted
+                                }
+                                TapHandler {
+                                    enabled: root.narrow
+                                    onTapped: root.previewUnfolded = !root.previewUnfolded
+                                }
+                            }
+                            Label {
+                                objectName: "templatePreviewEmpty"
+                                visible: !previewSection.folded
+                                         && (root.controller.source === 0 || !root.controller.hasPreview || trustBar.visible)
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                color: Theme.muted
+                                text: root.controller.templateCount === 0
+                                      ? qsTr("No templates yet. Add one with New to preview it here.")
+                                      : trustBar.visible && root.controller.source !== 0
+                                      ? qsTr("Nothing runs until you trust the file’s Lua: choose Preview in the bar above.")
+                                      : root.controller.sourceUnknown
+                                      ? qsTr("These templates made the active line without a karaoke line. Apply them to the whole file to preview it.")
+                                      : root.controller.source === 0
+                                      ? qsTr("Select a karaoke line to preview the templates on it.")
+                                      : root.controller.previewPending
+                                        ? qsTr("Running the templates on line %1…").arg(root.controller.sourceNumber)
+                                        : qsTr("No preview of line %1: the templates stopped with a problem.")
+                                          .arg(root.controller.sourceNumber)
+                            }
+                            Rectangle {
+                                visible: !previewSection.folded && root.controller.hasPreview
+                                Layout.fillWidth: true
+                                implicitHeight: previewRows.implicitHeight + 2
+                                color: Theme.field
+                                border.width: 1
+                                border.color: Theme.line
+                                Column {
+                                    id: previewRows
+                                    objectName: "templatePreviewList"
+                                    x: 1
+                                    y: 1
+                                    width: parent.width - 2
+                                    opacity: root.controller.previewKept ? 0.6 : 1
+                                    RowLayout {
+                                        width: previewRows.width
+                                        spacing: 8
+                                        Label {
+                                            Layout.leftMargin: 8
+                                            Layout.preferredWidth: 16
+                                            //: The preview's column: the Line's layer
+                                            text: qsTr("L")
+                                            color: Theme.muted
+                                        }
+                                        Label {
+                                            Layout.preferredWidth: 72
+                                            text: qsTr("Start")
+                                            color: Theme.muted
+                                        }
+                                        Label {
+                                            Layout.preferredWidth: 72
+                                            text: qsTr("End")
+                                            color: Theme.muted
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Text")
+                                            color: Theme.muted
+                                        }
+                                    }
+                                    Repeater {
+                                        model: root.controller.previewLines
+                                        delegate: Item {
+                                            id: previewRow
+                                            required property var modelData
+                                            required property int index
+                                            objectName: "templatePreviewRow_" + index
+                                            width: previewRows.width
+                                            implicitHeight: previewLine.implicitHeight + 6
+                                            Accessible.role: Accessible.ListItem
+                                            Accessible.name: modelData.start + " " + modelData.end + " " + modelData.text
+                                            Rectangle {
+                                                visible: previewRow.modelData.own
+                                                width: 3
+                                                height: parent.height
+                                                color: Theme.accent
+                                            }
+                                            RowLayout {
+                                                id: previewLine
+                                                anchors.fill: parent
+                                                spacing: 8
+                                                Label {
+                                                    Layout.leftMargin: 8
+                                                    Layout.preferredWidth: 16
+                                                    text: previewRow.modelData.layer
+                                                }
+                                                Label {
+                                                    Layout.preferredWidth: 72
+                                                    text: previewRow.modelData.start
+                                                }
+                                                Label {
+                                                    Layout.preferredWidth: 72
+                                                    text: previewRow.modelData.end
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    Layout.rightMargin: 8
+                                                    elide: Text.ElideRight
+                                                    font: root.monoFont
+                                                    color: Theme.muted
+                                                    text: previewRow.modelData.text
+                                                    textFormat: Text.PlainText
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        ShellMenuItem {
-            objectName: "templateApplySelected"
-            iconRole: "select-lines"
-            text: qsTr("Apply to the selected lines")
-            help: root.controller.canApplySelected
-                ? qsTr("Only the selected lines are regenerated; the other lines’ output stays as it is.")
-                : qsTr("Select a karaoke line, or a line generated from one since the file was opened.")
-            enabled: root.controller.canApplySelected
-            onTriggered: root.controller.apply(true)
-        }
-    }
 
     ShellMenu {
         id: newMenu
         objectName: "templateNewMenu"
+        property Item from: null
+        function openFrom(button) {
+            from = button
+            popup(button, 0, button.height)
+        }
         onAboutToShow: root.controller.refreshPresets()
         Instantiator {
             model: [
@@ -926,19 +1034,8 @@ Pane {
             iconRole: "template-editor"
             Instantiator {
                 model: root.controller.presets
-                delegate: ShellMenuItem {
-                    required property var modelData
-                    required property int index
+                delegate: PresetItem {
                     objectName: "templatePreset_" + index
-                    readonly property bool usable: !modelData.karaOK || root.controller.karaOKPresetsUsable
-                    iconRole: modelData.karaOK ? "notice-info" : "template-editor"
-                    text: modelData.title
-                    enabled: usable
-                    help: modelData.description
-                    reason: usable ? "" : qsTr("Uses karaOK template syntax. Switch Template language to karaOK to use it.")
-                    ToolTip.visible: hovered
-                    ToolTip.text: modelData.description
-                    onTriggered: root.controller.insertPreset(index)
                 }
                 onObjectAdded: (index, object) => presetMenu.insertItem(index, object)
                 onObjectRemoved: (index, object) => presetMenu.removeItem(object)
@@ -955,6 +1052,20 @@ Pane {
             color: Theme.muted
             font.pixelSize: Math.max(10, Qt.application.font.pixelSize - 1)
             text: qsTr("The new line goes above the first karaoke line, with that line’s style.")
+        }
+    }
+
+    ShellMenu {
+        id: presetPicker
+        objectName: "templatePresetPicker"
+        onAboutToShow: root.controller.refreshPresets()
+        Instantiator {
+            model: root.controller.presets
+            delegate: PresetItem {
+                objectName: "templatePresetPick_" + index
+            }
+            onObjectAdded: (index, object) => presetPicker.insertItem(index, object)
+            onObjectRemoved: (index, object) => presetPicker.removeItem(object)
         }
     }
 

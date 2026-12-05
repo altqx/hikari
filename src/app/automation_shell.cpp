@@ -622,6 +622,11 @@ void AutomationShell::setProjectSources(std::function<std::string()> keyframesFi
     media->videoZoom = std::move(videoZoom);
 }
 
+bool AutomationShell::isTemplaterRun(const std::string &path) const
+{
+    return m_templater && !path.empty() && path == m_templater->path();
+}
+
 application::KaraokeTemplaterPort &AutomationShell::templater()
 {
     if (!m_templater) {
@@ -1662,6 +1667,8 @@ bool AutomationShell::run(const std::string &path, int ordinal, RunOrigin origin
     if (m_documentChanged)
         m_documentChanged();
     emit progressChanged();
+    if (isTemplaterRun(path))
+        emit karaokeRunStarted(m_run->target.value);
     return true;
 }
 
@@ -1863,6 +1870,8 @@ void AutomationShell::finished(const QString &, backends::LuaScriptHost::RunOutc
         run.done(api::LuaRun{reported, text.toStdString(), m_log.toStdString(), application::scriptFileName(run.path),
                              run.target, std::move(answers)});
     finishCard(ended, text, outcome == Outcome::NotValid ? message : QString());
+    if (isTemplaterRun(run.path))
+        emit karaokeRunEnded(run.target.value, ended, text, m_runId);
     m_editor().reloadFromSession();
     if (m_documentChanged)
         m_documentChanged();

@@ -11,8 +11,16 @@ Rectangle {
     property bool wrapsLabels: false
     signal activated(int index)
 
-    implicitWidth: row.implicitWidth + 2
-    implicitHeight: wrapsLabels ? Math.max(Theme.controlHeight, row.implicitHeight + 2) : Theme.controlHeight
+    implicitWidth: {
+        let widest = 0
+        for (let i = 0; i < cells.count; ++i) {
+            const cell = cells.itemAt(i)
+            if (cell)
+                widest = Math.max(widest, cell.implicitWidth)
+        }
+        return widest * cells.count + 2 * border.width
+    }
+    implicitHeight: wrapsLabels ? Math.max(Theme.controlHeight, row.implicitHeight + 2 * border.width) : Theme.controlHeight
     radius: Theme.radius
     color: "transparent"
     border.width: 1
@@ -22,10 +30,11 @@ Rectangle {
     RowLayout {
         id: row
         anchors.fill: parent
-        anchors.margins: 1
+        anchors.margins: group.border.width
         spacing: 0
         uniformCellSizes: true
         Repeater {
+            id: cells
             model: group.choices
             T.AbstractButton {
                 id: choice

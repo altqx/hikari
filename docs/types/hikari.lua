@@ -866,7 +866,7 @@ function Change:set_info(key, value) end
 ---@class hikari.EffectsApplyParams
 ---@field document? hikari.DocumentId Defaults to the active Document.
 ---@field line hikari.LineId The graph Line.
----@field sources? hikari.LineId[] Only these karaoke Lines; all of them when omitted.
+---@field sources? hikari.LineId[] Only these Lines. Without it, the graph's chosen Lines: a typesetting graph's sources, or a karaoke graph's karaoke Lines but those it skips.
 
 ---The result of effects.apply.
 ---@class hikari.EffectsApplyResult

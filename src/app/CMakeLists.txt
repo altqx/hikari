@@ -1,4 +1,5 @@
 add_library(hikari_composition STATIC composition.cpp application.cpp include/hikari/app/application.h
+    main_incubation.cpp include/hikari/app/main_incubation.h
     application_tabs.cpp
     session_json.cpp include/hikari/app/session_json.h
     project_windows.cpp include/hikari/app/project_windows.h window_settings.cpp include/hikari/app/window_settings.h
@@ -40,6 +41,7 @@ add_library(hikari_composition STATIC composition.cpp application.cpp include/hi
     qc_notes_controller.cpp include/hikari/app/qc_notes_controller.h
     problems_controller.cpp include/hikari/app/problems_controller.h
     reading_problems.cpp include/hikari/app/reading_problems.h
+    effects_problems.cpp include/hikari/app/effects_problems.h
     language_providers.cpp include/hikari/app/language_providers.h
     language_servers.cpp include/hikari/app/language_servers.h
     local_only_network.cpp include/hikari/app/local_only_network.h

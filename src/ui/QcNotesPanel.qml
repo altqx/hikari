@@ -344,17 +344,11 @@ FocusScope {
                     objectName: "qcNotesExportDone"
                     text: qsTr("Include done notes")
                     font: fontSource.font
-                    implicitHeight: Theme.controlHeight
-                    topPadding: 0
-                    bottomPadding: 0
                 }
                 CheckBox {
                     id: onlySection
                     objectName: "qcNotesExportSection"
                     font: fontSource.font
-                    implicitHeight: Theme.controlHeight
-                    topPadding: 0
-                    bottomPadding: 0
                     enabled: panel.qcNotes.section.length > 0
                     checked: enabled
                     text: enabled ? qsTr("Only the chosen section (%1)").arg(panel.qcNotes.section) : qsTr("Only the chosen section")
@@ -627,7 +621,6 @@ FocusScope {
                         checked: row.modelData.done === true
                         enabled: panel.qcNotes.editable
                         focusPolicy: Qt.NoFocus
-                        implicitHeight: Theme.controlHeight
                         padding: 0
                         Accessible.name: qsTr("Done")
                         onClicked: panel.qcNotes.setDone(row.modelData.index, checked)
@@ -756,9 +749,6 @@ FocusScope {
                 objectName: "qcNotesHideDone"
                 text: qsTr("Hide done")
                 font: fontSource.font
-                implicitHeight: Theme.controlHeight
-                topPadding: 0
-                bottomPadding: 0
                 Layout.leftMargin: 4
                 checked: panel.qcNotes.hideDone
                 onToggled: panel.qcNotes.hideDone = checked

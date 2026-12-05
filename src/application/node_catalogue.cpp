@@ -1,5 +1,9 @@
 #include "hikari/application/node_catalogue.h"
+#include "hikari/application/node_tags.h"
 
+#include "hikari/application/node_math.h"
+
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <map>
@@ -41,11 +45,19 @@ FieldSpec field(std::string name, FieldKind kind, Json fallback, std::string sum
     return {std::move(name), kind, std::move(fallback), std::move(summary), {}, std::nullopt, std::nullopt};
 }
 
-FieldSpec choice(std::string name, std::vector<std::string> choices, std::string summary)
+FieldSpec choice(std::string name, std::vector<std::string> choices, std::string summary, std::string fallback = {})
 {
-    Json fallback(choices.front());
-    return {std::move(name), FieldKind::Choice, std::move(fallback), std::move(summary), std::move(choices),
+    Json def(fallback.empty() ? choices.front() : fallback);
+    return {std::move(name), FieldKind::Choice, std::move(def), std::move(summary), std::move(choices),
             std::nullopt, std::nullopt};
+}
+
+std::vector<std::string> calculateOperations()
+{
+    std::vector<std::string> out;
+    for (const node_math::Operation &op : node_math::operations())
+        out.emplace_back(op.name);
+    return out;
 }
 
 FieldSpec atLeast(FieldSpec spec, double minimum)
@@ -60,14 +72,24 @@ FieldSpec in(FieldSpec spec, std::string unit)
     return spec;
 }
 
+FieldSpec when(FieldSpec spec, std::string field, std::vector<Json> values)
+{
+    spec.shownWhen = FieldCondition{std::move(field), std::move(values)};
+    return spec;
+}
+
+std::vector<Json> opsReading(std::string_view port)
+{
+    std::vector<Json> out;
+    for (const node_math::Operation &op : node_math::operations())
+        if (port == "ease" ? op.eased
+                           : std::ranges::any_of(op.inputs, [&](const node_math::OperationInput &i) { return i.port == port; }))
+            out.emplace_back(op.name);
+    return out;
+}
+
 const std::vector<std::string> kRetimeModes{"line",     "syl",       "presyl",  "postsyl", "preline",
                                             "postline", "start2syl", "syl2end", "sylpct",  "set"};
-
-const std::vector<std::string> kTagNames{
-    "an",   "pos",  "org",  "clip", "iclip", "1c",   "2c",   "3c",  "4c",   "1a",   "2a",  "3a",
-    "4a",   "alpha", "bord", "xbord", "ybord", "shad", "xshad", "yshad", "be", "blur", "fs",   "fscx", "fscy",
-    "fsp",  "frx",  "fry",  "frz",  "fax",  "fay",   "b",    "i",    "u",   "s",    "q",    "p",   "k",
-    "kf",   "ko",   "K",    "fn",   "r",    "raw"};
 
 std::vector<NodeSpec> makeCatalogue()
 {
@@ -85,7 +107,9 @@ std::vector<NodeSpec> makeCatalogue()
                  {},
                  {port("units", Units), port("index", Number), port("count", Number)},
                  {choice("unit", {"syl", "line", "char", "furi"}, "What one unit is."),
-                  field("skip_blank", FieldKind::Bool, Json(true), "Leave out units with no duration or only spaces.")}});
+                  field("skip_blank", FieldKind::Bool, Json(true), "Leave out units with no duration or only spaces."),
+                  field("keep_tags", FieldKind::Bool, Json(false),
+                        "Keep the source line's first override block and inline tags on each unit; the graph's tags win on conflicts.")}});
     c.push_back({"units.repeat", "units", "Each unit `count` times; j runs from 1 to count.",
                  {port("units", Units), port("count", Number)},
                  {port("units", Units), port("j", Number), port("count", Number)},
@@ -114,7 +138,8 @@ std::vector<NodeSpec> makeCatalogue()
     c.push_back({"units.array", "units",
                  "Each unit once per copy: on a grid centred on it, on a circle around it, or spread evenly along "
                  "a path drawn from its position. angle is in degrees, as \\frz takes it.",
-                 {port("units", Units), port("path", Drawing), port("count", Number), port("radius", Number)},
+                 {port("units", Units), port("path", Drawing), port("count", Number), port("radius", Number),
+                  port("rotation", Number), port("scale", Number)},
                  domainPorts({port("index", Number), port("count", Number), port("offset", Point),
                               port("position", Point), port("angle", Number)}),
                  {choice("shape", {"grid", "circle", "path"}, "Where the copies go."),
@@ -126,7 +151,15 @@ std::vector<NodeSpec> makeCatalogue()
                   field("radius", FieldKind::Number, Json(50), "Circle: its radius."),
                   in(field("start_angle", FieldKind::Number, Json(90), "Circle: the first copy's angle, in degrees "
                                                                        "counter-clockwise from the right."),
-                     "°")}});
+                     "°"),
+                  field("relative", FieldKind::Bool, Json(false),
+                        "Rotate and scale the copies' offsets around the unit's position."),
+                  when(in(field("rotation", FieldKind::Number, Json(0),
+                                "Degrees counter-clockwise to rotate the offsets and add to angle."),
+                          "°"),
+                       "relative", {Json(true)}),
+                  when(in(field("scale", FieldKind::Number, Json(100), "Scale the offsets, in percent."), "%"),
+                       "relative", {Json(true)})}});
     c.push_back({"units.particles", "units",
                  "Each unit once per particle, spread at random over a rectangle or an ellipse centred on it. The "
                  "same graph seed, node seed and Line give the same particles on every run and platform.",
@@ -137,6 +170,9 @@ std::vector<NodeSpec> makeCatalogue()
                   choice("area", {"rectangle", "ellipse"}, "The area they spread over."),
                   atLeast(field("width", FieldKind::Number, Json(100), "The area's width."), 0),
                   atLeast(field("height", FieldKind::Number, Json(100), "The area's height."), 0),
+                  choice("scope", {"graph", "line", "unit", "element"},
+                         "One layout for the whole run, per Line, per unit (the same across repeats and frames) or per piece.",
+                         "element"),
                   field("seed", FieldKind::Integer, Json(0), "Added to the graph's seed.")}});
     c.push_back({"units.highlights", "units",
                  "Each syllable or character once per highlight, as the templater's multi gives it: the "
@@ -171,6 +207,18 @@ std::vector<NodeSpec> makeCatalogue()
                   port("style_alignment", Number), port("style_primary", Colour), port("style_secondary", Colour),
                   port("style_outline_colour", Colour), port("style_back", Colour), port("line_alignment", Number)},
                  {}});
+    c.push_back({"units.source_tags", "units",
+                 "The unit's values from the source line's override tags, falling back to its Style.",
+                 {},
+                 {port("position", Point),      port("origin", Point),
+                  port("primary", Colour),      port("secondary", Colour),
+                  port("outline", Colour),      port("back", Colour),
+                  port("primary_alpha", Alpha), port("secondary_alpha", Alpha),
+                  port("outline_alpha", Alpha), port("back_alpha", Alpha),
+                  port("size", Number),         port("scale_x", Number),
+                  port("scale_y", Number),      port("rotation", Number),
+                  port("alignment", Number),    port("has_position", Bool)},
+                 {}});
 
     c.push_back({"values.number", "values", "A number.", {}, {port("value", Number)},
                  {field("value", FieldKind::Number, Json(0), "The number.")}});
@@ -192,15 +240,20 @@ std::vector<NodeSpec> makeCatalogue()
     c.push_back(std::move(chooseSpec));
 
     c.push_back({"math.calculate", "math",
-                 "Arithmetic in doubles, as Lua does it. modulo is a - floor(a/b)*b; round is floor(a + 0.5); "
-                 "sine and cosine take a in degrees and round to millionths. One-input operations use a.",
-                 {port("a", Number), port("b", Number)},
+                 "Works out a number from its inputs. Op picks how.",
+                 {port("a", Number), port("b", Number), port("c", Number), port("d", Number), port("e", Number),
+                  port("p", Point), port("q", Point)},
                  {port("result", Number)},
-                 {choice("op", {"add", "subtract", "multiply", "divide", "modulo", "power", "minimum", "maximum",
-                                "floor", "ceil", "round", "absolute", "negate", "sine", "cosine"},
-                         "The operation."),
-                  field("a", FieldKind::Number, Json(0), "The first operand."),
-                  field("b", FieldKind::Number, Json(0), "The second operand.")}});
+                 {choice("op", calculateOperations(), "The operation."),
+                  when(field("a", FieldKind::Number, Json(0), "The first operand."), "op", opsReading("a")),
+                  when(field("b", FieldKind::Number, Json(0), "The second operand."), "op", opsReading("b")),
+                  when(field("c", FieldKind::Number, Json(0), "The third operand."), "op", opsReading("c")),
+                  when(field("d", FieldKind::Number, Json(0), "The fourth operand."), "op", opsReading("d")),
+                  when(field("e", FieldKind::Number, Json(0), "The fifth operand."), "op", opsReading("e")),
+                  when(field("p", FieldKind::Point, Json::array({Json(0), Json(0)}), "The first point."), "op", opsReading("p")),
+                  when(field("q", FieldKind::Point, Json::array({Json(0), Json(0)}), "The second point."), "op", opsReading("q")),
+                  when(choice("ease", {"linear", "in", "out", "in_out"}, "The easing (quadratic), for ease."), "op",
+                       opsReading("ease"))}});
     c.push_back({"math.compare", "math", "Whether a stands in that relation to b.",
                  {port("a", Number), port("b", Number)},
                  {port("result", Bool)},
@@ -223,8 +276,9 @@ std::vector<NodeSpec> makeCatalogue()
                  {field("min", FieldKind::Number, Json(0), "The smallest value."),
                   field("max", FieldKind::Number, Json(1), "The largest value."),
                   atLeast(field("step", FieldKind::Number, Json(0), "0: any value."), 0),
-                  choice("scope", {"element", "unit", "line"},
-                         "One number per output Line, per unit (the same across repeats and frames) or per Line."),
+                  choice("scope", {"graph", "line", "unit", "element"},
+                         "One number for the whole run, per Line, per unit (the same across repeats and frames) or per piece.",
+                         "element"),
                   field("seed", FieldKind::Integer, Json(0), "Added to the graph's seed.")}});
 
     c.push_back({"time.retime", "time",
@@ -246,28 +300,60 @@ std::vector<NodeSpec> makeCatalogue()
                   field("step", FieldKind::Time, Json(0), "The time between places.")}});
 
     c.push_back({"tags.tag", "tags",
-                 "One override tag after `before`. pos and org take point, clip and iclip take point and point2 "
-                 "(or drawing), colours take colour, alpha tags take alpha, fn and r take text, raw writes text "
-                 "as it is, and the others take value.",
+                 "One override tag after Before. Pick a tag; its value fields follow.",
                  {port("before", Tags), port("value", Number), port("point", Point), port("point2", Point),
                   port("colour", Colour), port("alpha", Alpha), port("drawing", Drawing), port("text", Text)},
                  {port("tags", Tags)},
-                 {{"tag", FieldKind::Choice, Json("an"), "The tag, without its backslash.", kTagNames, std::nullopt,
+                 {{"tag", FieldKind::Choice, Json("an"), "The tag, without its backslash.", nodeTagNames(), std::nullopt,
                    std::nullopt},
                   field("value", FieldKind::Number, Json(0), "Its number."),
                   field("point", FieldKind::Point, Json::array({Json(0), Json(0)}), "Its point, as [x, y]."),
                   field("point2", FieldKind::Point, Json::array({Json(0), Json(0)}), "Its second point."),
                   field("colour", FieldKind::Colour, Json("#FFFFFF"), "Its colour, as #RRGGBB."),
                   field("alpha", FieldKind::Alpha, Json(0), "Its alpha, 0 (opaque) to 255."),
-                  field("text", FieldKind::Text, Json(""), "Its text.")}});
-    c.push_back({"tags.move", "tags", "\\move after `before`, with its times when timed.",
-                 {port("before", Tags), port("from", Point), port("to", Point), port("t1", Time), port("t2", Time)},
+                  field("text", FieldKind::Text, Json(""), "Its text."),
+                  field("drawing", FieldKind::Text, Json(""), "Vector drawing commands for clip or iclip."),
+                  field("fade", FieldKind::List, nodeTagDefaultValue("fade"),
+                        "Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).")}});
+    NodeSpec tagsSpec{"tags.tags", "tags",
+                      "Several override tags after Before, in order. Each row holds a tag and its constant value, "
+                      "and any row can be shown as an input port named after the tag.",
+                      {port("before", Tags)},
+                      {port("tags", Tags)},
+                      {field("tags", FieldKind::List, Json::array(),
+                             "The tag rows, each a tag, its value and an optional input flag.")}};
+    tagsSpec.dynamicPorts = true;
+    c.push_back(std::move(tagsSpec));
+    c.push_back({"tags.move", "tags",
+                 "\\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.",
+                 {port("before", Tags), port("from", Point), port("to", Point), port("t1", Time), port("t2", Time),
+                  port("rotation", Number), port("scale", Number)},
                  {port("tags", Tags)},
-                 {field("from", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it starts, as [x, y]."),
-                  field("to", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it ends."),
+                 {when(field("from", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it starts, as [x, y]."),
+                       "mode", {Json("line")}),
+                  when(field("to", FieldKind::Point, Json::array({Json(0), Json(0)}), "Where it ends."),
+                       "mode", {Json("line")}),
                   field("timed", FieldKind::Bool, Json(false), "Write t1 and t2."),
                   field("t1", FieldKind::Time, Json(0), "When it starts, from the Line's start."),
-                  field("t2", FieldKind::Time, Json(0), "When it ends.")}});
+                  field("t2", FieldKind::Time, Json(0), "When it ends."),
+                  field("relative", FieldKind::Bool, Json(false),
+                        "Read from and to as offsets from the unit's position, rotated and scaled."),
+                  when(in(field("rotation", FieldKind::Number, Json(0),
+                                "Degrees counter-clockwise to rotate the offsets."),
+                          "°"),
+                       "relative", {Json(true)}),
+                  when(in(field("scale", FieldKind::Number, Json(100), "Scale the offsets, in percent."), "%"),
+                       "relative", {Json(true)}),
+                  choice("mode", {"line", "pieces"},
+                         "Move the whole Line with \\move, or each piece inside a Build through its shadow."),
+                  when(field("path", FieldKind::Text, Json(""), "Points along the path, as x1, y1, x2, y2…"),
+                       "mode", {Json("pieces")}),
+                  when(field("path_expression", FieldKind::Text, Json(""),
+                             "Lua expression giving x, y from t (0 to 1), index, count and u."),
+                       "mode", {Json("pieces")}),
+                  when(choice("timing", {"by_length", "even"},
+                              "How steps share the piece's time: by distance or evenly."),
+                       "mode", {Json("pieces")})}});
     c.push_back({"tags.fade", "tags", "\\fad after `before`.",
                  {port("before", Tags), port("fade_in", Time), port("fade_out", Time)},
                  {port("tags", Tags)},
@@ -289,11 +375,17 @@ std::vector<NodeSpec> makeCatalogue()
                         "The stops, as #RRGGBB, at least one."),
                   field("progress", FieldKind::Number, Json(0), "How far along.")}});
     c.push_back({"audio.peaks", "audio",
-                 "The audio's level over the unit's span, or from start to end (absolute ms), read as the Hikari API's audio.peaks reads it. level is the loudest sample from 0 to 1; low and high are the lowest and highest from -1 to 1. Without audio it gives 0 and the graph shows a problem.",
+                 "How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from "
+                 "0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.",
                  {port("start", Time), port("end", Time)},
                  {port("level", Number), port("low", Number), port("high", Number)},
                  {field("start", FieldKind::Time, Json(), "The span's start; null: the unit's start."),
-                  field("end", FieldKind::Time, Json(), "The span's end; null: the unit's end.")}});
+                  field("end", FieldKind::Time, Json(), "The span's end; null: the unit's end."),
+                  atLeast(field("smoothing", FieldKind::Time, Json(0),
+                                "The window, in ms, the level is averaged over; 0: no smoothing."),
+                          0),
+                  choice("anchor", {"span", "start", "middle", "end"},
+                         "Whether to read the whole span or a moment in it.")}});
     c.push_back({"drawings.shape", "drawings", "A vector drawing.", {}, {port("drawing", Drawing)},
                  {field("shape", FieldKind::Text, Json("m 0 0 l 10 0 10 10 0 10"), "The drawing commands."),
                   atLeast(field("scale", FieldKind::Integer, Json(1), "The \\p scale."), 1)}});
@@ -317,6 +409,17 @@ std::vector<NodeSpec> makeCatalogue()
                  {port("text", Text)},
                  {choice("unit_text", {"stripped", "raw", "none"},
                          "The unit's text while no text is wired: without tags, with them, or none.")}});
+    c.push_back({"output.build", "output",
+                 "Gathers pieces into one Line, spanning from the earliest piece start to the latest piece end. "
+                 "Unwired piece text uses the Emit's unit text.",
+                 {port("units", Units), port("tags", Tags), port("text", Text), port("drawing", Drawing)},
+                 {port("units", Units), port("piece_start", Time), port("piece_end", Time)},
+                 {choice("per", {"line", "unit"},
+                         "What one built Line holds: every piece from the source Line, or one unit's pieces."),
+                  choice("scope", {"graph", "line", "unit", "element"},
+                         "What \"Each piece\" means for Random and Particles under this Build.",
+                         "element"),
+                  field("seed", FieldKind::Integer, Json(0), "Added to the graph's seed for nodes under this Build.")}});
     c.push_back({"output.emit", "output",
                  "One Line per unit: the source Line with these times, Layer, tags and text (or drawing), Effect "
                  "\"fx <graph name>\". Unwired times are the source Line's. Lines come in the templater's order: "
@@ -473,6 +576,8 @@ PluginNodes &pluginRegistry()
 
 constexpr std::string_view kPluginPrefix = "plugin:";
 
+thread_local const std::map<std::string, const PluginNode *, std::less<>> *t_held = nullptr;
+
 }
 
 std::string pluginNodeType(std::string_view plugin, std::string_view node)
@@ -515,8 +620,27 @@ std::vector<PluginNode> pluginNodes()
     return out;
 }
 
+PluginNodesHeld::PluginNodesHeld() : m_outer(t_held)
+{
+    if (!m_outer) {
+        PluginNodes &r = pluginRegistry();
+        const std::lock_guard lock(r.mutex);
+        m_byType = r.byType;
+    }
+    t_held = m_outer ? m_outer : &m_byType;
+}
+
+PluginNodesHeld::~PluginNodesHeld()
+{
+    t_held = m_outer;
+}
+
 const PluginNode *pluginNode(std::string_view type)
 {
+    if (t_held) {
+        const auto it = t_held->find(type);
+        return it == t_held->end() ? nullptr : it->second;
+    }
     PluginNodes &r = pluginRegistry();
     const std::lock_guard lock(r.mutex);
     const auto it = r.byType.find(type);

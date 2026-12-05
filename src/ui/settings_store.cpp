@@ -173,10 +173,9 @@ void SettingsStore::resetAll()
     sync();
 }
 
-void SettingsStore::sync()
+bool SettingsStore::sync()
 {
-    if (m_files)
-        m_files->flush();
+    return !m_files || m_files->flush();
 }
 
 std::vector<application::FileProblem> SettingsStore::problems() const

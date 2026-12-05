@@ -7,6 +7,7 @@
 import json
 import math
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -96,8 +97,8 @@ def letters(text, x, y):
 def page(cut=False):
     """A sheet with a folded corner; cut leaves the lower right for a badge."""
     if cut:
-        return stroke("M8.5 14.5h-5V1.5h6l3 3v4") + stroke("M9.5 1.5v3h3")
-    return stroke("M12.5 14.5h-9V1.5h6l3 3z") + stroke("M9.5 1.5v3h3")
+        return stroke("M8.5 14.5h-3a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h4l3 3v4") + stroke("M9.5 1.5v3h3")
+    return stroke("M9.5 1.5h-4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2v-8z") + stroke("M9.5 1.5v3h3")
 
 
 def floppy(cut=False):
@@ -209,9 +210,11 @@ def waveform(x=1.5, top=4.5, bottom=11.5):
     return stroke("".join(d))
 
 
-RELOAD_CW = stroke("M13.5 8a5.5 5.5 0 1 1-5.5-5.5") + solid("M8 1l2.5 1.5L8 4z")
-RELOAD_CCW = stroke("M2.5 8a5.5 5.5 0 1 0 5.5-5.5") + solid("M8 1L5.5 2.5 8 4z")
-RELOAD_BADGE = accent(stroke("M14.25 12.75a2.25 2.25 0 1 1-2.25-2.25"), solid("M12 9.5l1.75 1L12 11.5z"))
+RELOAD_CW = stroke("M13.5 8a5.5 5.5 0 1 1-5.5-5.5") + stroke("M6.5 1L8 2.5 6.5 4")
+RELOAD_CCW = stroke("M2.5 8a5.5 5.5 0 1 0 5.5-5.5") + stroke("M9.5 1L8 2.5 9.5 4")
+RELOAD_BADGE = accent(stroke("M14 13a2 2 0 1 1-2-2"), stroke("M11 10l1 1-1 1"))
+REPEAT_BADGE = accent(stroke("M14.5 11.75a1.25 1.25 0 0 0-1.25-1.25H10"), stroke("M11 9.5l-1 1 1 1"),
+                      stroke("M9.5 13a1.25 1.25 0 0 0 1.25 1.25H14"), stroke("M13 13.25l1 1-1 1"))
 
 
 def triangle(x, y, w, h, right=True):
@@ -709,8 +712,8 @@ icon("import", "Load", [], [LISTS, "settings-dialog"],
 icon("clear", "Clear", [], [LISTS, VISUAL, GRIDMENU, AUTOPANEL],
      stroke("M9 2l5 5-6.5 6.5-5-5z") + accent(stroke("M5.5 5.5l5 5")) + stroke("M7.5 13.5h6"))
 icon("refresh", "Refresh", [], ["font-catalog", AUTOPANEL, "explorer"],
-     stroke("M2.5 8a5.5 5.5 0 0 1 9.25-3.75") + solid("M12.75 3.25L13 5.5l-2.25-.25z")
-     + stroke("M13.5 8a5.5 5.5 0 0 1-9.25 3.75") + solid("M3.25 12.75L3 10.5l2.25.25z"))
+     stroke("M2.5 8a5.5 5.5 0 0 1 9.25-3.75") + stroke("M11.75 2.25v2h-2")
+     + stroke("M13.5 8a5.5 5.5 0 0 1-9.25 3.75") + stroke("M4.25 13.75v-2h2"))
 icon("filter", "Filter", [], [GRIDMENU, "font-catalog"], stroke("M1.5 2.5h13L9.5 8.5V13l-3 1.5v-6z"))
 icon("edit-copy", "Copy", [], [GRIDMENU, TEXTMENU],
      stroke("M5.5 4.5v-2a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-2") + rect(2.5, 4.5, 8, 10, 1))
@@ -821,8 +824,7 @@ icon("session-save", "Save session to file", [], [FILE],
 icon("rerun-macro", "Rerun last macro", [], [AUTO],
      SCRIPT_CUT + RELOAD_BADGE)
 icon("repeat-run", "Repeat last run", [], [AUTO, AUTOPANEL],
-     SCRIPT_CUT + accent(stroke("M9.5 11.5v-.5A1.5 1.5 0 0 1 11 9.5h3.5"), stroke("M13.5 8.5l1 1-1 1"),
-                         stroke("M14.5 12.5v.5A1.5 1.5 0 0 1 13 14.5H9.5"), stroke("M10.5 13.5l-1 1 1 1")))
+     SCRIPT_CUT + REPEAT_BADGE)
 icon("automation-manager", "Show panel", [], [AUTO],
      stroke("M4.5 3.5v-2h6l3 3v8h-2") + stroke("M10.5 14.5h-9v-10h6l3 3z")
      + accent(stroke("M5 9L3.75 10.25 5 11.5M7 9l1.25 1.25L7 11.5")))
@@ -971,17 +973,10 @@ icon("compare-off", "Turn off comparison", [], [TABMENU],
 icon("language", "Language", [], ["settings-dialog"],
      circle(8, 8, 6.5) + stroke("M8 1.5c-2 1.75-3 4-3 6.5s1 4.75 3 6.5c2-1.75 3-4 3-6.5s-1-4.75-3-6.5z")
      + accent(stroke("M1.5 8h13")))
-icon("ui-font", "Program font", [], ["settings-dialog"],
-     stroke("M1.5 13.5L5 2.5h1l3.5 11M3 9.5h5") + accent(circle(11.5, 11.5, 2), stroke("M13.5 9.5v4")))
 icon("video-seek", "Video seeking method", [], ["settings-dialog"],
      stroke("M1.5 12.5h13") + stroke("M2.5 7.5h5M5.5 5.5l2 2-2 2") + accent(stroke("M10.5 4.5v8"), solid("M9 2.5h3l-1.5 2z")))
 icon("theme", "Theme", [], ["settings-dialog"],
      stroke("M13.5 10A6 6 0 1 1 6 2.5a5 5 0 0 0 7.5 7.5z") + accent(stroke("M11.5 1.5v2M10.5 2.5h2")))
-icon("accent-colour", "Accent color", [], ["settings-dialog"],
-     stroke("M8 1.5c2.5 3.5 5 6 5 8.5a5 5 0 0 1-10 0C3 7.5 5.5 5 8 1.5z") + accent(fill("M4.5 10a3.5 3.5 0 0 0 7 0z")))
-icon("ui-colours", "UI colors", [], ["settings-dialog"],
-     rect(1.5, 2.5, 4, 4, 0.5) + rect(1.5, 9.5, 4, 4, 0.5) + stroke("M8 4.5h6.5M8 11.5h6.5")
-     + accent(frect(2, 3, 3, 3), frect(2, 10, 3, 3)), mirror=True)
 icon("restore-default", "Restore default", [], ["kanji-timer", "settings-dialog"],
      RELOAD_CCW + accent(dot(8, 8, 1.5)), mirror=True)
 icon("settings-grid", "Subtitle grid", [], ["settings-dialog"],
@@ -1065,8 +1060,6 @@ icon("end-later-shift-following", "Lengthen and shift what follows", [], [TIMING
      rect(1.5, 8.5, 5, 5, 1) + rect(10.5, 8.5, 4, 5, 1) + accent(stroke("M3.5 4.5h9M11 3l1.5 1.5L11 6")))
 icon("end-earlier-shift-following", "Shorten and shift what follows", [], [TIMING],
      rect(1.5, 8.5, 5, 5, 1) + rect(10.5, 8.5, 4, 5, 1) + accent(stroke("M12.5 4.5h-9M5 3L3.5 4.5 5 6")))
-icon("preview-text", "Preview text", [], ["settings-dialog"],
-     rect(1.5, 2.5, 13, 11, 1) + accent(letters("T", 4, 6)) + stroke("M9.5 6.5h2.5M9.5 9.5h2.5"), mirror=True)
 icon("resolution-from-video", "Use video resolution", [], ["script-properties", "script-resolution"],
      video_film() + accent(stroke("M14.5 10v4.5H10M14.5 14.5l-4-4")))
 icon("select-all", "Select all", [], ["choose-styles", "columns", SEARCH, "settings-import"],
@@ -1223,8 +1216,6 @@ def grad_handle(x1, y1, x2, y2):
 
 GRAD_FRAME = rect(1.5, 2.5, 13, 11, 1)
 DOWNLOAD_BADGE = accent(stroke("M12 9.5v3.5M10.25 11.25L12 13l1.75-1.75M9.5 14.5h5"))
-REPEAT_BADGE = accent(stroke("M9.5 11.5v-.5A1.5 1.5 0 0 1 11 9.5h3.5"), stroke("M13.5 8.5l1 1-1 1"),
-                      stroke("M14.5 12.5v.5A1.5 1.5 0 0 1 13 14.5H9.5"), stroke("M10.5 13.5l-1 1 1 1"))
 MINUS_BADGE = stroke("M9.5 12.5h5")
 BREAK_MARK = "M11.5 5.5v3h-6M7 7l-1.5 1.5L7 10"
 LAYERS_TOP = solid("M8 1.5l6.5 3.5L8 8.5 1.5 5z")
@@ -1487,17 +1478,549 @@ NOT_REPLACED = {
 }
 
 
+def node(cx, cy):
+    return circle(cx, cy, 1.75)
+
+
+TRAY = stroke("M1.5 9.5v3a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-3") + stroke("M1.5 9.5h3.5l1 1.5h4l1-1.5h3.5")
+RING = circle(8, 8, 6.5)
+MUX_BOX = rect(7.5, 3.5, 7, 9, 1)
+MUX_LANES = accent(stroke("M1.5 5.5h3.5l2.5 1.5M1.5 8h6M1.5 10.5h3.5l2.5-1.5"))
+SCM, MUXCARD, HSSCARD, NODECARD = "#1562", "#1572", "#859", "#1436"
+SCM_PANEL = "source-control-panel"
+
+
+def scalloped(cx, cy, ro, ri, points):
+    pts = []
+    for k in range(points * 2):
+        a = math.pi * k / points - math.pi / 2
+        r = ro if k % 2 == 0 else ri
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return stroke("M" + " ".join("%s %s" % (q(x), q(y)) for x, y in pts) + "z")
+
+
+icon("source-control", "Source control", [], ["side-bar", "settings-dialog"],
+     node(4.5, 3) + node(4.5, 13) + stroke("M4.5 4.75v6.5")
+     + accent(node(11.5, 3), stroke("M11.5 4.75v1.25a3.5 3.5 0 0 1-3.5 3.5H6.5a2 2 0 0 0-2 2")))
+icon("branch", "Branch", [], ["status-bar", "source-control-panel"],
+     stroke("M4.5 1.5v13") + accent(stroke("M4.5 12.5a4 4 0 0 1 4-4h0a3.5 3.5 0 0 0 3.5-3.5V4.75"), node(12, 3)))
+icon("git-commit", "Commit", [], ["source-control-panel"], stroke("M1.5 8h4M10.5 8h4") + accent(circle(8, 8, 2.5)))
+icon("push", "Push", [], ["source-control-panel"],
+     circle(8, 12, 2) + accent(stroke("M8 8.75V2M5.5 4.5L8 2l2.5 2.5")))
+icon("pull", "Pull", [], ["source-control-panel"],
+     circle(8, 12, 2) + accent(stroke("M8 2v6.75M5.5 6.25L8 8.75l2.5-2.5")))
+icon("sync", "Syncing", [], ["status-bar"],
+     stroke("M5 13.5V2.5M2.5 5L5 2.5 7.5 5") + accent(stroke("M11 2.5v11M8.5 11l2.5 2.5 2.5-2.5")))
+icon("stash", "Stash", [], ["source-control-panel"], TRAY + accent(circle(8, 5, 2.25)))
+icon("merge", "Merge", [], ["source-control-panel", "pull-request-tab"],
+     node(4.5, 3) + node(8, 13) + stroke("M4.5 4.75v.5a3.5 3.5 0 0 0 3.5 3.5v2.5")
+     + accent(node(11.5, 3), stroke("M11.5 4.75v.5A3.5 3.5 0 0 1 8 8.75")))
+icon("merge-conflict", "Merge conflict", [], ["source-control-panel", "merge-tab"],
+     node(4.5, 3) + node(11.5, 3) + stroke("M4.5 4.75L7.25 8.5M11.5 4.75L8.75 8.5")
+     + accent(stroke("M6 10.5l4 4M10 10.5l-4 4")))
+icon("pull-request", "Pull request", [], ["side-bar", "pull-request-tab"],
+     node(4, 3) + node(4, 13) + stroke("M4 4.75v6.5") + node(12, 13)
+     + accent(stroke("M12 11.25V6a2 2 0 0 0-2-2H7.5M9 2.5L7.5 4 9 5.5")))
+icon("review-comment", "Review comment", [], ["grid-row-marks", "pull-request-tab"],
+     stroke("M3.5 2.5h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7l-3 3v-3h-.5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z")
+     + accent(stroke("M4.5 5.5h7M4.5 8.5h4")))
+icon("check-passed", "Check passed", [], ["pull-request-panel", "status-bar"],
+     RING + accent(stroke("M5 8.25l2 2 4-4.25")))
+icon("check-failed", "Check failed", [], ["pull-request-panel", "status-bar"],
+     RING + accent(stroke("M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5")))
+icon("verified", "Verified", [], ["source-control-panel", "pull-request-panel"],
+     scalloped(8, 8, 6.75, 5.25, 8) + accent(stroke("M5.5 8.25l1.75 1.75L10.75 6.5")))
+icon("account", "Account", [], ["settings-dialog"],
+     RING + circle(8, 6.5, 2.25) + stroke("M4.25 12.75a4.5 4.5 0 0 1 7.5 0"))
+REPO_CUT = stroke("M8.5 13.5h-5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v5") + stroke("M1.5 5h13M6.5 8h3")
+CHANGES = stroke("M5.5 11.5h4") + accent(stroke("M7.5 4.5v4M5.5 6.5h4"))
+BUBBLE_CUT = stroke("M8.5 10.5H6l-2.5 2.5v-2.5h-.5a1.5 1.5 0 0 1-1.5-1.5v-5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v3.5")
+PR_LEFT = node(4, 3) + node(4, 13) + stroke("M4 4.75v6.5")
+RECIPE_CUT = page(True) + stroke("M5.5 6h4M5.5 8.5h2.5")
+
+icon("fetch", "Fetch", [], ["status-bar", SCM_PANEL],
+     stroke("M8.75 10.25a2 2 0 0 1 1 1M9.75 12.75a2 2 0 0 1-1 1M7.25 13.75a2 2 0 0 1-1-1M6.25 11.25a2 2 0 0 1 1-1")
+     + accent(stroke("M8 2v5.5M5.5 5l2.5 2.5L10.5 5")))
+icon("stage", "Stage", [], [SCM_PANEL, "changes-tab"], rect(1.5, 1.5, 13, 13, 1) + accent(stroke("M8 5v6M5 8h6")))
+icon("unstage", "Unstage", [], [SCM_PANEL, "changes-tab"], rect(1.5, 1.5, 13, 13, 1) + accent(stroke("M5 8h6")))
+icon("changes", "Open changes", [], [SCM_PANEL], page() + CHANGES)
+icon("discard", "Discard changes…", [], [SCM_PANEL, "changes-tab"], page(True) + CHANGES + cross_badge())
+icon("change-previous", "Previous change", [], ["changes-tab", "merge-tab", GRIDMENU],
+     stroke("M1.5 2.5h6M1.5 13.5h6") + rect(1.5, 6, 6, 4, 0.5) + accent(stroke("M11.5 13.5v-11M9.5 4.5l2-2 2 2")))
+icon("change-next", "Next change", [], ["changes-tab", "merge-tab", GRIDMENU],
+     stroke("M1.5 2.5h6M1.5 13.5h6") + rect(1.5, 6, 6, 4, 0.5) + accent(stroke("M11.5 2.5v11M9.5 11.5l2 2 2-2")))
+icon("line-history", "Line history…", [], [GRIDMENU],
+     stroke("M1.5 3.5h13M1.5 7h13M1.5 10.5h6M1.5 14h6") + clock_badge())
+icon("merge-abort", "Abort merge", [], [SCM_PANEL],
+     node(3.5, 3) + node(9.5, 3) + stroke("M3.5 4.75v.25a3 3 0 0 0 3 3 3 3 0 0 0 3-3v-.25M6.5 8v5.5") + cross_badge())
+icon("clone-repository", "Clone repository…", [], [FILE, "home", SCM_PANEL], REPO_CUT + DOWNLOAD_BADGE)
+icon("repository-new", "Start a repository", [], [SCM_PANEL], REPO_CUT + plus_badge())
+icon("publish", "Publish to…", [], [SCM_PANEL], REPO_CUT + UP_BADGE)
+icon("pull-request-new", "Create pull request…", [], ["pull-request-panel"],
+     PR_LEFT + accent(stroke("M11 8V6a2 2 0 0 0-2-2H6.5M8 2.5L6.5 4 8 5.5")) + plus_badge())
+icon("pull-request-draft", "Draft pull request", [], ["pull-request-panel", "pull-request-tab"],
+     PR_LEFT + circle(12, 13, 1.75) + accent(stroke("M12 4v.5M12 6.75v.5M12 9.5v.5")))
+icon("pull-request-merged", "Merged pull request", [], ["pull-request-panel", "pull-request-tab"],
+     PR_LEFT + accent(stroke("M4 4.75a4.25 4.25 0 0 0 4.25 4.25h2"), node(12, 9)))
+icon("pull-request-closed", "Closed pull request", [], ["pull-request-panel", "pull-request-tab"],
+     PR_LEFT + node(12, 13) + stroke("M12 11.25V8") + accent(stroke("M10.5 2.5l3 3M13.5 2.5l-3 3")))
+icon("review-approved", "Approved", [], ["pull-request-tab", "pull-request-panel"],
+     BUBBLE_CUT + accent(stroke("M9.5 12.25l1.75 1.75 3.25-3.5")))
+icon("review-changes-requested", "Changes requested", [], ["pull-request-tab", "pull-request-panel"],
+     BUBBLE_CUT + accent(stroke("M12 9v3.5M10.25 10.75h3.5M10.25 14.5h3.5")))
+icon("commit-push", "Commit and push", [], [SCM_PANEL],
+     stroke("M1.5 10h1.5M8 10h.5") + circle(5.5, 10, 2.5) + accent(stroke("M12.5 14.5v-12M10.5 4.5l2-2 2 2")))
+icon("commit-amend", "Amend last commit", [], [SCM_PANEL],
+     stroke("M1.5 6h1.5M8 6h6.5") + circle(5.5, 6, 2.5) + accent(stroke("M9.5 14.5l.5-2 3.5-3.5 1.5 1.5-3.5 3.5z")))
+icon("stash-apply", "Apply stash", [], [SCM_PANEL], TRAY + accent(stroke("M8 8V2.5M6 4.5l2-2 2 2")))
+icon("stash-pop", "Pop stash", [], [SCM_PANEL], TRAY + accent(stroke("M8 9V5.5M6 7.5l2-2 2 2"), circle(8, 2.75, 1.25)))
+icon("mux-all", "Mux all episodes", [], ["mux-queue-panel"],
+     stroke("M9.5 3.5h3a2 2 0 0 1 2 2v6.5") + rect(7.5, 5.5, 5, 9, 1)
+     + accent(stroke("M1.5 7.5h2.5l2.5 1.5M1.5 10h5M1.5 12.5h2.5l2.5-1.5")))
+icon("mux-changed", "Mux changed episodes", [], ["mux-queue-panel"], MUX_BOX + MUX_LANES + accent(dot(11, 8, 1.5)))
+icon("mux-import-mtx", "Import MKVToolNix settings…", [], ["mux-window"], RECIPE_CUT + DOWNLOAD_BADGE)
+icon("mux-recipe-export", "Export recipe…", [], ["mux-window"],
+     RECIPE_CUT + accent(stroke("M9.5 12h5M12.5 10l2 2-2 2")))
+icon("mux-template-save", "Save as template…", [], ["mux-window"], floppy(True) + plus_badge())
+icon("append-files", "Append files…", [], ["mux-window"],
+     rect(1.5, 3.5, 6, 9, 1) + stroke("M9.5 3.5h1M13 3.5h.5a1 1 0 0 1 1 1v.5M14.5 11v.5a1 1 0 0 1-1 1H13M10.5 12.5h-1")
+     + accent(stroke("M12 6v4M10 8h4")))
+icon("node-disconnect", "Disconnect", [], ["node-editor"],
+     circle(3, 8, 1.5) + circle(13, 8, 1.5) + stroke("M4.5 8h2M9.5 8h2") + accent(stroke("M7.75 5.5l-1 5M9.25 5.5l-1 5")))
+icon("mux", "Mux to MKV", [], [FILE], MUX_BOX + MUX_LANES)
+icon("mux-queue", "Mux queue", [], ["side-bar"],
+     rect(7.5, 1.5, 7, 7, 1) + accent(stroke("M1.5 3.5h3.5l2.5 1.5M1.5 6.5h3.5l2.5-1.5")) + stroke("M1.5 11.5h13M1.5 14.5h13"))
+icon("chapter-add", "Add chapter here", [], [VIDEO, "chapters-panel"],
+     stroke("M1.5 13.5h7M3.5 13.5v-2") + accent(stroke("M6.5 13.5v-10h5l-1.5 2 1.5 2h-5"), stroke("M12.5 9.5v5M10 12h5")))
+icon("bake", "Bake", [], ["grid-menu", "bake-bar"],
+     stroke("M2.5 2.5h1M6 2.5h1M9.5 2.5h1M13 2.5h.5M2.5 5.5h1M6 5.5h1M9.5 5.5h1M13 5.5h.5")
+     + accent(stroke("M8 7.5v2.5M6.25 8.5L8 10.25 9.75 8.5")) + rect(1.5, 11.5, 13, 3, 1))
+icon("convert-to-hss", "Convert to .hss", [], ["convert-bar"],
+     page(True) + stroke("M5.5 6h4M5.5 8.5h2") + accent(stroke("M11 9.5H9.5v5H11M13 9.5h1.5v5H13")))
+icon("node-frame", "Frame", [], ["node-editor"],
+     rect(1.5, 1.5, 13, 13, 1) + stroke("M1.5 4.5h13") + accent(rect(3.5, 7, 4, 3, 0.5), rect(8.5, 9.5, 4, 3, 0.5), stroke("M7.5 8.5h.5a.5 .5 0 0 1 .5 .5v2")))
+icon("node-reroute", "Reroute point", [], ["node-editor"],
+     stroke("M1.5 12.5h1.5A3 3 0 0 0 6 9.5v-.25M10 6.75V6.5a3 3 0 0 1 3-3h1.5") + accent(circle(8, 8, 2)))
+icon("node-group", "Group", [], ["node-editor"],
+     rect(2.5, 2.5, 11, 11, 1) + dot(1.75, 8, 1) + dot(14.25, 8, 1)
+     + accent(rect(4.5, 5, 3, 3, 0.5), rect(8.5, 8, 3, 3, 0.5), stroke("M7.5 6.5h1v3")))
+
+
 PENDING = {}
 for card, roles in {
     "AI24 #744": ["update"],
     "PL7 #419": ["plugin-sandbox"],
     "AU6 #845": ["clip-to-shape", "shape-to-clip", "shape-merge"],
+    "#1562": ["source-control", "branch", "git-commit", "push", "pull", "sync", "stash", "merge", "merge-conflict",
+              "pull-request", "review-comment", "check-passed", "check-failed", "verified",
+              "account", "fetch", "stage", "unstage", "changes", "discard", "change-previous", "change-next",
+              "line-history", "merge-abort", "clone-repository", "repository-new", "publish", "pull-request-new",
+              "pull-request-draft", "pull-request-merged", "pull-request-closed", "review-approved",
+              "review-changes-requested", "commit-push", "commit-amend", "stash-apply", "stash-pop"],
+    "#1572": ["mux", "mux-queue", "chapter-add", "mux-all", "mux-changed", "mux-import-mtx", "mux-recipe-export",
+              "mux-template-save", "append-files"],
+    "#859": ["bake", "convert-to-hss"],
+    "#1436": ["node-group"],
 }.items():
     for role in roles:
         PENDING[role] = card
 
 
+FRAME_RADIUS = 2
+FRAME_RADIUS_SMALL = 1.5
+SHARP_ROLES = {
+    "shape-unite", "shape-subtract", "shape-intersect", "shape-exclude", "shape-offset", "shape-merge", "shape-to-clip",
+    "clip-to-shape", "gradient-rotated", "gradient-skew", "gradient-vector", "gradient-clip-edge",
+}
+
+_TOKEN = re.compile(r"[MmLlHhVvAaQqCcSsTtZz]|-?(?:\d+\.?\d*|\.\d+)")
+_ARITY = {"M": 2, "L": 2, "H": 1, "V": 1, "A": 7, "Q": 4, "C": 6, "S": 4, "T": 2, "Z": 0}
+
+
+def _segments(d):
+    """Absolute subpaths: lists of (command, end point, extra numbers); arcs keep their flags."""
+    tokens = _TOKEN.findall(d)
+    subpaths, cur, pos, start, cmd, i = [], None, (0.0, 0.0), (0.0, 0.0), None, 0
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            if cmd in "Zz":
+                cur.append(("Z", start, ()))
+                pos = start
+                continue
+        up = cmd.upper()
+        rel = cmd.islower()
+        nums = [float(t) for t in tokens[i:i + _ARITY[up]]]
+        i += _ARITY[up]
+        ox, oy = pos if rel else (0.0, 0.0)
+        if up == "M":
+            pos = (nums[0] + ox, nums[1] + oy)
+            start = pos
+            cur = [("M", pos, ())]
+            subpaths.append(cur)
+            cmd = "l" if rel else "L"
+            continue
+        if up == "H":
+            pos = (nums[0] + (pos[0] if rel else 0.0), pos[1])
+            cur.append(("L", pos, ()))
+        elif up == "V":
+            pos = (pos[0], nums[0] + (pos[1] if rel else 0.0))
+            cur.append(("L", pos, ()))
+        elif up == "L" or up == "T":
+            pos = (nums[0] + ox, nums[1] + oy)
+            cur.append((up, pos, ()))
+        elif up == "A":
+            pos = (nums[5] + ox, nums[6] + oy)
+            cur.append(("A", pos, tuple(nums[:5])))
+        else:
+            pts = [(nums[k] + ox, nums[k + 1] + oy) for k in range(0, len(nums), 2)]
+            pos = pts[-1]
+            cur.append((up, pos, tuple(c for p in pts[:-1] for c in p)))
+    return subpaths
+
+
+def _axis(u):
+    return abs(u[0]) < 1e-6 or abs(u[1]) < 1e-6
+
+
+def _unit(a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = math.hypot(dx, dy) or 1e-9
+    return (dx / n, dy / n), n
+
+
+def _round_subpath(seg):
+    """Frames' right-angle corners take FRAME_RADIUS; an existing radius-1 corner grows to it."""
+    closed = seg[-1][0] == "Z"
+    pts = [s[1] for s in seg]
+    kinds = [s[0] for s in seg]
+    if closed:
+        kinds[-1] = "L"
+    out = list(seg)
+    changed = False
+    n = len(seg)
+
+    def straight(k):
+        return 0 < k < n and kinds[k] == "L"
+
+    def after(k):
+        """The straight segment after point k, wrapping to the first one at a closed path's end."""
+        if k + 1 < n and kinds[k + 1] == "L" and pts[k + 1] != pts[k]:
+            return pts[k + 1], False
+        if closed and k + 1 == n - 1 and pts[k + 1] == pts[k] and n > 2 and kinds[1] == "L":
+            return pts[1], True
+        return None, False
+
+    k = 1
+    while k < n:
+        corner = None
+        nxt, wraps = after(k)
+        if (kinds[k] == "A" and abs(seg[k][2][0] - 1) < 1e-9 and straight(k - 1) and nxt is not None
+                and pts[k - 1] != pts[k - 2]):
+            a0, a1 = pts[k - 1], pts[k]
+            (u1, l1) = _unit(pts[k - 2], a0)
+            (u2, l2) = _unit(a1, nxt)
+            if abs(u1[0] * u2[0] + u1[1] * u2[1]) < 1e-6 and _axis(u1) and _axis(u2):
+                vertex = (a0[0] + u1[0], a0[1] + u1[1])
+                corner = (k - 1, vertex, u1, u2, l1 + 1, l2 + 1, k)
+        elif straight(k) and nxt is not None and not wraps and pts[k] != pts[k - 1]:
+            (u1, l1) = _unit(pts[k - 1], pts[k])
+            (u2, l2) = _unit(pts[k], nxt)
+            if abs(u1[0] * u2[0] + u1[1] * u2[1]) < 1e-6 and _axis(u1) and _axis(u2) and min(l1, l2) >= 5 and closed:
+                corner = (k, pts[k], u1, u2, l1, l2, None)
+        if corner:
+            at, v, u1, u2, l1, l2, arc = corner
+            legs = min(l1, l2)
+            r = FRAME_RADIUS if legs >= 6 else FRAME_RADIUS_SMALL if legs >= 4 else (1 if arc else 0)
+            if r:
+                a = (v[0] - u1[0] * r, v[1] - u1[1] * r)
+                b = (v[0] + u2[0] * r, v[1] + u2[1] * r)
+                sweep = 1 if u1[0] * u2[1] - u1[1] * u2[0] > 0 else 0
+                repl = [("L", a, ()), ("A", b, (r, r, 0, 0, sweep))]
+                if arc is None:
+                    out[at] = repl
+                else:
+                    out[at] = repl[0]
+                    out[arc] = repl[1]
+                    if wraps:
+                        out[0] = ("M", b, ())
+                        out[n - 1] = ("Z", b, ())
+                changed = True
+        k += 1
+    flat = []
+    for item in out:
+        flat.extend(item if isinstance(item, list) else [item])
+    return flat, changed
+
+
+def _write(subpaths):
+    d = []
+    for seg in subpaths:
+        for cmd, p, extra in seg:
+            if cmd == "Z":
+                d.append("z")
+            elif cmd == "A":
+                d.append("A%s %s %d %d %d %s %s" % (q(extra[0]), q(extra[1]), extra[2], extra[3], extra[4], q(p[0]), q(p[1])))
+            elif cmd in ("M", "L", "T"):
+                d.append("%s%s %s" % (cmd, q(p[0]), q(p[1])))
+            else:
+                d.append(cmd + " ".join(q(c) for c in extra) + " %s %s" % (q(p[0]), q(p[1])))
+    return "".join(d)
+
+
+def quiet_corners(body):
+    """Stroked frames: right-angle corners rounded to the Quiet radius, as the controls round theirs."""
+    def path(m):
+        tag = m.group(0)
+        if "fill=" in tag:
+            return tag
+        d = re.search(r' d="([^"]*)"', tag).group(1)
+        subs = _segments(d)
+        done = [_round_subpath(sp) for sp in subs]
+        if not any(c for _, c in done):
+            return tag
+        return tag.replace(' d="%s"' % d, ' d="%s"' % _write([sp for sp, _ in done]))
+
+    def rect_(m):
+        tag = m.group(0)
+        if "fill=" in tag:
+            return tag
+        w, h, rx = (float(re.search(r' %s="([^"]*)"' % k, tag).group(1)) for k in ("width", "height", "rx"))
+        if rx != 1:
+            return tag
+        r = FRAME_RADIUS if min(w, h) >= 6 else FRAME_RADIUS_SMALL if min(w, h) >= 4 else 1
+        return tag.replace(' rx="1"', ' rx="%s"' % q(r))
+
+    body = re.sub(r"<path [^>]*/>", path, body)
+    body = re.sub(r"<rect [^>]*rx=\"[^\"]*\"[^>]*/>", rect_, body)
+    return _fills_follow_frames(body)
+
+
+HEAD = (2.75, 2.5, 1)
+HEAD_BADGE = (1.75, 1.25, 0.75)
+BADGE_ARM = 1.8
+SHORT_SHAFT = 6
+HEAD_CLEARANCE = 1.5
+BADGE_HEAD_CLEARANCE = 1
+OPEN_HEAD_ROLES = {"layout-restore", "scale-y", "tool-move-all", "aspect-ratio", "side-bars-swap"}
+
+
+def _chevron(seg):
+    """A drawn head: two equal arms at about a right angle. Returns tip, pointing direction and arm length."""
+    if len(seg) != 3 or any(c not in "MLHV" for c, _, _ in seg):
+        return None
+    a, t, b = (p for _, p, _ in seg)
+    la, lb = math.dist(a, t), math.dist(b, t)
+    if not 0.9 < la < 6.6 or abs(la - lb) > 0.3:
+        return None
+    va = ((a[0] - t[0]) / la, (a[1] - t[1]) / la)
+    vb = ((b[0] - t[0]) / lb, (b[1] - t[1]) / lb)
+    if abs(va[0] * vb[0] + va[1] * vb[1]) > 0.5:
+        return None
+    n = math.hypot(va[0] + vb[0], va[1] + vb[1])
+    return t, (-(va[0] + vb[0]) / n, -(va[1] + vb[1]) / n), (la + lb) / 2
+
+
+def _ends(seg):
+    return [(seg[0][1], len(seg) > 1 and seg[1][0] == "A"), (seg[-1][1], seg[-1][0] == "A")]
+
+
+def _length(seg):
+    return sum(math.dist(a[1], b[1]) for a, b in zip(seg, seg[1:]))
+
+
+def _head_corners(tip, u, size):
+    depth, half, notch = size
+
+    def at(back, side):
+        return (round((tip[0] - u[0] * back - u[1] * side) * 4) / 4, round((tip[1] - u[1] * back + u[0] * side) * 4) / 4)
+
+    return [at(0, 0), at(depth, half), at(depth - notch, 0), at(depth, -half)]
+
+
+def _notched_head(corners):
+    return '<path d="M%sz" fill="currentColor"/>' % "L".join("%s %s" % (q(x), q(y)) for x, y in corners)
+
+
+def _arc_points(p0, extra, p1):
+    rx, ry, rot, large, sweep = extra
+    if rx == 0 or ry == 0 or p0 == p1:
+        return [p1]
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    dx, dy = (p0[0] - p1[0]) / 2, (p0[1] - p1[1]) / 2
+    x1, y1 = c * dx + s * dy, -s * dx + c * dy
+    scale = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
+    if scale > 1:
+        rx, ry = rx * math.sqrt(scale), ry * math.sqrt(scale)
+    num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    coef = math.sqrt(max(0.0, num / (rx * rx * y1 * y1 + ry * ry * x1 * x1)))
+    coef = -coef if large == sweep else coef
+    cxp, cyp = coef * rx * y1 / ry, -coef * ry * x1 / rx
+    cx = c * cxp - s * cyp + (p0[0] + p1[0]) / 2
+    cy = s * cxp + c * cyp + (p0[1] + p1[1]) / 2
+    a0 = math.atan2((y1 - cyp) / ry, (x1 - cxp) / rx)
+    a1 = math.atan2((-y1 - cyp) / ry, (-x1 - cxp) / rx)
+    span = a1 - a0
+    if sweep and span < 0:
+        span += 2 * math.pi
+    elif not sweep and span > 0:
+        span -= 2 * math.pi
+    n = max(2, int(abs(span) * max(rx, ry) / 0.25))
+    return [(cx + c * rx * math.cos(a0 + span * k / n) - s * ry * math.sin(a0 + span * k / n),
+             cy + s * rx * math.cos(a0 + span * k / n) + c * ry * math.sin(a0 + span * k / n)) for k in range(1, n + 1)]
+
+
+def _outline(seg):
+    """Points every quarter unit or so along a subpath."""
+    out, pos = [seg[0][1]], seg[0][1]
+    for cmd, p, extra in seg[1:]:
+        if cmd == "A":
+            out += _arc_points(pos, extra, p)
+        elif cmd in "CQS" and extra:
+            ctrl = [pos] + [extra[k:k + 2] for k in range(0, len(extra), 2)] + [p]
+            n = max(2, int(sum(math.dist(a, b) for a, b in zip(ctrl, ctrl[1:])) / 0.25))
+            for k in range(1, n + 1):
+                pts, t = ctrl, k / n
+                while len(pts) > 1:
+                    pts = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(pts, pts[1:])]
+                out.append(pts[0])
+        else:
+            n = max(1, int(math.dist(pos, p) / 0.25))
+            out += [(pos[0] + (p[0] - pos[0]) * k / n, pos[1] + (p[1] - pos[1]) * k / n) for k in range(1, n + 1)]
+        pos = p
+    return out
+
+
+def _shape_outline(tag):
+    num = lambda k: float(re.search(r' %s="([^"]*)"' % k, tag).group(1))
+    if tag.startswith("<circle"):
+        cx, cy, r = num("cx"), num("cy"), num("r")
+        return [(cx + r * math.cos(k * math.pi / 16), cy + r * math.sin(k * math.pi / 16)) for k in range(32)]
+    x, y, w, h = num("x"), num("y"), num("width"), num("height")
+    return _outline(_segments("M%s %sh%sv%sh-%sz" % (x, y, w, h, w))[0])
+
+
+def _on_line(points, tip, u):
+    return all(abs((p[0] - tip[0]) * u[1] - (p[1] - tip[1]) * u[0]) < 0.1 for p in points)
+
+
+def _clearance(point, corners, closed=True):
+    inside = False
+    for a, b in zip(corners, corners[1:] + corners[:1]) if closed else ():
+        if (a[1] > point[1]) != (b[1] > point[1]) and point[0] < a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]):
+            inside = not inside
+    if inside:
+        return 0.0
+    best = float("inf")
+    for a, b in zip(corners, corners[1:] + corners[:1]) if closed else zip(corners, corners[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy or 1e-9)))
+        best = min(best, math.dist(point, (a[0] + t * dx, a[1] + t * dy)))
+    return best
+
+
+def arrowheads(body):
+    """Every chevron at a line's end becomes the notched solid head, in the largest size that keeps a 1-unit gap."""
+    tags = list(re.finditer(r"<(?:path|circle|rect) [^>]*/>", body))
+    parts = []
+    for t, m in enumerate(tags):
+        tag = m.group(0)
+        if tag.startswith("<path"):
+            subs = _segments(re.search(r' d="([^"]*)"', tag).group(1))
+            parts += [((t, i), _outline(sp), sp if "fill=" not in tag else None) for i, sp in enumerate(subs)]
+        else:
+            parts.append(((t, 0), _shape_outline(tag), None))
+    tips = [c[0] for _, _, sp in parts if sp for c in [_chevron(sp)] if c]
+    line_ends = []
+    for key, _, sp in parts:
+        if sp and not _chevron(sp):
+            ends = _ends(sp)
+            heads = sum(1 for p, _ in ends for t in tips if math.dist(p, t) < 0.3) or 1
+            line_ends += [(p, arc, _length(sp) / heads, key) for p, arc in ends]
+    replaced, fitted = {}, True
+    for key, _, sp in parts:
+        c = sp and _chevron(sp)
+        touching = [(arc, n, k) for p, arc, n, k in line_ends if c and math.dist(p, c[0]) < 0.3]
+        if not touching:
+            continue
+        tip, u, arm = c
+        own = {key} | {k for _, _, k in touching} | {k for k, pts, sub in parts if sub and _on_line(pts, tip, u)}
+        ink = [p for k, pts, _ in parts if k not in own for p in pts]
+        drawn = [p for _, p, _ in sp]
+        drawn_gap = min([HEAD_CLEARANCE] + [_clearance(p, drawn, closed=False) for p in ink]) - 0.05
+        short = arm <= BADGE_ARM or max(n for _, n, _ in touching) < SHORT_SHAFT
+        for size in ([HEAD_BADGE] if short else [HEAD, HEAD_BADGE]):
+            at = (tip[0] + u[0] * size[0], tip[1] + u[1] * size[0]) if any(a for a, _, _ in touching) else tip
+            corners = _head_corners(at, u, size)
+            need = min(drawn_gap, BADGE_HEAD_CLEARANCE) if size is HEAD_BADGE else drawn_gap
+            inside = all(0.5 <= c <= 15.5 for corner in corners for c in corner)
+            if inside and all(_clearance(p, corners) >= need for p in ink):
+                replaced[key] = corners
+                break
+        else:
+            fitted = False
+    if not fitted:
+        return body
+    out, pos = [], 0
+    for t, m in enumerate(tags):
+        if not m.group(0).startswith("<path") or "fill=" in m.group(0):
+            continue
+        subs = _segments(re.search(r' d="([^"]*)"', m.group(0)).group(1))
+        heads = [replaced[(t, i)] for i in range(len(subs)) if (t, i) in replaced]
+        if not heads:
+            continue
+        rest = [sp for i, sp in enumerate(subs) if (t, i) not in replaced]
+        kept = '<path d="%s"/>' % _write(rest) if rest else ""
+        out.append(body[pos:m.start()] + kept + "".join(_notched_head(h) for h in heads))
+        pos = m.end()
+    out.append(body[pos:])
+    return "".join(out)
+
+
+def _rect_box(tag):
+    get = lambda k, d=0.0: float(re.search(r' %s="([^"]*)"' % k, tag).group(1)) if (' %s="' % k) in tag else d
+    return get("x"), get("y"), get("width"), get("height"), get("rx")
+
+
+def _fills_follow_frames(body):
+    """A fill inside a rounded frame takes the frame's inner corner where it reaches into it."""
+    frames = [_rect_box(t) for t in re.findall(r"<rect [^>]*/>", body) if "fill=" not in t]
+    frames = [f for f in frames if f[4] >= FRAME_RADIUS_SMALL]
+
+    def fill_(m):
+        tag = m.group(0)
+        if 'fill="currentColor"' not in tag or " rx=" in tag:
+            return tag
+        x, y, w, h, _ = _rect_box(tag)
+        for fx, fy, fw, fh, fr in frames:
+            if not (x >= fx and y >= fy and x + w <= fx + fw and y + h <= fy + fh):
+                continue
+            ir = fr - 0.5
+            near = lambda a, b: abs(a - b) <= 1
+            corners = [near(x, fx) and near(y, fy), near(x + w, fx + fw) and near(y, fy),
+                       near(x + w, fx + fw) and near(y + h, fy + fh), near(x, fx) and near(y + h, fy + fh)]
+            if not any(corners):
+                continue
+            r = [ir if c else 0 for c in corners]
+            d = "M%s %sH%s" % (q(x + r[0]), q(y), q(x + w - r[1]))
+            d += "A%s %s 0 0 1 %s %s" % (q(r[1]), q(r[1]), q(x + w), q(y + r[1])) if r[1] else ""
+            d += "V%s" % q(y + h - r[2])
+            d += "A%s %s 0 0 1 %s %s" % (q(r[2]), q(r[2]), q(x + w - r[2]), q(y + h)) if r[2] else ""
+            d += "H%s" % q(x + r[3])
+            d += "A%s %s 0 0 1 %s %s" % (q(r[3]), q(r[3]), q(x), q(y + h - r[3])) if r[3] else ""
+            d += "V%s" % q(y + r[0])
+            d += "A%s %s 0 0 1 %s %s" % (q(r[0]), q(r[0]), q(x + r[0]), q(y)) if r[0] else ""
+            return '<path d="%sz" fill="currentColor" stroke="none"/>' % d
+        return tag
+
+    return re.sub(r"<rect [^>]*/>", fill_, body)
+
+
 def svg(body):
+    body = body.replace('</g><g id="accent">', "")
+    if body.count('<g id="accent">') > 1:
+        raise ValueError("an icon has one accent layer: " + body)
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" '
             'fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" '
             'stroke-linejoin="round">' + body + "</svg>\n")
@@ -1515,7 +2038,8 @@ def main(out):
         name = item["role"] + ".svg"
         keep.add(name)
         with open(os.path.join(out, name), "w", encoding="utf-8", newline="\n") as f:
-            f.write(svg(item["body"]))
+            body = item["body"] if item["role"] in SHARP_ROLES else quiet_corners(item["body"])
+            f.write(svg(body if item["role"] in OPEN_HEAD_ROLES else arrowheads(body)))
         manifest.append({
             "role": item["role"],
             "file": name,

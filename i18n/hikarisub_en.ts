@@ -452,6 +452,13 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n font(s) already attached to “%1”.</source>
+        <translation>
+            <numerusform>%n font already attached to “%1”.</numerusform>
+            <numerusform>%n fonts already attached to “%1”.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n font files already exist in “%1”.</source>
         <translation>
             <numerusform>%n font file already exists in “%1”.</numerusform>
@@ -519,6 +526,13 @@
         <translation>
             <numerusform>Copy to a folder copies %n file.</numerusform>
             <numerusform>Copy to a folder copies %n files.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Attach to subtitles adds %n file(s).</source>
+        <translation>
+            <numerusform>Attach to subtitles adds %n file.</numerusform>
+            <numerusform>Attach to subtitles adds %n files.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -964,6 +978,13 @@
             <numerusform>%n steps. Steps after the current one can be redone.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n lines</source>
+        <translation>
+            <numerusform>%n line</numerusform>
+            <numerusform>%n lines</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>HikariSub.NodeEffects</name>
@@ -980,6 +1001,22 @@
         <translation>
             <numerusform>%n wire</numerusform>
             <numerusform>%n wires</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n line(s)</source>
+        <extracomment>While Apply runs: %1 the Lines done so far, %n all the Lines it runs on</extracomment>
+        <translation>
+            <numerusform>Applying node effect · %1 of %n line</numerusform>
+            <numerusform>Applying node effect · %1 of %n lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Applying node effect · %1 of %n karaoke line(s)</source>
+        <extracomment>While Apply runs: %1 the karaoke Lines done so far, %n all the karaoke Lines it runs on</extracomment>
+        <translation>
+            <numerusform>Applying node effect · %1 of %n karaoke line</numerusform>
+            <numerusform>Applying node effect · %1 of %n karaoke lines</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -1019,6 +1056,21 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n chosen line(s)</source>
+        <translation>
+            <numerusform>%n chosen line</numerusform>
+            <numerusform>%n chosen lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chosen line(s) weren’t found</source>
+        <extracomment>References the file keeps to chosen Lines that match no Line any more</extracomment>
+        <translation>
+            <numerusform>%n chosen line wasn’t found</numerusform>
+            <numerusform>%n chosen lines weren’t found</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n selected lines</source>
         <translation>
             <numerusform>%n selected line</numerusform>
@@ -1026,7 +1078,31 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Sources: %n chosen line(s)</source>
+        <extracomment>Opens Source lines; %n is how many Lines the graph runs on</extracomment>
+        <translation>
+            <numerusform>Sources: %n chosen line</numerusform>
+            <numerusform>Sources: %n chosen lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n problems</source>
+        <translation>
+            <numerusform>%n problem</numerusform>
+            <numerusform>%n problems</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s) · Apply waits until they’re fixed</source>
+        <extracomment>Heads the node effects&apos; problems list; %n is how many problems the graph has</extracomment>
+        <translation>
+            <numerusform>%n problem · Apply waits until it’s fixed</numerusform>
+            <numerusform>%n problems · Apply waits until they’re fixed</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n problem(s)</source>
+        <extracomment>Heads the node effects&apos; problems list when there are only non-blocking warnings; %n is how many</extracomment>
         <translation>
             <numerusform>%n problem</numerusform>
             <numerusform>%n problems</numerusform>
@@ -1038,6 +1114,65 @@
         <translation>
             <numerusform>Applied: %n line from %1 in %2</numerusform>
             <numerusform>Applied: %n lines from %1 in %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n result(s) · Tab: next category</source>
+        <translation>
+            <numerusform>%n result · Tab: next category</numerusform>
+            <numerusform>%n results · Tab: next category</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted %n node(s)</source>
+        <translation>
+            <numerusform>Deleted %n node</numerusform>
+            <numerusform>Deleted %n nodes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Exported %n template line(s). Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</source>
+        <extracomment>Shown in the Node effects mode bar after exporting a graph containing a Build node; %n is the number of template lines added</extracomment>
+        <translation>
+            <numerusform>Exported %n template line. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</numerusform>
+            <numerusform>Exported %n template lines. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted “%1” and its %n line(s)</source>
+        <translation>
+            <numerusform>Deleted “%1” and its %n line</numerusform>
+            <numerusform>Deleted “%1” and its %n lines</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in this project’s library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Saved in this project’s library. Its %n node goes in as one group.</numerusform>
+            <numerusform>Saved in this project’s library. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Saved in your library. Its %n node(s) go in as one group.</source>
+        <translation>
+            <numerusform>Saved in your library. Its %n node goes in as one group.</numerusform>
+            <numerusform>Saved in your library. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>From the plugin %1. Its %n node(s) go in as one group.</source>
+        <extracomment>%1 is the plugin&apos;s name</extracomment>
+        <translation>
+            <numerusform>From the plugin %1. Its %n node goes in as one group.</numerusform>
+            <numerusform>From the plugin %1. Its %n nodes go in as one group.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>≈ %n frame(s)</source>
+        <extracomment>Approximate smoothing window in video frames beside Audio peaks&apos; Smoothing field: &quot;≈ 2 frames&quot;</extracomment>
+        <translation>
+            <numerusform>≈ %n frame</numerusform>
+            <numerusform>≈ %n frames</numerusform>
         </translation>
     </message>
 </context>
@@ -1754,6 +1889,13 @@
         <translation>
             <numerusform>%n template line changed since the last Apply; the generated lines are older.</numerusform>
             <numerusform>%n template lines changed since the last Apply; the generated lines are older.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Templates applied with problems: %1 (and %n more).</source>
+        <translation>
+            <numerusform>Templates applied with problems: %1 (and %n more).</numerusform>
+            <numerusform>Templates applied with problems: %1 (and %n more).</numerusform>
         </translation>
     </message>
 </context>

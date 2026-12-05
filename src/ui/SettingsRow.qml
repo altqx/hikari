@@ -12,7 +12,6 @@ Item {
     property bool project: false
     property string setting
     property var settings: setting.length > 0 ? [setting] : []
-    property string iconRole
     property string text: setting.length > 0 ? (SettingsCatalogue.revision >= 0 ? SettingsCatalogue.label(setting) : "") : ""
     property string note: setting.length > 0 ? (SettingsCatalogue.revision >= 0 ? SettingsCatalogue.description(setting) : "") : ""
     property int labelWidth: 220
@@ -55,7 +54,8 @@ Item {
             visible: !row.inline && text.length > 0
             wrapMode: Text.Wrap
             color: Theme.text
-            Layout.maximumWidth: implicitWidth
+            // Layouts snap widths to whole pixels, so a fractional text width rounds down and wraps the last word.
+            Layout.maximumWidth: Math.ceil(implicitWidth)
             Layout.fillWidth: true
         }
         RowLayout {

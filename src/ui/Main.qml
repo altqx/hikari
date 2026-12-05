@@ -88,6 +88,7 @@ ApplicationWindow {
     required property var review
     required property var agent
     required property var inlineAi
+    required property var skills
     required property var hotkeys
     required property var settingsImport
     required property VisualToolsController visualTools
@@ -338,6 +339,7 @@ ApplicationWindow {
     }
     onClosing: close => {
         if (root.shellWindow !== 0) {
+            root.stopIdleTasks()
             if (!root.app.quitApproved)
                 root.app.shellWindowClosed(root.shellWindow)
             return
@@ -354,6 +356,7 @@ ApplicationWindow {
                 return
             }
         }
+        root.stopIdleTasks()
         searchTool.save()
         root.app.endSession()
     }
@@ -427,21 +430,29 @@ ApplicationWindow {
             if (dock.isOpen)
                 dock.close()
         const width = dockingArea.width
+        dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnRight, null, Qt.size(340, 0))
         dockingArea.addDockWidget(nodeGraphDock, KDDW.KDDockWidgets.Location_OnRight, videoDock,
-                                  Qt.size(Math.round(width * 0.5), 0))
-        dockingArea.addDockWidget(nodeInspectorDock, KDDW.KDDockWidgets.Location_OnBottom, nodeGraphDock,
-                                  Qt.size(0, Math.round(dockingArea.height * 0.4)))
+                                  Qt.size(Math.max(0, width - 340 - Math.round(width * 0.3)), 0))
         dockingArea.addDockWidget(nodeSourcesDock, KDDW.KDDockWidgets.Location_OnBottom, videoDock,
-                                  Qt.size(0, Math.round(dockingArea.height * 0.42)))
+                                  Qt.size(0, Math.round(dockingArea.height * 0.54)))
     }
+    property string sideBarsBeforeNodeEffects: ""
     function setNodeEffects(on) {
         if (on === root.workspaceLayout.nodeEffects)
             return
         root.nodeEffects.commit()
-        if (on)
+        if (on) {
+            root.sideBarsBeforeNodeEffects = root.sideBarsJson
+            root.setSideBars(SideBarModel.setHidden(SideBarModel.setHidden(root.sideBarsJson, false, true), true, true))
+            root.placeSideBarPanels()
             root.workspaceLayout.enterNodeEffects()
-        else
+        } else {
             root.workspaceLayout.leaveNodeEffects()
+            const before = SideBarModel.read(root.sideBarsBeforeNodeEffects || root.sideBarsJson)
+            root.setSideBars(SideBarModel.setHidden(SideBarModel.setHidden(root.sideBarsJson, false, before.first.hidden),
+                                                    true, before.second.hidden))
+            root.placeSideBarPanels()
+        }
         if (on)
             root.focusPanel(nodeGraphPanel, Qt.OtherFocusReason)
     }
@@ -840,6 +851,7 @@ ApplicationWindow {
         root.sendShrinkableWidth()
     }
     readonly property int sideBarsWidth: (root.leftSideBarShown ? leftSideBar.width : 0) + (root.rightSideBarShown ? rightSideBar.width : 0)
+    property int sideBarRefits: 0
     readonly property int sideBarsLeast: ((root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)) * SideBarModel.minimumWidth
     onSideBarsWidthChanged: if (root.arrangementSettled) root.sendShrinkableWidth()
     property int sentShrinkableWidth: -1
@@ -850,7 +862,8 @@ ApplicationWindow {
     }
     function sideBarRoom() {
         const shown = (root.leftSideBarShown ? 1 : 0) + (root.rightSideBarShown ? 1 : 0)
-        const middleLeast = root.arrangementSettled ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
+        const middleLeast = root.arrangementSettled && root.sideBarRefits >= 0
+                            ? Docking.layoutMinimumSize(dockingArea.uniqueName).width : 0
         return Math.floor(Math.max(SideBarModel.minimumWidth, (root.width - middleLeast) / Math.max(1, shown)))
     }
     function sideBarWidth(width) {
@@ -1203,6 +1216,10 @@ ApplicationWindow {
     }
     Connections {
         target: Docking
+        function onLayoutMinimumChanged() {
+            if (root.arrangementSettled && Docking.layoutMinimumSize(dockingArea.uniqueName).width > dockingArea.width)
+                ++root.sideBarRefits
+        }
         function onLayoutChangeRefused() {
             if (root.lockRefusalShown)
                 return
@@ -1448,7 +1465,7 @@ ApplicationWindow {
                 detailText: modelData.source
                 onTriggered: {
                     const choice = modelData
-                    Qt.callLater(() => root.problems.applyFix(choice.problem, choice.fix))
+                    root.whenIdle(() => root.problems.applyFix(choice.problem, choice.fix))
                 }
             }
             onObjectAdded: (index, object) => quickFixMenu.insertItem(index, object)
@@ -1590,6 +1607,11 @@ ApplicationWindow {
                     { name: "foldGenerated", text: qsTranslate("HikariSub.Grid", "Fold generated lines"), checkable: true,
                       checked: () => root.shell.foldGenerated,
                       run: () => root.shell.foldGenerated = !root.shell.foldGenerated }]
+        if (dock === templateDock)
+            return [{ name: "templateApplySelected", iconRole: "select-lines",
+                      text: qsTranslate("HikariSub.TemplateEditor", "Apply to the selected lines"),
+                      enabled: () => root.templateEditor.canApplySelected,
+                      run: () => root.templateEditor.apply(true) }]
         if (dock === qcNotesDock)
             return [{ name: "qcNotesImport", text: qsTranslate("HikariSub.QcNotes", "Import notes file…"), iconRole: "import",
                       enabled: () => root.qcNotes.editable, run: () => qcNotesTool.openImport() },
@@ -1651,6 +1673,12 @@ ApplicationWindow {
                     { name: "videoThenPlay", text: root.videoFollow.playName, iconRole: "play-line",
                       items: root.videoFollow.playChoices.map((text, i) => ({
                           text: text, checked: () => root.videoFollow.play === i, run: () => root.videoFollow.setPlay(i) })) }]
+        if (dock === templateDock)
+            return [{ name: "templateMode", text: qsTranslate("HikariSub.TemplateEditor", "Template language"),
+                      iconRole: "template-editor",
+                      items: ["karaOK", "Aegisub 3.2.2"].map((text, i) => ({
+                          text: text, checked: () => root.templateEditor.karaOKMode === (i === 0),
+                          run: () => root.templateEditor.setKaraOKMode(i === 0) })) }]
         return []
     }
     function closePanel(dock) {
@@ -2032,7 +2060,7 @@ ApplicationWindow {
         MenuSeparator {}
         FilterCheck {
             objectName: "filterBySelection"; command: "GRID_FILTER_BY_SELECTIONS"; bit: 2
-            text: qsTranslate("HikariSub.Grid", "Hide selected lines (filter)")
+            text: qsTranslate("HikariSub.Grid", "Filter hides selected lines")
         }
         FilterCheck {
             objectName: "filterByComments"; command: "GRID_FILTER_BY_DIALOGUES"; bit: 4; assOnly: true
@@ -2163,6 +2191,13 @@ ApplicationWindow {
             root.requestActivate()
         }
     }
+    Connections {
+        target: root.app
+        function onShellWindowRaiseRequested(shellWindow) {
+            if (shellWindow === root.shellWindow)
+                root.raiseMainWindow()
+        }
+    }
     function openInMainWindow(dialog) {
         raiseMainWindow()
         dialog.open()
@@ -2195,7 +2230,7 @@ ApplicationWindow {
             const take = pending.focus || (() => pending.panel.forceActiveFocus(pending.reason))
             take()
             // Again after KDDW focuses its own frame on a floating window's activation.
-            Qt.callLater(take)
+            root.whenIdle(take)
         }
     }
 
@@ -2224,7 +2259,7 @@ ApplicationWindow {
             root.floatFromSideBar(dock)
         else if (floating || !root.dockBackIntoSideBar(dock))
             dock.isFloating = floating
-        Qt.callLater(() => root.focusPanel(panel, Qt.OtherFocusReason))
+        root.whenIdle(() => root.focusPanel(panel, Qt.OtherFocusReason))
     }
 
     function videoDoubleClick() {
@@ -2345,12 +2380,13 @@ ApplicationWindow {
         function onTabShown(scroll) {
             if (root.app.lastUsedWindow !== root.shellWindow)
                 return
-            Qt.callLater(() => {
-                grid.contentY = scroll * grid.rowHeight
-                root.app.scrollRestored()
-                root.checkExternalChange()
-            })
+            Qt.callLater(root.restoreTabScroll, scroll)
         }
+    }
+    function restoreTabScroll(scroll) {
+        grid.contentY = scroll * grid.rowHeight
+        root.app.scrollRestored()
+        root.checkExternalChange()
     }
 
     property string titleBarChoice: root.app.settings.value("appearance.titleBar")
@@ -5134,7 +5170,7 @@ ApplicationWindow {
         wrapMode: Text.Wrap
         textFormat: Text.RichText
         color: Theme.muted
-        text: root.editor.asItWasDiffs[role] ?? ""
+        text: visible ? (root.editor.asItWasDiffs[role] ?? "") : ""
         Accessible.name: qsTranslate("HikariSub.Editor", "Line as it was")
     }
     component RoleField: TextArea {
@@ -5241,8 +5277,16 @@ ApplicationWindow {
         onCommitsTypingChanged: if (typingCommit.running) field.commitTyping()
         Component.onCompleted: sync()
         onTextChanged: {
-            if (syncing)
+            if (syncing) {
+                snippetWalk.end()
                 return
+            }
+            const mirrored = snippetWalk.edited(text, cursorPosition)
+            if (mirrored.text !== undefined) {
+                text = mirrored.text
+                cursorPosition = mirrored.caret
+                return
+            }
             Qt.callLater(field.report)
             if (commitsTyping)
                 typingCommit.restart()
@@ -5629,7 +5673,7 @@ ApplicationWindow {
             onPointChanged: if (active) {
                 const press = point.pressPosition
                 const current = point.position
-                Qt.callLater(() => field.selectCharacterWise(press, current))
+                Qt.callLater(field.selectCharacterWise, press, current)
             }
         }
         ContextMenu.onRequested: position => {
@@ -5655,7 +5699,7 @@ ApplicationWindow {
             objectName: field.objectName + "Menu"
             PluginMenuEntries {
                 menu: editMenu
-                items: field.objectName === "lineText" || field.objectName === "translationText"
+                items: editMenu.lazyItems?.placed && (field.objectName === "lineText" || field.objectName === "translationText")
                        ? root.pluginMenuItems("lineEditor.context") : []
                 runtime: root.app.pluginRuntime
                 shellWindow: root.shellWindow
@@ -5670,7 +5714,6 @@ ApplicationWindow {
             onAboutToShow: {
                 const row = (root.app.settings.value("workspace.saveTiers") || []).find(r => r.startsWith("dictionary\t"))
                 dictionaryTier = row && row.endsWith("\tmine") ? "mine" : "project"
-                showAsItWasItem.checked = root.editor.showAsItWas
             }
             function wordToTier(word, tier) {
                 return tier === "project" ? qsTranslate("HikariSub.Spelling", "Add “%1” to project dictionary").arg(word)
@@ -5736,177 +5779,184 @@ ApplicationWindow {
                 onObjectAdded: (index, object) => editMenu.insertItem(index + (editMenu.headerShown ? 1 : 0), object)
                 onObjectRemoved: (index, object) => editMenu.removeItem(object)
             }
-            MenuSeparator { visible: editMenu.grammar; height: visible ? implicitHeight : 0 }
-            ShellMenuItem {
-                iconRole: "hide"
-                objectName: field.objectName + "IgnoreRule"
-                text: qsTranslate("HikariSub.Spelling", "Ignore this rule")
-                detailText: qsTranslate("HikariSub.Spelling", "Turns off %1").arg(field.grammar.groupName || "")
-                visible: editMenu.grammar
-                height: visible ? implicitHeight : 0
-                onTriggered: field.ignoreGrammarRule()
-            }
-            ShellMenuItem {
-                id: addWordItem
-                readonly property string word: editMenu.grammar ? (field.grammar.word ? field.grammar.text || "" : "")
-                                                                : field.misspell.word || ""
-                iconRole: "dictionary-add"
-                objectName: field.objectName + "AddWord"
-                text: editMenu.wordToTier(word, editMenu.tiered ? editMenu.dictionaryTier : "")
-                visible: word.length > 0
-                height: visible ? implicitHeight : 0
-                onTriggered: editMenu.addWord(word, editMenu.dictionaryTier)
-            }
-            ShellMenuItem {
-                readonly property string other: editMenu.dictionaryTier === "project" ? "mine" : "project"
-                iconRole: "dictionary-add"
-                objectName: field.objectName + "AddWordOther"
-                text: editMenu.wordToTier(addWordItem.word, other)
-                visible: editMenu.tiered && addWordItem.visible
-                height: visible ? implicitHeight : 0
-                onTriggered: editMenu.addWord(addWordItem.word, other)
-            }
-            MenuSeparator {
-                visible: editMenu.suggestions.length > 0 || editMenu.grammar || !!field.misspell.word
-                height: visible ? implicitHeight : 0
-            }
-            TextMenuItem {
-                kind: TextMenuItem.Undo
-                editor: field
-                enabled: root.editor.hasLine && !field.readOnly
-            }
-            TextMenuItem {
-                kind: TextMenuItem.Redo
-                editor: field
-                enabled: root.editor.hasLine && !field.readOnly
-            }
-            MenuSeparator {}
-            TextMenuItem { kind: TextMenuItem.Cut; editor: field }
-            TextMenuItem { kind: TextMenuItem.Copy; editor: field }
-            TextMenuItem { kind: TextMenuItem.Paste; editor: field }
-            TextMenuItem { kind: TextMenuItem.Delete; editor: field }
-            MenuSeparator {}
-            TextMenuItem { kind: TextMenuItem.SelectAll; editor: field }
-            MenuSeparator { objectName: field.objectName + "TextRowsSeparator" }
-            LineBreaksMenu {
-                shellRoot: root
-                prefix: field.objectName
-                enabled: !field.readOnly && root.editor.hasLine
-            }
-            ShellMenu {
-                id: splitHereMenu
-                property bool canSplit: false
-                objectName: field.objectName + "SplitHereMenu"
-                iconRole: "split-lines"
-                title: qsTranslate("HikariSub.Editor", "Split here")
-                shown: field.role === 0
-                enabled: !field.readOnly && root.editor.hasLine
-                onAboutToShow: canSplit = root.app.canSplitAtCursor(field.role, field.selectionStart)
-                function run(symbol, times) {
-                    if (!root.hotkeyGesture(symbol))
-                        root.app.splitAtCursor(times, field.role, field.selectionStart)
+            lazyContent: MenuContent {
+                MenuSeparator { visible: editMenu.grammar; height: visible ? implicitHeight : 0 }
+                ShellMenuItem {
+                    iconRole: "hide"
+                    objectName: field.objectName + "IgnoreRule"
+                    text: qsTranslate("HikariSub.Spelling", "Ignore this rule")
+                    detailText: qsTranslate("HikariSub.Spelling", "Turns off %1").arg(field.grammar.groupName || "")
+                    visible: editMenu.grammar
+                    height: visible ? implicitHeight : 0
+                    onTriggered: field.ignoreGrammarRule()
                 }
                 ShellMenuItem {
-                    command: "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE"
-                    iconRole: "split-characters"
-                    objectName: field.objectName + "SplitEstimate"
-                    text: qsTranslate("HikariSub.Editor", "Estimate times")
-                    enabled: splitHereMenu.canSplit
-                    onTriggered: splitHereMenu.run(command, "estimate")
+                    id: addWordItem
+                    readonly property string word: editMenu.grammar ? (field.grammar.word ? field.grammar.text || "" : "")
+                                                                    : field.misspell.word || ""
+                    iconRole: "dictionary-add"
+                    objectName: field.objectName + "AddWord"
+                    text: editMenu.wordToTier(word, editMenu.tiered ? editMenu.dictionaryTier : "")
+                    visible: word.length > 0
+                    height: visible ? implicitHeight : 0
+                    onTriggered: editMenu.addWord(word, editMenu.dictionaryTier)
                 }
                 ShellMenuItem {
-                    command: "EDITBOX_SPLIT_AT_CURSOR_KEEP"
+                    readonly property string other: editMenu.dictionaryTier === "project" ? "mine" : "project"
+                    iconRole: "dictionary-add"
+                    objectName: field.objectName + "AddWordOther"
+                    text: editMenu.wordToTier(addWordItem.word, other)
+                    visible: editMenu.tiered && addWordItem.visible
+                    height: visible ? implicitHeight : 0
+                    onTriggered: editMenu.addWord(addWordItem.word, other)
+                }
+                MenuSeparator {
+                    visible: editMenu.suggestions.length > 0 || editMenu.grammar || !!field.misspell.word
+                    height: visible ? implicitHeight : 0
+                }
+                TextMenuItem {
+                    kind: TextMenuItem.Undo
+                    editor: field
+                    enabled: root.editor.hasLine && !field.readOnly
+                }
+                TextMenuItem {
+                    kind: TextMenuItem.Redo
+                    editor: field
+                    enabled: root.editor.hasLine && !field.readOnly
+                }
+                MenuSeparator {}
+                TextMenuItem { kind: TextMenuItem.Cut; editor: field }
+                TextMenuItem { kind: TextMenuItem.Copy; editor: field }
+                TextMenuItem { kind: TextMenuItem.Paste; editor: field }
+                TextMenuItem { kind: TextMenuItem.Delete; editor: field }
+                MenuSeparator {}
+                TextMenuItem { kind: TextMenuItem.SelectAll; editor: field }
+                MenuSeparator { objectName: field.objectName + "TextRowsSeparator" }
+                LineBreaksMenu {
+                    shellRoot: root
+                    prefix: field.objectName
+                    enabled: !field.readOnly && root.editor.hasLine
+                }
+                ShellMenu {
+                    id: splitHereMenu
+                    property bool canSplit: false
+                    objectName: field.objectName + "SplitHereMenu"
                     iconRole: "split-lines"
-                    objectName: field.objectName + "SplitKeep"
-                    text: qsTranslate("HikariSub.Editor", "Keep times")
-                    enabled: splitHereMenu.canSplit
-                    onTriggered: splitHereMenu.run(command, "keep")
+                    title: qsTranslate("HikariSub.Editor", "Split here")
+                    shown: field.role === 0
+                    enabled: !field.readOnly && root.editor.hasLine
+                    onAboutToShow: canSplit = root.app.canSplitAtCursor(field.role, field.selectionStart)
+                    function run(symbol, times) {
+                        if (!root.hotkeyGesture(symbol))
+                            root.app.splitAtCursor(times, field.role, field.selectionStart)
+                    }
+                    ShellMenuItem {
+                        command: "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE"
+                        iconRole: "split-characters"
+                        objectName: field.objectName + "SplitEstimate"
+                        text: qsTranslate("HikariSub.Editor", "Estimate times")
+                        enabled: splitHereMenu.canSplit
+                        onTriggered: splitHereMenu.run(command, "estimate")
+                    }
+                    ShellMenuItem {
+                        command: "EDITBOX_SPLIT_AT_CURSOR_KEEP"
+                        iconRole: "split-lines"
+                        objectName: field.objectName + "SplitKeep"
+                        text: qsTranslate("HikariSub.Editor", "Keep times")
+                        enabled: splitHereMenu.canSplit
+                        onTriggered: splitHereMenu.run(command, "keep")
+                    }
+                    ShellMenuItem {
+                        command: "EDITBOX_SPLIT_AT_CURSOR_VIDEO"
+                        iconRole: "split-at-video"
+                        objectName: field.objectName + "SplitVideo"
+                        text: qsTranslate("HikariSub.Editor", "At the video frame")
+                        enabled: splitHereMenu.canSplit && root.video.hasVideo
+                        onTriggered: splitHereMenu.run(command, "video")
+                    }
                 }
                 ShellMenuItem {
-                    command: "EDITBOX_SPLIT_AT_CURSOR_VIDEO"
-                    iconRole: "split-at-video"
-                    objectName: field.objectName + "SplitVideo"
-                    text: qsTranslate("HikariSub.Editor", "At the video frame")
-                    enabled: splitHereMenu.canSplit && root.video.hasVideo
-                    onTriggered: splitHereMenu.run(command, "video")
+                    command: "EDITBOX_REVERT_LINE"
+                    iconRole: "undo"
+                    objectName: field.objectName + "RevertLine"
+                    text: qsTranslate("HikariSub.Editor", "Revert the line")
+                    enabled: !field.readOnly && root.editor.changedSinceActive
+                    onTriggered: if (!root.hotkeyGesture(command)) root.editor.revertLine()
                 }
-            }
-            ShellMenuItem {
-                command: "EDITBOX_REVERT_LINE"
-                iconRole: "undo"
-                objectName: field.objectName + "RevertLine"
-                text: qsTranslate("HikariSub.Editor", "Revert the line")
-                enabled: !field.readOnly && root.editor.changedSinceActive
-                onTriggered: if (!root.hotkeyGesture(command)) root.editor.revertLine()
-            }
-            ShellMenuItem {
-                command: "EDITBOX_INSERT_AS_IT_WAS"
-                iconRole: "edit-paste"
-                objectName: field.objectName + "InsertAsItWas"
-                text: qsTranslate("HikariSub.Editor", "Insert the line as it was")
-                enabled: !field.readOnly && root.editor.hasLine
-                onTriggered: if (!root.hotkeyGesture(command)) root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd)
-            }
-            ShellMenuItem {
-                id: showAsItWasItem
-                command: "EDITBOX_SHOW_AS_IT_WAS"
-                objectName: field.objectName + "ShowAsItWas"
-                text: qsTranslate("HikariSub.Editor", "Show the line as it was")
-                checkable: true
-                onTriggered: if (!root.hotkeyGesture(command)) root.editor.showAsItWas = checked
-            }
-            ChangeCaseMenu {
-                shellRoot: root
-                prefix: field.objectName
-                enabled: !field.readOnly && root.editor.hasLine
-            }
-            ShellMenuItem {
-                command: "GLOBAL_SWAP_DIALOGUE_ALTERNATIVES"
-                iconRole: "dialogue-swap"
-                objectName: field.objectName + "SwapAlternatives"
-                text: qsTranslate("HikariSub.Text", "Swap dialogue alternatives")
-                enabled: !field.readOnly && root.editor.hasLine
-                onTriggered: if (!root.hotkeyGesture(command)) root.app.textCommand("swapAlternatives")
-            }
-            ShellMenuItem { command: "GLOBAL_REMOVE_TAGS"; iconRole: "remove-tags"; objectName: field.objectName + "RemoveTags"; action: removeTagsAction }
-            MenuSeparator {}
-            ShellMenuItem {
-                command: "GLOBAL_BLUR_AND_GLOW_LAYERS"
-                iconRole: "layers"
-                objectName: field.objectName + "BlurAndGlowLayers"
-                text: qsTranslate("HikariSub.Hotkeys", "Blur and glow layers…")
-                enabled: root.editor.hasLine
-                keepsMenuOpen: false
-                onTriggered: root.openBlurAndGlowLayers()
-            }
-            PhantomMenu {
-                shellRoot: root
-                prefix: field.objectName
-                enabled: !field.readOnly && root.editor.hasLine
-            }
-            MenuSeparator { visible: fieldAiMenu.shown; height: visible ? implicitHeight : 0 }
-            InlineAiMenu {
-                id: fieldAiMenu
-                objectName: field.objectName + "AiMenu"
-                controller: root.inlineAi
-                editor: true
-                field: field
-                shown: root.inlineAi.on && field.role === 0 && root.editor.hasLine
-                onChosen: ask => inlineAiBox.begin(ask, true, field)
-                onRepeatRequested: root.repeatInlineAi(true, field)
-                onSettingsRequested: root.openSettings("ai")
-            }
-            MenuSeparator { visible: field.spelled; height: visible ? implicitHeight : 0 }
-            ShellMenuItem {
-                iconRole: "spellchecker"
-                objectName: field.objectName + "SpellingOn"
-                text: qsTranslate("HikariSub.Editor", "Check spelling as you type")
-                checkable: true
-                checked: root.app.spellingOn
-                keepsMenuOpen: false
-                visible: field.spelled
-                height: visible ? implicitHeight : 0
-                onTriggered: root.app.spellingOn = checked
+                ShellMenuItem {
+                    command: "EDITBOX_INSERT_AS_IT_WAS"
+                    iconRole: "edit-paste"
+                    objectName: field.objectName + "InsertAsItWas"
+                    text: qsTranslate("HikariSub.Editor", "Insert the line as it was")
+                    enabled: !field.readOnly && root.editor.hasLine
+                    onTriggered: if (!root.hotkeyGesture(command)) root.editor.insertAsItWas(field.role, field.selectionStart, field.selectionEnd)
+                }
+                ShellMenuItem {
+                    id: showAsItWasItem
+                    command: "EDITBOX_SHOW_AS_IT_WAS"
+                    objectName: field.objectName + "ShowAsItWas"
+                    text: qsTranslate("HikariSub.Editor", "Show the line as it was")
+                    checkable: true
+                    onTriggered: if (!root.hotkeyGesture(command)) root.editor.showAsItWas = checked
+                    Component.onCompleted: checked = root.editor.showAsItWas
+                    Connections {
+                        target: editMenu
+                        function onAboutToShow() { showAsItWasItem.checked = root.editor.showAsItWas }
+                    }
+                }
+                ChangeCaseMenu {
+                    shellRoot: root
+                    prefix: field.objectName
+                    enabled: !field.readOnly && root.editor.hasLine
+                }
+                ShellMenuItem {
+                    command: "GLOBAL_SWAP_DIALOGUE_ALTERNATIVES"
+                    iconRole: "dialogue-swap"
+                    objectName: field.objectName + "SwapAlternatives"
+                    text: qsTranslate("HikariSub.Text", "Swap dialogue alternatives")
+                    enabled: !field.readOnly && root.editor.hasLine
+                    onTriggered: if (!root.hotkeyGesture(command)) root.app.textCommand("swapAlternatives")
+                }
+                ShellMenuItem { command: "GLOBAL_REMOVE_TAGS"; iconRole: "remove-tags"; objectName: field.objectName + "RemoveTags"; action: removeTagsAction }
+                MenuSeparator {}
+                ShellMenuItem {
+                    command: "GLOBAL_BLUR_AND_GLOW_LAYERS"
+                    iconRole: "layers"
+                    objectName: field.objectName + "BlurAndGlowLayers"
+                    text: qsTranslate("HikariSub.Hotkeys", "Blur and glow layers…")
+                    enabled: root.editor.hasLine
+                    keepsMenuOpen: false
+                    onTriggered: root.openBlurAndGlowLayers()
+                }
+                PhantomMenu {
+                    shellRoot: root
+                    prefix: field.objectName
+                    enabled: !field.readOnly && root.editor.hasLine
+                }
+                MenuSeparator { visible: fieldAiMenu.shown; height: visible ? implicitHeight : 0 }
+                InlineAiMenu {
+                    id: fieldAiMenu
+                    objectName: field.objectName + "AiMenu"
+                    controller: root.inlineAi
+                    editor: true
+                    textField: field
+                    shown: root.inlineAi.on && field.role === 0 && root.editor.hasLine
+                    onChosen: ask => inlineAiBox.begin(ask, true, field)
+                    onRepeatRequested: root.repeatInlineAi(true, field)
+                    onSettingsRequested: root.openSettings("ai")
+                }
+                MenuSeparator { visible: field.spelled; height: visible ? implicitHeight : 0 }
+                ShellMenuItem {
+                    iconRole: "spellchecker"
+                    objectName: field.objectName + "SpellingOn"
+                    text: qsTranslate("HikariSub.Editor", "Check spelling as you type")
+                    checkable: true
+                    checked: root.app.spellingOn
+                    keepsMenuOpen: false
+                    visible: field.spelled
+                    height: visible ? implicitHeight : 0
+                    onTriggered: root.app.spellingOn = checked
+                }
             }
         }
         TapHandler {
@@ -5930,13 +5980,17 @@ ApplicationWindow {
         onInputMethodComposingChanged: compositionEndedAt = inputMethodComposing ? -1 : Date.now()
         onActiveFocusChanged: {
             if (!activeFocus) {
+                snippetWalk.end()
                 compositionEndedAt = -1
                 if (typingCommit.running)
                     field.commitTyping()
             } else if (focusReason !== Qt.ActiveWindowFocusReason && focusReason !== Qt.PopupFocusReason)
                 root.lastTextField = field
         }
-        onPressed: compositionEndedAt = -1
+        onPressed: event => {
+            compositionEndedAt = -1
+            snippetWalk.pressedAt(positionAt(event.x, event.y))
+        }
         function compositionKey(event) {
             const mods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
             if (mods !== 0 || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter
@@ -5982,13 +6036,37 @@ ApplicationWindow {
             if (next && next !== field)
                 next.forceActiveFocus(reason)
         }
+        SnippetWalk {
+            id: snippetWalk
+        }
+        function walkTakes(event) {
+            if (!snippetWalk.active || field.inputMethodComposing)
+                return false
+            const mods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+            const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+            return (mods === 0 && (tab || event.key === Qt.Key_Escape)) || (mods === Qt.ShiftModifier && tab)
+        }
+        function walkKey(event) {
+            if (!field.walkTakes(event))
+                return false
+            tagListPopup.controller.close()
+            if (event.key === Qt.Key_Escape) {
+                snippetWalk.end()
+                return true
+            }
+            const forward = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier)
+            const stop = forward ? snippetWalk.next() : snippetWalk.previous()
+            field.select(stop.from, stop.to)
+            return true
+        }
         // Claimed whatever the platform's undo keys are, or on xcb Ctrl+Y reaches GLOBAL_REDO.
         function undoRedoKey(event) {
             return (event.modifiers & ~Qt.ShiftModifier) === Qt.ControlModifier
                    && (event.key === Qt.Key_Z || (event.key === Qt.Key_Y && !(event.modifiers & Qt.ShiftModifier)))
         }
         Keys.onShortcutOverride: event => event.accepted = field.compositionKey(event) || hotkeyAction(event) !== ""
-                                                           || tagListPopup.takesKey(event) || field.undoRedoKey(event)
+                                                           || tagListPopup.takesKey(event) || field.walkTakes(event)
+                                                           || field.undoRedoKey(event)
                                                            || root.timingKey(event, true) !== ""
         Keys.onPressed: event => {
             if (field.compositionKey(event)) {
@@ -5997,7 +6075,7 @@ ApplicationWindow {
                 return
             }
             field.compositionEndedAt = -1
-            if (tagListPopup.key(event)) {
+            if (tagListPopup.key(event) || field.walkKey(event)) {
                 event.accepted = true
                 return
             }
@@ -6005,6 +6083,7 @@ ApplicationWindow {
             const action = hotkeyAction(event)
             const plain = (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
             if (action !== "") {
+                snippetWalk.end()
                 root.runEditorHotkey(action, field)
                 event.accepted = true
             } else if (root.runTimingKey(event, true)) {
@@ -6031,6 +6110,7 @@ ApplicationWindow {
             id: tagListPopup
             field: field
             controller: root.editor.tagList
+            walk: snippetWalk
             enabled: root.editor.showTags && !field.readOnly
         }
     }
@@ -6127,7 +6207,7 @@ ApplicationWindow {
         z: 1
         visible: Qt.platform.pluginName.startsWith("wayland")
         property QtObject dropAreaCpp: null
-        Component.onCompleted: Qt.callLater(() => dropAreaCpp = Docking.mainDropArea(dockingArea.uniqueName))
+        Component.onCompleted: root.whenIdle(() => dropAreaCpp = Docking.mainDropArea(dockingArea.uniqueName))
     }
 
     property real homeInset: 0
@@ -6295,8 +6375,15 @@ ApplicationWindow {
                                          videoControls.implicitHeight + videoToolBar.lineHeight + videoControls.spacing + 72
                                          - (videoToolBar.visible ? videoToolBar.implicitHeight + videoControls.spacing : 0))
                 title: qsTranslate("HikariSub.Video", "Video")
+                property int compareHeldKey: 0
+                onActiveFocusChanged: if (!activeFocus && compareHeldKey !== 0) {
+                    compareHeldKey = 0
+                    root.nodeEffects.cancelCompareHold()
+                }
                 function panelAction(event) {
                     const action = root.hotkeys.actionFor(3, event.key, event.modifiers)
+                    if (action === "VIDEO_COMPARE_SOURCE")
+                        return root.nodeEffects.shown && root.nodeEffects.videoPreview ? action : ""
                     return action === "VIDEO_FULLSCREEN_BAR" ? "" : action
                 }
                 Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Escape && root.visualTools.escapable)
@@ -6314,7 +6401,12 @@ ApplicationWindow {
                         return
                     }
                     const action = videoPanel.panelAction(event)
-                    if (action !== "") {
+                    if (action === "VIDEO_COMPARE_SOURCE") {
+                        if (!event.isAutoRepeat)
+                            videoPanel.compareHeldKey = event.key
+                        root.nodeEffects.compareKeyPressed(event.isAutoRepeat)
+                        event.accepted = true
+                    } else if (action !== "") {
                         root.runVideoHotkey(action)
                         event.accepted = true
                     } else if (root.runTimingKey(event, false)) {
@@ -6327,7 +6419,16 @@ ApplicationWindow {
                         event.accepted = true
                     }
                 }
-                Keys.onReleased: event => event.accepted = root.visualTools.key(event.key, event.modifiers, true, event.isAutoRepeat)
+                Keys.onReleased: event => {
+                    if (videoPanel.compareHeldKey !== 0 && (event.key === videoPanel.compareHeldKey || videoPanel.panelAction(event) === "VIDEO_COMPARE_SOURCE")) {
+                        if (!event.isAutoRepeat)
+                            videoPanel.compareHeldKey = 0
+                        root.nodeEffects.compareKeyReleased(event.isAutoRepeat)
+                        event.accepted = true
+                        return
+                    }
+                    event.accepted = root.visualTools.key(event.key, event.modifiers, true, event.isAutoRepeat)
+                }
                 MenuKey.onRequested: videoContextMenu.openAt(root.videoView.cursorIn(visualOverlay))
 
                 AssociationOffer {
@@ -6428,10 +6529,19 @@ ApplicationWindow {
                     visible: root.templateEditor.videoPreview && !nodeBadge.visible && root.video.hasVideo
                     controller: root.templateEditor
                 }
+                Rectangle {
+                    objectName: "videoNodeDim"
+                    x: presenter.x
+                    y: presenter.y
+                    width: presenter.width
+                    height: presenter.height
+                    visible: nodeBadge.visible && nodeBadge.dims
+                    color: Qt.rgba(0, 0, 0, 0.4)
+                }
                 VideoNodeBadge {
                     id: nodeBadge
-                    x: presenter.x + 8
-                    y: presenter.y + 8
+                    x: presenter.x + 10
+                    y: presenter.y + 10
                     visible: (root.nodeEffects.videoPreview || root.nodeEffects.previewBlocked.length > 0) && root.video.hasVideo
                     controller: root.nodeEffects
                 }
@@ -6676,6 +6786,9 @@ ApplicationWindow {
                     Accessible.role: Accessible.Graphic
                     Accessible.name: qsTranslate("HikariSub.Audio", "Audio display")
                     Accessible.description: root.audio.status
+                    onSplitHoverChanged: splitHover
+                                         ? StatusHelp.show(audioDisplay, qsTranslate("HikariSub.Audio", "Click to split here"))
+                                         : StatusHelp.hide(audioDisplay)
                 }
                 Item {
                     id: audioTapLane
@@ -7657,211 +7770,213 @@ ApplicationWindow {
                                     command: play.symbol
                                     onTriggered: if (!root.hotkeyGesture(play.symbol, 4, true, false)) root.audio.runHotkey(play.symbol)
                                 }
-                                FoldedPlay { play: audioPanel.play("beforeMark") }
-                                FoldedPlay { play: audioPanel.play("afterMark") }
-                                FoldedPlay { play: audioPanel.play("before") }
-                                FoldedPlay { play: audioPanel.play("first") }
-                                FoldedPlay { play: audioPanel.play("last") }
-                                FoldedPlay { play: audioPanel.play("after") }
-                                FoldedPlay { play: audioPanel.play("toEnd") }
-                                MenuSeparator {
-                                    visible: audioMoreMenu.playsFold && audioMoreMenu.commitFolds
-                                    height: visible ? implicitHeight : 0
-                                }
-                                ShellMenuItem {
-                                    objectName: "audioMoreExtraAutoCommit"
-                                    visible: audioButtons.foldsOut("autoCommit")
-                                    height: visible ? implicitHeight : 0
-                                    iconRole: "auto-commit"
-                                    text: qsTranslate("HikariSub.Audio", "Apply changes automatically")
-                                    checkable: true
-                                    checked: audioPanel.autoCommit
-                                    onToggled: {
-                                        audioPanel.setCommitOption("audio.autoCommit", checked)
-                                        checked = Qt.binding(() => audioPanel.autoCommit)
+                                lazyContent: MenuContent {
+                                    FoldedPlay { play: audioPanel.play("beforeMark") }
+                                    FoldedPlay { play: audioPanel.play("afterMark") }
+                                    FoldedPlay { play: audioPanel.play("before") }
+                                    FoldedPlay { play: audioPanel.play("first") }
+                                    FoldedPlay { play: audioPanel.play("last") }
+                                    FoldedPlay { play: audioPanel.play("after") }
+                                    FoldedPlay { play: audioPanel.play("toEnd") }
+                                    MenuSeparator {
+                                        visible: audioMoreMenu.playsFold && audioMoreMenu.commitFolds
+                                        height: visible ? implicitHeight : 0
                                     }
-                                }
-                                ShellMenuItem {
-                                    objectName: "audioMoreExtraNextCommit"
-                                    visible: audioButtons.foldsOut("nextCommit")
-                                    height: visible ? implicitHeight : 0
-                                    iconRole: "next-after-commit"
-                                    text: qsTranslate("HikariSub.Audio", "Go to the next line after applying")
-                                    checkable: true
-                                    checked: audioPanel.nextLineOnCommit
-                                    onToggled: {
-                                        audioPanel.setCommitOption("audio.nextLineOnCommit", checked)
-                                        checked = Qt.binding(() => audioPanel.nextLineOnCommit)
-                                    }
-                                }
-                                ShellMenuItem {
-                                    objectName: "audioMoreExtraGoto"
-                                    visible: audioButtons.foldsOut("goto")
-                                    height: visible ? implicitHeight : 0
-                                    iconRole: "go-to-selection"
-                                    text: qsTranslate("HikariSub.Audio", "Go to selection")
-                                    command: "AUDIO_GOTO"
-                                    onTriggered: if (!root.hotkeyGesture("AUDIO_GOTO", 4, true, false)) root.audio.goToSelection()
-                                }
-                                MenuSeparator {
-                                    visible: audioButtons.folded && (audioMoreMenu.playsFold || audioMoreMenu.commitFolds)
-                                    height: visible ? implicitHeight : 0
-                                }
-                                FoldedRadio {
-                                    objectName: "audioMoreLineTiming"
-                                    text: qsTranslate("HikariSub.Audio", "Line timing")
-                                    checked: !root.audio.karaoke
-                                    onTriggered: {
-                                        checked = Qt.binding(() => !root.audio.karaoke)
-                                        if (root.audio.karaoke) root.audio.toggleKaraoke()
-                                    }
-                                }
-                                FoldedRadio {
-                                    objectName: "audioMoreKaraoke"
-                                    text: qsTranslate("HikariSub.Audio", "Karaoke")
-                                    checked: root.audio.karaoke
-                                    onTriggered: {
-                                        checked = Qt.binding(() => root.audio.karaoke)
-                                        if (!root.audio.karaoke) root.audio.toggleKaraoke()
-                                    }
-                                }
-                                FoldedItem {
-                                    objectName: "audioMoreKaraokeSplit"
-                                    visible: audioButtons.folded && root.audio.karaoke
-                                    iconRole: "karaoke-split"
-                                    text: qsTranslate("HikariSub.Audio", "Auto split")
-                                    checkable: true
-                                    checked: root.audio.karaokeSplitMode
-                                    onTriggered: {
-                                        checked = Qt.binding(() => root.audio.karaokeSplitMode)
-                                        root.audio.toggleKaraokeSplitMode()
-                                    }
-                                }
-                                FoldedItem {
-                                    objectName: "audioMoreKaraokeSplitAtCursor"
-                                    visible: audioButtons.splitArrowFolded && root.audio.karaoke
-                                    checkable: false
-                                    iconRole: "karaoke-split"
-                                    text: qsTranslate("HikariSub.Audio", "Split syllable at the cursor")
-                                    command: "AUDIO_KARAOKE_SPLIT"
-                                    onTriggered: root.audio.splitSyllableAtCursor()
-                                }
-                                FoldedItem {
-                                    objectName: "audioMoreKaraokeKf"
-                                    visible: audioButtons.splitArrowFolded && root.audio.karaoke
-                                    checkable: false
-                                    iconRole: "karaoke"
-                                    text: qsTranslate("HikariSub.Audio", "Switch long syllables between %1 and %2").arg("\\k", "\\kf")
-                                    command: "AUDIO_KARAOKE_KF"
-                                    onTriggered: root.audio.switchLongSyllablesToKf()
-                                }
-                                FoldedItem {
-                                    objectName: "audioMoreTap"
-                                    visible: audioButtons.folded && root.audio.karaoke
-                                    iconRole: "karaoke-tap"
-                                    text: qsTranslate("HikariSub.Audio", "Tap to time")
-                                    command: "AUDIO_TAP"
-                                    checkable: true
-                                    keepsMenuOpen: false
-                                    checked: root.audio.tapOn
-                                    onTriggered: {
-                                        checked = Qt.binding(() => root.audio.tapOn)
-                                        root.audio.toggleTap()
-                                    }
-                                }
-                                TapOptionsMenu {
-                                    objectName: "audioMoreTapOptions"
-                                    names: "audioMore"
-                                    tapRow: false
-                                    iconRole: "karaoke-tap"
-                                    title: qsTranslate("HikariSub.Audio", "Tap options")
-                                    shown: audioButtons.folded && root.audio.karaoke
-                                }
-                                FoldedSeparator {}
-                                FoldedRadio {
-                                    objectName: "audioMoreWaveform"
-                                    text: qsTranslate("HikariSub.Audio", "Waveform")
-                                    checked: !root.audio.spectrumOn
-                                    onTriggered: {
-                                        checked = Qt.binding(() => !root.audio.spectrumOn)
-                                        root.audio.setSpectrumOn(false)
-                                    }
-                                }
-                                FoldedRadio {
-                                    objectName: "audioMoreSpectrum"
-                                    text: qsTranslate("HikariSub.Audio", "Spectrum")
-                                    checked: root.audio.spectrumOn
-                                    onTriggered: {
-                                        checked = Qt.binding(() => root.audio.spectrumOn)
-                                        root.audio.setSpectrumOn(true)
-                                    }
-                                }
-                                ShellMenu {
-                                    objectName: "audioMoreFrequencyCurve"
-                                    iconRole: "spectrum-nonlinear"
-                                    title: qsTranslate("HikariSub.Audio", "Frequency curve")
-                                    MenuRadioItem {
-                                        objectName: "audioMoreFrequencyCurveLinear"
-                                        text: qsTranslate("HikariSub.Audio", "Linear")
-                                        checked: root.audio.spectrumCurve === 0
-                                        onTriggered: {
-                                            checked = Qt.binding(() => root.audio.spectrumCurve === 0)
-                                            root.audio.setSpectrumCurve(0)
+                                    ShellMenuItem {
+                                        objectName: "audioMoreExtraAutoCommit"
+                                        visible: audioButtons.foldsOut("autoCommit")
+                                        height: visible ? implicitHeight : 0
+                                        iconRole: "auto-commit"
+                                        text: qsTranslate("HikariSub.Audio", "Apply changes automatically")
+                                        checkable: true
+                                        checked: audioPanel.autoCommit
+                                        onToggled: {
+                                            audioPanel.setCommitOption("audio.autoCommit", checked)
+                                            checked = Qt.binding(() => audioPanel.autoCommit)
                                         }
                                     }
-                                    MenuRadioItem {
-                                        objectName: "audioMoreFrequencyCurveSpeech"
-                                        text: qsTranslate("HikariSub.Audio", "Speech")
-                                        checked: root.audio.spectrumCurve === 1
-                                        onTriggered: {
-                                            checked = Qt.binding(() => root.audio.spectrumCurve === 1)
-                                            root.audio.setSpectrumCurve(1)
+                                    ShellMenuItem {
+                                        objectName: "audioMoreExtraNextCommit"
+                                        visible: audioButtons.foldsOut("nextCommit")
+                                        height: visible ? implicitHeight : 0
+                                        iconRole: "next-after-commit"
+                                        text: qsTranslate("HikariSub.Audio", "Go to the next line after applying")
+                                        checkable: true
+                                        checked: audioPanel.nextLineOnCommit
+                                        onToggled: {
+                                            audioPanel.setCommitOption("audio.nextLineOnCommit", checked)
+                                            checked = Qt.binding(() => audioPanel.nextLineOnCommit)
                                         }
                                     }
-                                    MenuRadioItem {
-                                        objectName: "audioMoreFrequencyCurveLogarithmic"
-                                        text: qsTranslate("HikariSub.Audio", "Logarithmic")
-                                        checked: root.audio.spectrumCurve === 2
+                                    ShellMenuItem {
+                                        objectName: "audioMoreExtraGoto"
+                                        visible: audioButtons.foldsOut("goto")
+                                        height: visible ? implicitHeight : 0
+                                        iconRole: "go-to-selection"
+                                        text: qsTranslate("HikariSub.Audio", "Go to selection")
+                                        command: "AUDIO_GOTO"
+                                        onTriggered: if (!root.hotkeyGesture("AUDIO_GOTO", 4, true, false)) root.audio.goToSelection()
+                                    }
+                                    MenuSeparator {
+                                        visible: audioButtons.folded && (audioMoreMenu.playsFold || audioMoreMenu.commitFolds)
+                                        height: visible ? implicitHeight : 0
+                                    }
+                                    FoldedRadio {
+                                        objectName: "audioMoreLineTiming"
+                                        text: qsTranslate("HikariSub.Audio", "Line timing")
+                                        checked: !root.audio.karaoke
                                         onTriggered: {
-                                            checked = Qt.binding(() => root.audio.spectrumCurve === 2)
-                                            root.audio.setSpectrumCurve(2)
+                                            checked = Qt.binding(() => !root.audio.karaoke)
+                                            if (root.audio.karaoke) root.audio.toggleKaraoke()
                                         }
                                     }
-                                }
-                                MenuSeparator {}
-                                ShellMenuItem {
-                                    objectName: "audioMoreGotoStart"
-                                    iconRole: "audio-to-selection-start"
-                                    text: qsTranslate("HikariSub.Audio", "Go to selection start")
-                                    command: "AUDIO_GOTO_START"
-                                    onTriggered: if (!root.hotkeyGesture("AUDIO_GOTO_START", 4, true, false)) root.audio.goToSelectionStart()
-                                }
-                                ShellMenuItem {
-                                    objectName: "audioMoreGotoEnd"
-                                    iconRole: "audio-to-selection-end"
-                                    text: qsTranslate("HikariSub.Audio", "Go to selection end")
-                                    command: "AUDIO_GOTO_END"
-                                    onTriggered: if (!root.hotkeyGesture("AUDIO_GOTO_END", 4, true, false)) root.audio.goToSelectionEnd()
-                                }
-                                FoldedToggleSeparator {}
-                                FoldedToggle {
-                                    objectName: "audioMoreAutoScroll"
-                                    iconRole: "auto-scroll"
-                                    text: qsTranslate("HikariSub.Audio", "Auto-scroll")
-                                    checked: root.audio.autoScroll
-                                    onToggled: {
-                                        root.audio.setAutoScroll(checked)
-                                        checked = Qt.binding(() => root.audio.autoScroll)
+                                    FoldedRadio {
+                                        objectName: "audioMoreKaraoke"
+                                        text: qsTranslate("HikariSub.Audio", "Karaoke")
+                                        checked: root.audio.karaoke
+                                        onTriggered: {
+                                            checked = Qt.binding(() => root.audio.karaoke)
+                                            if (!root.audio.karaoke) root.audio.toggleKaraoke()
+                                        }
                                     }
-                                }
-                                FoldedToggle {
-                                    objectName: "audioMoreSyncVideo"
-                                    iconRole: "audio-video-sync"
-                                    text: qsTranslate("HikariSub.Audio", "Sync with video")
-                                    checked: root.audio.syncVideo
-                                    onToggled: {
-                                        root.audio.setSyncVideo(checked)
-                                        checked = Qt.binding(() => root.audio.syncVideo)
+                                    FoldedItem {
+                                        objectName: "audioMoreKaraokeSplit"
+                                        visible: audioButtons.folded && root.audio.karaoke
+                                        iconRole: "karaoke-split"
+                                        text: qsTranslate("HikariSub.Audio", "Auto split")
+                                        checkable: true
+                                        checked: root.audio.karaokeSplitMode
+                                        onTriggered: {
+                                            checked = Qt.binding(() => root.audio.karaokeSplitMode)
+                                            root.audio.toggleKaraokeSplitMode()
+                                        }
+                                    }
+                                    FoldedItem {
+                                        objectName: "audioMoreKaraokeSplitAtCursor"
+                                        visible: audioButtons.splitArrowFolded && root.audio.karaoke
+                                        checkable: false
+                                        iconRole: "karaoke-split"
+                                        text: qsTranslate("HikariSub.Audio", "Split syllable at the cursor")
+                                        command: "AUDIO_KARAOKE_SPLIT"
+                                        onTriggered: root.audio.splitSyllableAtCursor()
+                                    }
+                                    FoldedItem {
+                                        objectName: "audioMoreKaraokeKf"
+                                        visible: audioButtons.splitArrowFolded && root.audio.karaoke
+                                        checkable: false
+                                        iconRole: "karaoke"
+                                        text: qsTranslate("HikariSub.Audio", "Switch long syllables between %1 and %2").arg("\\k", "\\kf")
+                                        command: "AUDIO_KARAOKE_KF"
+                                        onTriggered: root.audio.switchLongSyllablesToKf()
+                                    }
+                                    FoldedItem {
+                                        objectName: "audioMoreTap"
+                                        visible: audioButtons.folded && root.audio.karaoke
+                                        iconRole: "karaoke-tap"
+                                        text: qsTranslate("HikariSub.Audio", "Tap to time")
+                                        command: "AUDIO_TAP"
+                                        checkable: true
+                                        keepsMenuOpen: false
+                                        checked: root.audio.tapOn
+                                        onTriggered: {
+                                            checked = Qt.binding(() => root.audio.tapOn)
+                                            root.audio.toggleTap()
+                                        }
+                                    }
+                                    TapOptionsMenu {
+                                        objectName: "audioMoreTapOptions"
+                                        names: "audioMore"
+                                        tapRow: false
+                                        iconRole: "karaoke-tap"
+                                        title: qsTranslate("HikariSub.Audio", "Tap options")
+                                        shown: audioButtons.folded && root.audio.karaoke
+                                    }
+                                    FoldedSeparator {}
+                                    FoldedRadio {
+                                        objectName: "audioMoreWaveform"
+                                        text: qsTranslate("HikariSub.Audio", "Waveform")
+                                        checked: !root.audio.spectrumOn
+                                        onTriggered: {
+                                            checked = Qt.binding(() => !root.audio.spectrumOn)
+                                            root.audio.setSpectrumOn(false)
+                                        }
+                                    }
+                                    FoldedRadio {
+                                        objectName: "audioMoreSpectrum"
+                                        text: qsTranslate("HikariSub.Audio", "Spectrum")
+                                        checked: root.audio.spectrumOn
+                                        onTriggered: {
+                                            checked = Qt.binding(() => root.audio.spectrumOn)
+                                            root.audio.setSpectrumOn(true)
+                                        }
+                                    }
+                                    ShellMenu {
+                                        objectName: "audioMoreFrequencyCurve"
+                                        iconRole: "spectrum-nonlinear"
+                                        title: qsTranslate("HikariSub.Audio", "Frequency curve")
+                                        MenuRadioItem {
+                                            objectName: "audioMoreFrequencyCurveLinear"
+                                            text: qsTranslate("HikariSub.Audio", "Linear")
+                                            checked: root.audio.spectrumCurve === 0
+                                            onTriggered: {
+                                                checked = Qt.binding(() => root.audio.spectrumCurve === 0)
+                                                root.audio.setSpectrumCurve(0)
+                                            }
+                                        }
+                                        MenuRadioItem {
+                                            objectName: "audioMoreFrequencyCurveSpeech"
+                                            text: qsTranslate("HikariSub.Audio", "Speech")
+                                            checked: root.audio.spectrumCurve === 1
+                                            onTriggered: {
+                                                checked = Qt.binding(() => root.audio.spectrumCurve === 1)
+                                                root.audio.setSpectrumCurve(1)
+                                            }
+                                        }
+                                        MenuRadioItem {
+                                            objectName: "audioMoreFrequencyCurveLogarithmic"
+                                            text: qsTranslate("HikariSub.Audio", "Logarithmic")
+                                            checked: root.audio.spectrumCurve === 2
+                                            onTriggered: {
+                                                checked = Qt.binding(() => root.audio.spectrumCurve === 2)
+                                                root.audio.setSpectrumCurve(2)
+                                            }
+                                        }
+                                    }
+                                    MenuSeparator {}
+                                    ShellMenuItem {
+                                        objectName: "audioMoreGotoStart"
+                                        iconRole: "audio-to-selection-start"
+                                        text: qsTranslate("HikariSub.Audio", "Go to selection start")
+                                        command: "AUDIO_GOTO_START"
+                                        onTriggered: if (!root.hotkeyGesture("AUDIO_GOTO_START", 4, true, false)) root.audio.goToSelectionStart()
+                                    }
+                                    ShellMenuItem {
+                                        objectName: "audioMoreGotoEnd"
+                                        iconRole: "audio-to-selection-end"
+                                        text: qsTranslate("HikariSub.Audio", "Go to selection end")
+                                        command: "AUDIO_GOTO_END"
+                                        onTriggered: if (!root.hotkeyGesture("AUDIO_GOTO_END", 4, true, false)) root.audio.goToSelectionEnd()
+                                    }
+                                    FoldedToggleSeparator {}
+                                    FoldedToggle {
+                                        objectName: "audioMoreAutoScroll"
+                                        iconRole: "auto-scroll"
+                                        text: qsTranslate("HikariSub.Audio", "Auto-scroll")
+                                        checked: root.audio.autoScroll
+                                        onToggled: {
+                                            root.audio.setAutoScroll(checked)
+                                            checked = Qt.binding(() => root.audio.autoScroll)
+                                        }
+                                    }
+                                    FoldedToggle {
+                                        objectName: "audioMoreSyncVideo"
+                                        iconRole: "audio-video-sync"
+                                        text: qsTranslate("HikariSub.Audio", "Sync with video")
+                                        checked: root.audio.syncVideo
+                                        onToggled: {
+                                            root.audio.setSyncVideo(checked)
+                                            checked = Qt.binding(() => root.audio.syncVideo)
+                                        }
                                     }
                                 }
                             }
@@ -8242,7 +8357,7 @@ ApplicationWindow {
                         objectName: "editorAiMenu"
                         controller: root.inlineAi
                         editor: true
-                        field: lineText
+                        textField: lineText
                         onChosen: ask => inlineAiBox.begin(ask, true, lineText)
                         onRepeatRequested: root.repeatInlineAi(true, lineText)
                         onSettingsRequested: root.openSettings("ai")
@@ -8535,7 +8650,7 @@ ApplicationWindow {
                         objectName: "gridMenu"
                         PluginMenuEntries {
                             menu: gridMenu
-                            items: root.pluginMenuItems("grid.context")
+                            items: gridMenu.lazyItems?.placed ? root.pluginMenuItems("grid.context") : []
                             runtime: root.app.pluginRuntime
                             shellWindow: root.shellWindow
                             keys: item => root.automationHotkeys.keys[item.id] ?? ""
@@ -8556,381 +8671,383 @@ ApplicationWindow {
                             reviewShown = root.review.on && root.review.current.count !== undefined
                             hasFolds = root.app.canConvertFolds()
                         }
-                        ShellMenuItem {
-                            objectName: "gridReview_GLOBAL_KEEP_AI_CHANGE"
-                            command: "GLOBAL_KEEP_AI_CHANGE"
-                            iconRole: "review-keep"
-                            action: keepAiChangeAction
-                            visible: gridMenu.reviewShown
-                            height: visible ? implicitHeight : 0
-                        }
-                        ShellMenuItem {
-                            objectName: "gridReview_GLOBAL_UNDO_AI_CHANGE"
-                            command: "GLOBAL_UNDO_AI_CHANGE"
-                            iconRole: "undo"
-                            action: undoAiChangeAction
-                            visible: gridMenu.reviewShown
-                            height: visible ? implicitHeight : 0
-                        }
-                        ShellMenuItem {
-                            objectName: "gridReview_GLOBAL_NEXT_AI_CHANGE"
-                            command: "GLOBAL_NEXT_AI_CHANGE"
-                            iconRole: "chevron-down"
-                            action: nextAiChangeAction
-                            visible: gridMenu.reviewShown
-                            height: visible ? implicitHeight : 0
-                        }
-                        ShellMenuItem {
-                            objectName: "gridReview_GLOBAL_SHOW_AI_REVIEW"
-                            command: "GLOBAL_SHOW_AI_REVIEW"
-                            iconRole: "show"
-                            action: showAiReviewAction
-                            visible: gridMenu.reviewShown
-                            height: visible ? implicitHeight : 0
-                        }
-                        MenuSeparator {
-                            objectName: "gridReviewSeparator"
-                            visible: gridMenu.reviewShown
-                            height: visible ? implicitHeight : 0
-                        }
-                        ShellMenu {
-                            objectName: "gridInsertMenu"
-                            iconRole: "add"
-                            title: qsTranslate("HikariSub.Grid", "Insert")
-                            ShellMenuItem { command: "GRID_INSERT_BEFORE"; iconRole: "insert-before"; objectName: "insertBefore"; text: qsTranslate("HikariSub.Grid", "Before"); onTriggered: if (!root.gridGesture(this, "GRID_INSERT_BEFORE")) root.app.insertLine(true) }
-                            ShellMenuItem { command: "GRID_INSERT_AFTER"; iconRole: "insert-after"; objectName: "insertAfter"; text: qsTranslate("HikariSub.Grid", "After"); onTriggered: if (!root.gridGesture(this, "GRID_INSERT_AFTER")) root.app.insertLine(false) }
-                            MenuSeparator {}
+                        lazyContent: MenuContent {
                             ShellMenuItem {
-                                command: "GRID_INSERT_BEFORE_VIDEO"
-                                iconRole: "insert-before"
-                                objectName: "insertBeforeVideo"; text: qsTranslate("HikariSub.Grid", "Before, at video time")
-                                enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_BEFORE_VIDEO")) root.app.insertLine(true, "video")
+                                objectName: "gridReview_GLOBAL_KEEP_AI_CHANGE"
+                                command: "GLOBAL_KEEP_AI_CHANGE"
+                                iconRole: "review-keep"
+                                action: keepAiChangeAction
+                                visible: gridMenu.reviewShown
+                                height: visible ? implicitHeight : 0
                             }
                             ShellMenuItem {
-                                command: "GRID_INSERT_AFTER_VIDEO"
-                                iconRole: "insert-after"
-                                objectName: "insertAfterVideo"; text: qsTranslate("HikariSub.Grid", "After, at video time")
-                                enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_AFTER_VIDEO")) root.app.insertLine(false, "video")
+                                objectName: "gridReview_GLOBAL_UNDO_AI_CHANGE"
+                                command: "GLOBAL_UNDO_AI_CHANGE"
+                                iconRole: "undo"
+                                action: undoAiChangeAction
+                                visible: gridMenu.reviewShown
+                                height: visible ? implicitHeight : 0
                             }
                             ShellMenuItem {
-                                command: "GRID_INSERT_BEFORE_WITH_VIDEO_FRAME"
-                                iconRole: "insert-before"
-                                objectName: "insertBeforeFrame"; text: qsTranslate("HikariSub.Grid", "Before, at video frame time")
-                                enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_BEFORE_WITH_VIDEO_FRAME")) root.app.insertLine(true, "frame")
+                                objectName: "gridReview_GLOBAL_NEXT_AI_CHANGE"
+                                command: "GLOBAL_NEXT_AI_CHANGE"
+                                iconRole: "chevron-down"
+                                action: nextAiChangeAction
+                                visible: gridMenu.reviewShown
+                                height: visible ? implicitHeight : 0
                             }
                             ShellMenuItem {
-                                command: "GRID_INSERT_AFTER_WITH_VIDEO_FRAME"
-                                iconRole: "insert-after"
-                                objectName: "insertAfterFrame"; text: qsTranslate("HikariSub.Grid", "After, at video frame time")
-                                enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_AFTER_WITH_VIDEO_FRAME")) root.app.insertLine(false, "frame")
+                                objectName: "gridReview_GLOBAL_SHOW_AI_REVIEW"
+                                command: "GLOBAL_SHOW_AI_REVIEW"
+                                iconRole: "show"
+                                action: showAiReviewAction
+                                visible: gridMenu.reviewShown
+                                height: visible ? implicitHeight : 0
                             }
-                        }
-                        ShellMenuItem {
-                            command: "GRID_DUPLICATE_LINES"
-                            objectName: "duplicateLines"
-                            iconRole: "duplicate"
-                            text: qsTranslate("HikariSub.Grid", "Duplicate %n line(s)", "", gridMenu.lineCount)
-                            readonly property string docsText: qsTranslate("HikariSub.Hotkeys", "Duplicate lines")
-                            onTriggered: if (!root.gridGesture(this, "GRID_DUPLICATE_LINES")) root.app.duplicateLines()
-                        }
-                        ShellMenuItem { command: "GRID_CUT"; iconRole: "edit-cut"; objectName: "cutLines"; standardKey: StandardKey.Cut; text: qsTranslate("HikariSub.Grid", "Cut"); onTriggered: if (!root.gridGesture(this, "GRID_CUT")) root.app.cutLines() }
-                        ShellMenuItem { command: "GRID_COPY"; iconRole: "edit-copy"; objectName: "copyLines"; standardKey: StandardKey.Copy; text: qsTranslate("HikariSub.Grid", "Copy"); onTriggered: if (!root.gridGesture(this, "GRID_COPY")) root.app.copyLines() }
-                        ShellMenuItem { command: "GRID_PASTE"; iconRole: "edit-paste"; objectName: "pasteLines"; standardKey: StandardKey.Paste; text: qsTranslate("HikariSub.Grid", "Paste"); onTriggered: if (!root.gridGesture(this, "GRID_PASTE")) root.app.pasteLines() }
-                        ShellMenu {
-                            objectName: "gridPasteSpecialMenu"
-                            iconRole: "paste-special"
-                            title: qsTranslate("HikariSub.Grid", "Paste special")
-                            ShellMenuItem { command: "GRID_COPY_COLUMNS"; iconRole: "columns-copy"; objectName: "copyColumns"; text: qsTranslate("HikariSub.Grid", "Copy columns"); onTriggered: if (!root.gridGesture(this, "GRID_COPY_COLUMNS")) root.chooseColumns(false) }
-                            ShellMenuItem { command: "GRID_PASTE_COLUMNS"; iconRole: "columns-paste"; objectName: "pasteColumns"; text: qsTranslate("HikariSub.Grid", "Paste columns"); onTriggered: if (!root.gridGesture(this, "GRID_PASTE_COLUMNS")) root.chooseColumns(true) }
-                            MenuSeparator {}
-                            ShellMenuItem {
-                                command: "GRID_PASTE_TRANSLATION"
-                                iconRole: "paste-translation"
-                                objectName: "pasteTranslation"
-                                text: qsTranslate("HikariSub.Grid", "Paste translation from a file…")
-                                enabled: gridMenu.canPasteTranslation
-                                reason: root.app.translationHint
-                                onTriggered: {
-                                    if (root.gridGesture(this, "GRID_PASTE_TRANSLATION"))
-                                        return
-                                    translationFileDialog.currentFolder = root.app.targetFolder()
-                                    translationFileDialog.open()
+                            MenuSeparator {
+                                objectName: "gridReviewSeparator"
+                                visible: gridMenu.reviewShown
+                                height: visible ? implicitHeight : 0
+                            }
+                            ShellMenu {
+                                objectName: "gridInsertMenu"
+                                iconRole: "add"
+                                title: qsTranslate("HikariSub.Grid", "Insert")
+                                ShellMenuItem { command: "GRID_INSERT_BEFORE"; iconRole: "insert-before"; objectName: "insertBefore"; text: qsTranslate("HikariSub.Grid", "Before"); onTriggered: if (!root.gridGesture(this, "GRID_INSERT_BEFORE")) root.app.insertLine(true) }
+                                ShellMenuItem { command: "GRID_INSERT_AFTER"; iconRole: "insert-after"; objectName: "insertAfter"; text: qsTranslate("HikariSub.Grid", "After"); onTriggered: if (!root.gridGesture(this, "GRID_INSERT_AFTER")) root.app.insertLine(false) }
+                                MenuSeparator {}
+                                ShellMenuItem {
+                                    command: "GRID_INSERT_BEFORE_VIDEO"
+                                    iconRole: "insert-before"
+                                    objectName: "insertBeforeVideo"; text: qsTranslate("HikariSub.Grid", "Before, at video time")
+                                    enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_BEFORE_VIDEO")) root.app.insertLine(true, "video")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_INSERT_AFTER_VIDEO"
+                                    iconRole: "insert-after"
+                                    objectName: "insertAfterVideo"; text: qsTranslate("HikariSub.Grid", "After, at video time")
+                                    enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_AFTER_VIDEO")) root.app.insertLine(false, "video")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_INSERT_BEFORE_WITH_VIDEO_FRAME"
+                                    iconRole: "insert-before"
+                                    objectName: "insertBeforeFrame"; text: qsTranslate("HikariSub.Grid", "Before, at video frame time")
+                                    enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_BEFORE_WITH_VIDEO_FRAME")) root.app.insertLine(true, "frame")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_INSERT_AFTER_WITH_VIDEO_FRAME"
+                                    iconRole: "insert-after"
+                                    objectName: "insertAfterFrame"; text: qsTranslate("HikariSub.Grid", "After, at video frame time")
+                                    enabled: root.video.hasVideo; onTriggered: if (!root.gridGesture(this, "GRID_INSERT_AFTER_WITH_VIDEO_FRAME")) root.app.insertLine(false, "frame")
                                 }
                             }
-                        }
-                        MenuSeparator {}
-                        ShellMenu {
-                            objectName: "gridJoinMenu"
-                            iconRole: "join-lines"
-                            title: qsTranslate("HikariSub.Grid", "Join")
-                            ShellMenuItem { command: "GRID_JOIN_LINES"; iconRole: "join-lines"; objectName: "joinLines"; text: qsTranslate("HikariSub.Grid", "Join"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_LINES")) root.app.joinLines("join") }
-                            ShellMenuItem { command: "GRID_JOIN_TO_FIRST_LINE"; iconRole: "join-keep-first"; objectName: "joinFirst"; text: qsTranslate("HikariSub.Grid", "Keep first"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_FIRST_LINE")) root.app.joinLines("first") }
-                            ShellMenuItem { command: "GRID_JOIN_TO_LAST_LINE"; iconRole: "join-keep-last"; objectName: "joinLast"; text: qsTranslate("HikariSub.Grid", "Keep last"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_LAST_LINE")) root.app.joinLines("last") }
-                            ShellMenuItem { command: "GLOBAL_JOIN_AS_KARAOKE"; iconRole: "karaoke"; objectName: "joinAsKaraoke"; text: qsTranslate("HikariSub.Grid", "As karaoke"); onTriggered: if (!root.gridGesture(this, "GLOBAL_JOIN_AS_KARAOKE")) root.app.joinLines("karaoke") }
-                        }
-                        ShellMenu {
-                            objectName: "gridSplitMenu"
-                            iconRole: "split-lines"
-                            title: qsTranslate("HikariSub.Grid", "Split")
-                            onAboutToShow: {
-                                bakeAnimationsItem.checked = root.app.settings.value("grid.splitFramesBakeAnimations")
-                                karaokeKeepLayoutItem.checked = root.app.settings.value("grid.splitKaraokeKeepLayout")
-                            }
                             ShellMenuItem {
-                                command: "GRID_SPLIT_BY_VIDEO_TIME"
-                                iconRole: "split-at-video"
-                                objectName: "splitAtVideoTime"
-                                text: qsTranslate("HikariSub.Grid", "At video time")
-                                enabled: root.video.hasVideo
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_VIDEO_TIME")) root.app.splitLines("videoTime")
+                                command: "GRID_DUPLICATE_LINES"
+                                objectName: "duplicateLines"
+                                iconRole: "duplicate"
+                                text: qsTranslate("HikariSub.Grid", "Duplicate %n line(s)", "", gridMenu.lineCount)
+                                readonly property string docsText: qsTranslate("HikariSub.Hotkeys", "Duplicate lines")
+                                onTriggered: if (!root.gridGesture(this, "GRID_DUPLICATE_LINES")) root.app.duplicateLines()
                             }
-                            ShellMenuItem {
-                                command: "GRID_SPLIT_BY_FRAME"
-                                iconRole: "split-frames"
-                                objectName: "splitIntoFrames"
-                                text: qsTranslate("HikariSub.Grid", "Into frames")
-                                enabled: root.video.hasVideo
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_FRAME")) root.app.splitLines("frames")
-                            }
-                            ShellMenuItem {
-                                id: bakeAnimationsItem
-                                objectName: "splitFramesBakeAnimations"
-                                text: qsTranslate("HikariSub.Grid", "Bake animations")
-                                checkable: true
-                                onTriggered: root.app.settings.setValue("grid.splitFramesBakeAnimations", checked)
+                            ShellMenuItem { command: "GRID_CUT"; iconRole: "edit-cut"; objectName: "cutLines"; standardKey: StandardKey.Cut; text: qsTranslate("HikariSub.Grid", "Cut"); onTriggered: if (!root.gridGesture(this, "GRID_CUT")) root.app.cutLines() }
+                            ShellMenuItem { command: "GRID_COPY"; iconRole: "edit-copy"; objectName: "copyLines"; standardKey: StandardKey.Copy; text: qsTranslate("HikariSub.Grid", "Copy"); onTriggered: if (!root.gridGesture(this, "GRID_COPY")) root.app.copyLines() }
+                            ShellMenuItem { command: "GRID_PASTE"; iconRole: "edit-paste"; objectName: "pasteLines"; standardKey: StandardKey.Paste; text: qsTranslate("HikariSub.Grid", "Paste"); onTriggered: if (!root.gridGesture(this, "GRID_PASTE")) root.app.pasteLines() }
+                            ShellMenu {
+                                objectName: "gridPasteSpecialMenu"
+                                iconRole: "paste-special"
+                                title: qsTranslate("HikariSub.Grid", "Paste special")
+                                ShellMenuItem { command: "GRID_COPY_COLUMNS"; iconRole: "columns-copy"; objectName: "copyColumns"; text: qsTranslate("HikariSub.Grid", "Copy columns"); onTriggered: if (!root.gridGesture(this, "GRID_COPY_COLUMNS")) root.chooseColumns(false) }
+                                ShellMenuItem { command: "GRID_PASTE_COLUMNS"; iconRole: "columns-paste"; objectName: "pasteColumns"; text: qsTranslate("HikariSub.Grid", "Paste columns"); onTriggered: if (!root.gridGesture(this, "GRID_PASTE_COLUMNS")) root.chooseColumns(true) }
+                                MenuSeparator {}
+                                ShellMenuItem {
+                                    command: "GRID_PASTE_TRANSLATION"
+                                    iconRole: "paste-translation"
+                                    objectName: "pasteTranslation"
+                                    text: qsTranslate("HikariSub.Grid", "Paste translation from a file…")
+                                    enabled: gridMenu.canPasteTranslation
+                                    reason: root.app.translationHint
+                                    onTriggered: {
+                                        if (root.gridGesture(this, "GRID_PASTE_TRANSLATION"))
+                                            return
+                                        translationFileDialog.currentFolder = root.app.targetFolder()
+                                        translationFileDialog.open()
+                                    }
+                                }
                             }
                             MenuSeparator {}
+                            ShellMenu {
+                                objectName: "gridJoinMenu"
+                                iconRole: "join-lines"
+                                title: qsTranslate("HikariSub.Grid", "Join")
+                                ShellMenuItem { command: "GRID_JOIN_LINES"; iconRole: "join-lines"; objectName: "joinLines"; text: qsTranslate("HikariSub.Grid", "Join"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_LINES")) root.app.joinLines("join") }
+                                ShellMenuItem { command: "GRID_JOIN_TO_FIRST_LINE"; iconRole: "join-keep-first"; objectName: "joinFirst"; text: qsTranslate("HikariSub.Grid", "Keep first"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_FIRST_LINE")) root.app.joinLines("first") }
+                                ShellMenuItem { command: "GRID_JOIN_TO_LAST_LINE"; iconRole: "join-keep-last"; objectName: "joinLast"; text: qsTranslate("HikariSub.Grid", "Keep last"); onTriggered: if (!root.gridGesture(this, "GRID_JOIN_TO_LAST_LINE")) root.app.joinLines("last") }
+                                ShellMenuItem { command: "GLOBAL_JOIN_AS_KARAOKE"; iconRole: "karaoke"; objectName: "joinAsKaraoke"; text: qsTranslate("HikariSub.Grid", "As karaoke"); onTriggered: if (!root.gridGesture(this, "GLOBAL_JOIN_AS_KARAOKE")) root.app.joinLines("karaoke") }
+                            }
+                            ShellMenu {
+                                objectName: "gridSplitMenu"
+                                iconRole: "split-lines"
+                                title: qsTranslate("HikariSub.Grid", "Split")
+                                onAboutToShow: {
+                                    bakeAnimationsItem.checked = root.app.settings.value("grid.splitFramesBakeAnimations")
+                                    karaokeKeepLayoutItem.checked = root.app.settings.value("grid.splitKaraokeKeepLayout")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_BY_VIDEO_TIME"
+                                    iconRole: "split-at-video"
+                                    objectName: "splitAtVideoTime"
+                                    text: qsTranslate("HikariSub.Grid", "At video time")
+                                    enabled: root.video.hasVideo
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_VIDEO_TIME")) root.app.splitLines("videoTime")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_BY_FRAME"
+                                    iconRole: "split-frames"
+                                    objectName: "splitIntoFrames"
+                                    text: qsTranslate("HikariSub.Grid", "Into frames")
+                                    enabled: root.video.hasVideo
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_FRAME")) root.app.splitLines("frames")
+                                }
+                                ShellMenuItem {
+                                    id: bakeAnimationsItem
+                                    objectName: "splitFramesBakeAnimations"
+                                    text: qsTranslate("HikariSub.Grid", "Bake animations")
+                                    checkable: true
+                                    onTriggered: root.app.settings.setValue("grid.splitFramesBakeAnimations", checked)
+                                }
+                                MenuSeparator {}
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_BY_CHARS"
+                                    iconRole: "split-characters"
+                                    objectName: "splitIntoCharacters"
+                                    text: qsTranslate("HikariSub.Grid", "Into characters")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_CHARS")) root.app.splitLines("chars")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_BY_WORDS"
+                                    iconRole: "split-words"
+                                    objectName: "splitIntoWords"
+                                    text: qsTranslate("HikariSub.Grid", "Into words")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_WORDS")) root.app.splitLines("words")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_BY_WRAPS"
+                                    iconRole: "split-wraps"
+                                    objectName: "splitByWraps"
+                                    text: qsTranslate("HikariSub.Grid", "By wraps")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_WRAPS")) root.app.splitLines("wraps")
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_AT_TAG_BLOCKS"
+                                    iconRole: "split-tag-blocks"
+                                    objectName: "splitAtTagBlocks"
+                                    text: qsTranslate("HikariSub.Grid", "At tag blocks")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_AT_TAG_BLOCKS")) root.app.splitLines("tagBlocks")
+                                }
+                                ShellMenuItem {
+                                    command: "GLOBAL_SPLIT_BY_KARAOKE"
+                                    iconRole: "karaoke-split"
+                                    objectName: "splitByKaraoke"
+                                    text: qsTranslate("HikariSub.Grid", "By karaoke syllables")
+                                    onTriggered: if (!root.gridGesture(this, "GLOBAL_SPLIT_BY_KARAOKE")) root.app.splitLines("karaoke")
+                                }
+                                ShellMenuItem {
+                                    id: karaokeKeepLayoutItem
+                                    objectName: "splitKaraokeKeepLayout"
+                                    text: qsTranslate("HikariSub.Grid", "Keep layout")
+                                    checkable: true
+                                    onTriggered: root.app.settings.setValue("grid.splitKaraokeKeepLayout", checked)
+                                }
+                                MenuSeparator {}
+                                ShellMenuItem {
+                                    command: "GRID_SPLIT_EVERY_N"
+                                    iconRole: "split-every-n"
+                                    objectName: "splitEveryN"
+                                    text: qsTranslate("HikariSub.Grid", "Every N frames or seconds…")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_EVERY_N")) root.openSplitEvery()
+                                }
+                            }
+                            ShellMenuItem { command: "GRID_SWAP_LINES"; iconRole: "swap-lines"; objectName: "swapLines"; text: qsTranslate("HikariSub.Grid", "Swap lines"); onTriggered: if (!root.gridGesture(this, "GRID_SWAP_LINES")) root.app.swapLines() }
                             ShellMenuItem {
-                                command: "GRID_SPLIT_BY_CHARS"
-                                iconRole: "split-characters"
-                                objectName: "splitIntoCharacters"
-                                text: qsTranslate("HikariSub.Grid", "Into characters")
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_CHARS")) root.app.splitLines("chars")
+                                command: "GRID_MOVE_UP"
+                                iconRole: "move-up"
+                                objectName: "moveLinesUp"
+                                text: qsTranslate("HikariSub.Grid", "Move lines up")
+                                enabled: gridMenu.canMoveUp
+                                onTriggered: if (!root.gridGesture(this, "GRID_MOVE_UP")) root.app.moveLines(true)
                             }
                             ShellMenuItem {
-                                command: "GRID_SPLIT_BY_WORDS"
-                                iconRole: "split-words"
-                                objectName: "splitIntoWords"
-                                text: qsTranslate("HikariSub.Grid", "Into words")
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_WORDS")) root.app.splitLines("words")
+                                command: "GRID_MOVE_DOWN"
+                                iconRole: "move-down"
+                                objectName: "moveLinesDown"
+                                text: qsTranslate("HikariSub.Grid", "Move lines down")
+                                enabled: gridMenu.canMoveDown
+                                onTriggered: if (!root.gridGesture(this, "GRID_MOVE_DOWN")) root.app.moveLines(false)
                             }
-                            ShellMenuItem {
-                                command: "GRID_SPLIT_BY_WRAPS"
-                                iconRole: "split-wraps"
-                                objectName: "splitByWraps"
-                                text: qsTranslate("HikariSub.Grid", "By wraps")
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_BY_WRAPS")) root.app.splitLines("wraps")
-                            }
-                            ShellMenuItem {
-                                command: "GRID_SPLIT_AT_TAG_BLOCKS"
-                                iconRole: "split-tag-blocks"
-                                objectName: "splitAtTagBlocks"
-                                text: qsTranslate("HikariSub.Grid", "At tag blocks")
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_AT_TAG_BLOCKS")) root.app.splitLines("tagBlocks")
-                            }
-                            ShellMenuItem {
-                                command: "GLOBAL_SPLIT_BY_KARAOKE"
-                                iconRole: "karaoke-split"
-                                objectName: "splitByKaraoke"
-                                text: qsTranslate("HikariSub.Grid", "By karaoke syllables")
-                                onTriggered: if (!root.gridGesture(this, "GLOBAL_SPLIT_BY_KARAOKE")) root.app.splitLines("karaoke")
-                            }
-                            ShellMenuItem {
-                                id: karaokeKeepLayoutItem
-                                objectName: "splitKaraokeKeepLayout"
-                                text: qsTranslate("HikariSub.Grid", "Keep layout")
-                                checkable: true
-                                onTriggered: root.app.settings.setValue("grid.splitKaraokeKeepLayout", checked)
-                            }
-                            MenuSeparator {}
-                            ShellMenuItem {
-                                command: "GRID_SPLIT_EVERY_N"
-                                iconRole: "split-every-n"
-                                objectName: "splitEveryN"
-                                text: qsTranslate("HikariSub.Grid", "Every N frames or seconds…")
-                                onTriggered: if (!root.gridGesture(this, "GRID_SPLIT_EVERY_N")) root.openSplitEvery()
-                            }
-                        }
-                        ShellMenuItem { command: "GRID_SWAP_LINES"; iconRole: "swap-lines"; objectName: "swapLines"; text: qsTranslate("HikariSub.Grid", "Swap lines"); onTriggered: if (!root.gridGesture(this, "GRID_SWAP_LINES")) root.app.swapLines() }
-                        ShellMenuItem {
-                            command: "GRID_MOVE_UP"
-                            iconRole: "move-up"
-                            objectName: "moveLinesUp"
-                            text: qsTranslate("HikariSub.Grid", "Move lines up")
-                            enabled: gridMenu.canMoveUp
-                            onTriggered: if (!root.gridGesture(this, "GRID_MOVE_UP")) root.app.moveLines(true)
-                        }
-                        ShellMenuItem {
-                            command: "GRID_MOVE_DOWN"
-                            iconRole: "move-down"
-                            objectName: "moveLinesDown"
-                            text: qsTranslate("HikariSub.Grid", "Move lines down")
-                            enabled: gridMenu.canMoveDown
-                            onTriggered: if (!root.gridGesture(this, "GRID_MOVE_DOWN")) root.app.moveLines(false)
-                        }
-                        ShellMenu {
-                            objectName: "gridContinuousMenu"
-                            iconRole: "continuous-next"
-                            title: qsTranslate("HikariSub.Grid", "Make times continuous")
-                            ShellMenuItem {
-                                command: "GRID_MAKE_CONTINOUS_PREVIOUS_LINE"
-                                iconRole: "continuous-previous"
-                                objectName: "continuousPrevious"; text: qsTranslate("HikariSub.Grid", "With the previous line")
-                                onTriggered: if (!root.gridGesture(this, "GRID_MAKE_CONTINOUS_PREVIOUS_LINE")) root.app.makeContinuous(true)
-                            }
-                            ShellMenuItem {
-                                command: "GRID_MAKE_CONTINOUS_NEXT_LINE"
+                            ShellMenu {
+                                objectName: "gridContinuousMenu"
                                 iconRole: "continuous-next"
-                                objectName: "continuousNext"; text: qsTranslate("HikariSub.Grid", "With the next line")
-                                onTriggered: if (!root.gridGesture(this, "GRID_MAKE_CONTINOUS_NEXT_LINE")) root.app.makeContinuous(false)
+                                title: qsTranslate("HikariSub.Grid", "Make times continuous")
+                                ShellMenuItem {
+                                    command: "GRID_MAKE_CONTINOUS_PREVIOUS_LINE"
+                                    iconRole: "continuous-previous"
+                                    objectName: "continuousPrevious"; text: qsTranslate("HikariSub.Grid", "With the previous line")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_MAKE_CONTINOUS_PREVIOUS_LINE")) root.app.makeContinuous(true)
+                                }
+                                ShellMenuItem {
+                                    command: "GRID_MAKE_CONTINOUS_NEXT_LINE"
+                                    iconRole: "continuous-next"
+                                    objectName: "continuousNext"; text: qsTranslate("HikariSub.Grid", "With the next line")
+                                    onTriggered: if (!root.gridGesture(this, "GRID_MAKE_CONTINOUS_NEXT_LINE")) root.app.makeContinuous(false)
+                                }
                             }
-                        }
-                        ShellMenuItem {
-                            command: "GLOBAL_SNAP_TO_SCENE"
-                            iconRole: "snap-to-scene"
-                            objectName: "gridSnapToScene"
-                            text: qsTranslate("HikariSub.Grid", "Snap to the scene")
-                            enabled: root.video.hasVideo
-                            onTriggered: if (!root.hotkeyGesture("GLOBAL_SNAP_TO_SCENE")) root.runTimingHelper("GLOBAL_SNAP_TO_SCENE")
-                        }
-                        ShellMenuItem {
-                            command: "GLOBAL_SAVE_SELECTED_AUDIO"
-                            iconRole: "save-audio"
-                            objectName: "gridSaveSelectedAudio"
-                            text: qsTranslate("HikariSub.Grid", "Save audio of selected lines…")
-                            enabled: root.audio.hasAudio
-                            onTriggered: if (!root.hotkeyGesture("GLOBAL_SAVE_SELECTED_AUDIO")) saveSelectedAudioDialog.show()
-                        }
-                        ShellMenuItem { command: "GRID_TREE_MAKE"; iconRole: "make-tree"; objectName: "makeTree"; text: qsTranslate("HikariSub.Grid", "Make line group"); onTriggered: if (!root.gridGesture(this, "GRID_TREE_MAKE")) root.app.makeGroups() }
-                        ShellMenuItem {
-                            command: "GLOBAL_CONVERT_FOLDS_TO_GROUPS"
-                            iconRole: "convert-folds"
-                            objectName: "convertFolds"
-                            text: qsTranslate("HikariSub.Grid", "Convert Aegisub folds to line groups")
-                            visible: gridMenu.hasFolds
-                            height: visible ? implicitHeight : 0
-                            onTriggered: if (!root.hotkeyGesture("GLOBAL_CONVERT_FOLDS_TO_GROUPS")) root.app.convertFoldsToGroups()
-                        }
-                        MenuSeparator {}
-                        LineBreaksMenu { shellRoot: root; prefix: "grid" }
-                        ChangeCaseMenu { shellRoot: root; prefix: "grid" }
-                        ShellMenuItem {
-                            command: "GLOBAL_SWAP_DIALOGUE_ALTERNATIVES"
-                            iconRole: "dialogue-swap"
-                            objectName: "gridSwapAlternatives"
-                            text: qsTranslate("HikariSub.Text", "Swap dialogue alternatives")
-                            onTriggered: if (!root.hotkeyGesture(command)) root.app.textCommand("swapAlternatives")
-                        }
-                        ShellMenuItem { command: "GLOBAL_REMOVE_TAGS"; iconRole: "remove-tags"; objectName: "gridRemoveTags"; action: removeTagsAction }
-                        MenuSeparator {}
-                        ShellMenu {
-                            objectName: "gridTypesettingMenu"
-                            iconRole: "layers"
-                            title: qsTranslate("HikariSub.Grid", "Typesetting")
                             ShellMenuItem {
-                                command: "GLOBAL_BLUR_AND_GLOW_LAYERS"
-                                objectName: "gridBlurAndGlowLayers"
+                                command: "GLOBAL_SNAP_TO_SCENE"
+                                iconRole: "snap-to-scene"
+                                objectName: "gridSnapToScene"
+                                text: qsTranslate("HikariSub.Grid", "Snap to the scene")
+                                enabled: root.video.hasVideo
+                                onTriggered: if (!root.hotkeyGesture("GLOBAL_SNAP_TO_SCENE")) root.runTimingHelper("GLOBAL_SNAP_TO_SCENE")
+                            }
+                            ShellMenuItem {
+                                command: "GLOBAL_SAVE_SELECTED_AUDIO"
+                                iconRole: "save-audio"
+                                objectName: "gridSaveSelectedAudio"
+                                text: qsTranslate("HikariSub.Grid", "Save audio of selected lines…")
+                                enabled: root.audio.hasAudio
+                                onTriggered: if (!root.hotkeyGesture("GLOBAL_SAVE_SELECTED_AUDIO")) saveSelectedAudioDialog.show()
+                            }
+                            ShellMenuItem { command: "GRID_TREE_MAKE"; iconRole: "make-tree"; objectName: "makeTree"; text: qsTranslate("HikariSub.Grid", "Make line group"); onTriggered: if (!root.gridGesture(this, "GRID_TREE_MAKE")) root.app.makeGroups() }
+                            ShellMenuItem {
+                                command: "GLOBAL_CONVERT_FOLDS_TO_GROUPS"
+                                iconRole: "convert-folds"
+                                objectName: "convertFolds"
+                                text: qsTranslate("HikariSub.Grid", "Convert Aegisub folds to line groups")
+                                visible: gridMenu.hasFolds
+                                height: visible ? implicitHeight : 0
+                                onTriggered: if (!root.hotkeyGesture("GLOBAL_CONVERT_FOLDS_TO_GROUPS")) root.app.convertFoldsToGroups()
+                            }
+                            MenuSeparator {}
+                            LineBreaksMenu { shellRoot: root; prefix: "grid" }
+                            ChangeCaseMenu { shellRoot: root; prefix: "grid" }
+                            ShellMenuItem {
+                                command: "GLOBAL_SWAP_DIALOGUE_ALTERNATIVES"
+                                iconRole: "dialogue-swap"
+                                objectName: "gridSwapAlternatives"
+                                text: qsTranslate("HikariSub.Text", "Swap dialogue alternatives")
+                                onTriggered: if (!root.hotkeyGesture(command)) root.app.textCommand("swapAlternatives")
+                            }
+                            ShellMenuItem { command: "GLOBAL_REMOVE_TAGS"; iconRole: "remove-tags"; objectName: "gridRemoveTags"; action: removeTagsAction }
+                            MenuSeparator {}
+                            ShellMenu {
+                                objectName: "gridTypesettingMenu"
                                 iconRole: "layers"
-                                text: qsTranslate("HikariSub.Hotkeys", "Blur and glow layers…")
-                                onTriggered: if (!root.gridGesture(this, "GLOBAL_BLUR_AND_GLOW_LAYERS")) root.openBlurAndGlowLayers()
+                                title: qsTranslate("HikariSub.Grid", "Typesetting")
+                                ShellMenuItem {
+                                    command: "GLOBAL_BLUR_AND_GLOW_LAYERS"
+                                    objectName: "gridBlurAndGlowLayers"
+                                    iconRole: "layers"
+                                    text: qsTranslate("HikariSub.Hotkeys", "Blur and glow layers…")
+                                    onTriggered: if (!root.gridGesture(this, "GLOBAL_BLUR_AND_GLOW_LAYERS")) root.openBlurAndGlowLayers()
+                                }
+                                ShellMenuItem {
+                                    command: "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT"
+                                    objectName: "gridBlurAndGlowLayersRepeat"
+                                    iconRole: "layers-repeat"
+                                    text: qsTranslate("HikariSub.Hotkeys", "Build layers with the last values")
+                                    onTriggered: if (!root.gridGesture(this, "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT")) root.repeatBlurAndGlowLayers()
+                                }
+                                ShellMenuItem {
+                                    command: "GLOBAL_TYPESETTING_GRAPH"
+                                    objectName: "gridTypesettingGraph"
+                                    iconRole: "node-editor"
+                                    text: qsTranslate("HikariSub.Hotkeys", "Typesetting graph…")
+                                    enabled: !root.layoutLocked
+                                    reason: root.layoutLocked ? qsTranslate("HikariSub.Workspace", "The layout is locked") : ""
+                                    onTriggered: if (!root.gridGesture(this, "GLOBAL_TYPESETTING_GRAPH")) root.openTypesettingGraph()
+                                }
+                                MenuSeparator {}
+                                ShellMenuItem {
+                                    command: "GLOBAL_INTERPOLATE_LINES"
+                                    iconRole: "interpolate-lines"
+                                    objectName: "interpolateLines"
+                                    text: qsTranslate("HikariSub.Grid", "Interpolate across lines…")
+                                    help: qsTranslate("HikariSub.Grid", "Fills the lines between the first and last selected line with the tag values between theirs")
+                                    reason: root.shell.selectedCount < 3
+                                            ? qsTranslate("HikariSub.Grid", "Select at least three lines: the first, the last and the lines between them.") : ""
+                                    enabled: root.shell.hasEditingTarget && root.shell.selectedCount >= 3
+                                    onTriggered: if (!root.hotkeyGesture("GLOBAL_INTERPOLATE_LINES")) root.openInterpolateLines()
+                                }
+                                MenuSeparator {}
+                                ShellMenuItem {
+                                    command: "GLOBAL_POSITION_TO_MARGINS"
+                                    iconRole: "pos-to-margins"
+                                    objectName: "gridPositionToMargins"
+                                    text: qsTranslate("HikariSub.Position", "Position to margins")
+                                    onTriggered: if (!root.hotkeyGesture(command)) root.app.positionToMargins()
+                                }
+                                ShellMenuItem {
+                                    command: "GLOBAL_MARGINS_TO_POSITION"
+                                    iconRole: "margins-to-pos"
+                                    objectName: "gridMarginsToPosition"
+                                    text: qsTranslate("HikariSub.Position", "Margins to position")
+                                    onTriggered: if (!root.hotkeyGesture(command)) root.app.marginsToPosition()
+                                }
+                            }
+                            ChangeAlignmentMenu { shellRoot: root; prefix: "grid" }
+                            AlignDistributeMenu { shellRoot: root; prefix: "grid" }
+                            MenuSeparator {}
+                            InlineAiMenu {
+                                id: gridAiMenu
+                                objectName: "gridAiMenu"
+                                controller: root.inlineAi
+                                lineCount: gridMenu.lineCount
+                                onChosen: ask => inlineAiBox.begin(ask, false, null)
+                                onRepeatRequested: root.repeatInlineAi(false, null)
+                                onSettingsRequested: root.openSettings("ai")
+                            }
+                            MenuSeparator { visible: gridAiMenu.shown; height: visible ? implicitHeight : 0 }
+                            ShellMenuItem {
+                                command: "GRID_SELECT_VISIBLE_LINES"
+                                iconRole: "select-visible"
+                                objectName: "selectVisibleLines"; text: qsTranslate("HikariSub.Grid", "Select lines visible on video")
+                                onTriggered: if (!root.gridGesture(this, "GRID_SELECT_VISIBLE_LINES")) root.app.selectLinesVisibleOnVideo()
                             }
                             ShellMenuItem {
-                                command: "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT"
-                                objectName: "gridBlurAndGlowLayersRepeat"
-                                iconRole: "layers-repeat"
-                                text: qsTranslate("HikariSub.Hotkeys", "Build layers with the last values")
-                                onTriggered: if (!root.gridGesture(this, "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT")) root.repeatBlurAndGlowLayers()
+                                command: "GRID_SHOW_PREVIEW"
+                                iconRole: "reference"
+                                objectName: "showPreview"
+                                text: qsTranslate("HikariSub.Grid", "Show subtitles preview")
+                                enabled: gridMenu.visible && root.app.canShowPreview()
+                                onTriggered: if (!root.gridGesture(this, "GRID_SHOW_PREVIEW")) root.app.showPreview()
                             }
                             ShellMenuItem {
-                                command: "GLOBAL_TYPESETTING_GRAPH"
-                                objectName: "gridTypesettingGraph"
-                                iconRole: "node-editor"
-                                text: qsTranslate("HikariSub.Hotkeys", "Typesetting graph…")
-                                enabled: !root.layoutLocked
-                                reason: root.layoutLocked ? qsTranslate("HikariSub.Workspace", "The layout is locked") : ""
-                                onTriggered: if (!root.gridGesture(this, "GLOBAL_TYPESETTING_GRAPH")) root.openTypesettingGraph()
+                                command: "GRID_TRANSLATION_DIALOG"
+                                iconRole: "translation-shift"
+                                objectName: "translationDialog"
+                                text: qsTranslate("HikariSub.Grid", "Translation matching…")
+                                enabled: gridMenu.canShiftTranslation
+                                onTriggered: if (!root.gridGesture(this, "GRID_TRANSLATION_DIALOG")) root.lazy(translationShiftWindowLoader).open()
+                            }
+                            ShellMenuItem {
+                                command: "GLOBAL_ADD_QC_NOTE"
+                                iconRole: "qc-notes"
+                                objectName: "addQcNote"
+                                text: qsTranslate("HikariSub.QcNotes", "Add QC note…")
+                                enabled: root.qcNotes.editable
+                                onTriggered: if (!root.gridGesture(this, "GLOBAL_ADD_QC_NOTE")) root.addQcNote(root.qcNotes.lineStart())
                             }
                             MenuSeparator {}
+                            ShellMenuItem { command: "GLOBAL_REMOVE_TEXT"; iconRole: "clear"; objectName: "deleteText"; text: qsTranslate("HikariSub.Grid", "Delete text"); onTriggered: if (!root.gridGesture(this, "GLOBAL_REMOVE_TEXT")) root.app.deleteText() }
+                            ShellMenuItem { command: "GLOBAL_REMOVE_TEXT_KEEP_TAGS"; iconRole: "clear"; objectName: "deleteTextKeepTags"; text: qsTranslate("HikariSub.Grid", "Delete text, keep tags"); onTriggered: if (!root.gridGesture(this, "GLOBAL_REMOVE_TEXT_KEEP_TAGS")) root.app.deleteTextKeepTags() }
                             ShellMenuItem {
-                                command: "GLOBAL_INTERPOLATE_LINES"
-                                iconRole: "interpolate-lines"
-                                objectName: "interpolateLines"
-                                text: qsTranslate("HikariSub.Grid", "Interpolate across lines…")
-                                help: qsTranslate("HikariSub.Grid", "Fills the lines between the first and last selected line with the tag values between theirs")
-                                reason: root.shell.selectedCount < 3
-                                        ? qsTranslate("HikariSub.Grid", "Select at least three lines: the first, the last and the lines between them.") : ""
-                                enabled: root.shell.hasEditingTarget && root.shell.selectedCount >= 3
-                                onTriggered: if (!root.hotkeyGesture("GLOBAL_INTERPOLATE_LINES")) root.openInterpolateLines()
+                                command: "GLOBAL_REMOVE_LINES"
+                                iconRole: "delete"
+                                objectName: "deleteLines"
+                                text: qsTranslate("HikariSub.Grid", "Delete %n line(s)", "", gridMenu.lineCount)
+                                readonly property string docsText: qsTranslate("HikariSub.Hotkeys", "Delete line")
+                                onTriggered: if (!root.gridGesture(this, "GLOBAL_REMOVE_LINES")) root.app.deleteLines()
                             }
-                            MenuSeparator {}
-                            ShellMenuItem {
-                                command: "GLOBAL_POSITION_TO_MARGINS"
-                                iconRole: "pos-to-margins"
-                                objectName: "gridPositionToMargins"
-                                text: qsTranslate("HikariSub.Position", "Position to margins")
-                                onTriggered: if (!root.hotkeyGesture(command)) root.app.positionToMargins()
-                            }
-                            ShellMenuItem {
-                                command: "GLOBAL_MARGINS_TO_POSITION"
-                                iconRole: "margins-to-pos"
-                                objectName: "gridMarginsToPosition"
-                                text: qsTranslate("HikariSub.Position", "Margins to position")
-                                onTriggered: if (!root.hotkeyGesture(command)) root.app.marginsToPosition()
-                            }
-                        }
-                        ChangeAlignmentMenu { shellRoot: root; prefix: "grid" }
-                        AlignDistributeMenu { shellRoot: root; prefix: "grid" }
-                        MenuSeparator {}
-                        InlineAiMenu {
-                            id: gridAiMenu
-                            objectName: "gridAiMenu"
-                            controller: root.inlineAi
-                            lineCount: gridMenu.lineCount
-                            onChosen: ask => inlineAiBox.begin(ask, false, null)
-                            onRepeatRequested: root.repeatInlineAi(false, null)
-                            onSettingsRequested: root.openSettings("ai")
-                        }
-                        MenuSeparator { visible: gridAiMenu.shown; height: visible ? implicitHeight : 0 }
-                        ShellMenuItem {
-                            command: "GRID_SELECT_VISIBLE_LINES"
-                            iconRole: "select-visible"
-                            objectName: "selectVisibleLines"; text: qsTranslate("HikariSub.Grid", "Select lines visible on video")
-                            onTriggered: if (!root.gridGesture(this, "GRID_SELECT_VISIBLE_LINES")) root.app.selectLinesVisibleOnVideo()
-                        }
-                        ShellMenuItem {
-                            command: "GRID_SHOW_PREVIEW"
-                            iconRole: "reference"
-                            objectName: "showPreview"
-                            text: qsTranslate("HikariSub.Grid", "Show subtitles preview")
-                            enabled: gridMenu.visible && root.app.canShowPreview()
-                            onTriggered: if (!root.gridGesture(this, "GRID_SHOW_PREVIEW")) root.app.showPreview()
-                        }
-                        ShellMenuItem {
-                            command: "GRID_TRANSLATION_DIALOG"
-                            iconRole: "translation-shift"
-                            objectName: "translationDialog"
-                            text: qsTranslate("HikariSub.Grid", "Translation matching…")
-                            enabled: gridMenu.canShiftTranslation
-                            onTriggered: if (!root.gridGesture(this, "GRID_TRANSLATION_DIALOG")) root.lazy(translationShiftWindowLoader).open()
-                        }
-                        ShellMenuItem {
-                            command: "GLOBAL_ADD_QC_NOTE"
-                            iconRole: "qc-notes"
-                            objectName: "addQcNote"
-                            text: qsTranslate("HikariSub.QcNotes", "Add QC note…")
-                            enabled: root.qcNotes.editable
-                            onTriggered: if (!root.gridGesture(this, "GLOBAL_ADD_QC_NOTE")) root.addQcNote(root.qcNotes.lineStart())
-                        }
-                        MenuSeparator {}
-                        ShellMenuItem { command: "GLOBAL_REMOVE_TEXT"; iconRole: "clear"; objectName: "deleteText"; text: qsTranslate("HikariSub.Grid", "Delete text"); onTriggered: if (!root.gridGesture(this, "GLOBAL_REMOVE_TEXT")) root.app.deleteText() }
-                        ShellMenuItem { command: "GLOBAL_REMOVE_TEXT_KEEP_TAGS"; iconRole: "clear"; objectName: "deleteTextKeepTags"; text: qsTranslate("HikariSub.Grid", "Delete text, keep tags"); onTriggered: if (!root.gridGesture(this, "GLOBAL_REMOVE_TEXT_KEEP_TAGS")) root.app.deleteTextKeepTags() }
-                        ShellMenuItem {
-                            command: "GLOBAL_REMOVE_LINES"
-                            iconRole: "delete"
-                            objectName: "deleteLines"
-                            text: qsTranslate("HikariSub.Grid", "Delete %n line(s)", "", gridMenu.lineCount)
-                            readonly property string docsText: qsTranslate("HikariSub.Hotkeys", "Delete line")
-                            onTriggered: if (!root.gridGesture(this, "GLOBAL_REMOVE_LINES")) root.app.deleteLines()
                         }
                     }
                     GridColumnsMenu {
@@ -8952,7 +9069,10 @@ ApplicationWindow {
                     id: gridHeaderTools
                     objectName: "gridHeaderTools"
                     spacing: 8
+                    readonly property real leastWidth: gridFilterField.Layout.minimumWidth
+                        + (root.translationMode && root.shell.hasEditingTarget ? spacing + gridTranslationProgress.implicitWidth : 0)
                     GridFilterField {
+                        id: gridFilterField
                         shell: root.shell
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
@@ -8965,6 +9085,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
+                        id: gridTranslationProgress
                         objectName: "gridTranslationProgress"
                         visible: root.translationMode && root.shell.hasEditingTarget
                         //: %1 is the translated lines; %n all the lines that aren't comments.
@@ -9370,6 +9491,10 @@ ApplicationWindow {
                     anchors.fill: parent
                     controller: root.templateEditor
                     video: root.video
+                    automation: root.automation
+                    onShowLineRequested: id => root.shell.activateLine(id)
+                    onDetailsRequested: runId => root.openAutomationRun(runId)
+                    onTrustGuideRequested: root.nodeEffects.openTrustGuide()
                 }
             }
         }
@@ -9399,6 +9524,7 @@ ApplicationWindow {
                     id: nodeGraphTool
                     anchors.fill: parent
                     controller: root.nodeEffects
+                    onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
                     hotkeys: root.hotkeys
                 }
             }
@@ -9521,6 +9647,7 @@ ApplicationWindow {
             root.defaultLayout()
         }
     }
+    property bool building: false
     property bool arrangementSettled: false
     function settleArrangement() {
         if (root.arrangementSettled)
@@ -9543,7 +9670,7 @@ ApplicationWindow {
     onFrameSwapped: settleArrangement()
     Timer { // a hidden window swaps no frames
         interval: 1000
-        running: !root.arrangementSettled
+        running: !root.arrangementSettled && !root.building
         onTriggered: root.settleArrangement()
     }
     Timer {
@@ -9829,7 +9956,14 @@ ApplicationWindow {
             Layout.fillWidth: true
             controller: root.nodeEffects
             quickInput: appQuickInput
+            messages: root.messages
+            video: root.video
             onLeave: root.setNodeEffects(false)
+            onSourcesRequested: {
+                root.showPanel(nodeSourcesDock)
+                root.focusPanel(nodeSourcesPanel, Qt.OtherFocusReason)
+            }
+            onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
             onProblemChosen: node => {
                 root.nodeEffects.selection = [node]
                 nodeGraphTool.centreOn(node)
@@ -10005,6 +10139,27 @@ ApplicationWindow {
             id: saveLayoutDialog
             layouts: root.workspaceLayout
             settings: root.app.settings
+        }
+    }
+    Loader {
+        id: nodeLibraryDialogLoader
+        objectName: "nodeLibraryDialogLoader"
+        active: false
+        sourceComponent: NodeLibraryDialog {
+            controller: root.nodeEffects
+            settings: root.app.settings
+        }
+    }
+    Connections {
+        target: root.nodeEffects
+        function onConfirmed(text, undoable) {
+            const step = root.editor.historyCursor
+            notices.post("info", qsTranslate("HikariSub.NodeEffects", "Node effects"), text, undoable ? {
+                actions: [{ text: qsTranslate("HikariSub.NodeEffects", "Undo"), run: () => {
+                    if (root.editor.historyCursor === step)
+                        root.editor.undo()
+                } }]
+            } : {})
         }
     }
     Loader {
@@ -10538,7 +10693,7 @@ ApplicationWindow {
                 videoDock.open()
             }
             // A frame submitted just before the move to another window is refused there (its surface changed), so submit again.
-            Qt.callLater(() => root.video.attachPresenter(presenter))
+            root.whenIdle(() => root.video.attachPresenter(presenter))
         }
     }
 
@@ -11398,10 +11553,12 @@ ApplicationWindow {
                 shellWindow: root.shellWindow
                 notices: root.notices
                 hotkeys: root.hotkeys
+                menuCommands: root.appMenuCommands
                 updates: root.updates
                 crashReports: root.crashReports
                 ai: root.aiSettings
                 inlineAi: root.inlineAi
+                skills: root.skills
                 colourPicker: root.colourPicker
                 tagButtons: root.tagButtons
                 importer: root.settingsImport
@@ -11837,6 +11994,48 @@ ApplicationWindow {
         }
     }
 
+    property bool framed: false
+    property var waitingForFrame: []
+    property var idleTasks: []
+    property bool isClosing: false
+    function stopIdleTasks() {
+        root.isClosing = true
+        idleRunner.stop()
+        root.idleTasks = []
+    }
+    Timer {
+        id: idleRunner
+        objectName: "idleRunner"
+        interval: 0
+        onTriggered: {
+            const task = root.idleTasks.shift()
+            if (root.idleTasks.length > 0)
+                start()
+            task()
+        }
+    }
+    function whenIdle(task) {
+        if (root.isClosing)
+            return
+        root.idleTasks.push(task)
+        idleRunner.start()
+    }
+    function afterFirstFrame(task) {
+        if (root.framed)
+            root.whenIdle(task)
+        else
+            root.waitingForFrame.push(task)
+    }
+    Connections {
+        target: root
+        enabled: !root.framed
+        function onFrameSwapped() {
+            root.framed = true
+            for (const task of root.waitingForFrame.splice(0))
+                root.whenIdle(task)
+        }
+    }
+
     Component.onCompleted: {
         root.app.shellWindowLoaded(root)
         root.app.pluginRuntime?.setConditions(root.shellWindow, root.pluginConditions)
@@ -11847,12 +12046,16 @@ ApplicationWindow {
         if (root.karaokeTurnedOn || root.foldTurnedOn)
             root.workspaceLayout.resumeMode("Karaoke")
         if (root.app.gettingStartedDue())
-            Qt.callLater(() => root.lazy(gettingStartedDialogLoader).openSetup())
+            root.afterFirstFrame(() => root.lazy(gettingStartedDialogLoader).openSetup())
+        root.afterFirstFrame(() => {
+            gridMenu.build()
+            root.prepareMenusFrom(0)
+        })
         if (root.shellWindow === 0 && root.automationReset?.due)
-            Qt.callLater(() => root.lazy(automationResetDialogLoader).open())
+            root.whenIdle(() => root.lazy(automationResetDialogLoader).open())
         if (root.shellWindow === 0 && root.crashReports.pending.length > 0
                 && !(root.crashReports.canSend && root.app.settings.value("privacy.alwaysSendCrashReports") === true))
-            Qt.callLater(() => crashReportWindow.showReport("start"))
+            root.whenIdle(() => crashReportWindow.showReport("start"))
     }
     Attachments {
         id: attachmentsWindow
@@ -12169,30 +12372,74 @@ ApplicationWindow {
         GLOBAL_KANJI_TIMER: kanjiTimerAction
     }
     }
-    function buildMenus() {
+    function buildAppMenus() {
         let built = false
         for (let i = 0; i < appMenus.count; ++i) {
             const menu = appMenus.menuAt(i)
-            built = built || !menu.lazyItems
+            built = built || !menu.lazyItems?.placed
             menu.build()
         }
         return built
     }
+    function buildMenus() {
+        const built = root.buildAppMenus()
+        return ShellMenus.buildAll(root) || built
+    }
+    function appMenuCommands() {
+        root.buildAppMenus()
+        const symbolOf = new Map()
+        const actions = root.globalActions()
+        for (const s in actions)
+            symbolOf.set(actions[s], s)
+        const out = []
+        const walk = menu => {
+            for (let i = 0; i < menu.count; ++i) {
+                const item = menu.itemAt(i)
+                if (item?.subMenu)
+                    walk(item.subMenu)
+                else if (item && (item.command || symbolOf.has(item.action)))
+                    out.push(item.command || symbolOf.get(item.action))
+            }
+        }
+        for (let i = 0; i < appMenus.count; ++i)
+            walk(appMenus.menuAt(i))
+        return out
+    }
+    Item {
+        id: unplacedMenuRows
+        visible: false
+    }
+    function prepareMenusFrom(index) {
+        if (index >= appMenus.count)
+            return
+        appMenus.menuAt(index).prepare(unplacedMenuRows)
+        root.whenIdle(() => root.prepareMenusFrom(index + 1))
+    }
     function commandMenus() {
-        root.buildMenus()
+        for (let i = 0; i < appMenus.count; ++i)
+            appMenus.menuAt(i).prepare(unplacedMenuRows)
+        gridMenu.build()
         const symbolOf = new Map()
         const actions = root.globalActions()
         for (const s in actions)
             symbolOf.set(actions[s], s)
         const plain = text => text.replace(/&(&?)/g, "$1")
         const out = {}
+        const rowsOf = menu => {
+            if (menu.lazyItems && !menu.lazyItems.placed)
+                return menu.lazyItems.items
+            const rows = []
+            for (let i = 0; i < menu.count; ++i)
+                rows.push(menu.itemAt(i))
+            return rows
+        }
         const walk = (menu, path) => {
-            for (let i = 0; i < menu.count; ++i) {
-                const item = menu.itemAt(i)
+            for (const item of rowsOf(menu)) {
                 if (!item)
                     continue
-                if (item.subMenu) {
-                    walk(item.subMenu, path.concat(plain(item.subMenu.title)))
+                const subMenu = item instanceof Menu ? item : item.subMenu
+                if (subMenu) {
+                    walk(subMenu, path.concat(plain(subMenu.title)))
                     continue
                 }
                 const symbol = item.command || symbolOf.get(item.action)
@@ -12523,6 +12770,11 @@ ApplicationWindow {
         case "VIDEO_SAVE_SUBTITLES_TO_PNG":
         case "VIDEO_COPY_SUBTITLES_TO_CLIPBOARD":
             root.videoView.snapshot(action)
+            return true
+        case "VIDEO_COMPARE_SOURCE":
+            if (!root.nodeEffects.shown || !root.nodeEffects.videoPreview)
+                return false
+            root.nodeEffects.comparingSource = !root.nodeEffects.comparingSource
             return true
         }
         if (action.startsWith("EDITBOX_"))

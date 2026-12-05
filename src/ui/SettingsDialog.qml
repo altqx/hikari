@@ -25,6 +25,7 @@ DialogWindow {
     modal: true
     resizable: true
     flush: true
+    footerMargin: 12
     defaultButton: closeButton
     initialFocus: searchField
     property var values: ({})
@@ -39,6 +40,7 @@ DialogWindow {
     property ToastStack notices: null
     property var tagButtonList: []
     property int shellWindow: 0
+    property var menuCommands: () => []
     property bool hasProject: false
     property bool projectTab: false
     property var projectWaiting: []
@@ -76,6 +78,8 @@ DialogWindow {
     readonly property VideoFollowChoices follow: VideoFollowChoices { settings: dialog.app.settings }
 
     function openDialog(page, filter, projectPage) {
+        if (hotkeys)
+            hotkeys.setMenuOrder(menuCommands())
         const r = app.openSettingsDialog()
         languages = r.languages
         dictionaries = r.dictionaries
@@ -897,7 +901,7 @@ DialogWindow {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 960
-        Layout.preferredHeight: 560
+        Layout.preferredHeight: 596
         Layout.minimumWidth: 720
         Layout.minimumHeight: 360
 
@@ -1760,7 +1764,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "video.fullscreenBarPosition"
-                            iconRole: "fullscreen"
                             SettingChoice {
                                 setting: "video.fullscreenBarPosition"
                                 model: [qsTr("Below the picture (letterbox)"), qsTr("Over the picture")]
@@ -1770,7 +1773,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "video.fullscreenBar"
-                            iconRole: "show-toolbar"
                             SettingChoice {
                                 setting: "video.fullscreenBar"
                                 model: [qsTr("Auto-hide"), qsTr("Always"), qsTr("Never")]
@@ -3093,6 +3095,7 @@ DialogWindow {
 
     Loader {
         id: questionLoader
+        visible: false
         active: false
         sourceComponent: Component {
             MessageBox {

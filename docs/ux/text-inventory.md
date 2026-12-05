@@ -52,7 +52,7 @@ The naming list below comes from that reading, and from the menu inventory ([con
 | Line editor | "Edit box hotkey", "Editor shortcuts", "Line editor" (panel) | Line editor |
 | Colour picker | "color picker", "color selection window" (the colour popover's option) | colour picker; colour window |
 | Catalogue | "catalog" in 59 strings | catalogue (rec. 2) |
-| Hide selected lines | Two Grid menu items with that name: GRID_HIDE_SELECTED (an action) and GRID_FILTER_BY_SELECTIONS (a filter check item) | Two names, chosen by CX2 [#578](https://github.com/altqx/hikari/issues/578) with the context menus |
+| Hide selected lines | Two Grid menu items with that name: GRID_HIDE_SELECTED (an action) and GRID_FILTER_BY_SELECTIONS (a filter check item) | Two names, chosen by CX2 [#578](https://github.com/altqx/hikari/issues/578) with the context menus: “Hide selected lines now” and “Filter hides selected lines” ([#1575](https://github.com/altqx/hikari/issues/1575)) |
 
 ## Counts
 
@@ -501,7 +501,7 @@ One row per distinct source in each area. The finding codes are the guide's rule
 | Fonts | Some fonts do not contain all glyphs used in the text.\n | whitespace |
 | Fonts | Tab %1: the renderer could not read this document; it was not checked.\n | whitespace |
 | Fonts | Tab %1: with the collected fonts alone, %2 of %3 frames differ.\n | whitespace |
-| Fonts | The collected fonts alone reproduce every frame.\n | whitespace |
+| Fonts | With the collected fonts alone, every frame looks as it does on this computer.\n | whitespace |
 | Fonts | The output does not hold every collected font under its own name: the collection is incomplete.\n | whitespace |
 | Fonts | The output is labelled incomplete ("%1").\n | quotes whitespace |
 | Fonts | The renderer also used "%1" (%2); it is not collected. | quotes |

@@ -1,8 +1,15 @@
 #include "hikari/application/node_effects.h"
+#include "node_effects_internal.h"
+#include "hikari/application/node_tags.h"
+
+#include "node_effects_build.h"
+#include "node_source_tags.h"
 
 #include "hikari/application/karaoke_layout.h"
 #include "hikari/application/karaoke_templates.h"
 #include "hikari/application/macro_transaction.h"
+#include "hikari/application/node_math.h"
+#include "hikari/application/node_random.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/template_preview.h"
 #include "hikari/application/typesetting_line.h"
@@ -10,7 +17,6 @@
 #include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -50,43 +56,163 @@ std::size_t NodeEffectCache::size() const
     return m_store->lines.size();
 }
 
+std::int64_t toCentisecondsMs(double ms)
+{
+    return (static_cast<std::int64_t>(ms) / 10) * 10;
+}
+
+namespace node_effects_detail {
+
 namespace {
-
-NodeColour nodeColour(karaoke_layout::StyleColour c)
-{
-    return {c.r, c.g, c.b};
-}
-
-int lineAlignment(const karaoke_layout::Line &line, const karaoke_layout::StyleInfo &style)
-{
-    const std::string &h = line.kara.halign, &v = line.kara.valign;
-    if (h.empty() || v.empty())
-        return style.align;
-    return (h == "left" ? 1 : h == "center" ? 2 : 3) + (v == "bottom" ? 0 : v == "middle" ? 3 : 6);
-}
-
-enum class Kind {
-    ForEach, Repeat, Frames, ClipGradient, Array, Particles, Highlights, InlineFx, Info, Number, Text, Colour, Point, Choose, Calculate, Compare, Progress, Random,
-    Retime, Stagger, Tag, Move, Fade, Transform, Gradient, Shape, TextShape, CombineShapes, AudioPeaks, Join, Emit, Lua
-};
 
 const std::map<std::string, Kind, std::less<>> kKinds{
     {"units.for_each", Kind::ForEach}, {"units.repeat", Kind::Repeat},     {"units.frames", Kind::Frames},
     {"units.clip_gradient", Kind::ClipGradient}, {"units.array", Kind::Array}, {"units.particles", Kind::Particles},
     {"units.highlights", Kind::Highlights}, {"units.inline_fx", Kind::InlineFx},
-    {"units.info", Kind::Info},        {"values.number", Kind::Number},    {"values.text", Kind::Text},
+    {"units.info", Kind::Info},        {"units.source_tags", Kind::SourceTags}, {"values.number", Kind::Number},    {"values.text", Kind::Text},
     {"values.colour", Kind::Colour},   {"values.point", Kind::Point},      {"values.choose", Kind::Choose},
     {"math.calculate", Kind::Calculate}, {"math.compare", Kind::Compare},  {"math.progress", Kind::Progress},
     {"math.random", Kind::Random},     {"time.retime", Kind::Retime},      {"time.stagger", Kind::Stagger},
-    {"tags.tag", Kind::Tag},           {"tags.move", Kind::Move},          {"tags.fade", Kind::Fade},
+    {"tags.tag", Kind::Tag},           {"tags.tags", Kind::Tags},          {"tags.move", Kind::Move},          {"tags.fade", Kind::Fade},
     {"tags.transform", Kind::Transform}, {"colours.gradient", Kind::Gradient}, {"drawings.shape", Kind::Shape},
     {"drawings.text", Kind::TextShape}, {"drawings.combine", Kind::CombineShapes},
     {"audio.peaks", Kind::AudioPeaks},
-    {"text.join", Kind::Join},         {"output.emit", Kind::Emit},        {"lua.code", Kind::Lua}};
+    {"text.join", Kind::Join},         {"output.build", Kind::Build},      {"output.emit", Kind::Emit},
+    {"lua.code", Kind::Lua}};
 
-enum class Level { Constant, Line, Element };
+std::string hexByte(int v)
+{
+    constexpr char kDigits[] = "0123456789ABCDEF";
+    v = std::clamp(v, 0, 255);
+    return {kDigits[v >> 4], kDigits[v & 15]};
+}
 
-enum class UnitKind { Line, Syl, Char, Furi };
+struct WholeRectangle {
+    std::int64_t x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+};
+
+std::optional<WholeRectangle> wholeRectangle(const NodeDrawing &d)
+{
+    if (d.scale < 1)
+        return std::nullopt;
+    const double scale = std::ldexp(1.0, 1 - d.scale);
+    std::vector<std::string_view> tokens;
+    const std::string_view s = d.commands;
+    for (std::size_t pos = 0; pos < s.size();) {
+        while (pos < s.size() && std::isspace(static_cast<unsigned char>(s[pos])))
+            ++pos;
+        const std::size_t start = pos;
+        while (pos < s.size() && !std::isspace(static_cast<unsigned char>(s[pos])))
+            ++pos;
+        if (pos > start)
+            tokens.push_back(s.substr(start, pos - start));
+    }
+    const auto parseCoord = [&](std::string_view tok) -> std::optional<std::int64_t> {
+        if (tok.starts_with('+'))
+            tok.remove_prefix(1);
+        double v = 0;
+        const auto [end, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), v);
+        if (ec != std::errc{} || end != tok.data() + tok.size() || !std::isfinite(v))
+            return std::nullopt;
+        const double scaled = v * scale;
+        if (!std::isfinite(scaled) || std::trunc(scaled) != scaled || scaled < -1e15 || scaled > 1e15)
+            return std::nullopt;
+        return static_cast<std::int64_t>(scaled);
+    };
+    struct IntPoint {
+        std::int64_t x = 0, y = 0;
+        bool operator==(const IntPoint &) const = default;
+    };
+    std::vector<IntPoint> pts;
+    char cmd = 0;
+    int moves = 0;
+    for (std::size_t i = 0; i < tokens.size();) {
+        const std::string_view tok = tokens[i];
+        if (tok.size() == 1 && std::isalpha(static_cast<unsigned char>(tok[0]))) {
+            cmd = tok[0];
+            ++i;
+            if (cmd == 'm') {
+                if (++moves > 1)
+                    return std::nullopt;
+                continue;
+            }
+            if (cmd == 'l') {
+                if (moves == 0)
+                    return std::nullopt;
+                continue;
+            }
+            return std::nullopt;
+        }
+        if ((cmd != 'm' && cmd != 'l') || i + 1 >= tokens.size() || (cmd == 'm' && !pts.empty()))
+            return std::nullopt;
+        const auto x = parseCoord(tokens[i]), y = parseCoord(tokens[i + 1]);
+        if (!x || !y)
+            return std::nullopt;
+        pts.push_back({*x, *y});
+        i += 2;
+    }
+    std::vector<IntPoint> clean;
+    for (const IntPoint p : pts)
+        if (clean.empty() || !(clean.back() == p))
+            clean.push_back(p);
+    while (clean.size() > 1 && clean.back() == clean.front())
+        clean.pop_back();
+    bool changed = true;
+    while (changed && clean.size() >= 4) {
+        changed = false;
+        const std::size_t n = clean.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const IntPoint prev = clean[(i + n - 1) % n], cur = clean[i], next = clean[(i + 1) % n];
+            const bool horiz = prev.y == cur.y && cur.y == next.y &&
+                               ((prev.x < cur.x && cur.x < next.x) || (prev.x > cur.x && cur.x > next.x));
+            const bool vert = prev.x == cur.x && cur.x == next.x &&
+                              ((prev.y < cur.y && cur.y < next.y) || (prev.y > cur.y && cur.y > next.y));
+            if (horiz || vert) {
+                clean.erase(clean.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (clean.size() != 4)
+        return std::nullopt;
+    int firstAxis = -1;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const IntPoint a = clean[i], b = clean[(i + 1) % 4];
+        const bool horiz = a.y == b.y && a.x != b.x;
+        const bool vert = a.x == b.x && a.y != b.y;
+        if (!horiz && !vert)
+            return std::nullopt;
+        const int axis = horiz ? 0 : 1;
+        if (i == 0)
+            firstAxis = axis;
+        else if (axis != ((firstAxis + static_cast<int>(i)) & 1))
+            return std::nullopt;
+    }
+    const auto [minX, maxX] = std::minmax({clean[0].x, clean[1].x, clean[2].x, clean[3].x});
+    const auto [minY, maxY] = std::minmax({clean[0].y, clean[1].y, clean[2].y, clean[3].y});
+    return WholeRectangle{minX, minY, maxX, maxY};
+}
+
+std::string upstreamSignature(const Compiled &c, int node, std::set<int> &seen)
+{
+    if (!seen.insert(node).second)
+        return {};
+    const CNode &n = c.nodes[node];
+    std::string out = n.graph->id + '|' + n.graph->type + '|' + n.graph->fields.dump() + '|';
+    if (n.kind == Kind::Lua)
+        out += n.text + '|';
+    for (const CNode::Input &in : n.inputs)
+        if (in.node != kUnwired)
+            out += c.nodes[in.node].graph->id + '.' + std::to_string(in.port) + ';';
+    out += '\n';
+    for (const CNode::Input &in : n.inputs)
+        if (in.node != kUnwired)
+            out += upstreamSignature(c, in.node, seen);
+    return out;
+}
+
+}
 
 std::string narrow(std::u8string_view s)
 {
@@ -120,36 +246,10 @@ NodeValue constantOf(const Json &value, PortType type)
     case PortType::Tags:
         return NodeValue(NodeTags{});
     case PortType::Drawing:
-        return NodeValue(NodeDrawing{});
+        return value.isString() ? NodeValue(NodeDrawing{value.asString(), 1}) : NodeValue(NodeDrawing{});
     default:
         return NodeValue(value.isNumber() ? value.asNumber() : 0.0);
     }
-}
-
-std::uint64_t mix(std::uint64_t h, std::uint64_t v)
-{
-    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
-    std::uint64_t z = h;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    return z ^ (z >> 31);
-}
-
-std::uint64_t hashText(std::string_view s)
-{
-    std::uint64_t h = 0xCBF29CE484222325ULL;
-    for (const char c : s) {
-        h ^= static_cast<unsigned char>(c);
-        h *= 0x100000001B3ULL;
-    }
-    return h;
-}
-
-std::string hexByte(int v)
-{
-    constexpr char kDigits[] = "0123456789ABCDEF";
-    v = std::clamp(v, 0, 255);
-    return {kDigits[v >> 4], kDigits[v & 15]};
 }
 
 std::string assColour(const NodeColour &c)
@@ -167,9 +267,295 @@ double toThousandths(double v)
     return std::floor(v * 1000 + 0.5) / 1000;
 }
 
-double unitDraw(std::uint64_t h)
+std::string clipTagOf(std::string_view tag, const NodeDrawing &d)
 {
-    return static_cast<double>(h >> 11) * 0x1.0p-53;
+    if (const auto rect = wholeRectangle(d))
+        return "\\" + std::string(tag) + "(" + std::to_string(rect->x1) + "," + std::to_string(rect->y1) + "," +
+               std::to_string(rect->x2) + "," + std::to_string(rect->y2) + ")";
+    const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
+    return "\\" + std::string(tag) + "(" + scale + d.commands + ")";
+}
+
+Compiled compile(const NodeGraph &flat)
+{
+    Compiled c;
+    c.flat = flat;
+    std::map<std::string, int, std::less<>> index;
+    for (const GraphNode &g : c.flat.nodes) {
+        CNode n;
+        n.graph = &g;
+        const PluginNode *plugin = pluginNode(g.type);
+        const auto kind = kKinds.find(g.type);
+        auto ports = nodePorts(g);
+        if (!ports || (!plugin && kind == kKinds.end())) {
+            c.problems.push_back({g.id, std::nullopt,
+                                  ports ? "has the unknown type \"" + g.type + "\"" : ports.error().message});
+            return c;
+        }
+        n.kind = plugin ? Kind::Lua : kind->second;
+        n.ports = *std::move(ports);
+        for (std::size_t i = 0; i < n.ports.inputs.size(); ++i) {
+            const PortSpec &p = n.ports.inputs[i];
+            n.inputIndex[p.name] = static_cast<int>(i);
+            CNode::Input in;
+            const NodeSpec *spec = nodeSpec(g.type);
+            in.hasField = spec && fieldSpec(*spec, p.name) && !nodeField(g, p.name).isNull();
+            in.constant = constantOf(nodeField(g, p.name), p.type);
+            n.inputs.push_back(std::move(in));
+        }
+        for (std::size_t i = 0; i < n.ports.outputs.size(); ++i)
+            n.outputIndex[n.ports.outputs[i].name] = static_cast<int>(i);
+        n.firstSlot = c.slots;
+        c.slots += static_cast<int>(std::max<std::size_t>(1, n.ports.outputs.size()));
+        const auto text = [&](std::string_view name) {
+            const Json v = nodeField(g, name);
+            return v.isString() ? v.asString() : std::string();
+        };
+        switch (n.kind) {
+        case Kind::ForEach:
+            n.mode = text("unit");
+            n.flag = nodeField(g, "skip_blank").asBool();
+            n.keepTags = nodeField(g, "keep_tags").asBool();
+            c.chars = c.chars || n.mode == "char";
+            c.furi = c.furi || n.mode == "furi";
+            break;
+        case Kind::Frames:
+            if (const Json v = nodeField(g, "start"); v.isNumber())
+                n.start = v.asNumber();
+            if (const Json v = nodeField(g, "end"); v.isNumber())
+                n.end = v.asNumber();
+            break;
+        case Kind::AudioPeaks:
+            c.audio = true;
+            if (const Json v = nodeField(g, "start"); v.isNumber())
+                n.start = v.asNumber();
+            if (const Json v = nodeField(g, "end"); v.isNumber())
+                n.end = v.asNumber();
+            n.mode = text("anchor");
+            n.number = nodeField(g, "smoothing").asNumber();
+            break;
+        case Kind::Choose: {
+            n.mode = text("type");
+            const PortType type = n.ports.outputs.front().type;
+            for (const Json &v : nodeField(g, "values").asArray())
+                n.list.push_back(constantOf(v, type));
+            break;
+        }
+        case Kind::Gradient:
+        case Kind::ClipGradient:
+            n.mode = text("direction");
+            for (const Json &v : nodeField(g, "colours").asArray())
+                n.list.push_back(colourOf(v));
+            break;
+        case Kind::Array:
+            n.mode = text("shape");
+            n.relative = nodeField(g, "relative").asBool();
+            break;
+        case Kind::Particles:
+            n.mode = text("area");
+            n.text = text("scope");
+            n.number = nodeField(g, "seed").asNumber();
+            break;
+        case Kind::Highlights:
+            n.flag = nodeField(g, "skip_blank").asBool();
+            break;
+        case Kind::InlineFx:
+            n.text = text("fx");
+            break;
+        case Kind::Calculate:
+            n.mode = text("op");
+            n.text = text("ease");
+            break;
+        case Kind::Compare:
+        case Kind::CombineShapes:
+            n.mode = text("op");
+            break;
+        case Kind::Progress:
+            n.mode = text("ease");
+            break;
+        case Kind::Random:
+            n.mode = text("scope");
+            n.number = nodeField(g, "seed").asNumber();
+            break;
+        case Kind::Retime:
+            n.mode = text("mode");
+            break;
+        case Kind::Stagger:
+            n.mode = text("from");
+            break;
+        case Kind::Tag:
+            n.mode = text("tag");
+            n.text = text("drawing");
+            for (const Json &v : nodeField(g, "fade").asArray())
+                n.list.push_back(v.asNumber());
+            break;
+        case Kind::Tags:
+            for (const Json &row : nodeField(g, "tags").asArray()) {
+                const Json *t = row.find("tag");
+                const std::string tag = t && t->isString() ? t->asString() : std::string();
+                const Json *val = row.find("value");
+                const Json *asInput = row.find("input");
+                const Json value = val ? *val : nodeTagDefaultValue(tag);
+                const bool input = asInput && asInput->isBool() && asInput->asBool();
+                if (input)
+                    n.inputs[n.in(tag)].constant = constantOf(value, n.ports.inputs[n.in(tag)].type);
+                n.tagRows.push_back({tag, value, input});
+            }
+            break;
+        case Kind::Move:
+            n.flag = nodeField(g, "timed").asBool();
+            n.relative = nodeField(g, "relative").asBool();
+            n.mode = text("mode");
+            n.movePath = text("path");
+            n.text = text("path_expression");
+            n.moveTiming = text("timing");
+            break;
+        case Kind::Transform:
+            n.flag = nodeField(g, "timed").asBool();
+            break;
+        case Kind::Shape:
+            n.text = text("shape");
+            n.number = nodeField(g, "scale").asNumber();
+            break;
+        case Kind::Join:
+            n.mode = text("unit_text");
+            break;
+        case Kind::Build:
+            n.mode = text("per");
+            n.text = text("scope");
+            n.number = nodeField(g, "seed").asNumber();
+            break;
+        case Kind::Emit:
+            n.mode = text("unit_text");
+            n.number = nodeField(g, "order").asNumber();
+            break;
+        case Kind::Lua:
+            n.text = plugin ? plugin->code : text("code");
+            break;
+        default:
+            break;
+        }
+        index[g.id] = static_cast<int>(c.nodes.size());
+        c.nodes.push_back(std::move(n));
+    }
+    for (const GraphWire &w : c.flat.wires) {
+        CNode &to = c.nodes[index.at(w.to.node)];
+        const int from = index.at(w.from.node);
+        CNode::Input &in = to.inputs[to.in(w.to.port)];
+        in.node = from;
+        in.port = c.nodes[from].outputIndex.at(w.from.port);
+    }
+
+    std::vector<int> state(c.nodes.size(), 0);
+    std::function<void(int)> level = [&](int i) {
+        if (state[i])
+            return;
+        state[i] = 1;
+        CNode &n = c.nodes[i];
+        if (n.kind == Kind::Build)
+            n.level = Level::Element;
+        Level l = Level::Constant;
+        for (const CNode::Input &in : n.inputs)
+            if (in.node != kUnwired) {
+                level(in.node);
+                l = std::max(l, c.nodes[in.node].level);
+            }
+        switch (n.kind) {
+        case Kind::ForEach:
+        case Kind::Repeat:
+        case Kind::Frames:
+        case Kind::ClipGradient:
+        case Kind::Array:
+        case Kind::Particles:
+        case Kind::Highlights:
+        case Kind::InlineFx:
+        case Kind::Info:
+        case Kind::SourceTags:
+        case Kind::AudioPeaks:
+        case Kind::Retime:
+        case Kind::Lua:
+        case Kind::TextShape:
+        case Kind::Build:
+            l = Level::Element;
+            break;
+        case Kind::Random:
+            l = (n.mode == "graph" || n.mode == "line") ? std::max(l, Level::Line) : Level::Element;
+            break;
+        case Kind::Move:
+            if (n.mode == "pieces" || n.relative)
+                l = Level::Element;
+            break;
+        case Kind::Join:
+            l = Level::Line;
+            break;
+        default:
+            break;
+        }
+        n.level = l;
+    };
+    for (std::size_t i = 0; i < c.nodes.size(); ++i)
+        level(static_cast<int>(i));
+
+    for (std::size_t i = 0; i < c.nodes.size(); ++i) {
+        if (c.nodes[i].kind == Kind::Emit)
+            c.emits.push_back(static_cast<int>(i));
+        if (c.nodes[i].kind == Kind::Lua || isLuaNode(*c.nodes[i].graph))
+            c.lua.push_back(static_cast<int>(i));
+    }
+    std::stable_sort(c.emits.begin(), c.emits.end(),
+                     [&](int a, int b) { return c.nodes[a].number < c.nodes[b].number; });
+    const auto collectLua = [&](int start, bool fromBuild, bool moveExpr) {
+        std::vector<int> lua;
+        std::set<int> visited;
+        std::function<void(int)> walk = [&](int i) {
+            if (!visited.insert(i).second)
+                return;
+            if (i != start && c.nodes[i].kind == Kind::Build)
+                return;
+            const CNode &n = c.nodes[i];
+            for (std::size_t k = 0; k < n.inputs.size(); ++k) {
+                if (fromBuild && i == start && n.ports.inputs[k].name == "units")
+                    continue;
+                if (n.inputs[k].node != kUnwired)
+                    walk(n.inputs[k].node);
+            }
+            if (moveExpr ? (n.kind == Kind::Move && isLuaNode(*n.graph)) : n.kind == Kind::Lua)
+                lua.push_back(i);
+        };
+        walk(start);
+        return lua;
+    };
+    for (std::size_t i = 0; i < c.nodes.size(); ++i)
+        if (c.nodes[i].kind == Kind::Build) {
+            c.buildLua.emplace(static_cast<int>(i), collectLua(static_cast<int>(i), true, false));
+            if (auto moves = collectLua(static_cast<int>(i), true, true); !moves.empty())
+                c.buildMoveLua.emplace(static_cast<int>(i), std::move(moves));
+        }
+    for (const int e : c.emits) {
+        std::set<int> seen;
+        c.emitSignature.push_back(upstreamSignature(c, e, seen));
+        c.emitLua.push_back(collectLua(e, false, false));
+    }
+    return c;
+}
+
+}
+
+using namespace node_effects_detail;
+
+namespace {
+
+NodeColour nodeColour(karaoke_layout::StyleColour c)
+{
+    return {c.r, c.g, c.b};
+}
+
+int lineAlignment(const karaoke_layout::Line &line, const karaoke_layout::StyleInfo &style)
+{
+    const std::string &h = line.kara.halign, &v = line.kara.valign;
+    if (h.empty() || v.empty())
+        return style.align;
+    return (h == "left" ? 1 : h == "center" ? 2 : 3) + (v == "bottom" ? 0 : v == "middle" ? 3 : 6);
 }
 
 NodeColour gradientAt(const std::vector<NodeValue> &stops, double progress)
@@ -285,253 +671,6 @@ std::expected<std::vector<PathStop>, std::string> pathStops(const NodeDrawing &d
     return stops;
 }
 
-constexpr int kUnwired = -1;
-
-struct CNode {
-    const GraphNode *graph = nullptr;
-    Kind kind = Kind::Number;
-    NodePorts ports;
-    struct Input {
-        int node = kUnwired;
-        int port = 0;
-        NodeValue constant;
-        bool hasField = false;
-    };
-    std::vector<Input> inputs;
-    int firstSlot = 0;
-    Level level = Level::Constant;
-    std::string mode;
-    bool flag = false;
-    double number = 0;
-    std::string text;
-    std::vector<NodeValue> list;
-    std::optional<double> start, end;
-    std::map<std::string, int, std::less<>> inputIndex, outputIndex;
-
-    int in(std::string_view name) const { return inputIndex.at(std::string(name)); }
-};
-
-struct Compiled {
-    NodeGraph flat;
-    std::vector<CNode> nodes;
-    int slots = 0;
-    std::vector<int> emits;
-    std::vector<int> lua;
-    std::vector<std::vector<int>> emitLua;
-    bool chars = false, furi = false, audio = false;
-    std::vector<std::string> emitSignature;
-};
-
-std::string upstreamSignature(const Compiled &c, int node, std::set<int> &seen)
-{
-    if (!seen.insert(node).second)
-        return {};
-    const CNode &n = c.nodes[node];
-    std::string out = n.graph->id + '|' + n.graph->type + '|' + n.graph->fields.dump() + '|';
-    if (n.kind == Kind::Lua)
-        out += n.text + '|';
-    for (const CNode::Input &in : n.inputs)
-        if (in.node != kUnwired)
-            out += c.nodes[in.node].graph->id + '.' + std::to_string(in.port) + ';';
-    out += '\n';
-    for (const CNode::Input &in : n.inputs)
-        if (in.node != kUnwired)
-            out += upstreamSignature(c, in.node, seen);
-    return out;
-}
-
-Compiled compile(const NodeGraph &flat)
-{
-    Compiled c;
-    c.flat = flat;
-    std::map<std::string, int, std::less<>> index;
-    for (const GraphNode &g : c.flat.nodes) {
-        CNode n;
-        n.graph = &g;
-        const PluginNode *plugin = pluginNode(g.type);
-        n.kind = plugin ? Kind::Lua : kKinds.at(g.type);
-        n.ports = *nodePorts(g);
-        for (std::size_t i = 0; i < n.ports.inputs.size(); ++i) {
-            const PortSpec &p = n.ports.inputs[i];
-            n.inputIndex[p.name] = static_cast<int>(i);
-            CNode::Input in;
-            const NodeSpec *spec = nodeSpec(g.type);
-            in.hasField = spec && fieldSpec(*spec, p.name) && !nodeField(g, p.name).isNull();
-            in.constant = constantOf(nodeField(g, p.name), p.type);
-            n.inputs.push_back(std::move(in));
-        }
-        for (std::size_t i = 0; i < n.ports.outputs.size(); ++i)
-            n.outputIndex[n.ports.outputs[i].name] = static_cast<int>(i);
-        n.firstSlot = c.slots;
-        c.slots += static_cast<int>(std::max<std::size_t>(1, n.ports.outputs.size()));
-        const auto text = [&](std::string_view name) {
-            const Json v = nodeField(g, name);
-            return v.isString() ? v.asString() : std::string();
-        };
-        switch (n.kind) {
-        case Kind::ForEach:
-            n.mode = text("unit");
-            n.flag = nodeField(g, "skip_blank").asBool();
-            c.chars = c.chars || n.mode == "char";
-            c.furi = c.furi || n.mode == "furi";
-            break;
-        case Kind::Frames:
-        case Kind::AudioPeaks:
-            c.audio = c.audio || n.kind == Kind::AudioPeaks;
-            if (const Json v = nodeField(g, "start"); v.isNumber())
-                n.start = v.asNumber();
-            if (const Json v = nodeField(g, "end"); v.isNumber())
-                n.end = v.asNumber();
-            break;
-        case Kind::Choose: {
-            n.mode = text("type");
-            const PortType type = n.ports.outputs.front().type;
-            for (const Json &v : nodeField(g, "values").asArray())
-                n.list.push_back(constantOf(v, type));
-            break;
-        }
-        case Kind::Gradient:
-        case Kind::ClipGradient:
-            n.mode = text("direction");
-            for (const Json &v : nodeField(g, "colours").asArray())
-                n.list.push_back(colourOf(v));
-            break;
-        case Kind::Array:
-            n.mode = text("shape");
-            break;
-        case Kind::Particles:
-            n.mode = text("area");
-            n.number = nodeField(g, "seed").asNumber();
-            break;
-        case Kind::Highlights:
-            n.flag = nodeField(g, "skip_blank").asBool();
-            break;
-        case Kind::InlineFx:
-            n.text = text("fx");
-            break;
-        case Kind::Calculate:
-        case Kind::Compare:
-        case Kind::CombineShapes:
-            n.mode = text("op");
-            break;
-        case Kind::Progress:
-            n.mode = text("ease");
-            break;
-        case Kind::Random:
-            n.mode = text("scope");
-            n.number = nodeField(g, "seed").asNumber();
-            break;
-        case Kind::Retime:
-            n.mode = text("mode");
-            break;
-        case Kind::Stagger:
-            n.mode = text("from");
-            break;
-        case Kind::Tag:
-            n.mode = text("tag");
-            break;
-        case Kind::Move:
-        case Kind::Transform:
-            n.flag = nodeField(g, "timed").asBool();
-            break;
-        case Kind::Shape:
-            n.text = text("shape");
-            n.number = nodeField(g, "scale").asNumber();
-            break;
-        case Kind::Join:
-            n.mode = text("unit_text");
-            break;
-        case Kind::Emit:
-            n.mode = text("unit_text");
-            n.number = nodeField(g, "order").asNumber();
-            break;
-        case Kind::Lua:
-            n.text = plugin ? plugin->code : text("code");
-            break;
-        default:
-            break;
-        }
-        index[g.id] = static_cast<int>(c.nodes.size());
-        c.nodes.push_back(std::move(n));
-    }
-    for (const GraphWire &w : c.flat.wires) {
-        CNode &to = c.nodes[index.at(w.to.node)];
-        const int from = index.at(w.from.node);
-        CNode::Input &in = to.inputs[to.in(w.to.port)];
-        in.node = from;
-        in.port = c.nodes[from].outputIndex.at(w.from.port);
-    }
-
-    std::vector<int> state(c.nodes.size(), 0);
-    std::function<void(int)> level = [&](int i) {
-        if (state[i])
-            return;
-        state[i] = 1;
-        CNode &n = c.nodes[i];
-        Level l = Level::Constant;
-        for (const CNode::Input &in : n.inputs)
-            if (in.node != kUnwired) {
-                level(in.node);
-                l = std::max(l, c.nodes[in.node].level);
-            }
-        switch (n.kind) {
-        case Kind::ForEach:
-        case Kind::Repeat:
-        case Kind::Frames:
-        case Kind::ClipGradient:
-        case Kind::Array:
-        case Kind::Particles:
-        case Kind::Highlights:
-        case Kind::InlineFx:
-        case Kind::Info:
-        case Kind::AudioPeaks:
-        case Kind::Retime:
-        case Kind::Lua:
-        case Kind::TextShape:
-            l = Level::Element;
-            break;
-        case Kind::Random:
-            l = n.mode == "line" ? std::max(l, Level::Line) : Level::Element;
-            break;
-        case Kind::Join:
-            l = Level::Line;
-            break;
-        default:
-            break;
-        }
-        n.level = l;
-    };
-    for (std::size_t i = 0; i < c.nodes.size(); ++i)
-        level(static_cast<int>(i));
-
-    for (std::size_t i = 0; i < c.nodes.size(); ++i) {
-        if (c.nodes[i].kind == Kind::Emit)
-            c.emits.push_back(static_cast<int>(i));
-        if (c.nodes[i].kind == Kind::Lua)
-            c.lua.push_back(static_cast<int>(i));
-    }
-    std::stable_sort(c.emits.begin(), c.emits.end(),
-                     [&](int a, int b) { return c.nodes[a].number < c.nodes[b].number; });
-    for (const int e : c.emits) {
-        std::set<int> seen;
-        c.emitSignature.push_back(upstreamSignature(c, e, seen));
-        std::vector<int> lua;
-        std::set<int> visited;
-        std::function<void(int)> collect = [&](int i) {
-            if (!visited.insert(i).second)
-                return;
-            for (const CNode::Input &in : c.nodes[i].inputs)
-                if (in.node != kUnwired)
-                    collect(in.node);
-            if (c.nodes[i].kind == Kind::Lua)
-                lua.push_back(i);
-        };
-        collect(e);
-        c.emitLua.push_back(std::move(lua));
-    }
-    return c;
-}
-
 struct Loop {
     int node = 0;
     int index = 1, count = 1;
@@ -546,17 +685,21 @@ struct Element {
     int index = 1, count = 1;
     std::vector<Loop> loops;
     const Unit *timed = nullptr;
+    const node_build::BuiltLine *built = nullptr;
+    int pieceOwner = kUnwired;
+    std::optional<std::pair<double, double>> pieceSpan;
+    bool keepTags = false;
 };
 
 using Memo = std::vector<std::optional<NodeValue>>;
 
-struct Problems {
+struct RunProblems {
     std::vector<NodeEffectProblem> &out;
     core::LineId line;
 
-    void add(const std::string &node, std::string message)
+    void add(const std::string &node, std::string message, ProblemSeverity severity = ProblemSeverity::Error)
     {
-        NodeEffectProblem p{node, line, std::move(message)};
+        NodeEffectProblem p{node, line, std::move(message), severity};
         if (std::ranges::find(out, p) == out.end())
             out.push_back(std::move(p));
     }
@@ -570,10 +713,12 @@ struct Generated {
 class Evaluator {
 public:
     Evaluator(const Compiled &c, const karaoke_layout::Line &line, std::u8string_view name, std::int64_t seed,
-              const NodeEffectOptions &options, std::atomic<bool> &luaStopped, Problems &problems,
+              const NodeEffectOptions &options, karaoke_layout::ExtentsCache *extents, std::mutex *extentsMutex,
+              double playResX, double playResY, double xFactor, std::atomic<bool> &luaStopped, RunProblems &problems,
               NodeValueTrace *trace)
         : m_c(c), m_line(line), m_name(name), m_seed(seed), m_lua(options.lua), m_audio(options.audio),
-          m_glyphs(options.glyphs),
+          m_glyphs(options.glyphs), m_extents(extents), m_extentsMutex(extentsMutex), m_playResX(playResX),
+          m_playResY(playResY), m_xFactor(xFactor), m_stop(options.progress ? &options.progress->stop : nullptr),
           m_luaStopped(luaStopped), m_problems(problems), m_trace(trace),
           m_lineMemo(static_cast<std::size_t>(c.slots))
     {
@@ -628,9 +773,12 @@ private:
             for (std::size_t i = 0; i < all.size(); ++i) {
                 all[i].index = static_cast<int>(i) + 1;
                 all[i].count = static_cast<int>(all.size());
+                all[i].keepTags = n.keepTags;
             }
             return all;
         }
+        if (n.kind == Kind::Build)
+            return build(node);
         const int parent = n.inputs[n.in("units")].node;
         for (const Element &p : expand(parent)) {
             if (n.kind == Kind::InlineFx) {
@@ -768,7 +916,25 @@ private:
     void copies(int node, const Element &p, Memo &memo, std::vector<Element> &out)
     {
         const CNode &n = m_c.nodes[node];
+        double rot = 0, cosR = 1, sinR = 0, scaleFactor = 1;
+        if (n.relative) {
+            rot = number(node, "rotation", p, memo);
+            const double sc = number(node, "scale", p, memo);
+            if (!std::isfinite(rot) || !std::isfinite(sc)) {
+                m_problems.add(n.graph->id, "has a rotation or scale that is not a number");
+                return;
+            }
+            const double rad = rot * std::numbers::pi / 180.0;
+            cosR = std::cos(rad);
+            sinR = std::sin(rad);
+            scaleFactor = sc / 100.0;
+        }
         const auto place = [&](int index, int count, NodePoint offset, double angle) {
+            if (n.relative) {
+                offset = {toThousandths((offset.x * cosR + offset.y * sinR) * scaleFactor),
+                          toThousandths((-offset.x * sinR + offset.y * cosR) * scaleFactor)};
+                angle = toThousandths(angle + rot);
+            }
             Element e = p;
             Loop l = loopAt(node, index, count);
             l.from = offset;
@@ -824,10 +990,11 @@ private:
             return;
         }
         const int count = static_cast<int>(wanted);
-        const std::uint64_t base = seeded(n, p, "element");
+        const std::uint64_t base = seeded(n, p, n.text);
         for (int k = 0; k < count; ++k) {
-            const std::uint64_t h = mix(base, static_cast<std::uint64_t>(k + 1));
-            const double a = unitDraw(mix(h, 1)), b = unitDraw(mix(h, 2));
+            const std::uint64_t h = node_random::mix(base, static_cast<std::uint64_t>(k + 1));
+            const double a = node_random::unitDraw(node_random::mix(h, 1));
+            const double b = node_random::unitDraw(node_random::mix(h, 2));
             NodePoint at{(a - 0.5) * width, (b - 0.5) * height};
             if (n.mode == "ellipse") {
                 const double r = std::sqrt(a), turn = 2 * std::numbers::pi * b;
@@ -836,28 +1003,26 @@ private:
             Element e = p;
             Loop l = loopAt(node, k + 1, count);
             l.from = {toThousandths(at.x), toThousandths(at.y)};
-            l.value = unitDraw(mix(h, 3));
+            l.value = node_random::unitDraw(node_random::mix(h, 3));
             e.loops.push_back(l);
             out.push_back(std::move(e));
         }
     }
 
-    std::uint64_t seeded(const CNode &n, const Element &e, std::string_view scope) const
+    std::uint64_t seeded(const CNode &n, const Element &e, std::string_view scopeName) const
     {
-        std::uint64_t h = mix(static_cast<std::uint64_t>(m_seed), static_cast<std::uint64_t>(n.number));
-        h = mix(h, hashText(n.graph->id));
-        h = mix(h, static_cast<std::uint64_t>(m_line.macro.startMs));
-        h = mix(h, hashText(m_line.macro.text));
-        if (scope != "line") {
-            h = mix(h, static_cast<std::uint64_t>(e.kind));
-            h = mix(h, static_cast<std::uint64_t>(e.syl + 1));
-            h = mix(h, static_cast<std::uint64_t>(e.ch + 1));
-            h = mix(h, static_cast<std::uint64_t>(e.furi + 1));
-        }
-        if (scope == "element")
+        const node_random::Scope baseScope = node_random::scope(scopeName).value_or(node_random::Scope::Element);
+        const node_random::Scope scope = node_build::effectiveScope(baseScope, m_seedCtx);
+        std::vector<std::pair<int, int>> loops;
+        if (scope == node_random::Scope::Element) {
+            loops.reserve(e.loops.size());
             for (const Loop &l : e.loops)
-                h = mix(mix(h, static_cast<std::uint64_t>(l.node)), static_cast<std::uint64_t>(l.index));
-        return h;
+                loops.emplace_back(l.node, l.index);
+        }
+        const node_random::Place place{m_line.macro.startMs, m_line.macro.text, static_cast<int>(e.kind),
+                                       e.syl, e.ch, e.furi, loops};
+        return node_random::seed(scope, place, node_build::effectiveGraphSeed(m_seed, m_seedCtx),
+                                 static_cast<int>(n.number), n.graph->id);
     }
 
     NodeValue loopOutput(const CNode &n, const Loop &loop, std::string_view name, const Element &e) const
@@ -943,16 +1108,22 @@ private:
         if (cache[slot])
             return *cache[slot];
         NodeValue v = compute(node, port, e, memo);
-        if (n.kind != Kind::Info)
+        if (n.kind != Kind::Info && n.kind != Kind::SourceTags)
             cache[slot] = v;
-        if (m_trace && port < static_cast<int>(n.ports.outputs.size()))
-            m_trace->values[n.graph->id].try_emplace(n.ports.outputs[static_cast<std::size_t>(port)].name, v);
+        if (m_trace && port < static_cast<int>(n.ports.outputs.size())) {
+            const auto *tags = std::get_if<NodeTags>(&v);
+            if (!tags || tags->text.find(node_build::kMoveSentinel) == std::string::npos)
+                m_trace->values[n.graph->id].try_emplace(n.ports.outputs[static_cast<std::size_t>(port)].name, v);
+        }
         return v;
     }
 
     NodeValue compute(int node, int port, const Element &e, Memo &memo);
     NodeValue info(std::string_view port, const Element &e) const;
+    std::string sourceTagsOf(const Element &e) const;
+    NodeValue sourceTag(std::string_view port, const Element &e) const;
     NodeValue join(int node, const Element &e);
+    std::vector<Element> build(int node);
     NodeValue lua(int node, int port, const Element &e, Memo &memo);
     NodeValue audioPeak(int node, int port, const Element &e, Memo &memo);
     NodeValue textShape(int node, int port, const Element &e, Memo &memo);
@@ -962,15 +1133,24 @@ private:
     const karaoke_layout::Line &m_line;
     std::u8string_view m_name;
     std::int64_t m_seed;
+    node_build::SeedContext m_seedCtx;
     LuaNodePort *m_lua;
     std::optional<const DisplayAudio *> m_audio;
     shape::GlyphOutlinePort *m_glyphs;
+    karaoke_layout::ExtentsCache *m_extents;
+    std::mutex *m_extentsMutex;
+    double m_playResX = 0, m_playResY = 0, m_xFactor = 1;
+    const std::atomic<bool> *m_stop;
     std::map<std::string, shape::TextOutline, std::less<>> m_outlines;
     std::atomic<bool> &m_luaStopped;
-    Problems &m_problems;
+    RunProblems &m_problems;
     NodeValueTrace *m_trace;
     Memo m_lineMemo;
     std::deque<Unit> m_timed;
+    std::deque<node_build::BuiltLine> m_built;
+    std::optional<node_build::PieceMove> *m_activePieceMove = nullptr;
+    std::map<int, std::vector<std::vector<NodePoint>>> m_moveLuaPaths;
+    std::size_t m_pieceIndex = 0;
 };
 
 NodeValue Evaluator::info(std::string_view port, const Element &e) const
@@ -1032,13 +1212,68 @@ NodeValue Evaluator::info(std::string_view port, const Element &e) const
     return kFields.at(port)(u, l, s, m_line);
 }
 
+std::string Evaluator::sourceTagsOf(const Element &e) const
+{
+    const auto unit = e.kind == UnitKind::Line ? node_source_tags::SourceUnit::Line
+                    : e.kind == UnitKind::Char ? node_source_tags::SourceUnit::Char
+                    : e.kind == UnitKind::Furi ? node_source_tags::SourceUnit::Furi
+                                               : node_source_tags::SourceUnit::Syl;
+    const std::string_view sylRaw =
+        e.syl >= 0 && static_cast<std::size_t>(e.syl) < m_line.syls.size() ? m_line.syls[e.syl].raw : std::string_view();
+    std::size_t charOffset = 0;
+    if (e.kind == UnitKind::Char && e.syl >= 0 && static_cast<std::size_t>(e.syl) < m_line.chars.size())
+        for (int i = 0; i < e.ch && static_cast<std::size_t>(i) < m_line.chars[e.syl].size(); ++i)
+            charOffset += m_line.chars[e.syl][i].text.size();
+    return node_source_tags::unitSourceTags(m_line.macro.text, unit, e.syl, sylRaw, charOffset);
+}
+
+NodeValue Evaluator::sourceTag(std::string_view port, const Element &e) const
+{
+    const Unit &u = unitOf(e);
+    const node_source_tags::SourceTagValues v =
+        node_source_tags::readSourceTags(sourceTagsOf(e), *m_line.style, u.x, u.y);
+    if (port == "position")
+        return v.position;
+    if (port == "origin")
+        return v.origin;
+    if (port == "primary")
+        return v.primary;
+    if (port == "secondary")
+        return v.secondary;
+    if (port == "outline")
+        return v.outline;
+    if (port == "back")
+        return v.back;
+    if (port == "primary_alpha")
+        return v.primaryAlpha;
+    if (port == "secondary_alpha")
+        return v.secondaryAlpha;
+    if (port == "outline_alpha")
+        return v.outlineAlpha;
+    if (port == "back_alpha")
+        return v.backAlpha;
+    if (port == "size")
+        return v.size;
+    if (port == "scale_x")
+        return v.scaleX;
+    if (port == "scale_y")
+        return v.scaleY;
+    if (port == "rotation")
+        return v.rotation;
+    if (port == "alignment")
+        return v.alignment;
+    return v.hasPosition;
+}
+
 NodeValue Evaluator::join(int node, const Element &)
 {
     const CNode &n = m_c.nodes[node];
     std::string out;
     for (const Element &sub : expand(n.inputs[n.in("units")].node)) {
         Memo memo(static_cast<std::size_t>(m_c.slots));
-        const std::string tags = get<NodeTags>(node, "tags", sub, memo).text;
+        std::string tags = get<NodeTags>(node, "tags", sub, memo).text;
+        if (sub.keepTags)
+            tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(sub), tags);
         if (!tags.empty())
             out += "{" + tags + "}";
         if (wired(node, "text"))
@@ -1049,37 +1284,161 @@ NodeValue Evaluator::join(int node, const Element &)
     return out;
 }
 
-double calculated(std::string_view op, double a, double b)
+std::vector<Element> Evaluator::build(int node)
 {
-    if (op == "add")
-        return a + b;
-    if (op == "subtract")
-        return a - b;
-    if (op == "multiply")
-        return a * b;
-    if (op == "divide")
-        return a / b;
-    if (op == "modulo")
-        return a - std::floor(a / b) * b;
-    if (op == "power")
-        return std::pow(a, b);
-    if (op == "minimum")
-        return std::min(a, b);
-    if (op == "maximum")
-        return std::max(a, b);
-    if (op == "floor")
-        return std::floor(a);
-    if (op == "ceil")
-        return std::ceil(a);
-    if (op == "round")
-        return std::floor(a + 0.5);
-    if (op == "absolute")
-        return std::fabs(a);
-    if (op == "sine" || op == "cosine") {
-        const double radians = a * std::numbers::pi / 180;
-        return std::floor((op == "sine" ? std::sin(radians) : std::cos(radians)) * 1e6 + 0.5) / 1e6;
+    const CNode &n = m_c.nodes[node];
+    struct ScopeGuard {
+        node_build::SeedContext &ctx;
+        Memo &lineMemo;
+        std::optional<node_build::PieceMove> *&activeMove;
+        std::map<int, std::vector<std::vector<NodePoint>>> &movePaths;
+        std::size_t &pieceIndex;
+        node_build::SeedContext prevCtx;
+        Memo prevMemo;
+        std::optional<node_build::PieceMove> *prevActiveMove;
+        std::map<int, std::vector<std::vector<NodePoint>>> prevMovePaths;
+        std::size_t prevPieceIndex;
+        ~ScopeGuard()
+        {
+            ctx = prevCtx;
+            lineMemo = std::move(prevMemo);
+            activeMove = prevActiveMove;
+            movePaths = std::move(prevMovePaths);
+            pieceIndex = prevPieceIndex;
+        }
+    };
+    const auto buildScope = node_random::scope(n.text).value_or(node_random::Scope::Element);
+    ScopeGuard guard{m_seedCtx, m_lineMemo, m_activePieceMove, m_moveLuaPaths, m_pieceIndex,
+                     m_seedCtx, Memo(static_cast<std::size_t>(m_c.slots)), m_activePieceMove, {}, m_pieceIndex};
+    std::swap(m_lineMemo, guard.prevMemo);
+    std::swap(m_moveLuaPaths, guard.prevMovePaths);
+    m_activePieceMove = nullptr;
+    m_seedCtx = {guard.prevCtx.seedOffset + static_cast<std::uint64_t>(static_cast<std::int64_t>(n.number)),
+                 buildScope, n.mode};
+
+    const std::vector<Element> pieces = expand(n.inputs[n.in("units")].node);
+    if (pieces.empty())
+        return {};
+    std::vector<node_build::PieceTiming> timings;
+    timings.reserve(pieces.size());
+    const double lineStart = static_cast<double>(m_line.macro.startMs);
+    for (const Element &p : pieces) {
+        double s = 0, e = 0;
+        bool fromFrames = false;
+        for (auto it = p.loops.rbegin(); it != p.loops.rend(); ++it) {
+            if (m_c.nodes[it->node].kind == Kind::Frames) {
+                s = it->start;
+                e = it->end;
+                fromFrames = true;
+                break;
+            }
+        }
+        if (!fromFrames) {
+            const Unit &u = unitOf(p);
+            s = lineStart + u.relStart;
+            e = lineStart + u.relEnd;
+        }
+        timings.push_back({{static_cast<int>(p.kind), p.syl, p.ch, p.furi}, s, e});
     }
-    return -a;
+
+    const std::vector<node_build::PieceGroup> groups = node_build::groupPieces(timings, n.mode);
+    const auto luaIt = m_c.buildLua.find(node);
+    std::vector<Element> out;
+    out.reserve(groups.size());
+    for (const node_build::PieceGroup &g : groups) {
+        if (!g.valid) {
+            m_problems.add(n.graph->id, "got a piece time that is not a number");
+            continue;
+        }
+        std::vector<Element> groupElems;
+        groupElems.reserve(g.pieces.size());
+        for (std::size_t k = 0; k < g.pieces.size(); ++k) {
+            Element pe = pieces[g.pieces[k]];
+            pe.pieceOwner = node;
+            pe.pieceSpan = g.offsets[k];
+            groupElems.push_back(std::move(pe));
+        }
+        std::vector<Memo> memos(groupElems.size(), Memo(static_cast<std::size_t>(m_c.slots)));
+        if (luaIt != m_c.buildLua.end()) {
+            for (const int lua : luaIt->second)
+                if (!luaBatch(lua, groupElems, memos))
+                    return {};
+        }
+        m_moveLuaPaths.clear();
+        if (const auto moveLuaIt = m_c.buildMoveLua.find(node); moveLuaIt != m_c.buildMoveLua.end()) {
+            const auto unitFields = node_build::moveUnitInfoFields();
+            for (const int moveNode : moveLuaIt->second) {
+                const CNode &mn = m_c.nodes[moveNode];
+                std::vector<node_build::MoveLuaPiece> luaPieces;
+                luaPieces.reserve(groupElems.size());
+                for (std::size_t k = 0; k < groupElems.size(); ++k) {
+                    const double tStart = mn.flag ? number(moveNode, "t1", groupElems[k], memos[k])
+                                                  : groupElems[k].pieceSpan->first;
+                    const double tEnd = mn.flag ? number(moveNode, "t2", groupElems[k], memos[k])
+                                                : groupElems[k].pieceSpan->second;
+                    std::vector<NodeValue> uvals;
+                    uvals.reserve(unitFields.size());
+                    for (const auto &[fname, _] : unitFields)
+                        uvals.push_back(info(fname, groupElems[k]));
+                    luaPieces.push_back({double(k + 1), double(groupElems.size()), tStart, tEnd, std::move(uvals)});
+                }
+                bool stops = false;
+                auto res = node_build::evalMovePathExpression(m_lua, mn.graph->id, mn.text, luaPieces, stops);
+                if (!res) {
+                    if (stops)
+                        m_luaStopped = true;
+                    m_problems.add(mn.graph->id, res.error());
+                    if (stops)
+                        return {};
+                } else {
+                    m_moveLuaPaths.emplace(moveNode, std::move(*res));
+                }
+            }
+        }
+        node_build::BuiltLine &built = m_built.emplace_back();
+        built.startMs = g.startMs;
+        built.endMs = g.endMs;
+        built.pieces.reserve(groupElems.size());
+        for (std::size_t k = 0; k < groupElems.size(); ++k) {
+            const Element &pe = groupElems[k];
+            Memo &memo = memos[k];
+            node_build::BuiltPiece bp;
+            m_pieceIndex = k;
+            m_activePieceMove = &bp.move;
+            bp.tags = get<NodeTags>(node, "tags", pe, memo).text;
+            m_activePieceMove = nullptr;
+            if (bp.move)
+                built.hasPieceMoves = true;
+            if (pe.keepTags)
+                bp.tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(pe), bp.tags);
+            if (wired(node, "text")) {
+                bp.hasExplicitText = true;
+                bp.text = get<std::string>(node, "text", pe, memo);
+            } else if (wired(node, "drawing")) {
+                bp.drawing = get<NodeDrawing>(node, "drawing", pe, memo);
+            } else {
+                const Unit &u = unitOf(pe);
+                bp.unitText = u.text;
+                bp.unitRaw = u.raw;
+            }
+            built.pieces.push_back(std::move(bp));
+        }
+        Element elem;
+        if (n.mode == "unit") {
+            const Element &first = pieces[g.pieces.front()];
+            elem.kind = first.kind;
+            elem.syl = first.syl;
+            elem.ch = first.ch;
+            elem.furi = first.furi;
+            elem.index = first.index;
+            elem.count = first.count;
+        } else {
+            elem.kind = UnitKind::Line;
+        }
+        elem.built = &built;
+        out.push_back(std::move(elem));
+    }
+    return out;
 }
 
 shape::Contours contoursAt(const NodeDrawing &d)
@@ -1126,18 +1485,6 @@ shape::GlyphStyle glyphStyleOf(const karaoke_layout::StyleInfo &s)
     return g;
 }
 
-double eased(double t, std::string_view ease)
-{
-    t = std::clamp(t, 0.0, 1.0);
-    if (ease == "in")
-        return t * t;
-    if (ease == "out")
-        return 1 - (1 - t) * (1 - t);
-    if (ease == "in_out")
-        return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
-    return t;
-}
-
 NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
 {
     const CNode &n = m_c.nodes[node];
@@ -1164,6 +1511,8 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
     }
     case Kind::Info:
         return info(n.ports.outputs[port].name, e);
+    case Kind::SourceTags:
+        return sourceTag(n.ports.outputs[port].name, e);
     case Kind::Number:
     case Kind::Text:
     case Kind::Colour:
@@ -1180,8 +1529,22 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         const auto k = static_cast<std::int64_t>(std::floor(index)) - 1;
         return n.list[static_cast<std::size_t>(((k % count) + count) % count)];
     }
-    case Kind::Calculate:
-        return calculated(n.mode, num("a"), num("b"));
+    case Kind::Calculate: {
+        node_math::Operands in{.ease = n.text};
+        const node_math::Operation *op = node_math::operation(n.mode);
+        for (const node_math::OperationInput &input : op ? op->inputs : std::span<const node_math::OperationInput>{}) {
+            if (node_math::pointInput(input.port)) {
+                const NodePoint p = get<NodePoint>(node, input.port, e, memo);
+                node_math::pointInput(in, input.port) = {p.x, p.y};
+            } else {
+                node_math::numberInput(in, input.port) = num(input.port);
+            }
+        }
+        node_math::Result r = node_math::calculated(n.mode, in);
+        if (r.problem)
+            m_problems.add(n.graph->id, std::move(*r.problem));
+        return r.value;
+    }
     case Kind::Compare: {
         const double a = num("a"), b = num("b");
         const std::string &op = n.mode;
@@ -1194,11 +1557,11 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
     }
     case Kind::Progress: {
         const double index = num("index"), count = num("count");
-        return eased(count > 1 ? (index - 1) / (count - 1) : 0.0, n.mode);
+        return node_math::eased(count > 1 ? (index - 1) / (count - 1) : 0.0, n.mode);
     }
     case Kind::Random: {
         const double lo = num("min"), hi = num("max"), step = num("step");
-        const double u = unitDraw(seeded(n, e, n.mode));
+        const double u = node_random::unitDraw(seeded(n, e, n.mode));
         if (step > 0) {
             const double steps = std::floor((hi - lo) / step);
             return lo + std::floor(u * (steps + 1)) * step;
@@ -1254,23 +1617,139 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
             return NodeTags{out + "\\" + tag + "(" + numberText(p.x) + "," + numberText(p.y) + ")"};
         }
         if (tag == "clip" || tag == "iclip") {
-            if (wired(node, "drawing")) {
-                const NodeDrawing d = get<NodeDrawing>(node, "drawing", e, memo);
-                const std::string scale = d.scale != 1 ? std::to_string(d.scale) + "," : std::string();
-                return NodeTags{out + "\\" + tag + "(" + scale + d.commands + ")"};
-            }
+            if (wired(node, "drawing") || !n.text.empty())
+                return NodeTags{out + clipTagOf(tag, get<NodeDrawing>(node, "drawing", e, memo))};
             const NodePoint a = get<NodePoint>(node, "point", e, memo), b = get<NodePoint>(node, "point2", e, memo);
             return NodeTags{out + "\\" + tag + "(" + numberText(a.x) + "," + numberText(a.y) + "," +
                             numberText(b.x) + "," + numberText(b.y) + ")"};
         }
-        if (tag.size() == 2 && tag[1] == 'c')
+        if (tag == "fade") {
+            std::string args;
+            for (std::size_t k = 0; k < n.list.size(); ++k) {
+                if (k)
+                    args += ',';
+                args += numberText(std::get<double>(n.list[k]));
+            }
+            return NodeTags{out + "\\fade(" + args + ")"};
+        }
+        if (tag == "c" || (tag.size() == 2 && tag[1] == 'c'))
             return NodeTags{out + "\\" + tag + assColour(get<NodeColour>(node, "colour", e, memo))};
         if (tag == "alpha" || (tag.size() == 2 && tag[1] == 'a'))
             return NodeTags{out + "\\" + tag + assAlpha(num("alpha"))};
         return NodeTags{out + "\\" + tag + numberText(num("value"))};
     }
+    case Kind::Tags: {
+        std::string out = before();
+        for (const CNode::TagRow &row : n.tagRows) {
+            const TagSpec *spec = nodeTagSpec(row.tag);
+            if (!spec)
+                continue;
+            const bool fromPort = row.input && wired(node, row.tag);
+            switch (spec->kind) {
+            case TagValueKind::Raw:
+                out += fromPort ? get<std::string>(node, row.tag, e, memo) : row.value.asString();
+                break;
+            case TagValueKind::Font:
+            case TagValueKind::Style:
+                out += "\\" + row.tag + (fromPort ? get<std::string>(node, row.tag, e, memo) : row.value.asString());
+                break;
+            case TagValueKind::Point: {
+                const NodePoint p = fromPort ? get<NodePoint>(node, row.tag, e, memo)
+                                             : NodePoint{row.value.asArray()[0].asNumber(), row.value.asArray()[1].asNumber()};
+                out += "\\" + row.tag + "(" + numberText(p.x) + "," + numberText(p.y) + ")";
+                break;
+            }
+            case TagValueKind::Clip:
+                if (fromPort) {
+                    out += clipTagOf(row.tag, get<NodeDrawing>(node, row.tag, e, memo));
+                } else if (row.value.isString()) {
+                    out += clipTagOf(row.tag, NodeDrawing{row.value.asString(), 1});
+                } else {
+                    const auto &a = row.value.asArray();
+                    out += "\\" + row.tag + "(" + numberText(a[0].asNumber()) + "," + numberText(a[1].asNumber()) + "," +
+                           numberText(a[2].asNumber()) + "," + numberText(a[3].asNumber()) + ")";
+                }
+                break;
+            case TagValueKind::Fade7:
+                if (fromPort) {
+                    out += "\\fade(" + get<std::string>(node, row.tag, e, memo) + ")";
+                } else {
+                    std::string args;
+                    for (std::size_t k = 0; k < row.value.asArray().size(); ++k) {
+                        if (k)
+                            args += ',';
+                        args += numberText(row.value.asArray()[k].asNumber());
+                    }
+                    out += "\\fade(" + args + ")";
+                }
+                break;
+            case TagValueKind::Colour:
+                out += "\\" + row.tag + assColour(fromPort ? get<NodeColour>(node, row.tag, e, memo) : colourOf(row.value));
+                break;
+            case TagValueKind::Alpha:
+                out += "\\" + row.tag + assAlpha(fromPort ? num(row.tag) : row.value.asNumber());
+                break;
+            case TagValueKind::Number:
+            case TagValueKind::Integer:
+                out += "\\" + row.tag + numberText(fromPort ? num(row.tag) : row.value.asNumber());
+                break;
+            }
+        }
+        return NodeTags{std::move(out)};
+    }
     case Kind::Move: {
-        const NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
+        const auto relativePlace = [&]() {
+            const Unit &u = unitOf(e);
+            const double rot = num("rotation"), sc = num("scale");
+            const double rad = rot * std::numbers::pi / 180.0;
+            const double c = std::cos(rad), s = std::sin(rad), k = sc / 100.0;
+            return [u, c, s, k](NodePoint o) -> NodePoint {
+                return {u.x + toThousandths((o.x * c + o.y * s) * k),
+                        u.y + toThousandths((-o.x * s + o.y * c) * k)};
+            };
+        };
+        if (n.mode == "pieces") {
+            if (!m_activePieceMove) {
+                m_problems.add(n.graph->id, "moves pieces only inside a Build");
+                return NodeTags{before()};
+            }
+            const double tStart = n.flag ? num("t1") : (e.pieceSpan ? e.pieceSpan->first : 0.0);
+            const double tEnd = n.flag ? num("t2") : (e.pieceSpan ? e.pieceSpan->second : 0.0);
+            if (!std::isfinite(tStart) || !std::isfinite(tEnd)) {
+                m_problems.add(n.graph->id, "got a time that is not a number");
+                return NodeTags{before()};
+            }
+            std::vector<NodePoint> points;
+            if (isLuaNode(*n.graph)) {
+                const auto it = m_moveLuaPaths.find(node);
+                if (it == m_moveLuaPaths.end() || m_pieceIndex >= it->second.size())
+                    return NodeTags{before()};
+                points = it->second[m_pieceIndex];
+            } else {
+                const auto parsed = parseMovePath(n.movePath);
+                if (!parsed) {
+                    m_problems.add(n.graph->id, parsed.error());
+                    return NodeTags{before()};
+                }
+                points.reserve(parsed->size());
+                if (n.relative) {
+                    const auto place = relativePlace();
+                    for (const auto &[px, py] : *parsed)
+                        points.push_back(place({px, py}));
+                } else {
+                    for (const auto &[px, py] : *parsed)
+                        points.push_back({px, py});
+                }
+            }
+            *m_activePieceMove = node_build::PieceMove{n.graph->id, std::move(points), n.moveTiming, tStart, tEnd};
+            return NodeTags{before() + std::string(1, node_build::kMoveSentinel)};
+        }
+        NodePoint a = get<NodePoint>(node, "from", e, memo), b = get<NodePoint>(node, "to", e, memo);
+        if (n.relative) {
+            const auto place = relativePlace();
+            a = place(a);
+            b = place(b);
+        }
         std::string out = before() + "\\move(" + numberText(a.x) + "," + numberText(a.y) + "," + numberText(b.x) +
                           "," + numberText(b.y);
         if (n.flag)
@@ -1299,6 +1778,12 @@ NodeValue Evaluator::compute(int node, int port, const Element &e, Memo &memo)
         return audioPeak(node, port, e, memo);
     case Kind::Join:
         return join(node, e);
+    case Kind::Build:
+        if (e.pieceOwner != node || !e.pieceSpan) {
+            m_problems.add(n.graph->id, "was read outside its units");
+            return 0.0;
+        }
+        return n.ports.outputs[port].name == "piece_start" ? e.pieceSpan->first : e.pieceSpan->second;
     case Kind::Lua:
         return lua(node, port, e, memo);
     case Kind::Emit:
@@ -1311,27 +1796,79 @@ NodeValue Evaluator::audioPeak(int node, int port, const Element &e, Memo &memo)
 {
     const CNode &n = m_c.nodes[node];
     if (!m_audio) {
-        m_problems.add(n.graph->id, "has no audio to read, so it gives 0");
+        m_problems.add(n.graph->id, "No audio to read, so the levels are 0.", ProblemSeverity::Warning);
         return 0.0;
     }
     if (!*m_audio || (*m_audio)->sampleRate() <= 0) {
-        m_problems.add(n.graph->id, "waits for the audio to open, so it gives 0");
+        m_problems.add(n.graph->id, "waits for the audio to open, so it gives 0", ProblemSeverity::Warning);
         return 0.0;
     }
     const Unit &u = unitOf(e);
     const double lineStart = static_cast<double>(m_line.macro.startMs);
     const double start = wired(node, "start") || n.start ? number(node, "start", e, memo) : lineStart + u.relStart;
     const double end = wired(node, "end") || n.end ? number(node, "end", e, memo) : lineStart + u.relEnd;
-    if (!std::isfinite(start) || !std::isfinite(end) || end <= start)
+    if (!std::isfinite(start) || !std::isfinite(end) || end < start || (n.mode == "span" && end <= start))
         return 0.0;
-    const auto peaks = audioPeaks(**m_audio, static_cast<std::int64_t>(std::max(0.0, start)),
-                                  static_cast<std::int64_t>(std::max(1.0, end)), 1);
+    const double smooth = std::max(0.0, n.number);
+    const auto averageBuckets = [&](const AudioPeakBuckets &b) {
+        double sumLevel = 0, sumLow = 0, sumHigh = 0;
+        for (std::size_t k = 0; k < b.min.size(); ++k) {
+            const double lo = b.min[k] / 32768.0, hi = b.max[k] / 32768.0;
+            sumLow += lo;
+            sumHigh += hi;
+            sumLevel += std::max(std::fabs(lo), std::fabs(hi));
+        }
+        const double count = static_cast<double>(b.min.size());
+        return port == 0 ? sumLevel / count : port == 1 ? sumLow / count : sumHigh / count;
+    };
+    if (n.mode == "span") {
+        if (smooth <= 0) {
+            const auto peaks = audioPeaks(**m_audio, static_cast<std::int64_t>(std::max(0.0, start)),
+                                          static_cast<std::int64_t>(std::max(1.0, end)), 1);
+            if (!peaks) {
+                m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0",
+                               ProblemSeverity::Warning);
+                return 0.0;
+            }
+            return averageBuckets(*peaks);
+        }
+        const int samples = std::clamp(static_cast<int>(std::llround(smooth / 10.0)) + 1, 3, 65);
+        double sumLevel = 0, sumLow = 0, sumHigh = 0;
+        for (int k = 0; k < samples; ++k) {
+            const double dt = -smooth / 2.0 + smooth * k / (samples - 1);
+            const double s0 = start + dt, e0 = end + dt;
+            if (e0 <= 0.0)
+                continue;
+            const auto loMs = static_cast<std::int64_t>(std::max(0.0, s0));
+            const auto hiMs = static_cast<std::int64_t>(std::max(double(loMs + 1), e0));
+            const auto peaks = audioPeaks(**m_audio, loMs, hiMs, 1);
+            if (!peaks) {
+                m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0",
+                               ProblemSeverity::Warning);
+                return 0.0;
+            }
+            const double lo = peaks->min.front() / 32768.0, hi = peaks->max.front() / 32768.0;
+            sumLow += lo;
+            sumHigh += hi;
+            sumLevel += std::max(std::fabs(lo), std::fabs(hi));
+        }
+        return (port == 0 ? sumLevel : port == 1 ? sumLow : sumHigh) / samples;
+    }
+    const double moment = n.mode == "start" ? start : n.mode == "end" ? end : (start + end) / 2.0;
+    const double window = std::max(10.0, smooth);
+    const double winStart = moment - window / 2.0, winEnd = moment + window / 2.0;
+    if (winEnd <= 0.0)
+        return 0.0;
+    const int buckets = smooth <= 10.0 ? 1 : std::clamp(static_cast<int>(std::llround(window / 10.0)), 1, 256);
+    const auto loMs = static_cast<std::int64_t>(std::max(0.0, winStart));
+    const auto hiMs = static_cast<std::int64_t>(std::max(double(loMs + 1), winEnd));
+    const auto peaks = audioPeaks(**m_audio, loMs, hiMs, buckets);
     if (!peaks) {
-        m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0");
+        m_problems.add(n.graph->id, "reads a span too long while the audio is still loading, so it gives 0",
+                       ProblemSeverity::Warning);
         return 0.0;
     }
-    const double low = peaks->min.front() / 32768.0, high = peaks->max.front() / 32768.0;
-    return port == 0 ? std::max(std::fabs(low), std::fabs(high)) : port == 1 ? low : high;
+    return averageBuckets(*peaks);
 }
 
 NodeValue Evaluator::textShape(int node, int port, const Element &e, Memo &memo)
@@ -1413,12 +1950,16 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
             return false;
     const std::u8string effect = generatedEffect(m_name);
     for (std::size_t i = 0; i < elements.size(); ++i) {
+        if (m_stop && *m_stop)
+            return false;
         const Element &e = elements[i];
         Memo &memo = memos[i];
         if (!std::get<bool>(input(node, "when", e, memo)))
             continue;
-        const double start = wired(node, "start") ? number(node, "start", e, memo) : double(m_line.macro.startMs);
-        const double end = wired(node, "end") ? number(node, "end", e, memo) : double(m_line.macro.endMs);
+        const double start = wired(node, "start") ? number(node, "start", e, memo)
+                                                  : e.built ? double(e.built->startMs) : double(m_line.macro.startMs);
+        const double end = wired(node, "end") ? number(node, "end", e, memo)
+                                              : e.built ? double(e.built->endMs) : double(m_line.macro.endMs);
         const double layer = number(node, "layer", e, memo);
         if (!std::isfinite(start) || !std::isfinite(end) || !std::isfinite(layer)) {
             m_problems.add(n.graph->id, "got a time or Layer that is not a number");
@@ -1426,25 +1967,38 @@ bool Evaluator::emit(int emitRank, std::vector<Generated> &out)
         }
         std::string tags = get<NodeTags>(node, "tags", e, memo).text;
         std::string text;
+        bool formattedBuilt = false;
         if (wired(node, "text")) {
             text = get<std::string>(node, "text", e, memo);
         } else if (wired(node, "drawing")) {
             const NodeDrawing d = get<NodeDrawing>(node, "drawing", e, memo);
             tags += "\\p" + std::to_string(d.scale);
             text = d.commands;
+        } else if (e.built) {
+            text = node_build::formatBuiltLineWithMoves(
+                *e.built, tags, n.mode, m_line, m_extents, m_extentsMutex, m_playResX, m_playResY, m_xFactor,
+                [&](const std::string &id, std::string msg) { m_problems.add(id, std::move(msg)); },
+                m_trace ? std::function<void(const std::string &, const std::string &)>(
+                              [&](const std::string &id, const std::string &resolved) {
+                                  m_trace->values[id].try_emplace("tags", NodeTags{resolved});
+                              })
+                        : std::function<void(const std::string &, const std::string &)>{});
+            formattedBuilt = true;
         } else if (n.mode != "none") {
             text = n.mode == "raw" ? unitOf(e).raw : unitOf(e).text;
         }
+        if (e.keepTags && !formattedBuilt)
+            tags = node_source_tags::mergeSourceAndGraphTags(sourceTagsOf(e), tags);
         MacroDialogueLine d = m_line.macro;
         d.id = 0;
         d.generatedFrom = m_line.macro.id;
         d.comment = false;
         d.layer = static_cast<int>(layer);
-        d.startMs = static_cast<std::int64_t>(start);
-        d.endMs = static_cast<std::int64_t>(end);
+        d.startMs = toCentisecondsMs(start);
+        d.endMs = toCentisecondsMs(end);
         d.style = narrow(unitOf(e).style);
         d.effect = narrow(effect);
-        d.text = (tags.empty() ? std::string() : "{" + tags + "}") + text;
+        d.text = formattedBuilt ? std::move(text) : (tags.empty() ? std::string() : "{" + tags + "}") + text;
         d.translation.clear();
         std::vector<int> key;
         key.push_back(e.kind == UnitKind::Line ? 0 : e.kind == UnitKind::Furi ? 2 : 1);
@@ -1488,10 +2042,58 @@ bool isTypesettingSource(const core::LineRecord &line)
     return !graphNameOf(line) && !templateKindOf(line) && !isGeneratedLine(line) && !line.effect.starts_with(u8"fx ");
 }
 
+std::vector<const core::LineRecord *> graphCandidates(const core::Document &document, std::u8string_view style,
+                                                      const NodeGraph &graph)
+{
+    std::vector<const core::LineRecord *> out;
+    for (const core::LineRecord *l : document.lines())
+        if (graph.target == GraphTarget::Lines ? isTypesettingSource(*l)
+                                               : isKaraokeLine(*l) && (graph.allStyles || l->style == style))
+            out.push_back(l);
+    return out;
+}
+
+GraphChoice storedChoice(const core::Document &document, std::u8string_view name, std::u8string_view style,
+                         const NodeGraph &graph)
+{
+    const bool typesetting = graph.target == GraphTarget::Lines;
+    const auto &refs = typesetting ? graph.sources : graph.skip;
+    const ResolvedLineRefs found = resolveLineRefs(graphCandidates(document, style, graph), refs);
+    GraphChoice choice{{found.lines.begin(), found.lines.end()}, found.missing};
+    if (!typesetting || !refs.empty())
+        return choice;
+    std::optional<core::LineId> last;
+    for (const core::LineRecord *l : document.lines()) {
+        if (isGeneratedBy(*l, name)) {
+            if (const auto owner = l->generatedFrom.value != 0 ? std::optional(l->generatedFrom) : last)
+                choice.lines.insert(*owner);
+            continue;
+        }
+        last = isTypesettingSource(*l) ? std::optional(l->id) : std::nullopt;
+    }
+    return choice;
+}
+
+std::optional<std::set<core::LineId>> chosenSources(const core::Document &document, std::u8string_view name,
+                                                    std::u8string_view style, const NodeGraph &graph)
+{
+    GraphChoice choice = storedChoice(document, name, style, graph);
+    if (graph.target == GraphTarget::Lines)
+        return std::move(choice.lines);
+    if (choice.lines.empty())
+        return std::nullopt;
+    std::set<core::LineId> kept;
+    for (const core::LineRecord *l : graphCandidates(document, style, graph))
+        if (!choice.lines.contains(l->id))
+            kept.insert(l->id);
+    return kept;
+}
+
 NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view name, std::u8string_view style,
                             const NodeGraph &graph, const NodeEffectOptions &options)
 {
     const auto began = std::chrono::steady_clock::now();
+    const PluginNodesHeld plugins;
     NodeEffectRun run;
     run.name = std::u8string(name);
     run.complete = !options.sources.has_value();
@@ -1514,6 +2116,9 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     if (!run.problems.empty())
         return finish();
     const Compiled compiled = compile(*flattenGraph(graph));
+    run.problems = compiled.problems;
+    if (!run.problems.empty())
+        return finish();
     if (!options.trustLua) {
         for (const int lua : compiled.lua)
             if (!pluginOfNodeType(compiled.nodes[lua].graph->type))
@@ -1564,15 +2169,19 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     std::vector<std::atomic<std::size_t>> counts(compiled.emits.size());
     std::atomic<bool> luaStopped = false;
     const std::string audio = compiled.audio ? audioState(options.audio) : std::string();
+    const auto stopped = [&] { return luaStopped || (options.progress && options.progress->stop); };
+    if (options.progress)
+        options.progress->total = lines.size();
+    std::mutex extentsMutex;
     const auto work = [&](std::size_t i) {
-        if (luaStopped)
+        if (stopped())
             return;
         LineResult &r = results[i];
-        Problems problems{r.problems, core::LineId{lines[i].macro.id}};
+        RunProblems problems{r.problems, core::LineId{lines[i].macro.id}};
         for (const std::string &p : layoutProblems[i])
             problems.add({}, p);
-        Evaluator eval(compiled, lines[i], name, graph.seed, options, luaStopped, problems,
-                       i == 0 ? options.trace : nullptr);
+        Evaluator eval(compiled, lines[i], name, graph.seed, options, &extents, &extentsMutex, layout.resX(),
+                       layout.resY(), layout.xFactor(), luaStopped, problems, i == 0 ? options.trace : nullptr);
         for (std::size_t k = 0; k < compiled.emits.size() && !luaStopped; ++k) {
             const auto t0 = std::chrono::steady_clock::now();
             std::vector<Generated> out;
@@ -1610,6 +2219,8 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
         }
         std::stable_sort(r.lines.begin(), r.lines.end(),
                          [](const Generated &a, const Generated &b) { return a.key < b.key; });
+        if (options.progress)
+            ++options.progress->done;
     };
 
     unsigned threads = options.threads ? options.threads : std::max(1u, std::thread::hardware_concurrency());
@@ -1645,7 +2256,7 @@ NodeEffectRun runNodeEffect(const core::Document &document, std::u8string_view n
     for (std::size_t k = 0; k < compiled.emits.size(); ++k)
         run.emits.push_back({compiled.nodes[compiled.emits[k]].graph->id, counts[k].load(),
                              static_cast<double>(nanos[k].load()) / 1e9});
-    if (luaStopped) {
+    if (stopped()) {
         run.ran = false;
         run.applied.clear();
         run.lines.clear();
@@ -1780,723 +2391,6 @@ std::expected<void, CommandRefusal> applyNodeEffect(EditSession &session, const 
     command.expectedRevision = session.revision();
     command.apply = [&](core::Document &document) { return applyNodeEffect(document, run, owners); };
     return session.run(command);
-}
-
-namespace {
-
-struct Scalar {
-    std::optional<NodeValue> constant;
-    std::string lua;
-    bool var = false;
-};
-
-struct PointSym {
-    Scalar x, y;
-};
-
-using Sym = std::variant<Scalar, PointSym, NodeTags, NodeDrawing>;
-
-enum class Scope { Line, Unit };
-
-struct Context {
-    Scope scope = Scope::Unit;
-    int loop = kUnwired;
-};
-
-std::string luaString(std::string_view s)
-{
-    std::string out = "\"";
-    for (const char c : s) {
-        if (c == '"' || c == '\\')
-            out += '\\';
-        out += c == '\n' ? std::string("\\n") : std::string(1, c);
-    }
-    return out + "\"";
-}
-
-Scalar luaScalar(std::string code)
-{
-    return {std::nullopt, std::move(code), false};
-}
-
-Scalar variable(std::string_view name)
-{
-    return {std::nullopt, "$" + std::string(name), true};
-}
-
-std::string operand(const Scalar &s)
-{
-    if (!s.constant)
-        return s.var ? "(" + s.lua + ")" : s.lua;
-    if (const auto *v = std::get_if<double>(&*s.constant))
-        return *v < 0 ? "(" + numberText(*v) + ")" : numberText(*v);
-    if (const auto *b = std::get_if<bool>(&*s.constant))
-        return *b ? "true" : "false";
-    if (const auto *t = std::get_if<std::string>(&*s.constant))
-        return luaString(*t);
-    if (const auto *c = std::get_if<NodeColour>(&*s.constant))
-        return luaString(assColour(*c));
-    return "nil";
-}
-
-std::optional<double> constantNumber(const Scalar &s)
-{
-    if (s.constant)
-        if (const auto *v = std::get_if<double>(&*s.constant))
-            return *v;
-    return std::nullopt;
-}
-
-bool templateSafe(std::string_view text)
-{
-    return text.find('!') == std::string_view::npos && text.find('$') == std::string_view::npos;
-}
-
-bool isLineTemplateKeyword(std::string_view word)
-{
-    constexpr std::string_view kKeywords[] = {"pre-line", "line", "syl", "furi", "char", "all", "repeat",
-                                              "loop", "notext", "keeptags", "noblank", "multi", "fx", "fxgroup"};
-    return std::ranges::find(kKeywords, word) != std::end(kKeywords);
-}
-
-std::string templateId(std::u8string_view graph, std::string_view emit)
-{
-    std::string out;
-    for (const char c : narrow(graph) + "_" + std::string(emit)) {
-        const auto u = static_cast<unsigned char>(c);
-        out += std::isalnum(u) && u < 0x80 ? static_cast<char>(std::tolower(u)) : '_';
-    }
-    return isLineTemplateKeyword(out) ? out + "_" : out;
-}
-
-class TemplateWriter {
-public:
-    TemplateWriter(const Compiled &c, std::u8string_view name, bool allStyles, TemplateFormat format)
-        : m_c(c), m_name(name), m_allStyles(allStyles), m_karaOK(format == TemplateFormat::KaraOK)
-    {
-    }
-
-    std::vector<TemplateLine> lines()
-    {
-        std::vector<TemplateLine> out;
-        for (const int emit : m_c.emits)
-            if (auto more = emitLines(emit))
-                out.insert(out.end(), more->begin(), more->end());
-        return out;
-    }
-
-    std::vector<NodeEffectProblem> problems;
-
-private:
-    const CNode &node(int i) const { return m_c.nodes[static_cast<std::size_t>(i)]; }
-    const CNode::Input &wire(int i, std::string_view port) const { return node(i).inputs[node(i).in(port)]; }
-    bool wired(int i, std::string_view port) const { return wire(i, port).node != kUnwired; }
-
-    std::nullopt_t refuse(int i, std::string message)
-    {
-        NodeEffectProblem p{node(i).graph->id, std::nullopt, std::move(message)};
-        if (std::ranges::find(problems, p) == problems.end())
-            problems.push_back(std::move(p));
-        return std::nullopt;
-    }
-
-    std::optional<Sym> input(int i, std::string_view port, const Context &ctx)
-    {
-        const CNode::Input &in = wire(i, port);
-        if (in.node != kUnwired)
-            return output(in.node, in.port, ctx);
-        if (const auto *p = std::get_if<NodePoint>(&in.constant))
-            return PointSym{Scalar{p->x}, Scalar{p->y}};
-        if (const auto *t = std::get_if<NodeTags>(&in.constant))
-            return *t;
-        if (const auto *d = std::get_if<NodeDrawing>(&in.constant))
-            return *d;
-        return Scalar{in.constant};
-    }
-
-    template <typename T> std::optional<T> get(int i, std::string_view port, const Context &ctx)
-    {
-        auto sym = input(i, port, ctx);
-        if (!sym)
-            return std::nullopt;
-        if (auto *v = std::get_if<T>(&*sym))
-            return std::move(*v);
-        return refuse(i, "reads " + std::string(port) + " of a type the template can't write");
-    }
-
-    std::optional<std::string> text(int i, const Scalar &s, PortType type)
-    {
-        if (s.constant) {
-            if (const auto *v = std::get_if<double>(&*s.constant))
-                return type == PortType::Alpha ? assAlpha(*v) : numberText(*v);
-            if (const auto *c = std::get_if<NodeColour>(&*s.constant))
-                return assColour(*c);
-            if (const auto *t = std::get_if<std::string>(&*s.constant)) {
-                if (!templateSafe(*t))
-                    return refuse(i, "writes a ! or $, which the templater reads as code");
-                return *t;
-            }
-            return refuse(i, "writes a value the template can't hold");
-        }
-        if (s.var && type != PortType::Alpha)
-            return s.lua;
-        if (type == PortType::Alpha)
-            return "!string.format(\"&H%02X&\", math.max(0, math.min(255, math.floor(" + operand(s) + " + 0.5))))!";
-        return "!" + s.lua + "!";
-    }
-
-    std::optional<std::string> textOf(int i, std::string_view port, PortType type, const Context &ctx)
-    {
-        auto s = get<Scalar>(i, port, ctx);
-        return s ? text(i, *s, type) : std::nullopt;
-    }
-
-    std::optional<std::string> pointText(int i, std::string_view port, const Context &ctx)
-    {
-        auto p = get<PointSym>(i, port, ctx);
-        if (!p)
-            return std::nullopt;
-        auto x = text(i, p->x, PortType::Number), y = text(i, p->y, PortType::Number);
-        if (!x || !y)
-            return std::nullopt;
-        return *x + "," + *y;
-    }
-
-    std::optional<Sym> output(int i, int port, const Context &ctx)
-    {
-        const CNode &n = node(i);
-        const std::string &name = n.ports.outputs[static_cast<std::size_t>(port)].name;
-        switch (n.kind) {
-        case Kind::Repeat:
-            if (i != ctx.loop)
-                return refuse(i, "is read outside its units");
-            if (name == "j")
-                return luaScalar("j");
-            if (name == "count")
-                return luaScalar("maxj");
-            return refuse(i, "gives its units only to an Emit");
-        case Kind::Info:
-            return info(i, name, ctx);
-        case Kind::Number:
-        case Kind::Text:
-        case Kind::Colour:
-            return Scalar{constantOf(nodeField(*n.graph, "value"), n.ports.outputs.front().type)};
-        case Kind::Point: {
-            auto x = get<Scalar>(i, "x", ctx), y = get<Scalar>(i, "y", ctx);
-            if (!x || !y)
-                return std::nullopt;
-            return PointSym{std::move(*x), std::move(*y)};
-        }
-        case Kind::Choose:
-            return choose(i, ctx);
-        case Kind::Calculate:
-            return calculate(i, ctx);
-        case Kind::Stagger:
-            return stagger(i, ctx);
-        case Kind::Progress:
-            return progress(i, ctx);
-        case Kind::Tag:
-            return tag(i, ctx);
-        case Kind::Move:
-            return move(i, ctx);
-        case Kind::Fade: {
-            auto in = textOf(i, "fade_in", PortType::Time, ctx), out = textOf(i, "fade_out", PortType::Time, ctx);
-            auto before = get<NodeTags>(i, "before", ctx);
-            if (!in || !out || !before)
-                return std::nullopt;
-            return NodeTags{before->text + "\\fad(" + *in + "," + *out + ")"};
-        }
-        case Kind::Transform:
-            return transform(i, ctx);
-        case Kind::Shape:
-            if (!templateSafe(n.text))
-                return refuse(i, "writes a ! or $, which the templater reads as code");
-            return NodeDrawing{n.text, static_cast<int>(n.number)};
-        case Kind::ForEach:
-            return refuse(i, "gives a unit's place among the units, which has no templater variable");
-        case Kind::ClipGradient:
-        case Kind::Array:
-        case Kind::Particles:
-            return refuse(i, unitsRefusal(n.kind));
-        case Kind::Highlights:
-            return refuse(i, "gives a highlight's place among the highlights, which has no templater variable");
-        case Kind::Retime:
-            return refuse(i, "gives times only to an Emit's start and end");
-        case Kind::Join:
-            return refuse(i, "gives text only to the Emit of its Line");
-        case Kind::Random:
-            return refuse(i, "draws numbers the templater can't draw again");
-        case Kind::Lua:
-            return refuse(i, "runs in HikariSub's Lua helper, not in the templater");
-        case Kind::AudioPeaks:
-            return refuse(i, "reads the audio, which the templater can't");
-        case Kind::TextShape:
-            return refuse(i, "draws text with HikariSub's fonts, which the templater can't");
-        case Kind::CombineShapes:
-            return refuse(i, "combines drawings, which the templater can't");
-        default:
-            return refuse(i, "has no template form");
-        }
-    }
-
-    std::optional<Sym> info(int i, const std::string &port, const Context &ctx)
-    {
-        static const std::map<std::string_view, std::string_view> kVariables{
-            {"i", "i"},           {"n", "syln"},          {"start", "start"},     {"end", "end"},
-            {"duration", "dur"},  {"kdur", "kdur"},       {"mid", "mid"},         {"left", "left"},
-            {"center", "center"}, {"right", "right"},     {"width", "width"},     {"top", "top"},
-            {"middle", "middle"}, {"bottom", "bottom"},   {"height", "height"},   {"x", "x"},
-            {"y", "y"},           {"layer", "layer"},     {"line_index", "li"},   {"line_start", "lstart"},
-            {"line_end", "lend"}, {"line_duration", "ldur"}, {"line_left", "lleft"}, {"line_center", "lcenter"},
-            {"line_right", "lright"}, {"line_width", "lwidth"}, {"line_top", "ltop"}, {"line_middle", "lmiddle"},
-            {"line_bottom", "lbottom"}, {"line_height", "lheight"}};
-        static const std::map<std::string_view, std::string_view> kStyle{
-            {"style_fontsize", "fontsize"}, {"style_scale_x", "scale_x"}, {"style_scale_y", "scale_y"},
-            {"style_spacing", "spacing"},   {"style_angle", "angle"},     {"style_outline", "outline"},
-            {"style_shadow", "shadow"},     {"style_alignment", "align"}};
-        if (m_karaOK && m_unit == "char" && port == "i")
-            return luaScalar("syll.i");
-        if (const auto v = kVariables.find(port); v != kVariables.end())
-            return variable(v->second);
-        if (const auto s = kStyle.find(port); s != kStyle.end())
-            return luaScalar("orgline.styleref." + std::string(s->second));
-        if (port == "text")
-            return luaScalar(ctx.scope == Scope::Line ? "orgline.text_stripped" : "syl.text_stripped");
-        if (port == "position")
-            return PointSym{variable("x"), variable("y")};
-        return refuse(i, "gives " + port + ", which has no templater variable");
-    }
-
-    std::optional<Sym> choose(int i, const Context &ctx)
-    {
-        const CNode &n = node(i);
-        auto index = get<Scalar>(i, "index", ctx);
-        if (!index)
-            return std::nullopt;
-        if (n.list.empty())
-            return refuse(i, "has no values");
-        const auto count = static_cast<std::int64_t>(n.list.size());
-        if (const auto k = constantNumber(*index)) {
-            if (!std::isfinite(*k))
-                return refuse(i, "has no value at that place");
-            const auto at = static_cast<std::int64_t>(std::floor(*k)) - 1;
-            return Scalar{n.list[static_cast<std::size_t>(((at % count) + count) % count)]};
-        }
-        std::string table = "({";
-        for (std::size_t k = 0; k < n.list.size(); ++k)
-            table += (k ? ", " : "") + operand(Scalar{n.list[k]});
-        return luaScalar(table + "})[(math.floor(" + operand(*index) + ") - 1) % " + std::to_string(count) + " + 1]");
-    }
-
-    std::optional<Sym> calculate(int i, const Context &ctx)
-    {
-        static const std::map<std::string_view, std::string_view> kInfix{
-            {"add", "+"}, {"subtract", "-"}, {"multiply", "*"}, {"divide", "/"}, {"modulo", "%"}, {"power", "^"}};
-        static const std::map<std::string_view, std::string_view> kCalls{
-            {"minimum", "math.min"}, {"maximum", "math.max"}, {"floor", "math.floor"},
-            {"ceil", "math.ceil"},   {"absolute", "math.abs"}};
-        const std::string &op = node(i).mode;
-        auto a = get<Scalar>(i, "a", ctx), b = get<Scalar>(i, "b", ctx);
-        if (!a || !b)
-            return std::nullopt;
-        const bool binary = kInfix.contains(op) || op == "minimum" || op == "maximum";
-        const auto ca = constantNumber(*a), cb = constantNumber(*b);
-        if (ca && (cb || !binary))
-            return Scalar{calculated(op, *ca, cb.value_or(0))};
-        const std::string x = operand(*a), y = operand(*b);
-        if (const auto infix = kInfix.find(op); infix != kInfix.end())
-            return luaScalar("(" + x + " " + std::string(infix->second) + " " + y + ")");
-        if (const auto call = kCalls.find(op); call != kCalls.end())
-            return luaScalar(std::string(call->second) + "(" + x + (binary ? ", " + y : std::string()) + ")");
-        if (op == "round")
-            return luaScalar("math.floor(" + x + " + 0.5)");
-        if (op == "sine" || op == "cosine")
-            return luaScalar("(math.floor(math." + std::string(op == "sine" ? "sin" : "cos") + "(" + x +
-                             " * math.pi / 180) * 1e6 + 0.5) / 1e6)");
-        return luaScalar("(-" + x + ")");
-    }
-
-    std::optional<Sym> stagger(int i, const Context &ctx)
-    {
-        auto index = get<Scalar>(i, "index", ctx), count = get<Scalar>(i, "count", ctx), step = get<Scalar>(i, "step", ctx);
-        if (!index || !count || !step)
-            return std::nullopt;
-        const std::string &from = node(i).mode;
-        const std::string x = operand(*index), n = operand(*count), s = operand(*step);
-        if (from == "end")
-            return luaScalar("((" + n + " - " + x + ") * " + s + ")");
-        if (from == "centre")
-            return luaScalar("(math.abs(" + x + " - (" + n + " + 1) / 2) * " + s + ")");
-        return luaScalar("((" + x + " - 1) * " + s + ")");
-    }
-
-    std::optional<Sym> progress(int i, const Context &ctx)
-    {
-        auto index = get<Scalar>(i, "index", ctx), count = get<Scalar>(i, "count", ctx);
-        if (!index || !count)
-            return std::nullopt;
-        const std::string &ease = node(i).mode;
-        if (const auto x = constantNumber(*index), n = constantNumber(*count); x && n)
-            return Scalar{eased(*n > 1 ? (*x - 1) / (*n - 1) : 0.0, ease)};
-        const std::string curve = ease == "in"       ? "t * t"
-                                  : ease == "out"    ? "1 - (1 - t) * (1 - t)"
-                                  : ease == "in_out" ? "(t < 0.5 and 2 * t * t or 1 - 2 * (1 - t) * (1 - t))"
-                                                     : "t";
-        return luaScalar("(function(i, n) local t = n > 1 and (i - 1) / (n - 1) or 0; t = math.max(0, math.min(1, t)); "
-                         "return " + curve + " end)(" + operand(*index) + ", " + operand(*count) + ")");
-    }
-
-    std::optional<Sym> tag(int i, const Context &ctx)
-    {
-        const std::string &tag = node(i).mode;
-        auto before = get<NodeTags>(i, "before", ctx);
-        if (!before)
-            return std::nullopt;
-        std::optional<std::string> arg;
-        if (tag == "raw")
-            arg = textOf(i, "text", PortType::Text, ctx);
-        else if (tag == "fn" || tag == "r")
-            arg = textOf(i, "text", PortType::Text, ctx).transform([&](std::string t) { return "\\" + tag + t; });
-        else if (tag == "pos" || tag == "org")
-            arg = pointText(i, "point", ctx).transform([&](std::string p) { return "\\" + tag + "(" + p + ")"; });
-        else if ((tag == "clip" || tag == "iclip") && wired(i, "drawing")) {
-            if (auto d = get<NodeDrawing>(i, "drawing", ctx))
-                arg = "\\" + tag + "(" + (d->scale != 1 ? std::to_string(d->scale) + "," : std::string()) + d->commands + ")";
-        } else if (tag == "clip" || tag == "iclip") {
-            auto a = pointText(i, "point", ctx), b = pointText(i, "point2", ctx);
-            if (a && b)
-                arg = "\\" + tag + "(" + *a + "," + *b + ")";
-        } else if (tag.size() == 2 && tag[1] == 'c')
-            arg = textOf(i, "colour", PortType::Colour, ctx).transform([&](std::string c) { return "\\" + tag + c; });
-        else if (tag == "alpha" || (tag.size() == 2 && tag[1] == 'a'))
-            arg = textOf(i, "alpha", PortType::Alpha, ctx).transform([&](std::string a) { return "\\" + tag + a; });
-        else
-            arg = textOf(i, "value", PortType::Number, ctx).transform([&](std::string v) { return "\\" + tag + v; });
-        if (!arg)
-            return std::nullopt;
-        return NodeTags{before->text + *arg};
-    }
-
-    std::optional<Sym> move(int i, const Context &ctx)
-    {
-        auto before = get<NodeTags>(i, "before", ctx);
-        auto from = pointText(i, "from", ctx), to = pointText(i, "to", ctx);
-        if (!before || !from || !to)
-            return std::nullopt;
-        std::string out = before->text + "\\move(" + *from + "," + *to;
-        if (node(i).flag) {
-            auto t1 = textOf(i, "t1", PortType::Time, ctx), t2 = textOf(i, "t2", PortType::Time, ctx);
-            if (!t1 || !t2)
-                return std::nullopt;
-            out += "," + *t1 + "," + *t2;
-        }
-        return NodeTags{out + ")"};
-    }
-
-    std::optional<Sym> transform(int i, const Context &ctx)
-    {
-        auto before = get<NodeTags>(i, "before", ctx), tags = get<NodeTags>(i, "tags", ctx);
-        auto accel = get<Scalar>(i, "accel", ctx);
-        if (!before || !tags || !accel)
-            return std::nullopt;
-        std::string out = before->text + "\\t(";
-        if (node(i).flag) {
-            auto t1 = textOf(i, "t1", PortType::Time, ctx), t2 = textOf(i, "t2", PortType::Time, ctx);
-            if (!t1 || !t2)
-                return std::nullopt;
-            out += *t1 + "," + *t2 + ",";
-        }
-        const auto a = constantNumber(*accel);
-        if (!a)
-            return refuse(i, "takes an acceleration that is not a constant");
-        if (*a != 1)
-            out += numberText(*a) + ",";
-        return NodeTags{out + tags->text + ")"};
-    }
-
-    static std::string unitsRefusal(Kind kind)
-    {
-        switch (kind) {
-        case Kind::ClipGradient:
-            return "cuts units into gradient strips, which a template can't write";
-        case Kind::Array:
-            return "copies units on a grid, circle or path, which a template can't write";
-        case Kind::Particles:
-            return "places units at random, which the templater can't repeat";
-        case Kind::Repeat:
-            return "repeats inside another repeat, which a template can't";
-        default:
-            return "gives units the templater can't go through";
-        }
-    }
-
-    struct Units {
-        int forEach = kUnwired;
-        std::string unit;
-        bool skipBlank = false;
-        int loop = kUnwired;
-        int count = 1;
-        bool multi = false;
-        std::optional<std::string> fx;
-    };
-
-    std::optional<Units> unitsOf(int emit)
-    {
-        int at = wire(emit, "units").node;
-        if (at == kUnwired)
-            return refuse(emit, "has no units");
-        Units u;
-        if (node(at).kind == Kind::Repeat) {
-            const auto count = get<Scalar>(at, "count", {}).and_then([](const Scalar &s) { return constantNumber(s); });
-            if (!count || *count < 1 || *count != std::floor(*count))
-                return refuse(at, "repeats a number of times that is not a constant whole number above 0");
-            u.loop = at;
-            u.count = static_cast<int>(*count);
-            at = wire(at, "units").node;
-            if (at == kUnwired)
-                return refuse(u.loop, "has no units");
-        }
-        int highlights = kUnwired, inlineFx = kUnwired;
-        while (node(at).kind == Kind::Highlights || node(at).kind == Kind::InlineFx) {
-            int &seen = node(at).kind == Kind::Highlights ? highlights : inlineFx;
-            if (seen != kUnwired)
-                return refuse(at, node(at).kind == Kind::Highlights
-                                      ? "gives highlights of highlights, which a template can't"
-                                      : "keeps units by a second inline-fx, which a template can't");
-            seen = at;
-            at = wire(at, "units").node;
-            if (at == kUnwired)
-                return refuse(seen, "has no units");
-        }
-        if (node(at).kind == Kind::Repeat && (highlights != kUnwired || inlineFx != kUnwired))
-            return refuse(at, "repeats before the highlights or inline-fx after it, which a template can't");
-        if (node(at).kind != Kind::ForEach)
-            return refuse(at, unitsRefusal(node(at).kind));
-        u.forEach = at;
-        u.unit = node(at).mode;
-        u.skipBlank = node(at).flag;
-        if (u.unit == "line" && highlights != kUnwired)
-            return refuse(highlights, "gives a Line's highlights, which a line template can't");
-        if (u.unit == "line" && inlineFx != kUnwired)
-            return refuse(inlineFx, "keeps Lines by inline-fx, which a line template can't");
-        if (highlights != kUnwired) {
-            if (node(highlights).flag != u.skipBlank)
-                return refuse(highlights, "leaves out blank highlights only when its For each leaves out blank "
-                                          "units, as a template's noblank does both");
-            u.multi = true;
-        }
-        if (inlineFx != kUnwired) {
-            const std::string &name = node(inlineFx).text;
-            if (std::ranges::any_of(name, [](unsigned char c) { return std::isspace(c); }))
-                return refuse(inlineFx, "keeps an inline-fx with a space in its name, which a template can't name");
-            u.fx = name;
-        }
-        return u;
-    }
-
-    std::optional<std::string> retime(int emit, const Context &ctx)
-    {
-        const CNode::Input &start = wire(emit, "start"), &end = wire(emit, "end");
-        if (start.node == kUnwired && end.node == kUnwired)
-            return std::string();
-        if (start.node == kUnwired || start.node != end.node || node(start.node).kind != Kind::Retime || start.port != 0 ||
-            end.port != 1)
-            return refuse(emit, "takes its start and end from something other than one Retime node");
-        const int r = start.node;
-        const std::string &mode = node(r).mode;
-        if (ctx.scope == Scope::Line && mode != "line" && mode != "preline" && mode != "postline" && mode != "set")
-            return refuse(r, "times a Line by a syllable");
-        auto a = get<Scalar>(r, "start_offset", ctx), b = get<Scalar>(r, "end_offset", ctx);
-        if (!a || !b)
-            return std::nullopt;
-        return "!retime(" + luaString(mode) + ", " + operand(*a) + ", " + operand(*b) + ")!";
-    }
-
-    static std::string textModifier(const std::string &unitText)
-    {
-        return unitText == "raw" ? "keeptags" : unitText == "none" ? "notext" : "";
-    }
-
-    std::optional<std::vector<TemplateLine>> emitLines(int emit)
-    {
-        const CNode &n = node(emit);
-        const auto units = unitsOf(emit);
-        if (!units)
-            return std::nullopt;
-        m_unit = units->unit;
-        const Context ctx{units->unit == "line" ? Scope::Line : Scope::Unit, units->loop};
-        const auto when = get<Scalar>(emit, "when", ctx);
-        const auto layer = get<Scalar>(emit, "layer", ctx).and_then([](const Scalar &s) { return constantNumber(s); });
-        auto times = retime(emit, ctx);
-        auto tags = get<NodeTags>(emit, "tags", ctx);
-        if (when && !when->constant)
-            refuse(emit, "writes Lines on a condition, which a template can't");
-        if (!layer)
-            refuse(emit, "takes a Layer that is not a constant");
-        if (!when || !when->constant || !layer || !times || !tags)
-            return std::nullopt;
-        if (!std::get<bool>(*when->constant))
-            return std::vector<TemplateLine>{};
-
-        std::vector<std::string> modifiers;
-        const auto addModifier = [&](std::string m) {
-            if (!m.empty())
-                modifiers.push_back(std::move(m));
-        };
-        std::string body, joinText;
-        bool joined = false;
-        if (ctx.scope == Scope::Line) {
-            if (units->skipBlank)
-                return refuse(units->forEach, "leaves out blank Lines, which a line template can't");
-            if (wired(emit, "drawing"))
-                return refuse(emit, "draws in place of a Line's text, which a line template can't");
-            if (wired(emit, "text")) {
-                const int j = wire(emit, "text").node;
-                if (node(j).kind != Kind::Join)
-                    return refuse(emit, "writes a Line's text from something other than a Join of its syllables");
-                const int syls = wire(j, "units").node;
-                if (syls == kUnwired || node(syls).kind != Kind::ForEach || node(syls).mode != "syl" || node(syls).flag)
-                    return refuse(j, "joins something other than every syllable of the Line");
-                if (wired(j, "text"))
-                    return refuse(j, "joins text of its own, which a line template can't");
-                auto jtags = get<NodeTags>(j, "tags", Context{Scope::Unit, units->loop});
-                if (!jtags)
-                    return std::nullopt;
-                addModifier(textModifier(node(j).mode));
-                joinText = jtags->text.empty() ? std::string() : "{" + jtags->text + "}";
-                joined = true;
-            } else if (n.mode == "none") {
-                return refuse(emit, "writes a Line without text, which a line template can't");
-            } else {
-                addModifier(textModifier(n.mode));
-            }
-        } else if (wired(emit, "text")) {
-            auto t = textOf(emit, "text", PortType::Text, ctx);
-            if (!t)
-                return std::nullopt;
-            body = *t;
-            addModifier("notext");
-        } else if (wired(emit, "drawing")) {
-            auto d = get<NodeDrawing>(emit, "drawing", ctx);
-            if (!d)
-                return std::nullopt;
-            tags->text += "\\p" + std::to_string(d->scale);
-            body = d->commands;
-            addModifier("notext");
-        } else {
-            addModifier(textModifier(n.mode));
-        }
-        if (units->count != 1)
-            addModifier("loop " + std::to_string(units->count));
-        if (units->multi)
-            addModifier("multi");
-        const std::string group = templateId(m_name, n.graph->id);
-        if (units->fx)
-            addModifier(units->fx->empty() ? "fxgroup " + group : "fx " + *units->fx);
-        if (m_allStyles)
-            addModifier("all");
-
-        const std::string preLine = m_karaOK ? "line" : "pre-line";
-        std::string head;
-        if (ctx.scope == Scope::Line)
-            head = joined ? preLine + " " + templateId(m_name, n.graph->id) : preLine;
-        else if (units->unit == "furi")
-            head = units->skipBlank ? "furi noblank" : "furi";
-        else if (m_karaOK && units->unit == "char")
-            head = units->skipBlank ? "char noblank" : "char";
-        else
-            head = std::string(units->skipBlank ? "syl noblank" : "syl") + (units->unit == "char" ? " char" : "");
-        for (const std::string &m : modifiers)
-            head += " " + m;
-        const int layerValue = static_cast<int>(*layer);
-        const std::string text = *times + (tags->text.empty() ? std::string() : "{" + tags->text + "}") + body;
-        std::vector<TemplateLine> out;
-        if (units->fx && units->fx->empty())
-            out.push_back({0, wide(std::string(units->unit == "furi"               ? "code furi"
-                                               : m_karaOK && units->unit == "char" ? "code char"
-                                                                                   : "code syl") +
-                                   (m_allStyles ? " all" : "")),
-                           wide("fxgroup[" + luaString(group) + "] = (syl.inline_fx == \"\")")});
-        out.push_back({layerValue, wide("template " + head), wide(text)});
-        if (joined)
-            out.push_back({layerValue, wide(std::string(m_karaOK ? "template lsyl " : "template line ") +
-                                            templateId(m_name, n.graph->id)),
-                           wide(joinText)});
-        return out;
-    }
-
-    const Compiled &m_c;
-    std::u8string_view m_name;
-    bool m_allStyles = false;
-    bool m_karaOK = false;
-    std::string m_unit;
-};
-
-}
-
-std::expected<std::vector<TemplateLine>, std::vector<NodeEffectProblem>>
-exportTemplateLines(const NodeGraph &graph, std::u8string_view name, TemplateFormat format)
-{
-    std::vector<NodeEffectProblem> problems;
-    for (const GraphProblem &p : validateGraph(graph))
-        problems.push_back({p.node, std::nullopt, p.port.empty() ? p.message : p.port + " " + p.message});
-    if (!problems.empty())
-        return std::unexpected(std::move(problems));
-    const Compiled compiled = compile(*flattenGraph(graph));
-    TemplateWriter writer(compiled, name, graph.allStyles, format);
-    std::vector<TemplateLine> lines = writer.lines();
-    if (!writer.problems.empty())
-        return std::unexpected(std::move(writer.problems));
-    return lines;
-}
-
-std::expected<void, std::vector<NodeEffectProblem>> exportTemplateLines(EditSession &session, core::LineId graphLine,
-                                                                        TemplateFormat format)
-{
-    const auto refused = [](std::string message) {
-        return std::unexpected(std::vector<NodeEffectProblem>{{{}, std::nullopt, std::move(message)}});
-    };
-    for (const DocumentGraph &g : documentGraphs(session.document())) {
-        if (g.line != graphLine)
-            continue;
-        if (!g.graph)
-            return std::unexpected(std::vector<NodeEffectProblem>{{g.graph.error().node, std::nullopt, g.graph.error().message}});
-        auto lines = exportTemplateLines(*g.graph, g.name, format);
-        if (!lines)
-            return std::unexpected(std::move(lines.error()));
-        Command command;
-        command.name = "Export as template lines";
-        command.expectedRevision = session.revision();
-        command.apply = [&](core::Document &document) {
-            const std::vector<const core::LineRecord *> all = document.lines();
-            const auto at = std::ranges::find(all, graphLine, &core::LineRecord::id);
-            if (at == all.end())
-                return false;
-            const core::LineRecord source = **at;
-            core::LineId after = graphLine;
-            for (const TemplateLine &t : *lines) {
-                core::LineRecord line = source;
-                line.layer = core::IntField{wide(std::to_string(t.layer)), t.layer};
-                line.effect = t.effect;
-                line.text = t.text;
-                const auto added = document.insertLineAfter(after, std::move(line));
-                if (!added)
-                    return false;
-                after = *added;
-            }
-            if (format == TemplateFormat::KaraOK) {
-                const auto key = karaoke_templates::kModeKey, value = karaoke_templates::kModeKaraOK;
-                if (!document.setScriptInfo(std::u8string(key.begin(), key.end()),
-                                            std::u8string(value.begin(), value.end())))
-                    return false;
-            }
-            return true;
-        };
-        if (!session.run(command))
-            return refused("the file did not take the template Lines");
-        return {};
-    }
-    return refused("the Line is not a graph Line");
 }
 
 }

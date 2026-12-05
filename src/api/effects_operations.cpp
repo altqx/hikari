@@ -405,6 +405,11 @@ Result apply(const Context &context, const Json &params)
         if (all)
             owners = std::move(*all);
         restrictSources(options, params);
+    } else if (g->graph) {
+        auto chosen = application::chosenSources(session.document(), g->name, g->style, *g->graph);
+        if (chosen && g->graph->target == application::GraphTarget::Karaoke)
+            owners = application::runNodeEffect(session.document(), g->name, g->style, *g->graph, options);
+        options.sources = std::move(chosen);
     }
     auto run = application::runDocumentGraph(session.document(), g->line, options);
     if (!run)
@@ -533,10 +538,13 @@ void addEffectsOperations(Registry &registry)
             "required": ["line", "revision", "graph", "valid", "problems"], "additionalProperties": false})",
         save);
     add(registry, Access::Write, "effects.apply",
-        "Runs a graph Line and writes its Lines as one undo step, replacing those it wrote before; the karaoke Lines "
-        "it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor.",
+        "Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote "
+        "before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the "
+        "node-effect editor.",
         R"({"type": "object", "properties": {@document, "line": {"$ref": "#/$defs/LineId", "description": "The graph Line."},
-            @sources}, "required": ["line"], "additionalProperties": false})",
+            "sources": {"type": "array", "minItems": 1, "maxItems": 100000, "items": {"$ref": "#/$defs/LineId"},
+                "description": "Only these Lines. Without it, the graph's chosen Lines: a typesetting graph's sources, or a karaoke graph's karaoke Lines but those it skips."}},
+            "required": ["line"], "additionalProperties": false})",
         R"({"type": "object", "properties": {"revision": {"$ref": "#/$defs/Revision"},
             "generated": {"type": "integer"}, "sources": {"type": "integer", "description": "How many karaoke Lines got Lines."},
             "changed": {"type": "boolean"}}, "required": ["revision", "generated", "sources", "changed"],

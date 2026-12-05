@@ -31,7 +31,7 @@ namespace {
 
 QByteArray crashRecordText()
 {
-    return "hikari-crash 1\nversion 0.1.0-beta.1\ntype SIGSEGV\nmechanism signal\n"
+    return "hikari-crash 1\nversion " HIKARI_VERSION "\ntype SIGSEGV\nmechanism signal\n"
            "frame hikarisub 0x1f3a2c\nframe libQt6Core.so.6 0x2c41b8\nframe other 0x4d2a0\n";
 }
 
@@ -59,14 +59,14 @@ class CrashReportSessionTest : public QObject {
         options.analytics.key = QStringLiteral("phc_test");
         options.analytics.endpoint = endpoint->url();
         options.analytics.queueFile = path("analytics-queue.json");
-        options.analytics.version = QStringLiteral("0.1.0-beta.1");
+        options.analytics.version = QStringLiteral(HIKARI_VERSION);
         options.analytics.firstFlushMs = 60 * 60 * 1000;
         options.crashReports.crashRecord = path("crash-record.txt");
         options.crashReports.freezeRecord = path("hang-record.txt");
         options.crashReports.pendingFile = path("crash-report.json");
         options.crashReports.logTail = path("log-tail.txt");
         options.crashReports.attachments = path("issue-report");
-        options.crashReports.version = QStringLiteral("0.1.0-beta.1");
+        options.crashReports.version = QStringLiteral(HIKARI_VERSION);
         options.crashReports.openUrl = [this](const QUrl &url) {
             opened << url;
             return true;
@@ -178,7 +178,7 @@ private slots:
         QTRY_VERIFY(in(report, "crashReportText")->isVisible());
         const QString shown = in(report, "crashReportText")->property("text").toString();
         QVERIFY2(shown.startsWith(QStringLiteral("Note\n  I had just switched")), qPrintable(shown));
-        QVERIFY(shown.contains(QStringLiteral("SIGSEGV (signal) in 0.1.0-beta.1")));
+        QVERIFY(shown.contains(QStringLiteral("SIGSEGV (signal) in " HIKARI_VERSION)));
         QVERIFY(shown.contains(QStringLiteral("#0  hikarisub")));
         shoot(report, QStringLiteral("crash-report"));
         QTest::qWait(200);
@@ -255,7 +255,7 @@ private slots:
     {
         start();
         crash::Record record;
-        record.version = QStringLiteral("0.1.0-beta.1");
+        record.version = QStringLiteral(HIKARI_VERSION);
         record.type = QString::fromLatin1(crash::kFreezeType);
         record.mechanism = QStringLiteral("watchdog");
         record.seconds = 12;
@@ -277,6 +277,23 @@ private slots:
         QVERIFY(click(report, "crashReportDontSend"));
         QTRY_VERIFY(!report->isVisible());
         QVERIFY(!application->crashReports().freezeOffered());
+    }
+
+    void settingsUpdatesScreenshots()
+    {
+        if (qEnvironmentVariable("HIKARI_SURFACE_SHOT_DIR").isEmpty())
+            QSKIP("HIKARI_SURFACE_SHOT_DIR is not set");
+        start();
+        QVERIFY(QMetaObject::invokeMethod(window(), "openSettings", Q_ARG(QVariant, QStringLiteral("updates.privacy")),
+                                          Q_ARG(QVariant, QVariant())));
+        QQuickWindow *settings = dialog("settingsDialog");
+        QVERIFY(settings);
+        QTRY_VERIFY(settings->isVisible());
+        settings->resize(960, 1000);
+        QTRY_VERIFY(in(settings, "setting_privacy.alwaysSendCrashReports")
+                    && in(settings, "setting_privacy.alwaysSendCrashReports")->isVisible());
+        QTest::qWait(400);
+        shoot(settings, QStringLiteral("settings-updates"));
     }
 
     void reportIssueOpensTheFilledForm()
@@ -304,7 +321,7 @@ private slots:
         QCOMPARE(query.queryItemValue(QStringLiteral("title"), QUrl::FullyDecoded), QStringLiteral("The handles jump when zoomed"));
         QCOMPARE(query.queryItemValue(QStringLiteral("steps"), QUrl::FullyDecoded),
                  QStringLiteral("1. Zoom to 200 %\n2. Drag a corner handle"));
-        QVERIFY(query.queryItemValue(QStringLiteral("system"), QUrl::FullyDecoded).contains(QStringLiteral("HikariSub 0.1.0-beta.1")));
+        QVERIFY(query.queryItemValue(QStringLiteral("system"), QUrl::FullyDecoded).contains(QStringLiteral("HikariSub " HIKARI_VERSION)));
         QTRY_VERIFY(in(form, "reportIssueDone")->isVisible());
         QVERIFY(in(form, "reportIssueOpened")->isVisible());
         shoot(form, QStringLiteral("report-issue-finish"));

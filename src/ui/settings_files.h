@@ -30,7 +30,7 @@ public:
     void write(const application::SettingDefinition &setting, const application::SettingValue &value) override;
     void remove(const application::SettingDefinition &setting) override;
 
-    void flush();
+    bool flush();
 
     struct Reloaded {
         std::vector<std::string> changed; // setting ids whose value changed
@@ -72,6 +72,9 @@ private:
     std::set<std::string> m_changed[kFiles];
     bool m_writable[kFiles] = {true, true, true};
     bool m_flushQueued = false;
+    static constexpr int kWriteRetries = 5;
+    static constexpr int kWriteRetryDelayMs = 3000;
+    int m_failedWrites = 0;
     bool m_conversionPending = false;
     bool m_converting = false;
     std::vector<application::FileProblem> m_problems;

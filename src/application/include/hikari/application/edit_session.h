@@ -170,6 +170,10 @@ public:
         std::optional<core::LineId> active;
         std::size_t activeRow = 0; // 1-based row of that Line in the step's Document, 0 for none
         ContentId content;
+        // Lines the step added, removed, changed or moved, against the step before it.
+        std::size_t touchedLines = 0;
+        // 1-based row of the one touched Line (in the step before for a removal); 0 unless touchedLines is 1.
+        std::size_t touchedRow = 0;
     };
     std::vector<HistoryStep> history() const;
     // The Document a kept history step holds (0 <= step < historySize()).
@@ -222,6 +226,8 @@ private:
         ContentId content;
         Selection selection;
         std::string name;
+        std::size_t touchedLines = 0;
+        std::size_t touchedRow = 0;
     };
     struct Draft {
         core::LineId line;
@@ -230,6 +236,7 @@ private:
     };
 
     void pushState(core::Document document, std::string name, std::optional<ContentId> amending = std::nullopt);
+    static void recordTouched(State &step, const core::Document &before);
     bool commit(bool leaving, std::string name = "Edit Line", std::optional<ContentId> amending = std::nullopt);
 
     std::deque<State> m_states;
