@@ -520,10 +520,8 @@ bool VideoSession::startPlayback(std::int64_t fromUs)
                 return;
             if (!sought) {
                 m_playing = false;
-                if (sought.error() == PlayerError::NoVideoFrame) {
-                    m_failedPath = m_path;
+                if (sought.error() == PlayerError::NoVideoFrame)
                     ++m_playbackFailures;
-                }
                 return notify();
             }
             m_player->play();

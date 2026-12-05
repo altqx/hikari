@@ -510,7 +510,7 @@ TEST(OptionsDialog, OpensWithTheControlsLegacyShows)
     EXPECT_EQ(intOf(s, "automation.loadingMethod"), -1);
     EXPECT_EQ(intOf(s, "audio.inactiveLinesDisplayMode"), -2);
     EXPECT_EQ(intOf(s, "program.language"), 0);
-    EXPECT_EQ(intOf(s, "editor.dictionaryLanguage"), 0);
+    EXPECT_EQ(intOf(s, "editor.dictionaryLanguage"), 1);
     EXPECT_EQ(textOf(s, "convert.fps"), "29.97");
     EXPECT_EQ(textOf(s, "grid.font"), "Tahoma");
     EXPECT_EQ(intOf(s, "grid.fontSize"), 10);
@@ -590,15 +590,14 @@ TEST(OptionsDialog, OkWritesOnlyBoundControlsThatDiffer)
     EXPECT_EQ(settings.list("recent.subtitles"), std::vector<std::string>{"a.ass"});
     EXPECT_EQ(settings.integer("automation.loadingMethod"), -1);
     EXPECT_EQ(settings.integer("audio.inactiveLinesDisplayMode"), -2);
-    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_GB");
+    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_US");
     EXPECT_EQ(settings.text("program.language"), "en");
     EXPECT_EQ(settings.integer("program.tabTextMaxChars"), 40);
     EXPECT_EQ(settings.integer("video.zoomPercent"), 200);
     EXPECT_FALSE(settings.isSet("autosave.maxFiles"));
     EXPECT_FALSE(settings.isSet("grid.loadSortedSubs"));
     EXPECT_FALSE(settings.isSet("grid.font"));
-    const std::vector<std::string> expected{"program.language",          "editor.dictionaryLanguage",
-                                            "program.tabTextMaxChars",   "automation.loadingMethod",
+    const std::vector<std::string> expected{"program.language", "program.tabTextMaxChars", "automation.loadingMethod",
                                             "video.zoomPercent"};
     EXPECT_EQ(written, expected);
     state["autosave.maxFiles"] = std::int64_t{1};
@@ -653,7 +652,7 @@ TEST(OptionsDialog, SetDefaultRefreshesTheControlsAsLegacyDoes)
     EXPECT_EQ(intOf(state, "video.ffms2Seeking"), -1);
     EXPECT_EQ(intOf(state, "audio.inactiveLinesDisplayMode"), -1);
     EXPECT_EQ(intOf(state, "program.language"), 0);
-    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), 0);
+    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), 1);
     EXPECT_EQ(intOf(state, "convert.styleCatalog"), 0);
     EXPECT_EQ(intOf(state, "convert.style"), 0);
     EXPECT_EQ(intOf(state, "program.tabTextMaxChars"), 20);
@@ -664,7 +663,7 @@ TEST(OptionsDialog, SetDefaultRefreshesTheControlsAsLegacyDoes)
     EXPECT_EQ(settings.integer("video.ffms2Seeking"), -1);
     EXPECT_EQ(settings.integer("audio.inactiveLinesDisplayMode"), -1);
     EXPECT_EQ(settings.text("program.language"), "en");
-    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_GB");
+    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_US");
     EXPECT_EQ(settings.integer("program.tabTextMaxChars"), 20);
     EXPECT_FALSE(settings.isSet("video.zoomPercent"));
     EXPECT_FALSE(settings.isSet("autosave.maxFiles"));
@@ -711,10 +710,36 @@ TEST(OptionsDialog, SetDefaultKeepsAChoiceWhoseIndexIsPastItsList)
     settings.set("program.language", std::string("12"));
     state = refreshOptionsDialogAfterReset(settings, l, state);
     EXPECT_EQ(intOf(state, "program.language"), 1);
-    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), 0);
+    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), -1);
     commitOptionsDialog(settings, l, state);
     EXPECT_EQ(settings.text("program.language"), "pl");
     EXPECT_FALSE(settings.isSet("editor.dictionaryLanguage"));
+}
+
+TEST(OptionsDialog, TwoDictionariesOfOneLanguageKeepTheChosenOne)
+{
+    MemorySettingsStorage storage;
+    Settings settings(storage);
+    const auto l = lists();
+    settings.set("editor.dictionaryLanguage", std::string("en_US"));
+    auto state = openOptionsDialog(settings, l).state;
+    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), 1);
+    state["notices.toasts"] = false;
+    EXPECT_FALSE(std::ranges::contains(commitOptionsDialog(settings, l, state), std::string("editor.dictionaryLanguage")));
+    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_US");
+
+    settings.set("editor.dictionaryLanguage", std::string("en_GB"));
+    settings.resetAll();
+    state = refreshOptionsDialogAfterReset(settings, l, state);
+    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), 1);
+    commitOptionsDialog(settings, l, state);
+    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_US");
+
+    settings.set("editor.dictionaryLanguage", std::string("en_AU"));
+    state = openOptionsDialog(settings, l).state;
+    EXPECT_EQ(intOf(state, "editor.dictionaryLanguage"), -1);
+    commitOptionsDialog(settings, l, state);
+    EXPECT_EQ(settings.text("editor.dictionaryLanguage"), "en_AU");
 }
 
 TEST(OptionsDialog, TheSubtitleDisplayFilterChoosesARendererByName)

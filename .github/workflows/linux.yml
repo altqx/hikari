@@ -14,6 +14,12 @@ on:
       - cmake/HikariDependencies.cmake
       - cmake/HikariTesting.cmake
       - cmake/HikariBun.cmake
+      - rust-toolchain.toml
+      - rust/**
+      - cmake/HikariRust.cmake
+      - Thirdparty/corrosion/**
+      - tests/rust/**
+      - tools/rust/**
       - cmake/quicktest_main.cpp
       - ports/**
       - triplets/**
@@ -51,7 +57,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          submodules: false
+          submodules: true
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
 
       - name: Declared host prerequisites
         run: |
@@ -65,10 +81,12 @@ jobs:
                 libpulse0 libx11-6 libxrandr2 libxext6 libdrm2 libbz2-1.0 zlib1g libxml2-utils)
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends "${pkgs[@]}" > /dev/null
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
           mkdir -p out/evidence
           dpkg-query -W -f='${Package}\t${Version}\n' "${pkgs[@]}" > out/evidence/host-packages.tsv
           { uname -srm; grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release; echo "ImageVersion=${ImageVersion:-unknown}"
-            cmake --version | head -1; ninja --version; g++ --version | head -1; ld.lld --version; nasm -v; } > out/evidence/host.txt
+            cmake --version | head -1; ninja --version; g++ --version | head -1; ld.lld --version; nasm -v; "$rust_bin/rustc" --version; } > out/evidence/host.txt
 
       - name: Provision Qt and vcpkg (only step with the secret)
         env:
