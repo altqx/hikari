@@ -8176,7 +8176,7 @@ QVariantMap Application::openSettingsDialog()
         for (const auto &symbol : application::availableDictionaries(folders)) {
             const QString name = qstr(symbol);
             lists.dictionarySymbols.push_back(name.toStdString());
-            lists.dictionaryNames.push_back(languageName(name).toStdString());
+            lists.dictionaryNames.push_back(dictionaryName(name).toStdString());
         }
         for (const auto &dictionary : m_pluginDictionaries) {
             const std::string symbol = qstr(dictionary.language).toStdString();
