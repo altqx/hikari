@@ -1098,6 +1098,7 @@ DialogWindow {
                                 iconRole: node.modelData.icon
                             }
                             Label {
+                                objectName: "settingsNodeLabel"
                                 text: node.text
                                 color: Theme.text
                                 elide: Text.ElideRight
