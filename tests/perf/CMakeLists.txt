@@ -1,5 +1,5 @@
 add_executable(hikari_core_perf core_perf.cpp)
-target_link_libraries(hikari_core_perf PRIVATE hikari_perf_harness hikari_core)
+target_link_libraries(hikari_core_perf PRIVATE hikari_perf_harness hikari_backends hikari_application hikari_core)
 add_test(NAME perf.core
     COMMAND hikari_core_perf "${CMAKE_BINARY_DIR}/perf-report-core.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
@@ -22,7 +22,7 @@ add_test(NAME perf.subtitles
 set_tests_properties(perf.subtitles PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
 hikari_add_gtest(hikari_perf_harness_tests SOURCES harness_tests.cpp
-    LIBRARIES hikari_perf_harness LABELS control)
+    LIBRARIES hikari_perf_fresh LABELS control)
 
 add_executable(hikari_spelling_perf spelling_perf.cpp)
 target_link_libraries(hikari_spelling_perf PRIVATE hikari_perf_harness hikari_backends)
@@ -32,3 +32,12 @@ add_test(NAME perf.spelling
     COMMAND hikari_spelling_perf "${CMAKE_BINARY_DIR}/perf-report-spelling.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.spelling PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_perf_app app_perf.cpp)
+target_link_libraries(hikari_perf_app PRIVATE hikari_perf_fresh Qt6::Core)
+add_dependencies(hikari_perf_app hikarisub)
+add_test(NAME perf.app
+    COMMAND hikari_perf_app "${CMAKE_BINARY_DIR}/perf-report-app.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" --app $<TARGET_FILE:hikarisub>
+            --work "${CMAKE_CURRENT_BINARY_DIR}/perf-app")
+set_tests_properties(perf.app PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

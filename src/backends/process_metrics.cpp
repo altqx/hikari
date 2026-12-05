@@ -9,34 +9,63 @@
 #else
 #include <fstream>
 #include <string>
+#include <unistd.h>
 #endif
 
 namespace hikari::backends {
 
-std::int64_t processResidentBytes(std::int64_t pid)
+#ifndef _WIN32
+namespace {
+
+void readKilobytes(const std::string &path, const char *key, std::int64_t &bytes)
 {
+    std::ifstream in(path);
+    std::string field;
+    while (in >> field) {
+        if (field == key) {
+            std::int64_t kb = 0;
+            in >> kb;
+            bytes = kb * 1024;
+            return;
+        }
+        in.ignore(4096, '\n');
+    }
+}
+
+}
+#endif
+
+ProcessMemory processMemory(std::int64_t pid)
+{
+    ProcessMemory memory;
     if (pid <= 0)
-        return 0;
+        return memory;
 #ifdef _WIN32
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
     if (!process)
-        return 0;
-    PROCESS_MEMORY_COUNTERS counters{};
-    const BOOL ok = GetProcessMemoryInfo(process, &counters, sizeof counters);
-    CloseHandle(process);
-    return ok ? static_cast<std::int64_t>(counters.WorkingSetSize) : 0;
-#else
-    std::ifstream status("/proc/" + std::to_string(pid) + "/status");
-    std::string key;
-    while (status >> key) {
-        if (key == "VmRSS:") {
-            std::int64_t kb = 0;
-            status >> kb;
-            return kb * 1024;
-        }
-        status.ignore(4096, '\n');
+        return memory;
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    if (GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters), sizeof counters)) {
+        memory.residentBytes = static_cast<std::int64_t>(counters.WorkingSetSize);
+        memory.peakResidentBytes = static_cast<std::int64_t>(counters.PeakWorkingSetSize);
+        memory.privateBytes = static_cast<std::int64_t>(counters.PrivateUsage);
     }
-    return 0;
+    CloseHandle(process);
+#else
+    const std::string proc = "/proc/" + std::to_string(pid);
+    readKilobytes(proc + "/status", "VmRSS:", memory.residentBytes);
+    readKilobytes(proc + "/status", "VmHWM:", memory.peakResidentBytes);
+    readKilobytes(proc + "/smaps_rollup", "Pss:", memory.privateBytes);
+#endif
+    return memory;
+}
+
+std::int64_t currentProcessId()
+{
+#ifdef _WIN32
+    return static_cast<std::int64_t>(GetCurrentProcessId());
+#else
+    return static_cast<std::int64_t>(getpid());
 #endif
 }
 

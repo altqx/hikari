@@ -760,6 +760,44 @@ private slots:
         QVERIFY(!readAll(show + QStringLiteral("/.hikari/project.toml")).contains("microdvd"));
     }
 
+    void myExportFormatIsForFilesWithoutTheirOwnOrTheProjectsChoice()
+    {
+        start();
+        const QString plain = folder("plain");
+        const QString show = folder("show", true);
+        writeAll(show + QStringLiteral("/.hikari/project.toml"), "version = 1\n[export]\nformat = \"ttml\"\n");
+        const QString exported = plain + QStringLiteral("/done.ass");
+        const auto format = [&] { return application->exportSetup().value(QStringLiteral("format")).toString(); };
+        application->settingsStore()->setValue(QStringLiteral("export.format"), QStringLiteral("vtt"));
+        QCOMPARE(application->openFolder(plain, 0).value(QStringLiteral("window")).toInt(), 0);
+        QVERIFY(application->openFile(writeAss(plain + QStringLiteral("/new.ass"), "one")));
+        QCOMPARE(format(), QStringLiteral("vtt"));
+
+        application->settingsStore()->setValue(
+            QStringLiteral("export.choices"),
+            QStringList{QFileInfo(exported).absoluteFilePath() + QStringLiteral("\t{\"format\":\"microdvd\"}"),
+                        QStringLiteral("\t{\"format\":\"sbv\"}")});
+        QCOMPARE(format(), QStringLiteral("vtt"));
+        application->settingsStore()->setValue(QStringLiteral("export.format"), QStringLiteral("mpl2"));
+        QCOMPARE(format(), QStringLiteral("mpl2"));
+        application->settingsStore()->reset(QStringLiteral("export.format"));
+        QCOMPARE(format(), QStringLiteral("sbv"));
+        application->settingsStore()->setValue(QStringLiteral("export.format"), QStringLiteral("vtt"));
+
+        QVERIFY(application->openFile(writeAss(exported, "one")));
+        const QVariantList tabs = application->tabs();
+        for (int i = 0; i < tabs.size(); ++i)
+            if (tabs[i].toMap().value(QStringLiteral("title")).toString().contains(QStringLiteral("done.ass")))
+                application->selectTab(i);
+        QTRY_COMPARE(application->exportSetup().value(QStringLiteral("name")).toString(), QStringLiteral("done"));
+        QCOMPARE(format(), QStringLiteral("microdvd"));
+
+        const int w = openProjectWindow(show);
+        QVERIFY(w > 0);
+        QVERIFY(application->openFile(writeAss(show + QStringLiteral("/ep01.ass"), "one")));
+        QCOMPARE(format(), QStringLiteral("ttml"));
+    }
+
     void beta4ExportChoicesKeepTheirFormat_data()
     {
         QTest::addColumn<QString>("old");

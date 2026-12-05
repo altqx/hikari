@@ -36,6 +36,7 @@ public:
 private:
     struct Job {
         std::atomic<bool> cancel{false};
+        std::atomic<bool> finished{false};
         std::thread worker;
     };
     application::WriteOutcome writeFile(application::PermitId permit, const std::string &path,
