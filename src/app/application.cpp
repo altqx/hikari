@@ -103,9 +103,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
-#include <thread>
-#include <unistd.h>
 #endif
 
 namespace hikari::app {
@@ -580,21 +577,6 @@ public:
         };
         emit m_app.findOpenReview(rows);
         emit m_app.findBusyChanged();
-    }
-    int processorCount() override
-    {
-        if (m_app.m_findProcessors > 0)
-            return m_app.m_findProcessors;
-#ifdef _WIN32
-        SYSTEM_INFO info{};
-        ::GetSystemInfo(&info);
-        return info.dwNumberOfProcessors > 0 ? static_cast<int>(info.dwNumberOfProcessors) : 4;
-#else
-        long processors = ::sysconf(_SC_NPROCESSORS_ONLN);
-        if (processors < 1)
-            processors = static_cast<long>(std::thread::hardware_concurrency());
-        return static_cast<int>(std::max<long>(1, processors));
-#endif
     }
 
 private:

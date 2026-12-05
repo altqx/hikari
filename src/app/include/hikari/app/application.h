@@ -867,8 +867,6 @@ public:
     void setFindQuestionHandler(std::function<int(int kind, const QString &text)> handler);
     // Default: ReplaceBackup beside the settings file, none without one.
     void setReplaceBackupFolder(const QString &folder) { m_replaceBackup = folder; }
-    // 0: this machine's processor count.
-    void setFindProcessorCount(int count) { m_findProcessors = count; }
     Q_INVOKABLE QVariantMap scriptProperties();
     Q_INVOKABLE bool applyScriptProperties(const QVariantMap &values, const QVariantMap &edits, bool linkResolutions);
     // With scriptProperties.askForChange on: the {key, from, to} the next save would write, for the dialog to ask about.
@@ -1696,7 +1694,6 @@ private:
     int m_findQuestionId = 0;
     std::map<int, std::function<void(application::FindAnswer)>> m_findAnswers;
     std::function<void(bool)> m_findOpenDone;
-    int m_findProcessors = 0;
     void endFindOpen(bool opened);
     void saveFindRecent(int shellWindow, const application::FindReplaceSettings &window);
     void findFinished(int shellWindow);

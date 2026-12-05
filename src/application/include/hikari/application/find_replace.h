@@ -141,8 +141,6 @@ public:
     virtual bool fileExists(const std::u8string &path) = 0;
     virtual bool backupFile(const std::u8string &path) = 0;
     virtual bool writeFile(const std::u8string &path, const std::u16string &text) = 0;
-    // Slices for replacing in files.
-    virtual int processorCount() { return 4; }
     // `done` gets the open Document with this path, else the file opened,
     // else the editing target when that open was cancelled or failed, or
     // nullopt. FindReplace is busy() until it answers.
@@ -249,12 +247,7 @@ private:
     int replaceAllInTab(const FindTab &tab, bool allLines, bool selectedOnly);
     void showResultIn(const FindTab &tab, const FindResult &result);
     void findReplaceInFiles(bool find);
-    // reachedWrite: false for an .ass file without dialogues.
-    struct FileOutcome {
-        bool reachedWrite = false;
-        int replacements = 0;
-    };
-    FileOutcome findReplaceInFile(const std::u8string &path, bool find);
+    int findReplaceInFile(const std::u8string &path, bool find);
     int replaceCheckedInFile(const std::vector<const FindResult *> &results);
     void addRecent(const FindReplaceSettings &window);
     void clearResults();
