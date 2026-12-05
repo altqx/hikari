@@ -159,7 +159,7 @@ Payload retention was left open here; the move to 6.12.0 settled it (next sectio
 
 [#1674](https://github.com/altqx/hikari/issues/1674) moved the build to the Qt 6.12.1 patch release (owner Q1098). It fixes QTBUG-151670, the 6.12.0 render-thread crash on updated rich text ([#1260](https://github.com/altqx/hikari/issues/1260)), so the scene-graph thresholds #1265 set are gone.
 
-- **Locks:** regenerated with `make-lock.py --previous`. The requested packages, the selected closure, the license texts and the installer are unchanged. Linux: 149 objects, 442 MB. Windows: 147 objects, 528 MB; Qt 6.12.1 no longer ships `d3dcompiler_47-x64.7z` in `win64_msvc2022_64`.
+- **Locks:** regenerated with `make-lock.py --previous`. The requested packages, the selected closure, the license texts and the installer are unchanged. Linux: 149 objects, 442 MB. Windows: 147 objects, 528 MB; Qt 6.12.1 no longer ships `d3dcompiler_47-x64.7z` in `win64_msvc2022_64`. `windeployqt` still deploys `d3dcompiler_47.dll`, taken from the Windows SDK, so the Windows payload keeps the same 1766 files.
 - **sdktool** is 21.0.0 in both locks and still on download.qt.io, so no payload is retained yet.
 - **Retained metadata:** [`qt-metadata-linux-6.12.1-20261205`](https://github.com/altqx/hikari/releases/tag/qt-metadata-linux-6.12.1-20261205) and [`qt-metadata-windows-6.12.1-20261205`](https://github.com/altqx/hikari/releases/tag/qt-metadata-windows-6.12.1-20261205), 18 files each.
 - **Crash symbols:** `tools/crash/qt-symbols.lock.json` names the 6.12.1 debug archives, each checked against Qt's SHA-1 sidecar.
