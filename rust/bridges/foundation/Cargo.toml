@@ -1,0 +1,19 @@
+[package]
+name = "hikari-foundation-bridge"
+description = "The cxx seam every binary links: the toolchain release and the panic guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+cxx.workspace = true
+hikari-bridge-guard.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+
+[lints]
+workspace = true
