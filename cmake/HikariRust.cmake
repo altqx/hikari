@@ -1,5 +1,5 @@
-# The Rust workspace in rust/ (ADR 0038): the rustup toolchain rust-toolchain.toml pins, Corrosion from the
-# Thirdparty/corrosion submodule, and the crates rust/Cargo.lock pins, fetched at configure and built --frozen.
+# The Rust workspace in rust/ (ADR 0038): the rustup toolchain rust-toolchain.toml pins, Corrosion and cxx-qt-cmake
+# from their Thirdparty/ submodules, and the crates rust/Cargo.lock pins, fetched at configure and built --frozen.
 #
 #   hikari_rust_toolchain(<out-var>)            the pinned channel, after checking rustup has it installed
 #   hikari_fetch_crates(<cargo> <manifest>)     fetches the locked crates into CARGO_HOME, offline when they are there

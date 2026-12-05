@@ -2,7 +2,7 @@ name: Rust
 
 # The Rust workspace alone (rust/, ADR 0038), without Qt or vcpkg: rustfmt, clippy, nextest and cargo-deny on Linux,
 # and clippy and nextest with MSVC. Crates come from crates.io, pinned by rust/Cargo.lock. CTest runs the same checks
-# in the full builds; this one also checks advisories.
+# in the full builds, where crates that need Qt are built too; this one also checks advisories.
 on:
   push:
     branches: [main]
@@ -67,11 +67,11 @@ jobs:
 
       - name: clippy
         working-directory: rust
-        run: cargo clippy --workspace --all-targets --frozen -- -D warnings
+        run: cargo clippy --workspace --exclude hikari-qt-qualification --all-targets --frozen -- -D warnings
 
       - name: nextest
         working-directory: rust
-        run: '"$NEXTEST" nextest run --workspace --frozen --no-fail-fast'
+        run: '"$NEXTEST" nextest run --workspace --exclude hikari-qt-qualification --frozen --no-fail-fast'
 
       - name: Licences, bans and sources
         run: '"$CARGO_DENY" --manifest-path rust/Cargo.toml --frozen check licenses bans sources'
@@ -126,11 +126,11 @@ jobs:
       - name: clippy
         working-directory: rust
         run: |
-          cargo clippy --workspace --all-targets --frozen -- -D warnings
+          cargo clippy --workspace --exclude hikari-qt-qualification --all-targets --frozen -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: nextest
         working-directory: rust
         run: |
-          & $env:NEXTEST nextest run --workspace --frozen --no-fail-fast
+          & $env:NEXTEST nextest run --workspace --exclude hikari-qt-qualification --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
