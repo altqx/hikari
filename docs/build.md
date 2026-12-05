@@ -267,7 +267,7 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 2. Edit the `Cargo.toml`. Move `rust/.cargo/config.toml` aside, run `cargo update -p <crate>` (or `cargo generate-lockfile`) and `cargo vendor --locked --versioned-dirs vendor` in `rust/`, then put the config back.
 3. Delete the vendor folders of crates that left the lock, and run the `rust` tests.
 
-**`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 and Unicode-3.0. It denies a second version of any crate, wildcard versions and any source but crates.io.
+**`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib and MPL-2.0, plus Unicode-3.0 for `unicode-ident` alone. It denies a second version of any crate, wildcard versions and any source but crates.io.
 
 **Tests.** ctest label `rust`:
 - `rust.nextest`: `cargo nextest run` over the workspace (Q776);

@@ -16,9 +16,11 @@ allow = [
     "ISC",
     "Zlib",
     "MPL-2.0",
-    "Unicode-3.0",
 ]
 confidence-threshold = 0.93
+exceptions = [
+    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+]
 
 [licenses.private]
 ignore = true
