@@ -11592,9 +11592,7 @@ ApplicationWindow {
                 root.aiSettings.installComponent()
             root.showPanel(agentDock)
         }
-        if (settingShown.startsWith("marketplace:"))
-            pluginManagerDialog.showMarket(settingShown.slice("marketplace:".length))
-        else if (settingShown.startsWith("setting:"))
+        if (settingShown.startsWith("setting:"))
             root.settingsWindow().openAt(settingShown.slice("setting:".length))
     }
     function settingsWindow() {

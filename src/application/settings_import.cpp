@@ -422,7 +422,7 @@ bool isPathSetting(std::string_view id)
 bool isPathListSetting(std::string_view id)
 {
     static constexpr std::string_view ids[] = {"recent.subtitles", "recent.video", "recent.audio", "recent.keyframes",
-                                               "findInSubs.recentPaths"};
+                                               "recent.timecodes", "findInSubs.recentPaths"};
     return std::ranges::find(ids, id) != std::end(ids);
 }
 

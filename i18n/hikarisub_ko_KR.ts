@@ -7420,11 +7420,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>More themes…</source>
-        <translation>테마 더 보기…</translation>
+        <translation type="vanished">테마 더 보기…</translation>
     </message>
     <message>
         <source>Marketplace</source>
-        <translation>마켓플레이스</translation>
+        <translation type="vanished">마켓플레이스</translation>
     </message>
     <message>
         <source>Icons</source>

@@ -189,6 +189,7 @@ DialogWindow {
                                           highContrastLight: "appearance.highContrastLightTheme",
                                           highContrastDark: "appearance.highContrastDarkTheme"})
     readonly property var allThemes: Theme.themeList
+    readonly property var pluginThemes: allThemes.filter(t => t.plugin.length > 0)
     readonly property var stagedThemeInfo: allThemes.find(t => t.code === stagedTheme) ?? ({dark: Theme.dark, highContrast: Theme.highContrast})
     readonly property var iconChoices: [{value: "hikarisub", text: qsTr("HikariSub (built in)")}]
         .concat(IconTheme.themes.map(t => ({value: t.id, text: t.title + " — " + t.plugin})))
@@ -820,14 +821,20 @@ DialogWindow {
                             }
                         }
                     }
-                    GroupLabel { text: qsTr("From plugins") }
+                    GroupLabel {
+                        objectName: "gettingStartedPluginThemesLabel"
+                        text: qsTr("From plugins")
+                        visible: setup.pluginThemes.length > 0
+                    }
                     GridLayout {
+                        objectName: "gettingStartedPluginThemes"
+                        visible: setup.pluginThemes.length > 0
                         columns: 4
                         columnSpacing: 10
                         rowSpacing: 10
                         Layout.fillWidth: true
                         Repeater {
-                            model: setup.allThemes.filter(t => t.plugin.length > 0)
+                            model: setup.pluginThemes
                             ThemeCard {
                                 required property var modelData
                                 objectName: "gettingStartedPluginTheme_" + modelData.code
@@ -839,33 +846,8 @@ DialogWindow {
                                 Layout.preferredWidth: 1
                             }
                         }
-                        Card {
-                            id: moreThemes
-                            objectName: "gettingStartedMoreThemes"
-                            text: qsTr("More themes…")
-                            implicitWidth: 140
-                            padding: 6
-                            Accessible.role: Accessible.Button
-                            Accessible.description: qsTr("Marketplace")
-                            onClicked: setup.finish("marketplace:Themes")
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.fillHeight: true
-                            contentItem: ColumnLayout {
-                                spacing: 8
-                                Rectangle {
-                                    radius: 6
-                                    color: Theme.raised
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 74
-                                    Icon { anchors.centerIn: parent; iconRole: "marketplace"; size: 24 }
-                                }
-                                Label { text: moreThemes.text; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Label { text: qsTr("Marketplace"); color: Theme.muted; font: setup.fontAt(11) }
-                            }
-                        }
                         Repeater {
-                            model: (4 - (setup.allThemes.filter(t => t.plugin.length > 0).length + 1) % 4) % 4
+                            model: (4 - setup.pluginThemes.length % 4) % 4
                             Item { Layout.fillWidth: true; Layout.preferredWidth: 1 }
                         }
                     }
