@@ -24075,14 +24075,15 @@ private slots:
             return row ? findItem(row, QStringLiteral("settingsNodeLabel"))->mapToScene(QPointF(0, 0)).x() : -1.0;
         };
         QTRY_VERIFY(dialogItem("settingsDialog", "settingsSection_ai.aiFeatures"));
-        const qreal treeLeft = tree->mapToScene(QPointF(0, 0)).x();
-        const qreal treeRight = treeLeft + tree->width();
+        auto *sidebar = tree->parentItem();
+        const qreal sidebarLeft = sidebar->mapToScene(QPointF(0, 0)).x();
+        const qreal sidebarRight = sidebarLeft + sidebar->width();
         QVERIFY(labelX("settingsSection_ai.aiFeatures") >= labelX("settingsPage_ai") + 12 - 0.5);
         for (QQuickItem *row : rows()) {
             auto *background = row->property("background").value<QQuickItem *>();
             QCOMPARE(background->size(), row->size());
             const QRectF at = row->mapRectToScene(QRectF(0, 0, row->width(), row->height()));
-            QVERIFY2(at.left() >= treeLeft + 8 - 0.5 && at.right() <= treeRight - 8 + 0.5, qPrintable(row->objectName()));
+            QVERIFY2(at.left() >= sidebarLeft + 8 - 0.5 && at.right() <= sidebarRight - 8 + 0.5, qPrintable(row->objectName()));
             QVERIFY2(row->property("leftPadding").toReal() >= 8, qPrintable(row->objectName()));
         }
         for (const char *code : {"light", "dark", "highContrastBlack", "highContrastWhite"}) {
