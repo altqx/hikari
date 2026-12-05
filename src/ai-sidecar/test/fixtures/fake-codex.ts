@@ -4,6 +4,8 @@ import { appendFileSync } from "node:fs";
 
 interface Script {
     reply?: string;
+    /** The reply's line reaches stdout in two writes, cut inside its first multibyte character. */
+    splitReply?: boolean;
     calls?: { tool: string; arguments: unknown }[];
     /** A built-in file change, which Codex asks the client to approve first. */
     fileChange?: string;
@@ -39,6 +41,14 @@ const ask = (method: string, params: unknown) => new Promise<unknown>((resolve) 
 });
 const notify = (method: string, params: unknown) => send({ method, params });
 
+async function splitWrite(message: unknown): Promise<void> {
+    const bytes = Buffer.from(JSON.stringify(message) + "\n");
+    const cut = bytes.findIndex((b) => b >= 0x80) + 1;
+    await new Promise<void>((resolve) => process.stdout.write(bytes.subarray(0, cut), () => resolve()));
+    await Bun.sleep(50);
+    process.stdout.write(bytes.subarray(cut));
+}
+
 async function mcp(method: string, params: unknown): Promise<{ result?: unknown; error?: { message: string } }> {
     const response = await fetch(url!, { method: "POST", headers: { "content-type": "application/json",
         authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: ++mcpId, method, params }) });
@@ -69,7 +79,10 @@ async function run(threadId: string, turnId: string, script: Script): Promise<vo
     }
     if (!interrupted && script.reply) {
         const id = `msg-${turnId}`;
-        notify("item/agentMessage/delta", { threadId, turnId, itemId: id, delta: script.reply });
+        if (script.splitReply)
+            await splitWrite({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: id, delta: script.reply } });
+        else
+            notify("item/agentMessage/delta", { threadId, turnId, itemId: id, delta: script.reply });
         notify("item/completed", { threadId, turnId, item: { type: "agentMessage", id, text: script.reply } });
     }
     usage = { ...usage, inputTokens: usage.inputTokens + 10, cachedInputTokens: usage.cachedInputTokens + 4,
