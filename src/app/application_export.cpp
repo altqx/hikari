@@ -130,12 +130,15 @@ QJsonObject overlaid(QJsonObject under, const QJsonObject &over)
     return under;
 }
 
-// This file's choice, then the Project's `[export]`, then the last export.
-QJsonObject startingExport(const QStringList &rows, const QString &key, const std::string &project)
+// This file's choice, then the Project's `[export]`, then the user's format, then the last export.
+QJsonObject startingExport(const QStringList &rows, const QString &key, const std::string &project, const QString &userFormat)
 {
     const QJsonObject projectDefault = QJsonDocument::fromJson(QByteArray::fromStdString(project)).object();
     const QJsonObject exact = key.isEmpty() ? QJsonObject() : rememberedRow(rows, key);
-    return overlaid(overlaid(rememberedRow(rows, {}), projectDefault), exact);
+    QJsonObject last = rememberedRow(rows, {});
+    if (!userFormat.isEmpty())
+        last.insert(QStringLiteral("format"), userFormat);
+    return overlaid(overlaid(last, projectDefault), exact);
 }
 
 QStringList rememberedWith(const QStringList &rows, const QString &key, const QJsonObject &choice)
@@ -446,8 +449,10 @@ QVariantMap Application::exportSetup() const
         return {};
     const QString key = exportKey(*target);
     const auto *project = views(m_workspace.window(*target).value_or(m_workspace.activeWindow())).settings->project();
+    const std::string userFormat = m_settings->text("export.format").toStdString();
     const QJsonObject saved =
-        startingExport(currentChoices(m_settings->list("export.choices")), key, project ? project->exportJson() : std::string());
+        startingExport(currentChoices(m_settings->list("export.choices")), key, project ? project->exportJson() : std::string(),
+                       QString::fromStdString(std::string(application::currentExportFormat(userFormat))));
 
     const core::ExportOptions defaults;
     QVariantMap options;
