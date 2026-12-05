@@ -4,7 +4,7 @@
 #
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
 #                                  [--only NAMES] [--diagnostics] [--drop-caches]
-#                                  [--wait-idle SECONDS]
+#                                  [--wait-idle SECONDS] [--shell-only GROUPS]
 #
 # Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app, perf.app.rs (the Rust runner's
 # startups, while both runners exist) and perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
@@ -16,6 +16,7 @@
 # --wait-idle waits up to SECONDS for load1 < 1.5 and no fossilize_replay
 # before starting, records the wait in environment.txt, and exits 3 if the
 # host stays busy.
+# --shell-only passes --only GROUPS to perf.shell (tabs,overlay runs two).
 # --diagnostics adds the single-shot timing observations printed by backend
 # tests (helper startup, frame transfer, simulated-device audition tail);
 # they are not harness workloads.
@@ -35,6 +36,7 @@ ONLY=""
 DIAGNOSTICS=0
 DROP_CACHES=0
 WAIT_IDLE=""
+SHELL_ONLY=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
     --build-dir) BUILD_DIR="$2"; shift ;;
@@ -44,8 +46,9 @@ while [[ $# -gt 0 ]]; do
     --diagnostics) DIAGNOSTICS=1 ;;
     --drop-caches) DROP_CACHES=1 ;;
     --wait-idle) WAIT_IDLE="$2"; shift ;;
-    # MUST KILL: --help prints this file's header lines 2-27
-    -h | --help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --shell-only) SHELL_ONLY=(--only "$2"); shift ;;
+    # MUST KILL: --help prints this file's header lines 2-28
+    -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -153,7 +156,8 @@ run_workload perf.ui "$PERF/hikari_ui_perf" QT_QPA_PLATFORM=offscreen
 run_workload perf.subtitles "$PERF/hikari_subtitle_perf"
 run_workload perf.spelling "$PERF/hikari_spelling_perf"
 run_workload perf.shell "$PERF/hikari_perf_shell" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
-    --work "$ROOT/out/perf-shell/$LABEL" --video "$BUILD_DIR/tests/backends/media-fixtures/cfr.mkv"
+    --work "$ROOT/out/perf-shell/$LABEL" --video "$BUILD_DIR/tests/backends/media-fixtures/cfr.mkv" \
+    --video-1080p "$BUILD_DIR/tests/backends/media-fixtures/slowseek.mkv" "${SHELL_ONLY[@]}"
 run_workload perf.app "$PERF/hikari_perf_app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- "${APP_ARGS[@]}"
 if [[ -x "$BUILD_DIR/rust/hikari-perf-app" ]]; then
     RS_APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app-rs/$LABEL" --quit-samples 3)
