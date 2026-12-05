@@ -245,7 +245,7 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 **The toolchain (Q1074).**
 - `rust-toolchain.toml` pins stable **1.100.1**, edition 2024, with rustfmt, clippy and the x86-64 and arm64 targets for Linux and Windows. The pin moves at most once per beta.
 - `rust/fuzz/rust-toolchain.toml` pins **nightly-2026-12-01**. Only `cargo fuzz` uses it.
-- rustup is a host prerequisite, like the compiler. `tools/rust/install-rustup.sh` (`.ps1` on Windows) installs rustup 1.29.3 from its pinned `rustup-init` when none is there, then runs `rustup toolchain install`, which reads `rust-toolchain.toml`. It prints rustup's folder, for PATH. The CI jobs, the floor build and Winix's `provision` task run it.
+- rustup is a host prerequisite, like the compiler. `tools/rust/install-rustup.sh` (`.ps1` on Windows) installs rustup 1.29.3 from its pinned `rustup-init` when none is there, then installs the channel, profile, components and targets that `rust-toolchain.toml` names. A rustup that is already there, such as a distro package, is used as it is. It prints rustup's folder, for PATH. The CI jobs, the floor build and Winix's `provision` task run it.
 - Configure stops when rustup or the pinned toolchain is missing. It never installs one. CMake uses that toolchain's own `cargo` and `rustc`, not the rustup proxies.
 
 **The workspace.**

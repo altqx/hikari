@@ -1,5 +1,6 @@
 # Installs rustup from the pinned rustup-init when none is on PATH or in $env:CARGO_HOME\bin, then the toolchain
-# rust-toolchain.toml pins. Prints the bin folder to put on PATH.
+# rust-toolchain.toml pins, with its components and targets. Prints the bin folder to put on PATH.
+# An existing rustup is used as it is, so one with self-update off works too.
 #
 #   pwsh tools/rust/install-rustup.ps1
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,10 @@ if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
 
 Push-Location $root
 try {
-    rustup toolchain install | Out-Host
+    $toml = Get-Content -Raw rust-toolchain.toml
+    $value = { param($key) if ($toml -match "(?m)^$key = (.+)$") { $Matches[1] -replace '[\[\]" ]', '' } }
+    rustup toolchain install (& $value channel) --profile (& $value profile) --component (& $value components) `
+        --target (& $value targets) | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "rustup toolchain install failed ($LASTEXITCODE)" }
     rustup --version | Out-Host; rustc --version | Out-Host; cargo --version | Out-Host
 } finally {
