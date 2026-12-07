@@ -1395,6 +1395,8 @@ private:
                           std::optional<application::Resolution> layout = std::nullopt);
     application::visual::perspective::TextMeasure perspectiveMeasure() const;
     void applySubtitlesAt();
+    bool subtitlesAtScreenSize() const;
+    void renderEveryWindowAgain();
     void writeFinished(const application::WriteResult &result);
     void newDocument();
     void setupTabMenu(const Options &options);
