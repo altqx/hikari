@@ -743,7 +743,10 @@ class ShellTest : public QObject {
     bool buildMenus() const
     {
         QVariant built;
-        return QMetaObject::invokeMethod(window, "buildMenus", Q_RETURN_ARG(QVariant, built)) && built.toBool();
+        QVariant bodies;
+        const bool menus = QMetaObject::invokeMethod(window, "buildMenus", Q_RETURN_ARG(QVariant, built)) && built.toBool();
+        const bool panels = QMetaObject::invokeMethod(window, "buildPanelBodies", Q_RETURN_ARG(QVariant, bodies)) && bodies.toBool();
+        return menus || panels;
     }
     void closeTheOriginalTextPanel()
     {
@@ -23219,6 +23222,8 @@ private slots:
 #ifndef HIKARI_WITH_VSFILTERMOD
         bound.erase("video.subtitleProvider");
 #endif
+        bound.erase("audio.outputDevice");
+        held.erase("audio.outputDevice");
         QCOMPARE(held, bound);
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
     }
@@ -32698,6 +32703,101 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QCOMPARE(application->settingsStore()->text("audio.outputDevice"), QString());
         QCOMPARE(application->audioRoute(), (Route{headset.id, headset.name, true}));
+    }
+
+    void settingsKeepTheOutputDeviceWhileTheAudioPageIsUnlisted()
+    {
+        delete engine;
+        delete application;
+        engine = nullptr;
+        application = nullptr;
+        struct Devices final : application::AudioDevicesPort {
+            std::vector<application::SystemOutputDevice> &list;
+            std::function<void()> &changed;
+            Devices(std::vector<application::SystemOutputDevice> &l, std::function<void()> &c) : list(l), changed(c) {}
+            std::vector<application::SystemOutputDevice> outputs() const override { return list; }
+            void setChangedCallback(std::function<void()> callback) override { changed = std::move(callback); }
+        };
+        struct Output final : application::AudioOutputPort {
+            backends::SimulatedOutput inner;
+            int &opens;
+            int &rescans;
+            Output(int &o, int &r) : opens(o), rescans(r) {}
+            std::vector<application::OutputDevice> devices() override
+            {
+                ++rescans;
+                return inner.devices();
+            }
+            std::expected<application::OutputFormat, application::OutputError> open(const std::string &id,
+                                                                                    application::OutputFormat f) override
+            {
+                ++opens;
+                return inner.open(id, f);
+            }
+            std::expected<void, application::OutputError> start() override { return inner.start(); }
+            void stop() override { inner.stop(); }
+            void close() override { inner.close(); }
+            application::OutputFormat format() const override { return inner.format(); }
+            std::size_t write(std::span<const float> s) override { return inner.write(s); }
+            application::OutputStatus status() const override { return inner.status(); }
+            application::ClockEstimate clock() const override { return inner.clock(); }
+        };
+        std::vector<application::SystemOutputDevice> list{{"dev-speakers", "Speakers", true}};
+        std::function<void()> changed;
+        int opens = 0, rescans = 0;
+        QTemporaryDir own;
+        QVERIFY(own.isValid());
+        app::Application::Options options;
+        options.playbackAudio = false;
+        options.settingsFile = own.filePath(QStringLiteral("hikari.ini"));
+        options.catalogDir = own.filePath(QStringLiteral("Catalog"));
+        options.makeAudioDevices = [&] { return std::make_unique<Devices>(list, changed); };
+        options.makeAudioOutput = [&](const backends::PortAudioOutput::Options &) {
+            return std::make_unique<Output>(opens, rescans);
+        };
+        // MUST KILL: declared after list/changed so the application (holding the fake devices) is deleted first
+        const auto close = qScopeGuard([this] {
+            delete engine;
+            delete application;
+            engine = nullptr;
+            application = nullptr;
+        });
+        const auto start = [&] {
+            application = newApplication(options);
+            engine = new QQmlApplicationEngine;
+            hikari::ui::attachDocking(*engine);
+            engine->setInitialProperties(application->qmlProperties());
+            engine->loadFromModule("Hikari.Ui", "Main");
+            QVERIFY(!engine->rootObjects().isEmpty());
+            window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        };
+        start();
+        auto &settings = *application->settingsStore();
+        auto *dialog = openSettings();
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        showSettingsPage("audio");
+        QTRY_COMPARE(dialog->property("outputDevices").toStringList().size(), qsizetype{2});
+        showSettingsPage("general");
+        QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        settings.set("audio.outputDevice", QStringLiteral("dev-elsewhere"));
+        settings.set("audio.outputDeviceName", QStringLiteral("Elsewhere"));
+        dialog = openSettings();
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "put", Q_ARG(QVariant, QStringLiteral("autosave.maxFiles")),
+                                          Q_ARG(QVariant, 7)));
+        QCOMPARE(settings.integer("autosave.maxFiles"), 7);
+        QCOMPARE(settings.text("audio.outputDevice"), QStringLiteral("dev-elsewhere"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "resetPage", Q_ARG(QVariant, QStringLiteral("video"))));
+        QCOMPARE(settings.text("audio.outputDevice"), QStringLiteral("dev-elsewhere"));
+        QCOMPARE(settings.text("audio.outputDeviceName"), QStringLiteral("Elsewhere"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "resetAll"));
+        answerSettingsQuestion("reset");
+        QCOMPARE(settings.integer("autosave.maxFiles"), 3);
+        QCOMPARE(settings.text("audio.outputDevice"), QString());
+        QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
     void audioPanelOutputDeviceMenu()

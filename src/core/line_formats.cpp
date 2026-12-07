@@ -131,28 +131,6 @@ std::u8string tmpTimeText(std::int64_t ms)
 
 }
 
-void Document::setFrameRate(FrameRate rate)
-{
-    m_frameRate = rate;
-    for (auto &section : m_sections)
-        for (auto &record : section.records)
-            if (auto *line = std::get_if<LineRecord>(&record)) {
-                auto resolve = [&](std::optional<std::int64_t> frame, TimeField &field) {
-                    if (!frame)
-                        return;
-                    const auto seconds = rate.secondsAt(VideoFrameIndex(*frame));
-                    if (!seconds)
-                        return;
-                    const auto us = mulDiv(seconds->numerator(), 1'000'000, seconds->denominator(), 1,
-                                           Rounding::NearestTiesAway);
-                    if (us)
-                        field.value = DocumentTime(*us);
-                };
-                resolve(line->startFrame, line->start);
-                resolve(line->endFrame, line->end);
-            }
-}
-
 LoadResult loadLineFormats(std::span<const std::byte> bytes)
 {
     LoadResult result;

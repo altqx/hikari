@@ -264,6 +264,17 @@ class ColdStartTests : public QObject {
         const auto *menu = row->property("menu").value<QObject *>();
         return menu && menu->property("hasOpened") == false;
     }
+    static QStringList menuRows(QObject *menu)
+    {
+        QStringList rows;
+        const int count = menu ? menu->property("count").toInt() : 0;
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i));
+            rows << (row->inherits("QQuickMenuSeparator") ? QStringLiteral("-") : row->property("text").toString());
+        }
+        return rows;
+    }
 
 private slots:
     void cleanup()
@@ -499,6 +510,108 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(gettingStarted(), 10000);
     }
 
+    void aClosedPanelsBodyIsBuiltOnItsFirstOpenAndKept()
+    {
+        start();
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        const QJSValue panels = window->property("panels").value<QJSValue>();
+        const auto panel = [&](const char *name) -> QObject * {
+            for (quint32 i = 0, n = panels.property(QStringLiteral("length")).toUInt(); i < n; ++i)
+                if (QObject *found = panels.property(i).toQObject(); found && found->objectName() == QLatin1StringView(name))
+                    return found;
+            return nullptr;
+        };
+        const auto body = [&](const char *name) { return panel(name)->property("bodyItem").value<QQuickItem *>(); };
+        for (const char *closed : {"historyPanel", "searchPanel", "automationPanel", "spellPanel", "qcNotesPanel", "logPanel",
+                                   "nodeGraphPanelHost", "templatePanel", "timingPanel", "postprocessorPanel", "stylesPanel",
+                                   "explorerPanel", "referencePanel"})
+            QVERIFY2(panel(closed) && !body(closed), closed);
+        QVERIFY(!window->findChild<QObject *>(QStringLiteral("historyTool")));
+
+        QVERIFY(QMetaObject::invokeMethod(window, "showPanel", Q_ARG(QVariant, QVariant::fromValue(window->findChild<QObject *>(QStringLiteral("historyDock"))))));
+        QTRY_VERIFY(body("historyPanel"));
+        QQuickItem *built = body("historyPanel");
+        QCOMPARE(built->objectName(), QStringLiteral("historyTool"));
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject *>(QStringLiteral("historyDock")), "close"));
+        QTRY_VERIFY(!window->findChild<QObject *>(QStringLiteral("historyDock"))->property("isOpen").toBool());
+        QCOMPARE(body("historyPanel"), built);
+
+        QQuickItem *log = ui::Docking().ensureBody(QStringLiteral("Log"));
+        QVERIFY(log);
+        QCOMPARE(body("logPanel"), log);
+        QVERIFY(!window->findChild<QObject *>(QStringLiteral("logDock"))->property("isOpen").toBool());
+    }
+
+    void aPanelTheDefaultLayoutLeavesOpenIsBuiltBeforeTheArrangementSettles()
+    {
+        prepare();
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        QVERIFY(application->openFolder(project.path(), 0).value(QStringLiteral("ok")).toBool());
+        bool arranged = false;
+        bool explorerOpen = false;
+        bool explorerBuilt = false;
+        QObject::connect(
+            &application->workspaceLayout(), &ui::WorkspaceLayoutController::arrangedChanged, application.get(),
+            [&] {
+                arranged = true;
+                QObject *root = engine->rootObjects().first();
+                auto *dock = root->findChild<QObject *>(QStringLiteral("explorerDock"));
+                explorerOpen = dock && dock->property("isOpen").toBool();
+                const QJSValue panels = root->property("panels").value<QJSValue>();
+                for (quint32 i = 0, n = panels.property(QStringLiteral("length")).toUInt(); i < n; ++i)
+                    if (QObject *panel = panels.property(i).toQObject(); panel && panel->objectName() == u"explorerPanel")
+                        explorerBuilt = panel->property("bodyItem").value<QQuickItem *>() != nullptr;
+            },
+            static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+        engine->setInitialProperties(application->qmlProperties());
+        engine->loadFromModule("Hikari.Ui", "Main");
+        QVERIFY(!engine->rootObjects().isEmpty());
+        window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(arranged);
+        QVERIFY(explorerOpen);
+        QVERIFY(explorerBuilt);
+    }
+
+    void anIncubatedMainRestoresItsSavedLayoutBeforeTheFirstFrame()
+    {
+        load();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        auto *history = window->findChild<QObject *>(QStringLiteral("historyDock"));
+        QVERIFY(QMetaObject::invokeMethod(window, "showPanel", Q_ARG(QVariant, QVariant::fromValue(history))));
+        QTRY_VERIFY(history->property("isOpen").toBool());
+        QVERIFY(application->workspaceLayout().save());
+        QTRY_VERIFY(QFileInfo::exists(dir->filePath(QStringLiteral("layout.json"))));
+        reopen(false);
+
+        bool firstFrame = false;
+        bool arrangedAtTheFirstFrame = false;
+        bool historyOpenAtTheFirstFrame = false;
+        bool historyBuiltAtTheFirstFrame = false;
+        incubate({.complete =
+                      [&](QQuickWindow &built) {
+                          QObject::connect(
+                              &built, &QQuickWindow::afterAnimating, application.get(),
+                              [&, window = &built] {
+                                  firstFrame = true;
+                                  arrangedAtTheFirstFrame = application->workspaceLayout().arranged();
+                                  auto *dock = window->findChild<QObject *>(QStringLiteral("historyDock"));
+                                  auto *panel = window->findChild<QQuickItem *>(QStringLiteral("historyPanel"));
+                                  historyOpenAtTheFirstFrame = dock && dock->property("isOpen").toBool();
+                                  historyBuiltAtTheFirstFrame = panel && panel->property("bodyItem").value<QQuickItem *>();
+                              },
+                              static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+                      }});
+        if (QTest::currentTestFailed())
+            return;
+        QTRY_VERIFY(firstFrame);
+        QVERIFY(arrangedAtTheFirstFrame);
+        QVERIFY(historyOpenAtTheFirstFrame);
+        QVERIFY(historyBuiltAtTheFirstFrame);
+    }
+
     void aFileForwardedWhileMainIncubatesOpensInIt()
     {
         prepare();
@@ -653,6 +766,37 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(menus.first(), "open"));
         QTRY_VERIFY(menus.first()->property("count").toInt() > 0);
         QVERIFY(window->findChild<QObject *>(QStringLiteral("openFolderMenuItem")));
+    }
+
+    void theLayoutMenusOfAnIncubatedMainListTheLayoutsThenTheActions()
+    {
+        load();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        QVERIFY(application->workspaceLayout().saveLayoutAs(QStringLiteral("Mine")));
+        application->workspaceLayout().fileWrites().finishWrites();
+        reopen(false);
+        incubate({});
+        if (QTest::currentTestFailed())
+            return;
+
+        const QStringList expected = {QStringLiteral("Editing"),
+                                      QStringLiteral("Timing"),
+                                      QStringLiteral("Translation"),
+                                      QStringLiteral("Typesetting"),
+                                      QStringLiteral("Karaoke"),
+                                      QStringLiteral("Mine"),
+                                      QStringLiteral("-"),
+                                      QStringLiteral("Save layout as…"),
+                                      QStringLiteral("Reset this layout"),
+                                      QStringLiteral("Restore the previous layout"),
+                                      QStringLiteral("Manage layouts"),
+                                      QStringLiteral("-"),
+                                      QStringLiteral("Lock layout")};
+        const QString rows = expected.join(QStringLiteral(" | "));
+        QCOMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("layoutSwitcherMenu"))).join(QStringLiteral(" | ")), rows);
+        QVERIFY(QMetaObject::invokeMethod(window, "buildMenus"));
+        QTRY_COMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("viewLayoutMenu"))).join(QStringLiteral(" | ")), rows);
     }
 
     void menuRowsDrawOnTheirMenusFirstOpen()

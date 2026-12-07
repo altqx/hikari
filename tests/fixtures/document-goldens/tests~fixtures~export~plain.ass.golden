@@ -1,0 +1,172 @@
+== load 5212
+document format=ass encoding=utf8 source-bytes=1319
+section kind=script-info header="[Script Info]" header-span=0+13+1
+  property key="ScriptType" value="v4.00+" span=14+18+1 edited=0 inserted=0
+  property key="PlayResX" value="1920" span=33+14+1 edited=0 inserted=0
+  property key="PlayResY" value="1080" span=48+14+1 edited=0 inserted=0
+  property key="WrapStyle" value="0" span=63+12+1 edited=0 inserted=0
+  opaque span=76+0+1
+section kind=styles header="[V4+ Styles]" header-span=77+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=90+237+1
+  style name="Default" fields=[" Default","Arial","72","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","3","0","2","60","60","50","1"] span=328+106+1 inserted=0 edited=0
+  style name="Thoughts" fields=[" Thoughts","Arial","72","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","-1","0","0","100","100","0","0","1","3","0","2","60","60","50","1"] span=435+108+1 inserted=0 edited=0
+  opaque span=544+0+1
+section kind=events header="[Events]" header-span=545+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=554+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:03.50" end-us=3500000 style="Default" actor="Aoi" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Good morning." span=634+66+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:04.00" start-us=4000000 end="0:00:06.20" end-us=6200000 style="Default" actor="Ren" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="You're late {\x5ci1}again{\x5ci0}.\x5cNWe start at eight." span=701+101+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:07.00" end-us=7000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="TL note: \x22again\x22 is emphatic" span=803+77+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:07.00" start-us=7000000 end="0:00:09.00" end-us=9000000 style="Thoughts" actor="Aoi" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{Aoi thinks}Why does he always say that?" span=881+94+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:08.50" start-us=8500000 end="0:00:10.00" end-us=10000000 style="Default" actor="Ren" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cb1}Hurry{\x5cb0} & bring the <notes>!" span=976+89+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:13.00" end-us=13000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cu1}Chapter\x5chone{\x5cu0}\x5cN\x5cN" span=1066+79+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.00" start-us=14000000 end="0:00:14.00" end-us=14000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Zero length" span=1146+61+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:15.00" start-us=15000000 end="0:00:17.25" end-us=17250000 style="Default" actor="Aoi" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cs1}Wrong{\x5cs0} Right, see you {\x5cc&H00FFFF&}tomorrow{\x5cc}." span=1208+110+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 1374
+[Script Info]
+; Script generated by Golden
+; https://example.invalid
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,60,60,50,1
+Style: Thoughts,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,3,0,2,60,60,50,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.50,Default,Aoi,0,0,0,,Good morning.
+Dialogue: 0,0:00:04.00,0:00:06.20,Default,Ren,0,0,0,,You're late {\i1}again{\i0}.\NWe start at eight.
+Comment: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,TL note: "again" is emphatic
+Dialogue: 0,0:00:07.00,0:00:09.00,Thoughts,Aoi,0,0,0,,{Aoi thinks}Why does he always say that?
+Dialogue: 0,0:00:08.50,0:00:10.00,Default,Ren,0,0,0,,{\b1}Hurry{\b0} & bring the <notes>!
+Dialogue: 0,0:00:11.00,0:00:13.00,Default,,0,0,0,,{\u1}Chapter\hone{\u0}\N\N   
+Dialogue: 0,0:00:14.00,0:00:14.00,Default,,0,0,0,,Zero length
+Dialogue: 0,0:00:15.00,0:00:17.25,Default,Aoi,0,0,0,,{\s1}Wrong{\s0} Right, see you {\c&H00FFFF&}tomorrow{\c}.
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 0
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 6250
+document format=ass encoding=utf8 source-bytes=1319
+section kind=script-info header="[Script Info]" header-span=0+13+1
+  property key="ScriptType" value="v4.00+" span=14+18+1 edited=0 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=76+0+1
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=77+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=90+237+1
+  style name="Thoughts" fields=[" Thoughts","Arial","72","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","-1","0","0","100","100","0","0","1","3","0","2","60","60","50","1"] span=435+108+1 inserted=0 edited=0
+  style name=" Default" fields=[" Default","Arial","77","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","3","0","2","60","60","50","1"] span=328+106+1 inserted=0 edited=1
+  opaque span=544+0+1
+section kind=events header="[Events]" header-span=545+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=554+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:03.50" end-us=3500000 style="Default" actor="Aoi" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}" span=634+66+1 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:15.00" start-us=15000000 end="0:00:17.25" end-us=17250000 style="Default" actor="Aoi" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cs1}Wrong{\x5cs0} Right, see you {\x5cc&H00FFFF&}tomorrow{\x5cc}." span=1208+110+1 edited=0 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.00" start-us=14000000 end="0:00:14.00" end-us=14000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Zero length{\x5cb1}" span=1146+61+1 edited=1 inserted=0 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:13.00" end-us=13000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cu1}Chapter\x5chone{\x5cu0}\x5cN\x5cN" span=1066+79+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=1146+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:08.50" start-us=8500000 end="0:00:10.00" end-us=10000000 style="Default" actor="Ren" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cb1}Hurry{\x5cb0} & bring the <notes>!" span=976+89+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:04.00" start-us=61230000 end="0:00:06.20" end-us=6200000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="You're late {\x5ci1}again{\x5ci0}.\x5cNWe start at eight." span=701+101+1 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=701+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:07.00" start-us=7000000 end="0:00:09.00" end-us=9000000 style="Thoughts" actor="Aoi" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{Aoi thinks}Why does he always say that?{\x5cb1}" span=881+94+1 edited=1 inserted=0 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 1744
+[Script Info]
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Thoughts,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,3,0,2,60,60,50,1
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,60,60,50,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.50,Default,Aoi,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:15.00,0:00:17.25,Default,Aoi,0,0,0,,{\s1}Wrong{\s0} Right, see you {\c&H00FFFF&}tomorrow{\c}.
+Dialogue: 0,0:00:14.00,0:00:14.00,Default,,0,0,0,,Zero length{\b1}
+Dialogue: 0,0:00:11.00,0:00:13.00,Default,,0,0,0,,{\u1}Chapter\hone{\u0}\N\N   
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:08.50,0:00:10.00,Default,Ren,0,0,0,,{\b1}Hurry{\b0} & bring the <notes>!
+Comment: 3,0:01:01.23,0:00:06.20,Golden,Gate kept,12,0,0,Banner;10,You're late {\i1}again{\i0}.\NWe start at eight.
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:07.00,0:00:09.00,Thoughts,Aoi,0,0,0,,{Aoi thinks}Why does he always say that?{\b1}
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 1422
+[Script Info]
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Thoughts,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,3,0,2,60,60,50,1
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,60,60,50,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.50,Default,Aoi,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:15.00,0:00:17.25,Default,Aoi,0,0,0,,{\s1}Wrong{\s0} Right, see you {\c&H00FFFF&}tomorrow{\c}.
+Dialogue: 0,0:00:14.00,0:00:14.00,Default,,0,0,0,,Zero length{\b1}
+Dialogue: 0,0:00:11.00,0:00:13.00,Default,,0,0,0,,{\u1}Chapter\hone{\u0}\N\N   
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:08.50,0:00:10.00,Default,Ren,0,0,0,,{\b1}Hurry{\b0} & bring the <notes>!
+Comment: 3,0:01:01.23,0:00:06.20,Golden,Gate kept,12,0,0,Banner;10,You're late {\i1}again{\i0}.\NWe start at eight.
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:07.00,0:00:09.00,Thoughts,Aoi,0,0,0,,{Aoi thinks}Why does he always say that?{\b1}
+
