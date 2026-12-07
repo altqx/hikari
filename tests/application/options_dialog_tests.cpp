@@ -613,6 +613,24 @@ TEST(OptionsDialog, OkWritesOnlyBoundControlsThatDiffer)
     EXPECT_FALSE(settings.isSet("video.zoomPercent"));
 }
 
+TEST(OptionsDialog, OneControlWritesOnlyItsOwnSetting)
+{
+    MemorySettingsStorage storage;
+    Settings settings(storage);
+    const auto l = lists();
+    EXPECT_EQ(commitOptionsDialog(settings, l, {{"program.fontSize", std::int64_t{14}}}),
+              std::vector<std::string>{"program.fontSize"});
+    EXPECT_EQ(settings.integer("program.fontSize"), 14);
+    EXPECT_FALSE(settings.isSet("program.font"));
+    EXPECT_EQ(commitOptionsDialog(settings, l, {{"program.font", std::string("Noto Sans")}}),
+              std::vector<std::string>{"program.font"});
+    EXPECT_EQ(settings.integer("program.fontSize"), 14);
+    EXPECT_EQ(commitOptionsDialog(settings, l, {{"grid.changeActiveOnSelection", false}}),
+              std::vector<std::string>{"grid.changeActiveOnSelection"});
+    for (const char *untouched : {"program.language", "program.tabTextMaxChars", "video.zoomPercent"})
+        EXPECT_FALSE(settings.isSet(untouched)) << untouched;
+}
+
 TEST(OptionsDialog, ExternalFontsFolderGetsItsSeparator)
 {
     MemorySettingsStorage storage;
