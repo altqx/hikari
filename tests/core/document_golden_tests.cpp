@@ -205,7 +205,7 @@ std::string goldenOf(const std::vector<std::byte> &input)
 {
     Golden golden(text(input));
     LoadResult loaded = loadAss(input);
-    golden.add("load", testing::dumpDocument(loaded.document, loaded.diagnostics));
+    golden.add("load", golden::dumpDocument(loaded.document, loaded.diagnostics));
     golden.add("renderer", text(encodeAss(loaded.document, {.renderer = true})));
     golden.add("renderer-hidden", text(encodeAss(loaded.document, {.hideOriginalOnVideo = true, .renderer = true})));
     golden.add("hidden", text(encodeAss(loaded.document, {.hideOriginalOnVideo = true})));
@@ -213,7 +213,7 @@ std::string goldenOf(const std::vector<std::byte> &input)
 
     Document &edited = loaded.document;
     golden.add("edit-results", runEditScript(edited));
-    golden.add("edited", testing::dumpDocument(edited));
+    golden.add("edited", golden::dumpDocument(edited));
     golden.add("edited-save", text(encodeAss(edited)));
     golden.add("edited-renderer", text(encodeAss(edited, {.renderer = true})));
     return golden.bytes();

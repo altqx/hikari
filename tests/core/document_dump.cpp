@@ -5,7 +5,7 @@
 #include <string_view>
 #include <type_traits>
 
-namespace hikari::core::testing {
+namespace hikari::core::golden {
 
 namespace {
 

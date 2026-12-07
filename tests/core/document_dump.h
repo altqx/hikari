@@ -5,7 +5,7 @@
 #include <span>
 #include <string>
 
-namespace hikari::core::testing {
+namespace hikari::core::golden {
 
 // The canonical text form of a Document, as tests/fixtures/document-goldens/README.md defines it.
 std::string dumpDocument(const Document &document, std::span<const Diagnostic> diagnostics = {});
