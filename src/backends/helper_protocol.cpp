@@ -1,5 +1,9 @@
 #include "hikari/backends/helper_protocol.h"
 
+#include "hikari-helper-framing-bridge/src/lib.rs.h"
+#include "rust/cxx.h"
+
+#include <array>
 #include <bit>
 #include <cstring>
 
@@ -7,7 +11,14 @@ namespace hikari::backends::helper {
 
 namespace {
 
+namespace bridge = ::hikari::rust::framing;
+
 constexpr std::size_t kHeader = 4 + 4 + 2 + 2 + 8 + 8 + 8;
+
+bridge::FrameHeader headerOf(const Frame &f)
+{
+    return {static_cast<std::uint16_t>(f.kind), f.code, f.session, f.run, f.request};
+}
 
 template <typename T> void put(std::vector<std::byte> &out, T value)
 {
@@ -27,56 +38,53 @@ template <typename T> T get(const std::byte *p)
 
 std::vector<std::byte> encode(const Frame &f)
 {
+    std::array<std::uint8_t, kHeader> header{};
+    bridge::encode_header(headerOf(f), f.payload.size(), {header.data(), header.size()});
     std::vector<std::byte> out;
     out.reserve(kHeader + f.payload.size());
-    for (char c : {'H', 'K', 'R', 'I'})
-        out.push_back(static_cast<std::byte>(c));
-    put<std::uint32_t>(out, static_cast<std::uint32_t>(f.payload.size()));
-    put<std::uint16_t>(out, static_cast<std::uint16_t>(f.kind));
-    put<std::uint16_t>(out, f.code);
-    put<std::uint64_t>(out, f.session);
-    put<std::uint64_t>(out, f.run);
-    put<std::uint64_t>(out, f.request);
+    const auto *h = reinterpret_cast<const std::byte *>(header.data());
+    out.insert(out.end(), h, h + header.size());
     out.insert(out.end(), f.payload.begin(), f.payload.end());
     return out;
 }
 
+struct Decoder::State {
+    ::rust::Box<bridge::FrameDecoder> rust = bridge::new_frame_decoder();
+    bool panicked = false;
+};
+
+Decoder::Decoder() : m_state(std::make_unique<State>()) {}
+Decoder::~Decoder() = default;
+
 void Decoder::feed(const std::byte *data, std::size_t size)
 {
-    if (m_failed)
-        return;
-    if (m_offset > 0 && m_offset == m_buffer.size()) {
-        m_buffer.clear();
-        m_offset = 0;
+    try {
+        m_state->rust->feed({reinterpret_cast<const std::uint8_t *>(data), size});
+    } catch (const ::rust::Error &) {
+        m_state->panicked = true;
     }
-    m_buffer.insert(m_buffer.end(), data, data + size);
 }
 
 std::optional<Frame> Decoder::next()
 {
-    if (m_failed || m_buffer.size() - m_offset < kHeader)
+    if (m_state->panicked)
         return std::nullopt;
-    const std::byte *p = m_buffer.data() + m_offset;
-    if (std::memcmp(p, "HKRI", 4) != 0) {
-        m_failed = true;
-        return std::nullopt;
-    }
-    const auto length = get<std::uint32_t>(p + 4);
-    if (length > kMaxPayload) {
-        m_failed = true;
+    bridge::FrameHeader h{};
+    try {
+        if (!m_state->rust->take_frame(h))
+            return std::nullopt;
+    } catch (const ::rust::Error &) {
+        m_state->panicked = true;
         return std::nullopt;
     }
-    if (m_buffer.size() - m_offset < kHeader + length)
-        return std::nullopt;
-    Frame f;
-    f.kind = static_cast<Kind>(get<std::uint16_t>(p + 8));
-    f.code = get<std::uint16_t>(p + 10);
-    f.session = get<std::uint64_t>(p + 12);
-    f.run = get<std::uint64_t>(p + 20);
-    f.request = get<std::uint64_t>(p + 28);
-    f.payload.assign(p + kHeader, p + kHeader + length);
-    m_offset += kHeader + length;
-    return f;
+    const auto payload = m_state->rust->payload();
+    const auto *p = reinterpret_cast<const std::byte *>(payload.data());
+    return Frame{static_cast<Kind>(h.kind), h.code, h.session, h.run, h.request, {p, p + payload.size()}};
+}
+
+bool Decoder::failed() const
+{
+    return m_state->panicked || m_state->rust->failed();
 }
 
 Writer &Writer::u8(std::uint8_t v)

@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../crates/ass" }
+hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-settings = { path = "../crates/settings" }
 
 [workspace]
@@ -33,6 +34,13 @@ bench = false
 [[bin]]
 name = "settings_values"
 path = "fuzz_targets/settings_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_framing"
+path = "fuzz_targets/helper_framing.rs"
 test = false
 doc = false
 bench = false

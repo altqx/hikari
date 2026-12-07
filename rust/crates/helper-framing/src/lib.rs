@@ -1,0 +1,248 @@
+#![forbid(unsafe_code)]
+
+//! A frame is `"HKRI" | u32 payload length | u16 kind | u16 code | u64 session | u64 run | u64 request | payload`,
+//! little-endian.
+
+use std::ops::Range;
+
+pub const MAGIC: [u8; 4] = *b"HKRI";
+pub const HEADER_LEN: usize = 36;
+/// A frame with a longer payload is a protocol violation.
+pub const MAX_PAYLOAD: usize = 64 << 20;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Header {
+    pub kind: u16,
+    pub code: u16,
+    pub session: u64,
+    pub run: u64,
+    pub request: u64,
+}
+
+/// The header bytes of a frame carrying `payload_length` bytes. The length field keeps its low 32 bits.
+pub fn encode_header(header: &Header, payload_length: usize) -> [u8; HEADER_LEN] {
+    let mut out = [0; HEADER_LEN];
+    out[0..4].copy_from_slice(&MAGIC);
+    out[4..8].copy_from_slice(&(payload_length as u32).to_le_bytes());
+    out[8..10].copy_from_slice(&header.kind.to_le_bytes());
+    out[10..12].copy_from_slice(&header.code.to_le_bytes());
+    out[12..20].copy_from_slice(&header.session.to_le_bytes());
+    out[20..28].copy_from_slice(&header.run.to_le_bytes());
+    out[28..36].copy_from_slice(&header.request.to_le_bytes());
+    out
+}
+
+pub fn encode(header: &Header, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
+    out.extend_from_slice(&encode_header(header, payload.len()));
+    out.extend_from_slice(payload);
+    out
+}
+
+/// A complete frame taken from a `Decoder`. Its payload is `Decoder::payload` until the next `feed`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoded {
+    pub header: Header,
+    payload: Range<usize>,
+}
+
+/// Takes bytes as they arrive and hands out complete frames. A malformed stream (bad magic, a payload over
+/// `MAX_PAYLOAD`) fails for good: it takes no more bytes and yields no more frames.
+#[derive(Debug, Default)]
+pub struct Decoder {
+    buffer: Vec<u8>,
+    offset: usize,
+    failed: bool,
+}
+
+impl Decoder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn feed(&mut self, data: &[u8]) {
+        if self.failed {
+            return;
+        }
+        if self.offset > 0 && self.offset == self.buffer.len() {
+            self.buffer.clear();
+            self.offset = 0;
+        }
+        self.buffer.extend_from_slice(data);
+    }
+
+    pub fn take_frame(&mut self) -> Option<Decoded> {
+        let available = &self.buffer[self.offset..];
+        if self.failed || available.len() < HEADER_LEN {
+            return None;
+        }
+        if available[0..4] != MAGIC {
+            self.failed = true;
+            return None;
+        }
+        let length = u32::from_le_bytes(field(available, 4)) as usize;
+        if length > MAX_PAYLOAD {
+            self.failed = true;
+            return None;
+        }
+        if available.len() < HEADER_LEN + length {
+            return None;
+        }
+        let header = Header {
+            kind: u16::from_le_bytes(field(available, 8)),
+            code: u16::from_le_bytes(field(available, 10)),
+            session: u64::from_le_bytes(field(available, 12)),
+            run: u64::from_le_bytes(field(available, 20)),
+            request: u64::from_le_bytes(field(available, 28)),
+        };
+        let start = self.offset + HEADER_LEN;
+        self.offset = start + length;
+        Some(Decoded {
+            header,
+            payload: start..self.offset,
+        })
+    }
+
+    pub fn payload(&self, frame: &Decoded) -> &[u8] {
+        &self.buffer[frame.payload.clone()]
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+}
+
+fn field<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    bytes[at..at + N]
+        .try_into()
+        .expect("the caller checked the header is complete")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(request: u64) -> Header {
+        Header {
+            kind: 11,
+            code: 3,
+            session: 7,
+            run: 9,
+            request,
+        }
+    }
+
+    fn decode_all(decoder: &mut Decoder) -> Vec<(Header, Vec<u8>)> {
+        let mut out = Vec::new();
+        while let Some(frame) = decoder.take_frame() {
+            out.push((frame.header, decoder.payload(&frame).to_vec()));
+        }
+        out
+    }
+
+    fn from_hex(hex: &str) -> Vec<u8> {
+        if hex == "-" {
+            return Vec::new();
+        }
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("golden hex"))
+            .collect()
+    }
+
+    #[test]
+    fn the_goldens_recorded_from_the_cpp_encode_and_decode_alike() {
+        let lines = include_str!("../goldens.txt")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'));
+        let mut count = 0;
+        for line in lines {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let number = |i: usize| fields[i].parse::<u64>().expect("golden number");
+            let header = Header {
+                kind: number(0) as u16,
+                code: number(1) as u16,
+                session: number(2),
+                run: number(3),
+                request: number(4),
+            };
+            let payload = from_hex(fields[5]);
+            let bytes = from_hex(fields[6]);
+            assert_eq!(encode(&header, &payload), bytes, "{line}");
+            let mut decoder = Decoder::new();
+            decoder.feed(&bytes);
+            assert_eq!(decode_all(&mut decoder), vec![(header, payload)], "{line}");
+            count += 1;
+        }
+        assert!(count >= 6);
+    }
+
+    #[test]
+    fn a_frame_round_trips() {
+        let mut decoder = Decoder::new();
+        decoder.feed(&encode(&header(1), b"payload"));
+        assert_eq!(
+            decode_all(&mut decoder),
+            vec![(header(1), b"payload".to_vec())]
+        );
+        assert!(!decoder.failed());
+    }
+
+    #[test]
+    fn frames_split_across_reads_come_out_whole() {
+        let mut stream = encode(&header(1), b"first");
+        stream.extend(encode(&header(2), b""));
+        stream.extend(encode(&header(3), &[0xab; 1000]));
+        let mut decoder = Decoder::new();
+        let mut frames = Vec::new();
+        for byte in &stream {
+            decoder.feed(std::slice::from_ref(byte));
+            frames.extend(decode_all(&mut decoder));
+        }
+        assert_eq!(
+            frames,
+            vec![
+                (header(1), b"first".to_vec()),
+                (header(2), Vec::new()),
+                (header(3), vec![0xab; 1000])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bad_magic_fails_the_stream_for_good() {
+        let mut stream = encode(&header(1), b"x");
+        stream[0] = b'X';
+        let mut decoder = Decoder::new();
+        decoder.feed(&stream);
+        assert!(decoder.take_frame().is_none());
+        assert!(decoder.failed());
+        decoder.feed(&encode(&header(2), b"y"));
+        assert!(decoder.take_frame().is_none());
+    }
+
+    #[test]
+    fn a_payload_over_the_limit_fails_the_stream_from_its_header() {
+        let mut decoder = Decoder::new();
+        decoder.feed(&encode_header(&header(1), MAX_PAYLOAD + 1));
+        assert!(decoder.take_frame().is_none());
+        assert!(decoder.failed());
+    }
+
+    #[test]
+    fn a_payload_at_the_limit_is_a_frame() {
+        let payload = vec![1; MAX_PAYLOAD];
+        let mut decoder = Decoder::new();
+        decoder.feed(&encode(&header(1), &payload));
+        let frame = decoder.take_frame().expect("a frame at the limit");
+        assert_eq!(decoder.payload(&frame).len(), MAX_PAYLOAD);
+    }
+
+    #[test]
+    fn the_header_is_little_endian() {
+        let bytes = encode_header(&header(0x0102_0304_0506_0708), 0x0a0b_0c0d);
+        assert_eq!(&bytes[0..4], b"HKRI");
+        assert_eq!(&bytes[4..8], &[0x0d, 0x0c, 0x0b, 0x0a]);
+        assert_eq!(&bytes[28..36], &[8, 7, 6, 5, 4, 3, 2, 1]);
+    }
+}

@@ -1,7 +1,8 @@
 add_library(hikari_helper_endpoint STATIC helper_protocol.cpp helper_endpoint.cpp)
 target_include_directories(hikari_helper_endpoint PUBLIC include)
 target_compile_features(hikari_helper_endpoint PUBLIC cxx_std_23)
-hikari_module(hikari_helper_endpoint ALLOW)
+target_link_libraries(hikari_helper_endpoint PUBLIC hikari_app_rs PRIVATE hikari_rust_headers)
+hikari_module(hikari_helper_endpoint ALLOW hikari_app_rs hikari_rust_headers)
 
 add_library(hikari_lua_protocol STATIC lua_protocol.cpp)
 target_link_libraries(hikari_lua_protocol PUBLIC hikari_helper_endpoint hikari_application)
