@@ -264,6 +264,17 @@ class ColdStartTests : public QObject {
         const auto *menu = row->property("menu").value<QObject *>();
         return menu && menu->property("hasOpened") == false;
     }
+    static QStringList menuRows(QObject *menu)
+    {
+        QStringList rows;
+        const int count = menu ? menu->property("count").toInt() : 0;
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i));
+            rows << (row->inherits("QQuickMenuSeparator") ? QStringLiteral("-") : row->property("text").toString());
+        }
+        return rows;
+    }
 
 private slots:
     void cleanup()
@@ -755,6 +766,37 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(menus.first(), "open"));
         QTRY_VERIFY(menus.first()->property("count").toInt() > 0);
         QVERIFY(window->findChild<QObject *>(QStringLiteral("openFolderMenuItem")));
+    }
+
+    void theLayoutMenusOfAnIncubatedMainListTheLayoutsThenTheActions()
+    {
+        load();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        QVERIFY(application->workspaceLayout().saveLayoutAs(QStringLiteral("Mine")));
+        application->workspaceLayout().fileWrites().finishWrites();
+        reopen(false);
+        incubate({});
+        if (QTest::currentTestFailed())
+            return;
+
+        const QStringList expected = {QStringLiteral("Editing"),
+                                      QStringLiteral("Timing"),
+                                      QStringLiteral("Translation"),
+                                      QStringLiteral("Typesetting"),
+                                      QStringLiteral("Karaoke"),
+                                      QStringLiteral("Mine"),
+                                      QStringLiteral("-"),
+                                      QStringLiteral("Save layout as…"),
+                                      QStringLiteral("Reset this layout"),
+                                      QStringLiteral("Restore the previous layout"),
+                                      QStringLiteral("Manage layouts"),
+                                      QStringLiteral("-"),
+                                      QStringLiteral("Lock layout")};
+        const QString rows = expected.join(QStringLiteral(" | "));
+        QCOMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("layoutSwitcherMenu"))).join(QStringLiteral(" | ")), rows);
+        QVERIFY(QMetaObject::invokeMethod(window, "buildMenus"));
+        QTRY_COMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("viewLayoutMenu"))).join(QStringLiteral(" | ")), rows);
     }
 
     void menuRowsDrawOnTheirMenusFirstOpen()
