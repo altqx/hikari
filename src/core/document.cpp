@@ -619,6 +619,15 @@ const bridge::DocumentCore &DocumentCoreAccess::core(const Document &document)
     return bridge::clone_document(document.m_impl->sealed());
 }
 
+::rust::Box<bridge::DocumentCore> DocumentCoreAccess::take(Document &&document)
+{
+    document.m_impl->sealed();
+    auto core = std::move(*document.m_impl->core);
+    document.m_impl->core.reset();
+    document.m_impl->changed();
+    return core;
+}
+
 SourceText &DocumentBuilder::source(Document &d)
 {
     return d.m_impl->unsealed().source;

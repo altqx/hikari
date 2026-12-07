@@ -11,6 +11,7 @@ struct DocumentCoreAccess {
     static Document adopt(::rust::Box<hikari::rust::document::DocumentCore> core);
     static const hikari::rust::document::DocumentCore &core(const Document &document);
     static ::rust::Box<hikari::rust::document::DocumentCore> clone(const Document &document);
+    static ::rust::Box<hikari::rust::document::DocumentCore> take(Document &&document);
 };
 
 }
