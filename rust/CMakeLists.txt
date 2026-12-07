@@ -17,8 +17,9 @@ if(HIKARI_DEBUG_SYMBOLS)
 endif()
 corrosion_set_env_vars(hikari_app_rs ${rust_build_environment})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # compiler_builtins defines libm functions as weak symbols; libm.so must come first or a link takes those instead.
-    target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
+    # compiler_builtins defines libm functions as weak symbols, and cxx.o needs std::string members that our C++23
+    # archives define weakly; libm.so and libstdc++.so must come first or lld takes those and everything they pull in.
+    target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,-lstdc++,--pop-state")
 endif()
 
 add_library(hikari_rust_headers INTERFACE)
