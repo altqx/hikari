@@ -42,6 +42,30 @@ private slots:
         QCOMPARE(log.entries()->rowCount(), 2);
     }
 
+    void thePanelKeepsTheLastTenThousandRows()
+    {
+        LogController log;
+        log.setClock([] { return QStringLiteral("12:34:56"); });
+        for (int i = 1; i <= 10'005; ++i)
+            log.log(QString::number(i), i % 2 ? LogController::Info : LogController::Warning);
+        QCOMPARE(log.entries()->rowCount(), 10'000);
+        QCOMPARE(shownTexts(log).first(), QStringLiteral("6"));
+        QCOMPARE(shownTexts(log).last(), QStringLiteral("10005"));
+        QVERIFY(log.history().startsWith(QStringLiteral("12:34:56 6\n12:34:56 7\n")));
+        QCOMPARE(log.infoCount(), 5'000);
+        QCOMPARE(log.warningCount(), 5'000);
+
+        QSignalSpy noticed(&log, &LogController::noticed);
+        log.notice(LogController::Error, QStringLiteral("Save"), QStringLiteral("not saved"));
+        QCOMPARE(noticed[0][0].toInt(), 10'006);
+        QCOMPARE(log.entries()->rowCount(), 10'000);
+        QCOMPARE(log.errorCount(), 1);
+        log.reveal(10'006);
+        QCOMPARE(log.entries()->rowOf(10'006), 9'999);
+        log.reveal(3);
+        QCOMPARE(log.entries()->rowOf(3), -1);
+    }
+
     void theEntriesFilterBySeverityAndText()
     {
         LogController log;
