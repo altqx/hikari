@@ -20,6 +20,10 @@ if(HIKARI_DEBUG_SYMBOLS)
     list(APPEND rust_build_environment "CARGO_PROFILE_RELEASE_DEBUG=full" "CARGO_PROFILE_RELEASE_STRIP=none")
 endif()
 corrosion_set_env_vars(hikari_app_rs ${rust_build_environment})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # compiler_builtins defines libm functions as weak symbols; libm.so must come first or a link takes those instead.
+    target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
+endif()
 
 add_library(hikari_rust_headers INTERFACE)
 target_include_directories(hikari_rust_headers INTERFACE "${HIKARI_RUST_INCLUDE_DIR}"
@@ -68,13 +72,21 @@ add_test(NAME rust.unsafe-only-in-bridges
 add_test(NAME rust.qml-cache-reads-current-types
     COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" "-DCARGO=${Rust_CARGO_CACHED}"
         "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/qml-cache-check" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_qml_cache.cmake")
+add_test(NAME rust.one-staticlib
+    COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+add_test(NAME rust.one-staticlib-violation-rejected
+    COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${PROJECT_SOURCE_DIR}/tests/rust/fixtures/two-staticlibs"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+set_tests_properties(rust.one-staticlib-violation-rejected PROPERTIES
+    PASS_REGULAR_EXPRESSION "Rust static libraries: staticlibs/app, staticlibs/helpers\\.")
 set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.qml-cache-reads-current-types PROPERTIES
     ENVIRONMENT_MODIFICATION "${cargo_environment}")
 set_tests_properties(rust.nextest rust.clippy rust.qml-cache-reads-current-types PROPERTIES
     RESOURCE_LOCK rust-test-target TIMEOUT 600)
 set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.unsafe-only-in-bridges
-    rust.qml-cache-reads-current-types PROPERTIES LABELS rust)
-set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges PROPERTIES TIMEOUT 60)
+    rust.qml-cache-reads-current-types rust.one-staticlib rust.one-staticlib-violation-rejected PROPERTIES LABELS rust)
+set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges rust.one-staticlib rust.one-staticlib-violation-rejected
+    PROPERTIES TIMEOUT 60)
 
 set(HIKARI_FUZZ_SECONDS 30 CACHE STRING "Seconds each cargo-fuzz target runs under ctest -L fuzz")
 file(GLOB fuzz_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_targets/*.rs")

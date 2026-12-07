@@ -597,6 +597,7 @@ void AudioController::setSettingsStore(SettingsStore *store)
     if (m_store)
         disconnect(m_store, nullptr, this, nullptr);
     m_store = store;
+    m_followPlayback = !m_store || m_store->boolean("audio.lockScrollOnCursor");
     loadBoxControls();
     if (m_store)
         connect(m_store, &SettingsStore::changed, this, [this](const QString &id) {
@@ -605,6 +606,10 @@ void AudioController::setSettingsStore(SettingsStore *store)
                 QStringLiteral("audio.drawSelectionBackground"), QStringLiteral("audio.drawVideoPosition"),
                 QStringLiteral("audio.drawKeyframes"),          QStringLiteral("audio.lineBoundariesThickness"),
                 QStringLiteral("audio.inactiveLinesDisplayMode")};
+            if (id == QStringLiteral("audio.lockScrollOnCursor")) {
+                m_followPlayback = m_store->boolean("audio.lockScrollOnCursor");
+                return;
+            }
             if (id == QStringLiteral("audio.spectrumCurve")) {
                 const int curve = std::clamp(static_cast<int>(m_store->integer("audio.spectrumCurve")), 0, 2);
                 if (curve != m_spectrumCurve) {
@@ -1015,7 +1020,7 @@ void AudioController::tick()
         return m_playTimer.stop();
     const bool wasPlaying = playing();
     const std::int64_t at = wasPlaying ? m_player->position() : 0;
-    const auto redrawn = m_playback->tick(m_view, m_scrollbarThickness);
+    const auto redrawn = m_playback->tick(m_view, m_scrollbarThickness, m_followPlayback);
     m_cursor = m_playback->cursorPainted() ? std::optional(m_playback->cursorX()) : std::nullopt;
     if (m_syncVideo && m_showVideoAt && playing())
         if (const auto *audio = m_box.audio(); audio && audio->sampleRate() > 0)

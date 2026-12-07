@@ -90,10 +90,10 @@ public:
     int lastEndMs() const { return m_lastEndMs; }
     bool timerRunning() const { return m_timer; }
 
-    // Every 16 ms while the timer runs. The view scrolls when the cursor
-    // comes within kEdge columns of an edge.
+    // Every 16 ms while the timer runs. When following, the view scrolls when
+    // the cursor comes within kEdge columns of an edge.
     enum class Redraw { None, Cursor, Image };
-    Redraw tick(AudioView &view, int scrollbarThickness);
+    Redraw tick(AudioView &view, int scrollbarThickness, bool follow = true);
     bool cursorPainted() const { return m_paint; }
     float cursorX() const { return m_x; }
     void hideCursor() { m_paint = false; }
