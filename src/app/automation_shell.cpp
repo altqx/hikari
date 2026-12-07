@@ -114,6 +114,16 @@ application::AutomationFolders folders(const AutomationShell::Paths &paths)
                                           windowsPaths());
 }
 
+QString megabytes(std::size_t bytes)
+{
+    return QLocale().toString(double(bytes) / (1 << 20), 'f', 1);
+}
+
+QString macroLimitMegabytes()
+{
+    return QLocale().toString(static_cast<int>(backends::helper::kMaxPayload >> 20));
+}
+
 QString sharedIncludes(const AutomationShell::Paths &paths)
 {
     QStringList dirs;
@@ -1101,6 +1111,10 @@ void AutomationShell::startChecks()
                 host->stopCheck();
         } else {
             c.pending = m_manager.check(script.path, snapshot, kMacroCheckBudget);
+            if (const auto *host = m_manager.host(script.path); !c.pending && host && host->refusedSize()) {
+                c.refusedSize = host->refusedSize();
+                c.done = true;
+            }
         }
         changed = true;
     }
@@ -1144,6 +1158,11 @@ QVariantMap AutomationShell::macroCheck(const QString &script, int ordinal) cons
         return {};
     if (it->second.pending)
         return {{QStringLiteral("note"), QCoreApplication::translate("HikariSub.Automation", "Checking…")}};
+    if (const auto size = it->second.refusedSize)
+        return {{QStringLiteral("reason"),
+                 QCoreApplication::translate("HikariSub.Automation",
+                                             "Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB")
+                     .arg(megabytes(*size), macroLimitMegabytes())}};
     const auto found = it->second.byOrdinal.find(ordinal);
     if (found == it->second.byOrdinal.end())
         return {};
@@ -1692,12 +1711,10 @@ bool AutomationShell::reportTooLarge(const Run &run)
     const auto *host = m_manager.host(run.active);
     if (!host || !host->refusedSize())
         return false;
-    const QLocale locale;
     m_lastMessage =
         QCoreApplication::translate("HikariSub.Automation",
                                     "“%1” can’t run on this document: it needs %2 MB, and a macro can use at most %3 MB.")
-            .arg(QString::fromStdString(run.macro), locale.toString(double(*host->refusedSize()) / (1 << 20), 'f', 1),
-                 locale.toString(static_cast<int>(backends::helper::kMaxPayload >> 20)));
+            .arg(QString::fromStdString(run.macro), megabytes(*host->refusedSize()), macroLimitMegabytes());
     emit notice(QStringLiteral("error"),
                 run.origin == RunOrigin::LastScript
                     ? QCoreApplication::translate("HikariSub.MainWindow", "Run the last loaded script")
