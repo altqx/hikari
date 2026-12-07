@@ -3,7 +3,7 @@
 #include "hikari/core/document_core.h"
 #include "hikari/core/line_groups.h"
 
-#include <absl/container/flat_hash_map.h>
+#include <absl/container/node_hash_map.h>
 #include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>
@@ -196,7 +196,7 @@ bool sameLineFields(const core::LineRecord &a, const core::LineRecord &b)
 
 struct EditSession::History {
     ::rust::Box<bridge::HistoryCore> core;
-    mutable std::unordered_map<std::uint64_t, core::Document> documents;
+    mutable absl::node_hash_map<std::uint64_t, core::Document> documents;
 
     const core::Document &at(std::size_t step) const
     {
@@ -223,7 +223,7 @@ struct EditSession::History {
 
     void prune()
     {
-        std::erase_if(documents, [&](const auto &entry) { return bridge::history_index_of(*core, entry.first) < 0; });
+        absl::erase_if(documents, [&](const auto &entry) { return bridge::history_index_of(*core, entry.first) < 0; });
         const std::uint64_t current = bridge::history_content(*core, bridge::history_cursor(*core));
         for (const auto &[content, document] : documents)
             if (content != current)
