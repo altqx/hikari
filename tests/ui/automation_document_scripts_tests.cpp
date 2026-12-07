@@ -61,6 +61,15 @@ QByteArray assWith(const QByteArray &scripts)
                  "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Second\n";
 }
 
+QByteArray tooLargeForMacros(const QString &script)
+{
+    QByteArray bytes = assWith("|" + QDir::toNativeSeparators(script).toUtf8());
+    const QByteArray body(1000, 'x');
+    for (int i = 0; i < 70'000; ++i)
+        bytes += "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,," + body + "\n";
+    return bytes;
+}
+
 }
 
 class AutomationDocumentScriptsTests : public QObject {
@@ -316,11 +325,7 @@ private slots:
         const QString script = dir.filePath(QStringLiteral("big.lua"));
         writeFile(script, prefixScript("Big"));
         const QString path = dir.filePath(QStringLiteral("big.ass"));
-        QByteArray bytes = assWith("|" + QDir::toNativeSeparators(script).toUtf8());
-        const QByteArray body(1000, 'x');
-        for (int i = 0; i < 70'000; ++i)
-            bytes += "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,," + body + "\n";
-        writeFile(path, bytes);
+        writeFile(path, tooLargeForMacros(script));
         QVERIFY(app->openFile(path));
         QSignalSpy notices(&app->automation(), &app::AutomationShell::notice);
         const auto steps = session().historySize();
@@ -338,6 +343,29 @@ private slots:
         QCOMPARE(session().historySize(), steps);
         QVERIFY(!session().isReadOnly());
         QVERIFY(!app->automation().busy());
+    }
+
+    void aDocumentTooLargeForMacroChecksDisablesTheCheckedMacrosAndSaysWhy()
+    {
+        const QString script = dir.filePath(QStringLiteral("checked-big.lua"));
+        writeFile(script, "script_name = \"Checked big\"\n"
+                          "aegisub.register_macro(\"Checked\", \"\", function() end, function() return true end)\n");
+        const QString path = dir.filePath(QStringLiteral("checked-big.ass"));
+        writeFile(path, tooLargeForMacros(script));
+        QVERIFY(app->openFile(path));
+        app->automation().menuOpened();
+        QVERIFY(settled());
+        const auto scripts = app->automation().scripts();
+        const auto loaded = std::ranges::find(scripts, std::string("Checked big"), [](const auto &s) { return s.info.name; });
+        QVERIFY(loaded != scripts.end());
+        QCOMPARE(loaded->state, application::ScriptStatus::State::Ready);
+
+        app->automation().menuOpened();
+        const QVariantMap check = app->automation().macroCheck(QString::fromStdString(loaded->path), 0);
+        QVERIFY2(!check.contains(QStringLiteral("note")), "nothing is left checking");
+        const QString reason = check.value(QStringLiteral("reason")).toString();
+        QVERIFY2(reason.startsWith(QStringLiteral("Can’t run on this document: it needs ")), qPrintable(reason));
+        QVERIFY2(reason.endsWith(QStringLiteral(" MB, and a macro can use at most 64 MB")), qPrintable(reason));
     }
 
     void validationFailureIsReported()

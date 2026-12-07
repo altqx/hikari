@@ -1074,7 +1074,7 @@ TEST_F(VideoTest, AFailedPrepareIsNotRetriedUntilTheVideoLoadsAgain)
     EXPECT_TRUE(video.playerHasVideo());
 }
 
-TEST_F(VideoTest, AVideoThePlayerCannotDecodeFailsPlaybackAndEachPlayAfter)
+TEST_F(VideoTest, APlayWithoutAVideoFrameFailsAndTheNextPlayTriesAgain)
 {
     FakePlayer player;
     video.setGeneralPlayer(&player);
@@ -1090,15 +1090,21 @@ TEST_F(VideoTest, AVideoThePlayerCannotDecodeFailsPlaybackAndEachPlayAfter)
     EXPECT_EQ(video.playbackFailures(), 0u);
     player.noFrame();
     EXPECT_FALSE(video.playing());
-    EXPECT_TRUE(video.playerFailed());
+    EXPECT_FALSE(video.playerFailed());
     EXPECT_EQ(video.playbackFailures(), 1u);
     EXPECT_EQ(video.playerVideoCodec(), "AV1");
-    EXPECT_FALSE(video.play());
-    EXPECT_EQ(video.playbackFailures(), 2u);
-    EXPECT_EQ(player.calls, (std::vector<std::string>{"open /m/clip.webm", "seek 0"}));
     video.showFrame(1);
     source.answer();
     EXPECT_EQ(video.shownFrame(), 1);
+    ASSERT_TRUE(video.play());
+    player.noFrame();
+    EXPECT_EQ(video.playbackFailures(), 2u);
+    ASSERT_TRUE(video.play());
+    player.delivered();
+    EXPECT_TRUE(video.playing());
+    EXPECT_EQ(video.playbackFailures(), 2u);
+    EXPECT_EQ(player.calls,
+              (std::vector<std::string>{"open /m/clip.webm", "seek 0", "seek 40000", "seek 40000", "play"}));
 }
 
 TEST_F(VideoTest, AFailedOpenAtPlayIsCountedAndNotRetried)

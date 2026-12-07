@@ -77,6 +77,8 @@ struct FreshResult {
     std::vector<SpanResult> spans;
     std::string memoryEvent;
     Distribution residentMiB, peakResidentMiB, privateMiB;
+    // Samples taken inside one running process (W) rather than one fresh process each.
+    bool inProcess = false;
 };
 
 struct HostIdentity {

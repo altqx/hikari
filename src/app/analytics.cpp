@@ -227,7 +227,8 @@ bool exceptionConforms(const QJsonObject &e)
         mechanism.value(QStringLiteral("handled")) != QJsonValue(false) ||
         !(mechanism.value(QStringLiteral("type")) == QJsonValue(QStringLiteral("signal")) ||
           mechanism.value(QStringLiteral("type")) == QJsonValue(QStringLiteral("seh")) ||
-          mechanism.value(QStringLiteral("type")) == QJsonValue(QStringLiteral("watchdog"))))
+          mechanism.value(QStringLiteral("type")) == QJsonValue(QStringLiteral("watchdog")) ||
+          mechanism.value(QStringLiteral("type")) == QJsonValue(QStringLiteral("panic"))))
         return false;
     const QJsonObject stack = e.value(QStringLiteral("stacktrace")).toObject();
     if (stack.keys() != QStringList{QStringLiteral("frames"), QStringLiteral("type")} ||

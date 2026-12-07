@@ -417,7 +417,7 @@ hikari_add_qttest(hikari_ui_whats_new_tests SOURCES whats_new_tests.cpp LIBRARIE
 target_compile_definitions(hikari_ui_whats_new_tests PRIVATE
     HIKARI_GITHUB_RELEASES="${PROJECT_SOURCE_DIR}/tests/fixtures/github-releases/releases.json")
 add_executable(hikari_crash_probe crash_probe.cpp)
-target_link_libraries(hikari_crash_probe PRIVATE hikari_composition)
+target_link_libraries(hikari_crash_probe PRIVATE hikari_composition hikari_rust_headers)
 hikari_add_qttest(hikari_ui_analytics_tests SOURCES analytics_tests.cpp LIBRARIES hikari_composition)
 target_include_directories(hikari_ui_analytics_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 hikari_add_qttest(hikari_ui_discord_presence_tests OFFSCREEN_ONLY SOURCES discord_presence_tests.cpp LIBRARIES hikari_composition)

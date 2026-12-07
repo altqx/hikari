@@ -105,8 +105,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
-#include <unistd.h>
 #endif
 
 namespace hikari::app {
@@ -581,21 +579,6 @@ public:
         };
         emit m_app.findOpenReview(rows);
         emit m_app.findBusyChanged();
-    }
-    int processorCount() override
-    {
-        if (m_app.m_findProcessors > 0)
-            return m_app.m_findProcessors;
-#ifdef _WIN32
-        SYSTEM_INFO info{};
-        ::GetSystemInfo(&info);
-        return info.dwNumberOfProcessors > 0 ? static_cast<int>(info.dwNumberOfProcessors) : 4;
-#else
-        long processors = ::sysconf(_SC_NPROCESSORS_ONLN);
-        if (processors < 1)
-            processors = static_cast<long>(std::thread::hardware_concurrency());
-        return static_cast<int>(std::max<long>(1, processors));
-#endif
     }
 
 private:
@@ -1435,6 +1418,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         hooks.projectRoot = [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); };
         m_fontCatalogs = std::make_unique<FontCatalogsController>(*m_settings, std::filesystem::path(dir.toStdU16String()),
                                                                   std::move(hooks));
+        connect(m_fontCatalogs.get(), &FontCatalogsController::fontsChanged, this, &Application::glyphFontsChanged);
         setVideoFonts(std::nullopt);
     }
     applySubtitlesAt();
@@ -3025,9 +3009,16 @@ std::vector<application::FontLease> Application::attachedFontLeases(std::optiona
     return entry.leases;
 }
 
+void Application::glyphFontsChanged()
+{
+    if (m_glyphOutlines)
+        m_glyphOutlines->fontsChanged();
+}
+
 void Application::subtitleFontsChanged()
 {
     application::reloadSubtitleFonts();
+    glyphFontsChanged();
     if (!m_fontCatalogs)
         return;
     setVideoFonts(activeMedia().videoDocument);
@@ -8183,7 +8174,7 @@ QVariantMap Application::openSettingsDialog()
         for (const auto &symbol : application::availableDictionaries(folders)) {
             const QString name = qstr(symbol);
             lists.dictionarySymbols.push_back(name.toStdString());
-            lists.dictionaryNames.push_back(languageName(name).toStdString());
+            lists.dictionaryNames.push_back(dictionaryName(name).toStdString());
         }
         for (const auto &dictionary : m_pluginDictionaries) {
             const std::string symbol = qstr(dictionary.language).toStdString();
