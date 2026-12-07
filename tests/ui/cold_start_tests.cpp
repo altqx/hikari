@@ -579,9 +579,10 @@ private slots:
                                       QStringLiteral("Manage layouts"),
                                       QStringLiteral("-"),
                                       QStringLiteral("Lock layout")};
-        QCOMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("layoutSwitcherMenu"))), expected);
+        const QString rows = expected.join(QStringLiteral(" | "));
+        QCOMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("layoutSwitcherMenu"))).join(QStringLiteral(" | ")), rows);
         QVERIFY(QMetaObject::invokeMethod(window, "buildMenus"));
-        QTRY_COMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("viewLayoutMenu"))), expected);
+        QTRY_COMPARE(menuRows(window->findChild<QObject *>(QStringLiteral("viewLayoutMenu"))).join(QStringLiteral(" | ")), rows);
     }
 
     void menuRowsDrawOnTheirMenusFirstOpen()
