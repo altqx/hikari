@@ -1,6 +1,6 @@
 [package]
 name = "hikari-app-rs"
-description = "The one Rust library linked into hikarisub and the tests that link the app's libraries"
+description = "The one Rust static library: every binary that calls Rust links it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
