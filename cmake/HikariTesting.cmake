@@ -54,6 +54,7 @@ set(HIKARI_XVFB_SUITES
     hikari_ui_colour_picker_tests # the picker's pointer grab
     hikari_ui_automation_submenus_tests # submenus opened by hover
     hikari_ui_language_tests # History's Go showed only after showHistory returned on xcb (#1553)
+    hikari_ui_whats_new_tests # the threaded render loop crashed on rich text on Qt 6.12.0 (#1260)
     # The runners' controls: the xvfb runner still reports a failure.
     hikari_qttest_controls hikari_qttest_failing_control
     hikari_quicktest_controls hikari_quicktest_failing_control

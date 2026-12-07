@@ -13,7 +13,7 @@ hikari_module(hikari_plugin_protocol ALLOW hikari_helper_endpoint)
 
 add_library(hikari_backends STATIC module.cpp libass_renderer.cpp libass_log.h overlay_blend.cpp
     include/hikari/backends/overlay_blend.h helper_host.cpp ffms_indexed_source.cpp
-    audio_ring.cpp audio_output_engine.cpp portaudio_output.cpp lua_script_host.cpp qt_general_player.cpp
+    audio_ring.cpp audio_output_engine.cpp portaudio_output.cpp lua_script_host.cpp qt_general_player.cpp seek_frames.cpp
     video_frame_bgra.cpp include/hikari/backends/video_frame_bgra.h
     libass_font_service.cpp freetype_glyph_outlines.cpp include/hikari/backends/freetype_glyph_outlines.h line_audition.cpp include/hikari/backends/line_audition.h
     transport_coordinator.cpp include/hikari/backends/transport_coordinator.h
@@ -21,7 +21,7 @@ add_library(hikari_backends STATIC module.cpp libass_renderer.cpp libass_log.h o
     legacy_text_file.cpp include/hikari/backends/legacy_text_file.h
     lyrics_text.cpp include/hikari/backends/lyrics_text.h
     text_encoding.cpp include/hikari/backends/text_encoding.h
-    include/hikari/backends/lua_script_host.h include/hikari/backends/qt_general_player.h
+    include/hikari/backends/lua_script_host.h include/hikari/backends/qt_general_player.h include/hikari/backends/seek_frames.h
     include/hikari/backends/ffms_indexed_source.h
     ffms_matroska.cpp include/hikari/backends/ffms_matroska.h
     include/hikari/backends/helper_host.h

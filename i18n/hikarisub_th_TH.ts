@@ -2535,6 +2535,11 @@ Output device: %2</source>
         <translation>กำลังตรวจสอบ…</translation>
     </message>
     <message>
+        <source>Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB</source>
+        <extracomment>Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Can’t run on this selection</source>
         <translation>เรียกใช้กับส่วนที่เลือกนี้ไม่ได้</translation>
     </message>
@@ -7420,11 +7425,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>More themes…</source>
-        <translation>ธีมเพิ่มเติม…</translation>
+        <translation type="vanished">ธีมเพิ่มเติม…</translation>
     </message>
     <message>
         <source>Marketplace</source>
-        <translation>มาร์เก็ตเพลส</translation>
+        <translation type="vanished">มาร์เก็ตเพลส</translation>
     </message>
     <message>
         <source>Icons</source>

@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -188,4 +189,33 @@ TEST_F(WinPortTest, MissingDirectoryFails)
     port.startWrite(PermitId{1}, {key(dir / "missing" / "x.ass")}, bytesOf("x"));
     port.waitIdle();
     EXPECT_EQ(only(), WriteOutcome::Failed);
+}
+
+TEST_F(WinPortTest, ThousandWritesLeaveNoThreadHandlesBehind)
+{
+    std::condition_variable finished;
+    backends::WinFilePort port([&](PermitId p, WriteOutcome o) {
+        std::lock_guard lock(mutex);
+        reported.emplace_back(p, o);
+        finished.notify_one();
+    });
+    const std::string target = key(dir / "autosaved.ass");
+    std::uint64_t next = 1;
+    auto writeAndWait = [&](std::uint64_t count) {
+        for (const std::uint64_t last = next + count; next < last; ++next) {
+            port.startWrite(PermitId{next}, {target}, bytesOf("[Script Info]\n"));
+            std::unique_lock lock(mutex);
+            finished.wait(lock, [&] { return reported.size() == next; });
+        }
+    };
+    auto handles = [] {
+        DWORD count = 0;
+        ::GetProcessHandleCount(::GetCurrentProcess(), &count);
+        return static_cast<long>(count);
+    };
+    writeAndWait(20);
+    const long before = handles();
+    writeAndWait(1000);
+    EXPECT_LT(handles() - before, 100) << "handles kept after 1000 writes";
+    EXPECT_EQ(slurp(dir / "autosaved.ass"), "[Script Info]\n");
 }

@@ -12769,7 +12769,6 @@ ApplicationWindow {
         auto &settings = *application->settingsStore();
         settings.setValue(QStringLiteral("updater.autoCheck"), false);
         settings.setValue(QStringLiteral("updater.nextCheck"), QDateTime::currentSecsSinceEpoch() + 86400);
-        application->updates().reload();
         auto &whatsNew = application->whatsNew();
         whatsNew.start();
         hikari::test::desktop::clear();
@@ -17046,7 +17045,6 @@ private slots:
         };
         const auto before = snapshot();
         application->setReplaceBackupFolder(backup.path());
-        application->setFindProcessorCount(64);
         QStringList questions;
         application->setFindQuestionHandler([&](int, const QString &text) {
             questions << text;
@@ -24037,6 +24035,86 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
+    void settingsContentsRowsKeepTheirPlaceOnHoverAndSelection()
+    {
+        QStyleHints *hints = QGuiApplication::styleHints();
+        const bool hoverHint = hints->useHoverEffects();
+        auto restoreHover = qScopeGuard([&] { hints->setUseHoverEffects(hoverHint); });
+        hints->setUseHoverEffects(true);
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *dialog = openSettings();
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        auto *window = qobject_cast<QQuickWindow *>(dialog);
+        QVERIFY(window);
+        showSettingsPage("general");
+        QVERIFY(QMetaObject::invokeMethod(dialog, "unfold", Q_ARG(QVariant, QStringLiteral("ai"))));
+        auto *tree = dialogItem("settingsDialog", "settingsPages");
+        QVERIFY(tree);
+        const auto rows = [&] {
+            QList<QQuickItem *> out;
+            auto *content = tree->property("contentItem").value<QQuickItem *>();
+            for (QQuickItem *row : content->childItems()) {
+                const QString name = row->objectName();
+                if (row->isVisible() && (name.startsWith(QLatin1String("settingsPage_")) || name.startsWith(QLatin1String("settingsSection_"))))
+                    out << row;
+            }
+            std::ranges::sort(out, {}, [](QQuickItem *r) { return r->y(); });
+            return out;
+        };
+        const auto geometry = [&] {
+            auto *content = tree->property("contentItem").value<QQuickItem *>();
+            const auto inContent = [&](QQuickItem *item) { return item->mapRectToItem(content, QRectF(0, 0, item->width(), item->height())); };
+            QList<QRectF> out;
+            for (QQuickItem *row : rows()) {
+                out << inContent(row) << inContent(row->property("background").value<QQuickItem *>())
+                    << inContent(findItem(row, QStringLiteral("settingsNodeLabel")));
+            }
+            return out;
+        };
+        const auto labelX = [&](const char *name) {
+            auto *row = dialogItem("settingsDialog", name);
+            return row ? findItem(row, QStringLiteral("settingsNodeLabel"))->mapToScene(QPointF(0, 0)).x() : -1.0;
+        };
+        QTRY_VERIFY(dialogItem("settingsDialog", "settingsSection_ai.aiFeatures"));
+        auto *sidebar = tree->parentItem();
+        const qreal sidebarLeft = sidebar->mapToScene(QPointF(0, 0)).x();
+        const qreal sidebarRight = sidebarLeft + sidebar->width();
+        QVERIFY(labelX("settingsSection_ai.aiFeatures") >= labelX("settingsPage_ai") + 12 - 0.5);
+        for (QQuickItem *row : rows()) {
+            auto *background = row->property("background").value<QQuickItem *>();
+            QCOMPARE(background->size(), row->size());
+            const QRectF at = row->mapRectToScene(QRectF(0, 0, row->width(), row->height()));
+            QVERIFY2(at.left() >= sidebarLeft + 8 - 0.5 && at.right() <= sidebarRight - 8 + 0.5, qPrintable(row->objectName()));
+            QVERIFY2(row->property("leftPadding").toReal() >= 8, qPrintable(row->objectName()));
+        }
+        for (const char *code : {"light", "dark", "highContrastBlack", "highContrastWhite"}) {
+            settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
+            QTest::mouseMove(window, QPoint(window->width() - 4, window->height() - 4));
+            QTest::qWait(50);
+            const QList<QRectF> before = geometry();
+            QVERIFY(!before.isEmpty());
+            const QRectF viewport = tree->mapRectToScene(QRectF(0, 0, tree->width(), tree->height()));
+            for (QQuickItem *row : rows()) {
+                const QString name = row->objectName();
+                if (!viewport.contains(row->mapRectToScene(QRectF(0, 0, row->width(), row->height()))))
+                    continue;
+                QTest::mouseMove(window, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+                QTRY_VERIFY2(row->property("hovered").toBool(), qPrintable(name));
+                QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + name));
+            }
+            for (const char *node : {"ai.aiFeatures", "ai", "general"}) {
+                QVERIFY(QMetaObject::invokeMethod(dialog, "showNode", Q_ARG(QVariant, QString::fromLatin1(node))));
+                QTRY_COMPARE(dialog->property("currentNode").toString(), QString::fromLatin1(node));
+                QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + QLatin1String(node)));
+            }
+        }
+        QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
     void settingsAskAgainBringsBackHiddenQuestions()
     {
         auto &settings = *application->settingsStore();
@@ -25823,7 +25901,19 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(setupItem("gettingStartedSummary_look"), "click"));
         QCOMPARE(setupPage(), QStringLiteral("look"));
         QCOMPARE(setupItem("gettingStartedIcons")->property("currentValue").toString(), QStringLiteral("hikarisub"));
-        QVERIFY(setupItem("gettingStartedMoreThemes"));
+        QVERIFY(!setupItem("gettingStartedMoreThemes"));
+        QVERIFY(!setupItem("gettingStartedPluginThemesLabel")->isVisible());
+        QVERIFY(!setupItem("gettingStartedPluginThemes")->isVisible());
+        {
+            const QString dawn = QStringLiteral("plugin:com.example.looks/dawn");
+            auto gone = qScopeGuard([&] { ui::theme::uninstall(dawn); });
+            ui::theme::install({dawn, QStringLiteral("Dawn"), QStringLiteral("Looks"), ui::theme::find(QStringLiteral("light"))->file});
+            const QByteArray card = "gettingStartedPluginTheme_" + dawn.toUtf8();
+            QTRY_VERIFY(setupItem(card.constData()) && setupItem(card.constData())->isVisible());
+            QVERIFY(setupItem("gettingStartedPluginThemesLabel")->isVisible());
+            QVERIFY(setupItem("gettingStartedPluginThemes")->isVisible());
+        }
+        QTRY_VERIFY(!setupItem("gettingStartedPluginThemes")->isVisible());
         auto *dialog = qobject_cast<QQuickWindow *>(gettingStarted());
         auto *look = setupItem("gettingStartedLook");
         for (const QSize size : {QSize(860, 600), QSize(dialog->minimumWidth(), dialog->minimumHeight())}) {
@@ -26047,10 +26137,10 @@ private slots:
         a.settingsStore()->set("editor.dictionaryLanguage", QStringLiteral("pl_PL"));
         const std::filesystem::path folder(own.filePath(QStringLiteral("Dictionary")).toStdU16String());
         const std::map<std::u16string, QString> language{
-            {u"en_US", QStringLiteral("English")},
-            {u"pl_PL", QStringLiteral("Polski")},
-            {u"ko_KR", QString::fromUtf8("\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4")},
-            {u"ta_IN", QString::fromUtf8("\xE0\xAE\xA4\xE0\xAE\xAE\xE0\xAE\xBF\xE0\xAE\xB4\xE0\xAF\x8D")}};
+            {u"en_US", QStringLiteral("English (US)")},
+            {u"pl_PL", QStringLiteral("Polski (PL)")},
+            {u"ko_KR", QString::fromUtf8("\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 (KR)")},
+            {u"ta_IN", QString::fromUtf8("\xE0\xAE\xA4\xE0\xAE\xAE\xE0\xAE\xBF\xE0\xAE\xB4\xE0\xAF\x8D (IN)")}};
         const auto expected = [&] {
             QStringList names;
             for (const auto &symbol : application::availableDictionaries(folder))
@@ -26066,9 +26156,9 @@ private slots:
         const auto again = a.openSettingsDialog();
         const QStringList shown = again.value(QStringLiteral("dictionaries")).toStringList();
         QCOMPARE(shown, expected());
-        if (shown.contains(QStringLiteral("Polski")))
-            QCOMPARE(again.value(QStringLiteral("values")).toMap().value(QStringLiteral("editor.dictionaryLanguage")).toInt(),
-                     shown.indexOf(QStringLiteral("Polski")));
+        QVERIFY(shown.contains(QStringLiteral("Polski (PL)")));
+        QCOMPARE(again.value(QStringLiteral("values")).toMap().value(QStringLiteral("editor.dictionaryLanguage")).toInt(),
+                 shown.indexOf(QStringLiteral("Polski (PL)")));
 #ifndef _WIN32
         std::vector<std::u16string> readdirDic, readdirAff;
         if (DIR *d = ::opendir(folder.c_str())) {
@@ -32932,8 +33022,7 @@ private slots:
         }
         QTRY_VERIFY(!visualItem("visualToolBar")->isVisible());
         QVERIFY(visualItem("visualPointerReadout")->isVisible());
-        QVERIFY(visualItem("visualOption_copyPosition")->isVisible());
-        QVERIFY(!visualItem("visualOption_copyPosition")->isEnabled());
+        QVERIFY(!visualItem("visualOption_copyPosition"));
         {
             const auto middle = [](QQuickItem *i) { return i->mapToScene(QPointF(0, i->height() / 2)).y(); };
             QTRY_VERIFY2(std::abs(middle(visualItem("visualPointerReadout")) - middle(item("videoTimes"))) < 4,
@@ -33002,13 +33091,17 @@ private slots:
         QCOMPARE(visualItem("visualValue_x")->property("text").toString(), QString::number(sx));
         QCOMPARE(visualItem("visualValue_y")->property("text").toString(), QString::number(sy));
         QGuiApplication::clipboard()->clear();
-        auto *copyButton = visualItem("visualOption_copyPosition");
-        QTRY_VERIFY(copyButton->isEnabled());
-        QCOMPARE(copyButton->property("iconRole").toString(), QStringLiteral("copy-position"));
-        QCOMPARE(copyButton->property("text").toString(), QStringLiteral("Copy video position"));
-        QTest::mouseClick(window, Qt::LeftButton, {},
-                          copyButton->mapToScene(QPointF(copyButton->width() / 2, copyButton->height() / 2)).toPoint());
+        QVERIFY(!visualItem("visualOption_copyPosition"));
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, k);
+        QObject *videoMenu = named("videoContextMenu");
+        QTRY_VERIFY(videoMenu->property("opened").toBool());
+        QObject *copyItem = named("videoMenuCopyCoords");
+        QCOMPARE(copyItem->property("iconRole").toString(), QStringLiteral("copy-position"));
+        QCOMPARE(copyItem->property("text").toString(), QStringLiteral("Copy video position"));
+        QVERIFY(QMetaObject::invokeMethod(copyItem, "triggered"));
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), copied);
+        QMetaObject::invokeMethod(videoMenu, "close");
+        QTRY_VERIFY(!videoMenu->property("opened").toBool());
         QCOMPARE(visualItem("visualValue_x")->property("text").toString(), QString::number(sx));
         const float legacyX = float(view.scriptWidth()) / float(view.clientWidth() - 1);
         const float legacyY = float(view.scriptHeight()) / float(view.clientHeight() - view.panelHeight() - 1);
@@ -34672,12 +34765,10 @@ private slots:
         const auto &view = tools.videoView();
         const auto thirdText = [&] { return text(session->document().lines()[2]); };
 
-        QVERIFY(visualItem("visualOption_copyPosition"));
         QVERIFY(!visualItem("visualOption_rectangle"));
         QVERIFY(QMetaObject::invokeMethod(visualItem("visualTool3"), "click"));
         QCOMPARE(tools.activeFamily(), 3);
         QTRY_VERIFY(visualItem("visualOption_rectangle") && visualItem("visualOption_rectangle")->isVisible());
-        QTRY_VERIFY(!visualItem("visualOption_copyPosition"));
         settleVisualBar();
         const char *names[] = {"rectangle", "scaleX", "aspectRatio", "scaleY", "originalRectangle", "changeAll",
                                "preserveProportions"};
@@ -34908,7 +34999,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(visualItem("visualTool5"), "click"));
         QCOMPARE(tools.activeFamily(), 0);
         QTRY_VERIFY(!option("changeAll"));
-        QVERIFY(option("copyPosition"));
+        QVERIFY(tools.options().isEmpty());
     }
 
     void visualInspectorBarValues()
@@ -37588,7 +37679,7 @@ private slots:
             application->selectLine(lines[2]->id.value);
             tools.selectFamily(0);
             QTest::mouseMove(window, videoPoint(tools.videoRect().center() + QPointF(20, -10)));
-            QTRY_VERIFY(visualItem("visualOption_copyPosition") && visualItem("visualOption_copyPosition")->isEnabled());
+            QTRY_VERIFY(visualItem("visualValue_x") && !visualItem("visualValue_x")->property("text").toString().isEmpty());
             shoot(QStringLiteral("vt1-crosshair") + suffix);
             QTest::mouseMove(window, QPoint(1, 1));
             session->setSelection({lines[2]->id, {lines[1]->id, lines[2]->id}, lines[2]->id, {}});

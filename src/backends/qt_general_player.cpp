@@ -1,4 +1,5 @@
 #include "hikari/backends/qt_general_player.h"
+#include "hikari/backends/seek_frames.h"
 
 #include <QAudioDevice>
 #include <QAudioOutput>
@@ -61,10 +62,9 @@ std::vector<PlayerTrack> tracksOf(const QList<QMediaMetaData> &list, bool video)
 
 constexpr std::chrono::milliseconds kSeekFallback{3000};
 
-bool nearSeek(const QVideoFrame &frame, std::int64_t requestedUs)
+SeekFrame seekFrame(const QVideoFrame &frame)
 {
-    const qint64 duration = frame.endTime() > frame.startTime() ? frame.endTime() - frame.startTime() : 100'000;
-    return std::abs(frame.startTime() - requestedUs) <= duration + 1000;
+    return {frame.startTime(), frame.endTime() > frame.startTime() ? frame.endTime() - frame.startTime() : 100'000};
 }
 
 }
@@ -217,6 +217,8 @@ void QtGeneralPlayer::open(const std::string &path, Opened done)
     ++m_epoch;
     m_clock = {};
     m_mediaFrames = 0;
+    m_lastFrameUs.reset();
+    m_awaitingOpeningFrame = false;
     if (auto previous = std::exchange(m_pendingOpen, nullptr))
         previous(std::unexpected(PlayerError::Stale));
     forgetSeek();
@@ -281,10 +283,27 @@ void QtGeneralPlayer::seek(std::int64_t us, Seeked done)
     forgetSeek();
     ++m_epoch;
     m_clock.valid = false;
-    m_pendingSeek = PendingSeek{m_generation, us, std::move(done)};
-    m_seekFallback.start();
+    m_pendingSeek = PendingSeek{m_generation, us, m_lastFrameUs, std::move(done)};
     if (m_mediaFrames == 0)
-        m_frameDeadline.start();
+        return awaitOpeningFrame();
+    startSeek(us);
+}
+
+// Qt shows a paused seek's frame only after decoding its whole GOP, which on a slow CPU outlasts the deadline (#1670).
+void QtGeneralPlayer::awaitOpeningFrame()
+{
+    m_frameDeadline.start();
+    if (std::exchange(m_awaitingOpeningFrame, true))
+        return;
+    QMediaPlayer &player = m_engine->player;
+    if (player.playbackState() == QMediaPlayer::StoppedState)
+        player.pause();
+}
+
+void QtGeneralPlayer::startSeek(std::int64_t us)
+{
+    QMediaPlayer &player = m_engine->player;
+    m_seekFallback.start();
     dropWaitingFrame();
     const bool stopped = player.playbackState() == QMediaPlayer::StoppedState;
     player.setPosition(us / 1000); // QMediaPlayer positions are milliseconds
@@ -308,8 +327,14 @@ void QtGeneralPlayer::onFrame(const QVideoFrame &frame)
         return;
     ++m_mediaFrames;
     m_frameDeadline.stop();
+    const bool answers = m_pendingSeek && frame.startTime() >= 0
+        && answersSeek(seekFrame(frame), m_pendingSeek->requestedUs, m_pendingSeek->previousUs);
+    if (frame.startTime() >= 0)
+        m_lastFrameUs = frame.startTime();
+    if (std::exchange(m_awaitingOpeningFrame, false) && m_pendingSeek && !answers)
+        return startSeek(m_pendingSeek->requestedUs);
     // Qt still hands over frames decoded before a setPosition.
-    if (m_pendingSeek && frame.startTime() >= 0 && !nearSeek(frame, m_pendingSeek->requestedUs)) {
+    if (m_pendingSeek && frame.startTime() >= 0 && !answers) {
         m_heldBack = frame;
         return;
     }
@@ -360,6 +385,7 @@ void QtGeneralPlayer::stop()
 {
     if (m_engine)
         m_engine->player.stop();
+    m_awaitingOpeningFrame = false;
     forgetSeek();
 }
 

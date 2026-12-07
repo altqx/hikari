@@ -1,4 +1,5 @@
 #include "hikari/application/font_families.h"
+#include "hikari/backends/freetype_glyph_outlines.h"
 #include "hikari/backends/libass_font_service.h"
 
 #include <QCryptographicHash>
@@ -9,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +18,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <thread>
 
@@ -667,7 +670,88 @@ TEST(FontPickerFacesFontconfig, RefreshReadsTheInstalledFontsAgain)
     EXPECT_FALSE(listed());
 }
 
+TEST(TextOutlinesFontconfig, AFontInstalledAfterAConversionIsUsedOnceFontsChange)
+{
+    InstalledFont font(HIKARI_FONT_REFRESH_SOURCE, "refresh.ttf", "HikariProbeRefresh");
+    const hikari::application::shape::GlyphStyle style{.family = "HikariProbeRefresh", .size = 40};
+    LibassFontService service;
+    hikari::backends::FreetypeGlyphOutlines outlines(service);
+    const auto before = outlines.outline(style, "A");
+    ASSERT_TRUE(before);
+    font.install();
+    hikari::backends::FreetypeGlyphOutlines fresh(service);
+    const auto wanted = fresh.outline(style, "A");
+    outlines.fontsChanged();
+    const auto after = outlines.outline(style, "A");
+    font.remove();
+    ASSERT_TRUE(wanted);
+    ASSERT_TRUE(after);
+    EXPECT_NE(wanted->drawing, before->drawing) << "the substitute and the installed font draw alike";
+    EXPECT_EQ(after->drawing, wanted->drawing);
+    EXPECT_EQ(after->width, wanted->width);
+}
+
 #endif
+
+namespace {
+
+class FamiliesFromFiles final : public FontServicePort {
+public:
+    std::map<std::string, std::string> files;
+    std::expected<FontReport, FontError> resolve(const FontEnvironment &,
+                                                 const std::vector<FontRequest> &requests) override
+    {
+        FontReport report;
+        for (const auto &request : requests) {
+            ResolvedFace face;
+            face.path = files.at(request.family);
+            report.faces.push_back(face);
+            RequestReport r;
+            r.request = request;
+            r.faces = {report.faces.size() - 1};
+            report.requests.push_back(r);
+        }
+        return report;
+    }
+    std::vector<SystemFace> systemFaces() override { return {}; }
+    std::expected<FontCollection, FontError> collect(const std::vector<std::byte> &, const FontEnvironment &,
+                                                     const std::atomic<bool> *) override
+    {
+        return std::unexpected(FontError::RendererUnavailable);
+    }
+    std::expected<ReimportCheck, FontError> verifyReimport(const std::vector<std::byte> &, const FontCollection &,
+                                                           const std::string &) override
+    {
+        return std::unexpected(FontError::RendererUnavailable);
+    }
+};
+
+}
+
+TEST(TextOutlines, OpenFacesStayBoundedAcrossManyFamilies)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() /
+                         ("hikari-outline-faces-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    FamiliesFromFiles service;
+    for (int i = 0; i < 100; ++i) {
+        const fs::path copy = dir / ("family-" + std::to_string(i) + ".ttf");
+        fs::copy_file(fixture("base.ttf"), copy, fs::copy_options::overwrite_existing);
+        service.files["Family " + std::to_string(i)] = copy.string();
+    }
+    hikari::backends::FreetypeGlyphOutlines outlines(service);
+    std::size_t most = 0;
+    for (int i = 0; i < 100; ++i) {
+        ASSERT_TRUE(outlines.outline({.family = "Family " + std::to_string(i), .size = 40}, "A"));
+        most = std::max(most, outlines.openFaces());
+    }
+    EXPECT_LE(most, 32u);
+    EXPECT_TRUE(outlines.outline({.family = "Family 0", .size = 40}, "A"));
+    outlines.fontsChanged();
+    EXPECT_EQ(outlines.openFaces(), 0u);
+    fs::remove_all(dir);
+}
 
 #ifdef _WIN32
 

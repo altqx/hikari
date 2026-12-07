@@ -12,6 +12,10 @@ on:
       - vcpkg.json
       - vcpkg-configuration.json
       - cmake/**
+      - rust-toolchain.toml
+      - rust/**
+      - Thirdparty/corrosion/**
+      - tools/rust/**
       - ports/**
       - triplets/**
       - src/**
@@ -76,7 +80,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          submodules: false
+          submodules: true
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
 
       - name: Floor prerequisites
         run: |
@@ -85,6 +99,8 @@ jobs:
           # MUST KILL: lld is installed here, not in almalinux9.sh, because that script keys the floor vcpkg cache.
           dnf -y -q install lld > /dev/null
           ld.lld --version
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
           mkdir -p out/evidence
           rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' | sort > out/evidence/floor-packages.tsv
 
@@ -200,6 +216,18 @@ jobs:
           cat out/evidence/crash/crash-record.txt
           python3 tools/crash/symbolize.py "$record" --symbols "$S" | tee out/evidence/crash/symbolized.txt
           grep -q crashForTest out/evidence/crash/symbolized.txt
+          rm -f "$record"
+          rc=0
+          env HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" XDG_DATA_HOME="$home/data" \
+            HIKARISUB_CRASH_TEST=rust-panic QT_QPA_PLATFORM=offscreen \
+            "$B/package-stage/tree/hikarisub" 2> out/evidence/crash/rust-stderr.txt || rc=$?
+          echo "exit $rc"
+          record=$(sed -n 's/^HIKARISUB_CRASH_TEST=rust-panic: record at //p' out/evidence/crash/rust-stderr.txt)
+          test -n "$record" && test -f "$record" || { cat out/evidence/crash/rust-stderr.txt; echo "no Rust panic record" >&2; exit 1; }
+          cp "$record" out/evidence/crash/rust-panic-record.txt
+          grep -qx 'mechanism panic' "$record"
+          python3 tools/crash/symbolize.py "$record" --symbols "$S" | tee out/evidence/crash/rust-symbolized.txt
+          grep -q panic_outside_guard out/evidence/crash/rust-symbolized.txt
 
       - name: Asset names (spec 2.1)
         env:

@@ -13,6 +13,12 @@ on:
       - cmake/locks/**
       - cmake/HikariDependencies.cmake
       - cmake/HikariTesting.cmake
+      - rust-toolchain.toml
+      - rust/**
+      - cmake/HikariRust.cmake
+      - Thirdparty/corrosion/**
+      - tests/rust/**
+      - tools/rust/**
       - cmake/quicktest_main.cpp
       - ports/**
       - triplets/**
@@ -56,7 +62,7 @@ jobs:
                 which file perl
                 mesa-libGL-devel mesa-libEGL libxkbcommon libxkbcommon-devel libxkbcommon-x11 wayland-devel fontconfig dbus-libs dbus-daemon libsecret-devel
                 xcb-util-cursor xcb-util-wm xcb-util-keysyms xcb-util-renderutil xcb-util-image
-                pulseaudio-libs libX11 libXrandr libXext libdrm bzip2-libs zlib-ng-compat)
+                pulseaudio-libs libva libX11 libXrandr libXext libdrm bzip2-libs zlib-ng-compat)
           dnf -y -q install "${pkgs[@]}"
           mkdir -p /tmp/evidence
           rpm -q --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' "${pkgs[@]}" > /tmp/evidence/host-packages.tsv
@@ -66,7 +72,24 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          submodules: false
+          submodules: true
+
+      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          set -eu
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          "$rust_bin/rustc" --version >> /tmp/evidence/host.txt
 
       - name: Provision Qt and vcpkg (only step with the secret)
         env:

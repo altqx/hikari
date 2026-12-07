@@ -123,12 +123,12 @@ A failure in any of them reopens the build decision rather than substituting ano
 [B1](https://github.com/altqx/hikari/issues/67) promoted the proven slices into the `qt` root. Linux is first; Windows follows on a Windows host (B2-W).
 
 - **Entry:** `cmake --workflow --preset ubuntu-x64-release` (or `-verify` to add tests, `fedora-x64-*` on Fedora). The root `CMakeLists.txt` includes `cmake/provision/Provision.cmake` before `project()`. That include checks the declared host tools, then verifies or acquires the Qt mirror, installs Qt from it, provisions the pinned vcpkg checkout and tool, and sets the toolchain.
-- **Locks:** [`cmake/locks/qt-linux.lock.json`](../cmake/locks/qt-linux.lock.json) (the lock proven in CI) and [`cmake/locks/vcpkg.lock.json`](../cmake/locks/vcpkg.lock.json). `tools/qt-lock/make-lock.py` regenerates Qt locks. [`cmake/locks/qt-windows.lock.json`](../cmake/locks/qt-windows.lock.json) (B2-W) locks `win64_msvc2022_64` with the same add-ons. The current numbers and releases are in [Qt 6.12.0](#qt-6120-and-the-611-rollback-kit-2026-10-30).
+- **Locks:** [`cmake/locks/qt-linux.lock.json`](../cmake/locks/qt-linux.lock.json) (the lock proven in CI) and [`cmake/locks/vcpkg.lock.json`](../cmake/locks/vcpkg.lock.json). `tools/qt-lock/make-lock.py` regenerates Qt locks. [`cmake/locks/qt-windows.lock.json`](../cmake/locks/qt-windows.lock.json) (B2-W) locks `win64_msvc2022_64` with the same add-ons. The current numbers and releases are in [Qt 6.12.1](#qt-6121-2026-12-05).
 - **Dependencies:** the root [`vcpkg.json`](../vcpkg.json) pins FFmpeg 7.1.2#5 (avcodec, avformat, swresample, swscale, dav1d for AV1 and zlib for compressed Matroska tracks), the owned `ports/libass` (the altqx/libass fork, see [libass fork](#libass-fork)) and the owned `ports/hikari-ffms2`, with release-only static `triplets/`. Qt never enters the vcpkg graph. `cmake/HikariDependencies.cmake` fails if `Qt6_DIR` is outside the provisioned prefix, and links libass through static pkg-config, only from the vcpkg installation and only when `ass.h` has the fork's feature macros.
 - **SDK state:** `out/sdk` holds the Qt mirror, the Qt installation (stamped with the lock digest), the metadata cache and the vcpkg checkout. It is shared by presets, ignored, and reconstructible. A Qt installation from a different lock stops the configure instead of being reused.
 - **Authentication:** with `QT_INSTALLER_JWT_TOKEN` set, the installer runs under a private HOME (on Windows also a private `APPDATA` and `LOCALAPPDATA`, where it keeps its account file) that is deleted afterwards. Without it, the installer uses the developer's existing Qt Account login. The owner authorized local and CI installs under the locked license set on 2026-09-29.
 - **Isolation in CI:** `cmake --workflow --preset provision` is the only step given the secret. The credential-free `*-verify` workflow then reuses the stamped installation.
-- **Linux host tools** (checked up front): git, ninja, a C/C++ compiler, LLD (`ld.lld`, the linker for our own targets; `-DCMAKE_LINKER_TYPE=BFD` switches back to GNU ld), make, pkg-config, autoconf, autoconf-archive, automake, libtool, nasm, python3, curl, tar, zip and unzip, plus the ALSA development files (PortAudio's host API links the system ALSA library) and the PulseAudio client library `libpulse.so.0`, which the official Qt Multimedia build links. At run time its FFmpeg plugin also loads X11, Xrandr, Xext, libdrm, bzip2 and zlib; both Linux workflows install them.
+- **Linux host tools** (checked up front): git, ninja, a C/C++ compiler, LLD (`ld.lld`, the linker for our own targets; `-DCMAKE_LINKER_TYPE=BFD` switches back to GNU ld), make, pkg-config, autoconf, autoconf-archive, automake, libtool, nasm, python3, curl, tar, zip and unzip, plus the ALSA development files (PortAudio's host API links the system ALSA library) and the PulseAudio client library `libpulse.so.0` and, since Qt 6.12.1, VA-API's `libva.so.2` and `libva-drm.so.2`, which the official Qt Multimedia build links. At run time its FFmpeg plugin also loads X11, Xrandr, Xext, libdrm, bzip2 and zlib; both Linux workflows install them.
 
 Failure behavior exercised locally: a corrupted or stray Qt mirror object and a vcpkg checkout at another commit each stop the configure with the path named; a tampered vcpkg tool is replaced by the verified download. The wx Linux root build moved to `cmake/linux-compat/LegacyWxLinux.CMakeLists.txt` as reference.
 
@@ -154,6 +154,16 @@ Payload retention was left open here; the move to 6.12.0 settled it (next sectio
 - **Rollback kit (owner decision 2):** the 6.11.2 payloads are retained as well. [`qt-payloads-linux-6.11.2-20261030`](https://github.com/altqx/hikari/releases/tag/qt-payloads-linux-6.11.2-20261030) and [`qt-payloads-windows-6.11.2-20261030`](https://github.com/altqx/hikari/releases/tag/qt-payloads-windows-6.11.2-20261030) hold every payload archive and SHA-1 sidecar of the 6.11.2 locks (116 files each). `cmake/locks/rollback/qt-<platform>-6.11.2.lock.json` is the 6.11.2 lock with a `retained_url` on every object, so the kit no longer depends on download.qt.io. The 6.11.2 metadata releases stay.
 - **To roll back:** revert M0, then copy `cmake/locks/rollback/qt-<platform>-6.11.2.lock.json` from M0's merge over `cmake/locks/qt-<platform>.lock.json`. An existing 6.11.2 installation keeps its stamp, because the requested packages and payload digests are the same.
 - **Shared SDKs:** acquisition prunes mirror files its lock does not list. A 6.11 tree and a 6.12 tree that share one `out/sdk` therefore refetch each other's mirror on every configure; give them separate SDK folders (`-DHIKARI_SDK_DIR`).
+
+## Qt 6.12.1 (2026-12-05)
+
+[#1674](https://github.com/altqx/hikari/issues/1674) moved the build to the Qt 6.12.1 patch release (owner Q1098). It fixes QTBUG-151670, the 6.12.0 render-thread crash on updated rich text ([#1260](https://github.com/altqx/hikari/issues/1260)), so the scene-graph thresholds #1265 set are gone.
+
+- **Locks:** regenerated with `make-lock.py --previous`. The requested packages, the selected closure, the license texts and the installer are unchanged. Linux: 149 objects, 442 MB. Windows: 147 objects, 528 MB; Qt 6.12.1 no longer ships `d3dcompiler_47-x64.7z` in `win64_msvc2022_64`. `windeployqt` still deploys `d3dcompiler_47.dll`, taken from the Windows SDK, so the Windows payload keeps the same 1766 files.
+- **sdktool** is 21.0.0 in both locks and still on download.qt.io, so no payload is retained yet.
+- **Retained metadata:** [`qt-metadata-linux-6.12.1-20261205`](https://github.com/altqx/hikari/releases/tag/qt-metadata-linux-6.12.1-20261205) and [`qt-metadata-windows-6.12.1-20261205`](https://github.com/altqx/hikari/releases/tag/qt-metadata-windows-6.12.1-20261205), 18 files each.
+- **Crash symbols:** `tools/crash/qt-symbols.lock.json` names the 6.12.1 debug archives, each checked against Qt's SHA-1 sidecar.
+- **Shared SDKs:** a 6.12.1 tree uses its own SDK folder (`hikari-sdk-6121` on the development hosts), as the 6.11/6.12 split did.
 
 ## QML hot reload (M1, 2026-10-30)
 
@@ -237,6 +247,60 @@ Without the two `--no-compile-autoload-*` flags, a `.env` or `bunfig.toml` in th
 - `-DHIKARI_AI_LOCAL_SIDECAR=ON` makes the app run that build's runtime and bundle instead of downloading one, with no update checks. Packages leave it off.
 - `tools/release/build-ai-sidecar.sh <version> <out>` makes the release assets ([distribution](distribution.md#the-ai-sidecar)) and runs `tools/startup.ts`, the startup check.
 - `bun tools/compat.ts --runtime <runtime> --bundle <bundle> --app <name>=<api.json>...` runs `initialize` against each app's API reference.
+
+## Rust (#1690, 2026-12-05)
+
+New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/1311), Q1070–Q1084). The workspace is `rust/`, and CMake builds it with cargo.
+
+**The toolchain (Q1074).**
+- `rust-toolchain.toml` pins stable **1.100.1**, edition 2024, with rustfmt, clippy and the x86-64 and arm64 targets for Linux and Windows. The pin moves at most once per beta.
+- `rust/fuzz/rust-toolchain.toml` pins **nightly-2026-12-01**. Only `cargo fuzz` uses it.
+- rustup is a host prerequisite, like the compiler. `tools/rust/install-rustup.sh` (`.ps1` on Windows) installs rustup 1.29.3 from its pinned `rustup-init` when none is there, then installs the channel, profile, components and targets that `rust-toolchain.toml` names. A rustup that is already there, such as a distro package, is used as it is. It prints rustup's folder, for PATH. The CI jobs, the floor build and Winix's `provision` task run it.
+- Configure stops when rustup or the pinned toolchain is missing. It never installs one. CMake uses that toolchain's own `cargo` and `rustc`, not the rustup proxies.
+
+**The workspace.**
+
+| Folder | Holds | `unsafe` |
+|---|---|---|
+| `rust/crates/` | Logic crates, Qt-free | Forbidden: each root has `#![forbid(unsafe_code)]` |
+| `rust/bridges/` | The cxx seams to C++ (`cxx-build` in `build.rs`) | Allowed, with a `// SAFETY:` comment on each block (Q780) |
+| `rust/staticlibs/` | One static library per binary (Q779). Each only re-exports bridge crates | Forbidden |
+
+- **One Rust static library per binary.** Each static library carries its own copy of Rust's standard library, so a binary that linked two would get duplicate symbols. `hikari-app-rs` is the library for the app and the tests. A helper that needs Rust gets its own crate in `rust/staticlibs/`, which re-exports the bridges it uses.
+- **Panics never cross into C++** (Q781). Every bridge function runs its body through `hikari_bridge_guard::guard` and returns `Result`, so a panic reaches C++ as a `rust::Error` exception. A panic outside every guard is a crash: `crash::install` sets a panic hook that writes the crash record and aborts ([crash reports](crash-reports.md)).
+- **C++ includes the bridge headers** through the `hikari_rust_headers` target: `#include "<bridge crate>/src/lib.rs.h"`, plus `"rust/cxx.h"` for `rust::Error` and the other cxx types. The bridge's `build.rs` copies them to `<build>/rust/include` when `HIKARI_RUST_INCLUDE_DIR` is set. Only library targets that call Rust link `hikari_rust_headers`; the static library goes to the executable. `hikari_composition`, the app's library, links `hikari-app-rs`, so the app and every test built on it get it once.
+- **Corrosion** v0.6.1 is the git submodule `Thirdparty/corrosion`, pinned to its tag. Clone with `--recurse-submodules`, or run `git submodule update --init` in a checkout; configure stops and says so when it is missing. `rust/CMakeLists.txt` imports the static library crates with `--frozen`.
+
+**Crates come from crates.io, pinned by `rust/Cargo.lock`** (owner, 2026-12-05; this replaces Q779's vendoring). The lock names each crate's version and checksum. Configure runs `cargo fetch --locked` into `CARGO_HOME`, as provisioning downloads vcpkg's sources: offline when the crates are already there, otherwise from crates.io. Everything after configure runs `--frozen`, so a build never fetches. CI caches `~/.cargo/registry` and `~/.cargo/git`, keyed by the lock. To add or update a crate:
+
+1. Get the coordinator's sign-off in the PR (Q792). Name the crate, its licence and why.
+2. Edit the `Cargo.toml`, run `cargo update -p <crate>` (or `cargo generate-lockfile`) in `rust/`, and commit `Cargo.lock`.
+3. Run the `rust` tests.
+
+**`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib and MPL-2.0, plus Unicode-3.0 for `unicode-ident` alone. It denies a second version of any crate, wildcard versions and any source but crates.io.
+
+**Tests.** ctest label `rust`:
+- `rust.nextest`: `cargo nextest run` over the workspace (Q776);
+- `rust.clippy`: clippy on all targets, warnings as errors;
+- `rust.fmt`: `cargo fmt --check` with rustfmt's defaults;
+- `rust.deny`: licences, bans and sources, offline after configure's fetch;
+- `rust.unsafe-only-in-bridges`: every crate root outside `rust/bridges/` forbids unsafe code;
+- `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic.
+
+**Fuzzing (Q782).** Every parser that moves to Rust gets a cargo-fuzz target in `rust/fuzz/fuzz_targets/`. `rust/fuzz` is a workspace of its own, with its own `Cargo.lock`, on the nightly that `rust/fuzz/rust-toolchain.toml` pins. The main workspace excludes it.
+- ctest has one `rust.fuzz.<target>` test per target, labelled `fuzz` and not `rust`. Each runs for `HIKARI_FUZZ_SECONDS` (30 by default) through `rust/run_fuzz.cmake`. Run them with `ctest -L fuzz`.
+- A test is reported as skipped on Windows, or when the nightly or cargo-fuzz is missing. To fuzz locally, run `rustup toolchain install <nightly> --profile minimal --component llvm-tools` and `cargo install cargo-fuzz --locked --version 0.13.2`.
+- `rust.yml`'s fuzz job is the merge bar. It installs both, then runs every target for 60 s on pull requests and on main, and for 15 min each on the weekly run. A crashing input is kept under the scratch folder's `artifacts/<target>/`.
+
+cargo-nextest 0.9.152 and cargo-deny 0.22.2 are upstream's release builds, pinned by SHA-256 in `cmake/HikariRust.cmake` (archive and binary). Configure fetches them into `<build>/rust-tool-downloads` (the cache path `HIKARI_RUST_TOOL_DOWNLOADS` names another, and a folder that holds them works offline). `cmake -DDOWNLOADS=<dir> -P cmake/HikariRust.cmake` fetches them on their own.
+
+**CI.** The Ubuntu, Fedora, Windows and both package workflows install the pinned toolchain before they configure. The Rust workflow (`rust.yml`) checks `rust/` alone on Linux and with MSVC, on pull requests, on main and weekly. It also checks RustSec advisories, which needs the network.
+
+**The Q778 gates** hold for every step that adds Rust to a shipped binary. If one fails, the work stops and goes back to the owner:
+- the CI minutes of the Ubuntu, Fedora, Windows and floor jobs;
+- the size of every package;
+- the existing tests pass unchanged;
+- no new runtime DLL: `HikariPackageWindows.cmake` already fails on an import that is neither in the payload nor a Windows library, and the Rust standard library imports only Windows libraries.
 
 ## Editor audio output tests (N6, 2026-10-03)
 

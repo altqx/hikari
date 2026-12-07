@@ -2555,6 +2555,11 @@ Output device: %2</source>
         <translation>சரிபார்க்கிறது…</translation>
     </message>
     <message>
+        <source>Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB</source>
+        <extracomment>Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Can’t run on this selection</source>
         <translation>இந்தத் தேர்வில் இயங்க முடியாது</translation>
     </message>
@@ -7495,11 +7500,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>More themes…</source>
-        <translation>மேலும் கருப்பொருள்கள்…</translation>
+        <translation type="vanished">மேலும் கருப்பொருள்கள்…</translation>
     </message>
     <message>
         <source>Marketplace</source>
-        <translation>சந்தை</translation>
+        <translation type="vanished">சந்தை</translation>
     </message>
     <message>
         <source>Icons</source>
