@@ -59,6 +59,22 @@ foreach(mode offscreen xvfb)
     endif()
 endforeach()
 
+if(UNIX AND NOT APPLE AND CMAKE_NM AND CMAKE_READELF)
+    set(shipped $<TARGET_FILE:hikarisub> $<TARGET_FILE:hikari_media_helper> $<TARGET_FILE:hikari_lua_helper>
+        $<TARGET_FILE:hikari_plugin_helper>)
+    add_test(NAME modules.binary-math
+        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} -DREADELF=${CMAKE_READELF} "-DBINARIES=${shipped}"
+            "-DRUST_FREE=$<TARGET_FILE:hikari_media_helper>;$<TARGET_FILE:hikari_plugin_helper>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_binary_math.cmake")
+    set_tests_properties(modules.binary-math PROPERTIES LABELS "modules;packaging")
+    add_test(NAME modules.binary-math-violation-rejected
+        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} -DREADELF=${CMAKE_READELF}
+            "-DBINARIES=$<TARGET_FILE:hikari_plugin_helper>" "-DRUST_FREE=$<TARGET_FILE:hikarisub>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_binary_math.cmake")
+    set_tests_properties(modules.binary-math-violation-rejected PROPERTIES
+        PASS_REGULAR_EXPRESSION "hikarisub carries the Rust standard library" LABELS "modules;control")
+endif()
+
 if(UNIX AND NOT APPLE)
     add_test(NAME modules.first-start-system-ui-languages
         COMMAND "${CMAKE_COMMAND}" -DSTARTUP=$<TARGET_FILE:hikari_app_startup>

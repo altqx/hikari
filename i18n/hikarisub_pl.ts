@@ -17123,15 +17123,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Normal</source>
-        <translation>Normalne</translation>
+        <translation type="vanished">Normalne</translation>
     </message>
     <message>
         <source>Unsafe (always fast)</source>
-        <translation>Niebezpieczne (szybkie w każdym przypadku)</translation>
+        <translation type="vanished">Niebezpieczne (szybkie w każdym przypadku)</translation>
     </message>
     <message>
         <source>Aggressive (fast in rewind)</source>
-        <translation>Agresywne (szybkie przy cofaniu)</translation>
+        <translation type="vanished">Agresywne (szybkie przy cofaniu)</translation>
     </message>
     <message>
         <source>Subtitle display filter</source>
@@ -17763,15 +17763,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Seeking method</source>
-        <translation>Metoda przewijania</translation>
+        <translation type="vanished">Metoda przewijania</translation>
     </message>
     <message>
         <source>Applies when the video opens again.</source>
-        <translation>Działa po ponownym otwarciu wideo.</translation>
+        <translation type="vanished">Działa po ponownym otwarciu wideo.</translation>
     </message>
     <message>
         <source>Convert video colours on the GPU</source>
-        <translation>Konwertuj kolory wideo na GPU</translation>
+        <translation type="vanished">Konwertuj kolory wideo na GPU</translation>
     </message>
     <message>
         <source>Preferred audio</source>

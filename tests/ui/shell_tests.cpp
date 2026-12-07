@@ -13,6 +13,7 @@
 #include "desktop_guard.h"
 #include "hikari/core/ass_save.h"
 #include "hikari/core/extradata.h"
+#include "hikari/application/audio_box.h"
 #include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/application/typesetting_graphs.h"
@@ -22870,7 +22871,8 @@ private slots:
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
         QCOMPARE(settings.integer("video.ffms2Seeking"), 2);
-        QCOMPARE(dialogItem("settingsDialog", "setting_video.ffms2Seeking")->property("currentIndex").toInt(), 2);
+        QVERIFY(!dialogItem("settingsDialog", "setting_video.ffms2Seeking"));
+        QVERIFY(!dialogItem("settingsDialog", "setting_video.gpuConversion"));
         QCOMPARE(dialogItem("settingsDialog", "setting_autosave.maxFiles")->property("value").toInt(), 3);
         QCOMPARE(dialogItem("settingsDialog", "setting_program.tabTextMaxChars")->property("value").toInt(), 40);
         QCOMPARE(dialogItem("settingsDialog", "setting_video.zoomPercent")->property("text").toString(), QStringLiteral("200"));
@@ -23042,8 +23044,6 @@ private slots:
               {"video.subtitleProvider", nullptr},
               {"video.previewSubtitlesAt", nullptr},
               {"video.disableLiveEditing", "Turn off the edits preview"},
-              {"video.ffms2Seeking", nullptr},
-              {"video.gpuConversion", "Convert video colours on the GPU"},
               {"video.acceptedAudioStream", nullptr},
               {"video.zoomModel", nullptr},
               {"video.scrollAction", nullptr},
@@ -23199,7 +23199,7 @@ private slots:
         QVERIFY(bound.erase("updater.skippedVersion"));
         QVERIFY(dialogItem("settingsDialog", "settingsOfferAgain"));
         QCOMPARE(shown, bound);
-        QCOMPARE(notShown.size(), std::size_t{9});
+        QCOMPARE(notShown.size(), std::size_t{11});
         for (const auto &id : notShown)
             QVERIFY2(!dialogItem("settingsDialog", qPrintable(QStringLiteral("setting_") + QString::fromStdString(id))),
                      id.c_str());
@@ -24161,7 +24161,6 @@ private slots:
         answerSettingsQuestion("reset");
         QTRY_COMPARE(settings.integer("updater.nextCheck"), 0);
         QCOMPARE(settingsValues(dialog).value(QStringLiteral("automation.loadingMethod")).toInt(), -1);
-        QCOMPARE(dialogItem("settingsDialog", "setting_video.ffms2Seeking")->property("currentIndex").toInt(), 2);
         QCOMPARE(dialogItem("settingsDialog", "setting_audio.inactiveLinesDisplayMode")->property("currentIndex").toInt(), -1);
         QCOMPARE(dialogItem("settingsDialog", "setting_program.tabTextMaxChars")->property("value").toInt(), 20);
         QCOMPARE(dialogItem("settingsDialog", "setting_video.zoomPercent")->property("text").toString(), QStringLiteral("200"));
@@ -26452,7 +26451,7 @@ private slots:
             }
         }
         const auto cacheFile = audio.box().cacheFile();
-        QCOMPARE(QString::fromStdString(cacheFile.filename().string()), QStringLiteral("audioonly_track0_2ch_0.w64"));
+        QCOMPARE(cacheFile.filename().string(), application::audioCacheName(HIKARI_MEDIA_FIXTURES "/audioonly.mkv", 0, 2, 0));
         const auto scene = audio.scene([](application::AudioShape::Font, std::string_view) { return 30; });
         bool startMark = false;
         for (const auto &shape : scene)
@@ -27911,12 +27910,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);
         QVERIFY(video.session().newIndex());
         QCOMPARE(video.session().audioTrack(), 1);
-        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("Indices/clip_1.ffindex"))));
+        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("Indices/") +
+                                                   QString::fromStdString(application::indexName(clip.toStdString(), 1)))));
         QVERIFY(audio.box().fromVideo());
         QVERIFY(!audio.box().cacheReused());
         video.openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(!audio.hasAudio(), 20000);
-        const QString cache = folder.filePath(QStringLiteral("AudioCache/clip_track1_2ch_0.w64"));
+        const QString cache = folder.filePath(QStringLiteral("AudioCache/") +
+                                             QString::fromStdString(application::audioCacheName(clip.toStdString(), 1, 2, 0)));
         QVERIFY(QFileInfo::exists(cache));
         video.openVideo(clip);
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);

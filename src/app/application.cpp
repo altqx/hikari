@@ -2735,7 +2735,8 @@ QString Application::indexFile(const QString &path, int track) const
 {
     if (m_indexDir.isEmpty())
         return {};
-    return QDir(m_indexDir).filePath(QString::fromStdString(application::legacyIndexName(path.toStdString(), track)));
+    return QString::fromStdU16String(
+        application::indexFile(m_indexDir.toStdU16String(), path.toStdString(), track).u16string());
 }
 
 bool Application::openReference(const QString &path)

@@ -32,10 +32,14 @@ struct AudioTrackChoice {
 AudioTrackChoice legacyAudioTrackChoice(const std::vector<AudioTrack> &tracks, const std::vector<std::string> &accepted);
 // Splits on ';', skipping empty pieces.
 std::vector<std::string> legacyAcceptedStreams(const std::string &value);
-// Cache file name HikariSub legacy wrote: <name>_track<n>_<c>ch_<delay>.w64.
-std::string legacyAudioCacheName(const std::string &path, int track, int channels, std::int64_t delayFrames);
 // Index file name HikariSub legacy wrote: <name>_<track>.ffindex (track -1 without audio).
 std::string legacyIndexName(const std::string &path, int track);
+// The cache and index names also carry a hash of the folder, so same-named videos in other folders keep their own.
+std::string audioCacheName(const std::string &path, int track, int channels, std::int64_t delayFrames);
+std::string indexName(const std::string &path, int track);
+// The index file in `dir` for this video and track. When it is missing, a copy of the legacy file stands in for it;
+// the media helper indexes again if that copy belongs to another video.
+std::filesystem::path indexFile(const std::filesystem::path &dir, const std::string &path, int track);
 
 class AudioBox {
 public:
