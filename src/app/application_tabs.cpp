@@ -974,8 +974,11 @@ void Application::applySession()
     std::vector<int> windows{pending.intoWindow.value_or(0)};
     if (QQmlEngine *engine = m_firstWindow && !pending.intoWindow ? qmlEngine(m_firstWindow.data()) : nullptr)
         for (std::size_t k = 1; k < pending.windows.size(); ++k)
-            if (const auto opened = shellWindowOf(openShellWindow(*engine)))
-                windows.push_back(*opened);
+            windows.push_back(openShellWindow(*engine, [this, saved = pending.windows[k]](QQuickWindow &window) {
+                placeShellWindow(window, saved);
+                if (const auto id = shellWindowOf(&window); id && m_workspace.activeWindow() == *id)
+                    window.requestActivate();
+            }));
     std::vector<application::DocumentId> opened;
     std::optional<application::DocumentId> last, active;
     for (std::size_t i = 0; i < pending.tabs.size(); ++i) {

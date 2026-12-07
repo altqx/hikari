@@ -31,6 +31,7 @@
 #include <QScopeGuard>
 #include <QScreen>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QTemporaryDir>
 #include <QtMath>
 #include <QtQuickTest/quicktest.h>
@@ -483,10 +484,11 @@ private slots:
         firstTab = *target();
         loadFirstWindow();
 
-        second = application->openShellWindow(*engine);
-        QVERIFY(second);
-        second->show();
+        const int opened = application->openShellWindow(*engine);
+        QCOMPARE(opened, 1);
+        QTRY_VERIFY((second = newestShellWindow()));
         QVERIFY(QTest::qWaitForWindowExposed(second));
+        application->activateShellWindow(opened);
         QTRY_VERIFY(second->property("arrangementSettled").toBool());
         QCOMPARE(application->workspace().activeWindow(), 1);
         QVERIFY(application->openFile(writeSubtitles(dir.filePath(QStringLiteral("second.ass")), "second", 1280)));
@@ -505,6 +507,21 @@ private slots:
         engine.reset();
         application.reset();
         wiring.reset();
+    }
+
+    void aLaterWindowIsBuiltInSlicesWhileTheAppKeepsRunning()
+    {
+        int beats = 0;
+        QTimer heartbeat;
+        heartbeat.setInterval(0);
+        connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; });
+        heartbeat.start();
+        const int opened = application->openShellWindow(*engine);
+        QCOMPARE(shellId(newestShellWindow()), shellId(second));
+        QTRY_VERIFY(shellId(newestShellWindow()) == opened);
+        QVERIFY2(beats > 1, qPrintable(QStringLiteral("%1 heartbeats while the window was built").arg(beats)));
+        QTRY_VERIFY(newestShellWindow()->property("arrangementSettled").toBool());
+        QCOMPARE(application->workspace().activeWindow(), shellId(second));
     }
 
     void theSecondWindowIsAFullShell()

@@ -523,6 +523,7 @@ private slots:
 
         QVERIFY(application->moveTab(loose, 0, -1));
         QVERIFY(application->moveTabToNewWindow(loose, QPointF(), false));
+        QTRY_VERIFY(application->workspace().window(application::DocumentId{loose}).value_or(0) != 0);
         QCOMPARE(joined.size(), 1);
     }
 

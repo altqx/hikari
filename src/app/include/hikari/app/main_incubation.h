@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QQmlError>
 #include <QVariantMap>
 
@@ -10,6 +11,7 @@
 
 class QQmlComponent;
 class QQmlEngine;
+class QQmlIncubationController;
 class QQuickWindow;
 
 namespace hikari::app {
@@ -24,6 +26,8 @@ public:
         std::function<void(QQuickWindow &)> created;
         // Complete and still hidden. The window is shown right after this returns.
         std::function<void(QQuickWindow &)> complete;
+        // Right after the window is shown.
+        std::function<void(QQuickWindow &)> shown;
         std::function<void(const QList<QQmlError> &)> failed;
     };
 
@@ -33,6 +37,8 @@ public:
     void start();
     // Null until complete; owned here, so destroy this before the engine.
     QQuickWindow *window() const { return m_window.get(); }
+    // Hands the complete window to the caller; window() is null after this.
+    QQuickWindow *takeWindow() { return m_window.release(); }
 
 private:
     class Controller;
@@ -43,6 +49,8 @@ private:
     void fail(const QList<QQmlError> &errors);
 
     QQmlEngine &m_engine;
+    QPointer<QQmlEngine> m_engineAlive;
+    QQmlIncubationController *m_previousController = nullptr;
     QVariantMap m_properties;
     Hooks m_hooks;
     std::unique_ptr<Controller> m_controller;
