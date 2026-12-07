@@ -26136,10 +26136,10 @@ private slots:
         a.settingsStore()->set("editor.dictionaryLanguage", QStringLiteral("pl_PL"));
         const std::filesystem::path folder(own.filePath(QStringLiteral("Dictionary")).toStdU16String());
         const std::map<std::u16string, QString> language{
-            {u"en_US", QStringLiteral("English")},
-            {u"pl_PL", QStringLiteral("Polski")},
-            {u"ko_KR", QString::fromUtf8("\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4")},
-            {u"ta_IN", QString::fromUtf8("\xE0\xAE\xA4\xE0\xAE\xAE\xE0\xAE\xBF\xE0\xAE\xB4\xE0\xAF\x8D")}};
+            {u"en_US", QStringLiteral("English (US)")},
+            {u"pl_PL", QStringLiteral("Polski (PL)")},
+            {u"ko_KR", QString::fromUtf8("\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 (KR)")},
+            {u"ta_IN", QString::fromUtf8("\xE0\xAE\xA4\xE0\xAE\xAE\xE0\xAE\xBF\xE0\xAE\xB4\xE0\xAF\x8D (IN)")}};
         const auto expected = [&] {
             QStringList names;
             for (const auto &symbol : application::availableDictionaries(folder))
@@ -26155,9 +26155,9 @@ private slots:
         const auto again = a.openSettingsDialog();
         const QStringList shown = again.value(QStringLiteral("dictionaries")).toStringList();
         QCOMPARE(shown, expected());
-        if (shown.contains(QStringLiteral("Polski")))
-            QCOMPARE(again.value(QStringLiteral("values")).toMap().value(QStringLiteral("editor.dictionaryLanguage")).toInt(),
-                     shown.indexOf(QStringLiteral("Polski")));
+        QVERIFY(shown.contains(QStringLiteral("Polski (PL)")));
+        QCOMPARE(again.value(QStringLiteral("values")).toMap().value(QStringLiteral("editor.dictionaryLanguage")).toInt(),
+                 shown.indexOf(QStringLiteral("Polski (PL)")));
 #ifndef _WIN32
         std::vector<std::u16string> readdirDic, readdirAff;
         if (DIR *d = ::opendir(folder.c_str())) {

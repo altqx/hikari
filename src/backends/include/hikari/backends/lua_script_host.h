@@ -70,7 +70,7 @@ public:
     bool checking() const { return m_checkRequest != 0; }
     void stopCheck();
     const std::optional<std::vector<application::MacroCheck>> &lastChecks() const { return m_lastChecks; }
-    // When the last run() or validate() returned false because its request is over the helper's frame
+    // When the last run(), validate() or check() returned false because its request is over the helper's frame
     // limit: the request's size in bytes.
     std::optional<std::size_t> refusedSize() const { return m_refusedSize; }
     // What the last successful run staged and returned (set before finished()).
