@@ -1780,10 +1780,13 @@ TEST_F(LuaHelper, AssFoundationDefaultsBelongToTheirLineAndDocument)
         EXPECT_TRUE(host->run(macro(*host, "Defaults"), *snapshot));
         EXPECT_TRUE(waitFor([&] { return run.outcome.has_value(); }));
         EXPECT_EQ(run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
-        return run.log;
+        QStringList byLine = run.log;
+        byLine.sort();
+        return byLine;
     };
-    EXPECT_EQ(defaults(1280, 720), (QStringList{"640,710 clip 1280,720", "640,620 clip 1280,720", "10,10 clip 1280,720"}));
-    EXPECT_EQ(defaults(640, 360), (QStringList{"320,350 clip 640,360", "320,260 clip 640,360", "10,10 clip 640,360"}))
+    EXPECT_EQ(defaults(1280, 720),
+              (QStringList{"one 640,710 clip 1280,720", "three 10,10 clip 1280,720", "two 640,620 clip 1280,720"}));
+    EXPECT_EQ(defaults(640, 360), (QStringList{"one 320,350 clip 640,360", "three 10,10 clip 640,360", "two 320,260 clip 640,360"}))
         << "another Document, in the same helper";
 }
 

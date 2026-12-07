@@ -7,6 +7,6 @@ aegisub.register_macro("Defaults", "", function(subs, sel)
         local tags = ASS:parse(line):getDefaultTags().tags
         local x, y = tags.position:getTagParams()
         local _, _, right, bottom = tags.clip_rect:getTagParams()
-        aegisub.log("%s", string.format("%g,%g clip %g,%g", x, y, right, bottom))
+        aegisub.log("%s", string.format("%s %g,%g clip %g,%g", line.text:gsub("{.-}", ""), x, y, right, bottom))
     end)
 end)
