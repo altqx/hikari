@@ -50,10 +50,15 @@ public:
         std::int64_t startUs = 0;
         std::optional<std::int64_t> endUs;
         Make make;
+        // A paused frame: its overlay is rendered at subtitleUs (none: no overlay), with no pacing and
+        // nothing rendered ahead.
+        bool still = false;
+        std::optional<std::int64_t> subtitleUs;
     };
     struct Output {
         std::uint64_t epoch = 0;
         std::int64_t startUs = 0;
+        bool still = false;
         std::shared_ptr<const IndexedFrame> frame;
         // Rendered for `subtitles` (0: none was rendered); null when that
         // serial had no subtitles or the render failed.

@@ -17,8 +17,12 @@ void VideoSession::setFrameWorker(PlaybackPipeline::Post post)
 {
     // MUST KILL: the old pipeline is reset first so its worker stops before the new one starts
     m_pipeline.reset();
-    m_pipeline = std::make_unique<PlaybackPipeline>(m_renderer, std::move(post),
-                                                    [this](PlaybackPipeline::Output out) { showGeneral(std::move(out)); });
+    m_pipeline = std::make_unique<PlaybackPipeline>(m_renderer, std::move(post), [this](PlaybackPipeline::Output out) {
+        if (out.still)
+            showStill(std::move(out));
+        else
+            showGeneral(std::move(out));
+    });
     m_pipeline->setSubtitles(m_subtitleSerial, m_hasSubtitles);
     m_pipeline->setScreenSize(m_screen);
     m_pipeline->setTimeMap(timeMap());
@@ -313,14 +317,40 @@ void VideoSession::showFrame(int index)
         }
         if (m_playing)
             return;
-        m_shown = std::make_shared<const IndexedFrame>(std::move(*frame));
-        m_overlayTime.reset();
-        m_lastPresent.reset();
-        render();
-        present();
-        notify();
+        PlaybackPipeline::Input input;
+        input.epoch = request;
+        input.still = true;
+        if (m_hasSubtitles)
+            if (const auto start = frameStart(index))
+                input.subtitleUs = start->microseconds();
+        input.make = [shown = std::make_shared<IndexedFrame>(std::move(*frame))](FramePool &) { return shown; };
+        m_pipeline->submit(std::move(input));
     });
     notify();
+}
+
+void VideoSession::showStill(PlaybackPipeline::Output out)
+{
+    if (m_playing || out.epoch != m_request || !out.frame)
+        return;
+    m_shown = std::move(out.frame);
+    m_overlayTime.reset();
+    m_lastPresent.reset();
+    presentRendered(out);
+    notify();
+}
+
+void VideoSession::presentRendered(PlaybackPipeline::Output &out)
+{
+    if (out.subtitles == 0 || out.subtitles != m_subtitleSerial) {
+        render();
+        return present();
+    }
+    m_overlay = m_hasSubtitles ? std::move(out.overlay) : nullptr;
+    if (m_overlay)
+        present(std::optional(out.overlayBounds));
+    else
+        present();
 }
 
 void VideoSession::requestFrame(int index, bool withSubtitles,
@@ -599,16 +629,7 @@ void VideoSession::showGeneral(PlaybackPipeline::Output out)
     m_shown = std::move(out.frame);
     m_overlayTime = core::DocumentTime(subtitleUsAt(startUs));
     m_lastPresent.reset();
-    if (out.subtitles != 0 && out.subtitles == m_subtitleSerial) {
-        m_overlay = m_hasSubtitles ? std::move(out.overlay) : nullptr;
-        if (m_overlay)
-            present(std::optional(out.overlayBounds));
-        else
-            present();
-    } else {
-        render();
-        present();
-    }
+    presentRendered(out);
     notify();
     if (m_playEndMs > 0)
         if (const auto at = frameHolding(startUs))

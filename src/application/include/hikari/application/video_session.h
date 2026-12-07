@@ -225,6 +225,8 @@ private:
     void render();
     void subtitlesChanged();
     void showGeneral(PlaybackPipeline::Output out);
+    void showStill(PlaybackPipeline::Output out);
+    void presentRendered(PlaybackPipeline::Output &out);
 
     IndexedSourcePort &m_source;
     SubtitleRendererPort &m_renderer;
