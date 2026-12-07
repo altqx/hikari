@@ -136,6 +136,8 @@ int conicTo(const FT_Vector *control, const FT_Vector *to, void *user)
 
 }
 
+constexpr std::size_t kMaxOpenFaces = 32;
+
 struct FreetypeGlyphOutlines::Impl {
     application::FontServicePort &fonts;
     Environment environment;
@@ -152,10 +154,17 @@ struct FreetypeGlyphOutlines::Impl {
     Impl(application::FontServicePort &service, Environment env) : fonts(service), environment(std::move(env)) {}
     ~Impl()
     {
-        for (const auto &[key, face] : faces)
-            FT_Done_Face(face);
+        closeFaces();
         if (library)
             FT_Done_FreeType(library);
+    }
+
+    void closeFaces()
+    {
+        for (const auto &[key, face] : faces)
+            if (face)
+                FT_Done_Face(face);
+        faces.clear();
     }
 
     FT_Face open(const std::pair<std::string, long> &key)
@@ -197,11 +206,26 @@ FreetypeGlyphOutlines::FreetypeGlyphOutlines(application::FontServicePort &fonts
 
 FreetypeGlyphOutlines::~FreetypeGlyphOutlines() = default;
 
+void FreetypeGlyphOutlines::fontsChanged()
+{
+    const std::lock_guard lock(m_impl->mutex);
+    m_impl->choices.clear();
+    m_impl->closeFaces();
+}
+
+std::size_t FreetypeGlyphOutlines::openFaces() const
+{
+    const std::lock_guard lock(m_impl->mutex);
+    return m_impl->faces.size();
+}
+
 std::optional<shape::TextOutline> FreetypeGlyphOutlines::outline(const shape::GlyphStyle &style, std::string_view utf8)
 {
     if (!m_impl->library || !(style.size > 0) || !std::isfinite(style.size))
         return std::nullopt;
     const std::lock_guard lock(m_impl->mutex);
+    if (m_impl->faces.size() >= kMaxOpenFaces)
+        m_impl->closeFaces();
     const std::u32string text = decodeUtf8(utf8);
     auto &choice = m_impl->choices[{style.family, style.bold, style.italic}];
     if (!choice.base)

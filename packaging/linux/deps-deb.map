@@ -17,6 +17,8 @@ libOpenGL.so.0 libopengl0
 libGLX.so.0 libglx0
 libgbm.so.1 libgbm1
 libdrm.so.2 libdrm2
+libva.so.2 libva2
+libva-drm.so.2 libva-drm2
 libX11.so.6 libx11-6
 libX11-xcb.so.1 libx11-xcb1
 libXext.so.6 libxext6
