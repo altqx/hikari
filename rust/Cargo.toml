@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "bridges/*", "staticlibs/*"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +15,8 @@ cxx = "=1.0.205"
 cxx-build = "=1.0.205"
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
+hikari-helper-framing = { path = "crates/helper-framing" }
+hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

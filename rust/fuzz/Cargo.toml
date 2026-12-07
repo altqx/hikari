@@ -1,0 +1,22 @@
+[package]
+name = "hikari-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+hikari-helper-framing = { path = "../crates/helper-framing" }
+
+[[bin]]
+name = "helper_framing"
+path = "fuzz_targets/helper_framing.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

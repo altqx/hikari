@@ -146,6 +146,7 @@ name = "hikari-app-rs"
 version = "0.1.0"
 dependencies = [
  "hikari-foundation-bridge",
+ "hikari-helper-framing-bridge",
 ]
 
 [[package]]
@@ -159,6 +160,27 @@ dependencies = [
  "cxx",
  "cxx-build",
  "hikari-bridge-guard",
+]
+
+[[package]]
+name = "hikari-helper-framing"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-helper-framing-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-bridge-guard",
+ "hikari-helper-framing",
+]
+
+[[package]]
+name = "hikari-helpers-rs"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-framing-bridge",
 ]
 
 [[package]]

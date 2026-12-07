@@ -1,3 +1,4 @@
 #![forbid(unsafe_code)]
 
 pub use hikari_foundation_bridge;
+pub use hikari_helper_framing_bridge;
