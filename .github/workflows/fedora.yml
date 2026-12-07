@@ -35,6 +35,7 @@ on:
       - tests/ui/**
       - tests/fixtures/**
       - docs/fixtures/**
+      - .gitattributes
       - .github/workflows/fedora.yml
   workflow_dispatch:
 
