@@ -554,7 +554,9 @@ DialogWindow {
         put("convert.styleCatalog", values["convert.styleCatalog"])
         const before = values
         values = Object.assign({}, values, r.values)
-        app.applySettings(changedSince(before, values), false)
+        const changed = changedSince(before, values)
+        changed["convert.style"] = values["convert.style"]
+        app.applySettings(changed, false)
         reloaded()
     }
 

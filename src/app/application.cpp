@@ -8107,6 +8107,8 @@ application::OptionsState fromVariant(const QVariantMap &values)
     application::OptionsState out;
     for (const auto &b : application::optionsBindings()) {
         const QString id = qs(b.setting);
+        if (b.control == OptionsControl::Font && values.contains(qs(b.sizeSetting)))
+            out[std::string(b.sizeSetting)] = std::int64_t(values.value(qs(b.sizeSetting)).toLongLong());
         if (!values.contains(id))
             continue;
         const QVariant v = values.value(id);
@@ -8124,8 +8126,6 @@ application::OptionsState fromVariant(const QVariantMap &values)
             out[std::string(b.setting)] = std::int64_t(v.toLongLong());
             break;
         }
-        if (b.control == OptionsControl::Font && values.contains(qs(b.sizeSetting)))
-            out[std::string(b.sizeSetting)] = std::int64_t(values.value(qs(b.sizeSetting)).toLongLong());
     }
     return out;
 }
