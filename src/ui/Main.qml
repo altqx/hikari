@@ -842,6 +842,8 @@ ApplicationWindow {
                 if (!root.sideBarHomes[name])
                     root.sideBarHomes[name] = panel.parent
                 panel.parent = name === leftShown ? leftSideBar.slot : name === rightShown ? rightSideBar.slot : sideBarStash
+                if (name === leftShown || name === rightShown)
+                    panel.ensureBody()
                 if (dock.isOpen)
                     dock.close()
             } else if (root.sideBarHomes[name]) {
@@ -6134,7 +6136,7 @@ ApplicationWindow {
                 built.active = true
             return bodyItem
         }
-        readonly property bool opened: visible || (dock !== null && dock.isOpen)
+        readonly property bool opened: dock !== null && dock.isOpen
         onOpenedChanged: if (opened) ensureBody()
         property Item keyTarget: null
         readonly property size minimumSize: Qt.size(Math.ceil(minimumBodySize.width) + 2 * body.anchors.margins,
@@ -9149,7 +9151,7 @@ ApplicationWindow {
                         shell: root.shell
                         hotkeys: root.hotkeys
                         shellRoot: root
-                        editingGrid: grid
+                        editingGrid: root.editingGrid
                     }
                 }
             }
@@ -10167,6 +10169,7 @@ ApplicationWindow {
         }
     }
     readonly property alias notices: notices
+    readonly property alias editingGrid: grid
     Connections {
         target: root.starPrompt
         function onDue() {
