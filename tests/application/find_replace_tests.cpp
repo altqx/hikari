@@ -182,8 +182,6 @@ struct Host : FindReplaceHost {
         }
         done(openAnswer);
     }
-    int processors = 4;
-    int processorCount() override { return processors; }
 };
 
 struct Find : ::testing::Test {
@@ -1171,42 +1169,26 @@ TEST_F(Files, AFileThatCannotBeWrittenIsStillCountedAsLegacyCountedIt)
     EXPECT_EQ(host.writes.size(), 2u);
 }
 
-TEST_F(Files, TheTotalAddsEachSlicesRunningCountButOnlyChangedFilesAreWritten)
+TEST_F(Files, TheTotalIsTheSumOfEachFilesReplacements)
 {
     window.find = u8"cat";
     window.replace = u8"dog";
-    const auto run = [&](int processors) {
-        host.processors = processors;
-        host.writes.clear();
-        host.backups.clear();
-        host.files[u8"/subs/a.ass"] =
-            u16("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,cat\n");
-        host.files[u8"/subs/b.srt"] = u16("1\n00:00:01,000 --> 00:00:02,000\ncat\n");
-        host.files[u8"/subs/c.txt"] = u16("cat\n");
-        host.answers = {FindAnswer::Yes};
-        fr.replaceInFiles(window);
-        return str(host.questions.back().argument);
-    };
-    EXPECT_EQ(run(1), "7");
+    host.listed = {u8"/subs/a.ass", u8"/subs/d.ass", u8"/subs/b.srt", u8"/subs/c.txt", u8"/subs/e.txt", u8"/subs/f.txt"};
+    host.files[u8"/subs/a.ass"] = u16("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,cat\n");
+    host.files[u8"/subs/d.ass"] = u16("[Script Info]\nTitle: no events, cat\n");
+    host.files[u8"/subs/b.srt"] =
+        u16("1\n00:00:01,000 --> 00:00:02,000\ncat\n\n2\n00:00:03,000 --> 00:00:04,000\ncat\n");
+    host.files[u8"/subs/c.txt"] = u16("cat\ncat\ncat\n");
+    host.files[u8"/subs/e.txt"] = u16("cat\n");
+    host.files[u8"/subs/f.txt"] = u16("no match\n");
+    host.answers = {FindAnswer::Yes};
+    fr.replaceInFiles(window);
+    EXPECT_EQ(str(host.questions.back().argument), "7");
     std::vector<std::string> written;
     for (const auto &[path, text] : host.writes)
         written.push_back(str(path));
-    EXPECT_EQ(written, (std::vector<std::string>{"/subs/a.ass", "/subs/b.srt", "/subs/c.txt"}));
-    EXPECT_EQ(host.backups.size(), 3u);
-    EXPECT_EQ(run(2), "5");
-    EXPECT_EQ(run(3), "4");
-    EXPECT_EQ(run(4), "3");
-    EXPECT_EQ(run(16), "3");
-    host.files[u8"/subs/d.ass"] = u16("[Script Info]\nTitle: none\n");
-    host.processors = 1;
-    host.answers = {FindAnswer::Yes};
-    host.files.erase(u8"/subs/b.srt");
-    host.files[u8"/subs/a.ass"] = u16("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,cat\n");
-    host.files[u8"/subs/c.txt"] = u16("cat\n");
-    host.writes.clear();
-    fr.replaceInFiles(window);
-    EXPECT_EQ(str(host.questions.back().argument), "4");
-    EXPECT_EQ(host.writes.size(), 2u);
+    EXPECT_EQ(written, (std::vector<std::string>{"/subs/a.ass", "/subs/b.srt", "/subs/c.txt", "/subs/e.txt"}));
+    EXPECT_EQ(host.backups.size(), 4u);
 }
 
 TEST_F(Files, LinuxCrlfAssFilesCountTheirBlankLinesAndKeepEveryLineEnd)
