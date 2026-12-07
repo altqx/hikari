@@ -287,6 +287,11 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 - `rust.unsafe-only-in-bridges`: every crate root outside `rust/bridges/` forbids unsafe code;
 - `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic.
 
+**Fuzzing (Q782).** Every parser that moves to Rust gets a cargo-fuzz target in `rust/fuzz/fuzz_targets/`. `rust/fuzz` is a workspace of its own, with its own `Cargo.lock`, on the nightly that `rust/fuzz/rust-toolchain.toml` pins. The main workspace excludes it.
+- ctest has one `rust.fuzz.<target>` test per target, labelled `fuzz` and not `rust`. Each runs for `HIKARI_FUZZ_SECONDS` (30 by default) through `rust/run_fuzz.cmake`. Run them with `ctest -L fuzz`.
+- A test is reported as skipped on Windows, or when the nightly or cargo-fuzz is missing. To fuzz locally, run `rustup toolchain install <nightly> --profile minimal --component llvm-tools` and `cargo install cargo-fuzz --locked --version 0.13.2`.
+- `rust.yml`'s fuzz job is the merge bar. It installs both, then runs every target for 60 s on pull requests and on main, and for 15 min each on the weekly run. A crashing input is kept under the scratch folder's `artifacts/<target>/`.
+
 cargo-nextest 0.9.152 and cargo-deny 0.22.2 are upstream's release builds, pinned by SHA-256 in `cmake/HikariRust.cmake` (archive and binary). Configure fetches them into `<build>/rust-tool-downloads` (the cache path `HIKARI_RUST_TOOL_DOWNLOADS` names another, and a folder that holds them works offline). `cmake -DDOWNLOADS=<dir> -P cmake/HikariRust.cmake` fetches them on their own.
 
 **CI.** The Ubuntu, Fedora, Windows and both package workflows install the pinned toolchain before they configure. The Rust workflow (`rust.yml`) checks `rust/` alone on Linux and with MSVC, on pull requests, on main and weekly. It also checks RustSec advisories, which needs the network.
