@@ -13,6 +13,7 @@
 #include <QtTest>
 
 #include <memory>
+#include <optional>
 
 using hikari::app::Analytics;
 using hikari::app::StarPrompt;
@@ -24,7 +25,7 @@ class StarPromptTest : public QObject {
     bool editing = true;
     std::unique_ptr<hikari::ui::SettingsStore> settings;
     std::unique_ptr<Analytics> analytics;
-    QTemporaryDir dir;
+    std::optional<QTemporaryDir> dir;
 
     StarPrompt::Config config()
     {
@@ -63,6 +64,7 @@ private slots:
     {
         t = QDateTime(QDate(2026, 11, 2), QTime(9, 0));
         editing = true;
+        dir.emplace();
         useSettings({});
     }
     void cleanup()
@@ -132,7 +134,7 @@ private slots:
 
     void countersLiveInTheStateFile()
     {
-        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        const QString file = dir->filePath(QStringLiteral("settings.toml"));
         useSettings(file);
         {
             StarPrompt prompt(*settings, *analytics, config());
@@ -143,7 +145,7 @@ private slots:
         QFile toml(file);
         QVERIFY(toml.open(QIODevice::ReadOnly));
         QVERIFY(!toml.readAll().contains("starPrompt"));
-        QFile state(dir.filePath(QStringLiteral("state.json")));
+        QFile state(dir->filePath(QStringLiteral("state.json")));
         QVERIFY(state.open(QIODevice::ReadOnly));
         const QByteArray json = state.readAll();
         QVERIFY(json.contains("\"starPrompt\""));
@@ -152,7 +154,7 @@ private slots:
 
     void countersMoveOutOfSettingsToml()
     {
-        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        const QString file = dir->filePath(QStringLiteral("settings.toml"));
         {
             QFile f(file);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -286,7 +288,7 @@ private slots:
 
     void anOldTurnedOffSettingIsIgnored()
     {
-        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        const QString file = dir->filePath(QStringLiteral("settings.toml"));
         {
             QFile f(file);
             QVERIFY(f.open(QIODevice::WriteOnly));
