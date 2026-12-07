@@ -230,6 +230,31 @@ impl<L: LinePayload> Document<L> {
         &self.parts
     }
 
+    /// For builders: a section after the last one.
+    pub fn push_section(&mut self, section: Section<L>) {
+        self.parts.sections.push(section);
+        self.moved();
+    }
+
+    /// For builders: a record at the end of the last section, which a preamble starts when there is none.
+    pub fn push_record(&mut self, record: Record<L>) {
+        if self.parts.sections.is_empty() {
+            self.parts.sections.push(Section::default());
+        }
+        if let Some(section) = self.parts.sections.last_mut() {
+            section.records.push(record);
+        }
+        self.moved();
+    }
+
+    pub fn push_extradata(&mut self, entry: crate::records::ExtradataEntry) {
+        self.parts.extradata.push(entry);
+    }
+
+    pub fn set_format(&mut self, format: SubtitleFormat) {
+        self.parts.format = format;
+    }
+
     /// Payload and record bytes `self` holds that `before` doesn't share, for the undo budget.
     pub fn bytes_not_shared_with(&self, before: &Self, touched: &BTreeSet<LineId>) -> usize {
         let shared: Vec<&Chunked<Record<L>>> =
