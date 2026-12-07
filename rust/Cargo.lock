@@ -178,13 +178,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hikari-helpers-rs"
-version = "0.1.0"
-dependencies = [
- "hikari-helper-framing-bridge",
-]
-
-[[package]]
 name = "hikari-keyframes"
 version = "0.1.0"
 

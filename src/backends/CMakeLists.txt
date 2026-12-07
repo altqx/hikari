@@ -1,8 +1,8 @@
 add_library(hikari_helper_endpoint STATIC helper_protocol.cpp helper_endpoint.cpp)
 target_include_directories(hikari_helper_endpoint PUBLIC include)
 target_compile_features(hikari_helper_endpoint PUBLIC cxx_std_23)
-target_link_libraries(hikari_helper_endpoint PRIVATE hikari_rust_headers)
-hikari_module(hikari_helper_endpoint ALLOW hikari_rust_headers)
+target_link_libraries(hikari_helper_endpoint PUBLIC hikari_app_rs PRIVATE hikari_rust_headers)
+hikari_module(hikari_helper_endpoint ALLOW hikari_app_rs hikari_rust_headers)
 
 add_library(hikari_lua_protocol STATIC lua_protocol.cpp)
 target_link_libraries(hikari_lua_protocol PUBLIC hikari_helper_endpoint hikari_application)
@@ -47,12 +47,12 @@ target_sources(hikari_backends PRIVATE audio_box_player.cpp include/hikari/backe
 target_sources(hikari_backends PRIVATE qt_audio_devices.cpp include/hikari/backends/qt_audio_devices.h)
 target_link_libraries(hikari_backends PUBLIC hikari_application hikari_helper_endpoint hikari_lua_protocol
     hikari_plugin_protocol hikari_sandbox Qt6::Core
-    Qt6::Multimedia hikari_app_rs
+    Qt6::Multimedia
     PRIVATE Hikari::media_deps Hikari::portaudio Hikari::soundtouch Hikari::uchardet Hikari::hunspell Hikari::mecab Boost::locale ICU::i18n ICU::uc ICU::data)
 # ICU and Boost.Locale link statically: no dllimport, no Boost auto-linking.
 target_compile_definitions(hikari_backends PRIVATE BOOST_ALL_NO_LIB U_STATIC_IMPLEMENTATION)
 hikari_module(hikari_backends ALLOW hikari_application hikari_core hikari_helper_endpoint hikari_lua_protocol
-    hikari_plugin_protocol hikari_sandbox hikari_app_rs
+    hikari_plugin_protocol hikari_sandbox
     Hikari::media_deps
     Hikari::portaudio Hikari::soundtouch Hikari::uchardet Hikari::hunspell Hikari::mecab "Qt6::*")
 if(WIN32)

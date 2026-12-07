@@ -8,7 +8,7 @@ list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/Thirdparty/corrosion/cmake"
 include(Corrosion)
 hikari_fetch_crates("${Rust_CARGO_CACHED}" "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml")
 
-corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-app-rs hikari-helpers-rs FROZEN)
+corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-app-rs FROZEN)
 set(HIKARI_RUST_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
 file(MAKE_DIRECTORY "${HIKARI_RUST_INCLUDE_DIR}")
 set(rust_build_environment "HIKARI_RUST_INCLUDE_DIR=${HIKARI_RUST_INCLUDE_DIR}")
@@ -16,17 +16,15 @@ if(HIKARI_DEBUG_SYMBOLS)
     list(APPEND rust_build_environment "CARGO_PROFILE_RELEASE_DEBUG=full" "CARGO_PROFILE_RELEASE_STRIP=none")
 endif()
 corrosion_set_env_vars(hikari_app_rs ${rust_build_environment})
-corrosion_set_env_vars(hikari_helpers_rs ${rust_build_environment})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # compiler_builtins defines libm functions as weak symbols; libm.so must come first or a link takes those instead.
     target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
-    target_link_options(hikari_helpers_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
 endif()
 
 add_library(hikari_rust_headers INTERFACE)
 target_include_directories(hikari_rust_headers INTERFACE "${HIKARI_RUST_INCLUDE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/bridges/foundation/include")
-add_dependencies(hikari_rust_headers cargo-build_hikari_app_rs cargo-build_hikari_helpers_rs)
+add_dependencies(hikari_rust_headers cargo-build_hikari_app_rs)
 
 if(NOT BUILD_TESTING)
     return()

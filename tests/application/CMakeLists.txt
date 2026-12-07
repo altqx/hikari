@@ -83,9 +83,9 @@ hikari_add_gtest(hikari_application_script_properties_tests SOURCES script_prope
 hikari_add_gtest(hikari_application_reading_limits_tests SOURCES reading_limits_tests.cpp
     LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_shift_times_tests SOURCES shift_times_tests.cpp
-    LIBRARIES hikari_application hikari_app_rs LABELS application)
+    LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_keyframes_oracle_tests SOURCES keyframes_oracle_tests.cpp legacy_keyframe_files.cpp
-    LIBRARIES hikari_application hikari_app_rs LABELS application rust)
+    LIBRARIES hikari_application LABELS application rust)
 target_compile_definitions(hikari_application_keyframes_oracle_tests PRIVATE
     HIKARI_KEYFRAMES_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/keyframes/goldens.txt")
 hikari_add_gtest(hikari_application_select_lines_tests SOURCES select_lines_tests.cpp
