@@ -216,6 +216,7 @@ private slots:
         QTRY_COMPARE(scriptState(0), QStringLiteral("ready"));
         const qreal narrowest = view->rootObject()->property("minimumSize").toSizeF().width();
         QVERIFY(narrowest > 0);
+        view->setResizeMode(QQuickView::SizeRootObjectToView);
         view->resize(qCeil(narrowest), 640);
         QTRY_COMPARE(view->rootObject()->width(), qreal(qCeil(narrowest)));
         QQuickItem *macro = nullptr;
