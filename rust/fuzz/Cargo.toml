@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../crates/ass" }
+hikari-settings = { path = "../crates/settings" }
 
 [workspace]
 members = ["."]
@@ -25,6 +26,13 @@ bench = false
 [[bin]]
 name = "ass_roundtrip"
 path = "fuzz_targets/ass_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings_values"
+path = "fuzz_targets/settings_values.rs"
 test = false
 doc = false
 bench = false

@@ -2,7 +2,10 @@ use hikari_settings::migrations::{
     FOLDED_SETTINGS, INTERIM_KEYS, INTERIM_SHIFT_OPTION_BITS, RENAMED_SETTINGS, RETIRED_SETTINGS,
     fold_into, grid_tags_mode_of_hide_tags,
 };
-use hikari_settings::{SettingType, SettingValue, convert, parse_colour};
+use hikari_settings::{
+    SETTING_DEFINITIONS, SettingType, SettingValue, convert, find_legacy_setting, find_setting,
+    parse_colour,
+};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -165,4 +168,44 @@ fn the_migration_tables_match_the_cxx() {
         }
     }
     assert_eq!(now, golden("migrations.tsv"));
+}
+
+fn flag(on: bool) -> &'static str {
+    if on { "1" } else { "0" }
+}
+
+#[test]
+fn every_definition_matches_the_cxx() {
+    let mut now = String::from(
+        "id\tlegacyKey\ttype\tscope\tdisposition\tlegacyAudioFile\tdefault\tprojectable\twidens\n",
+    );
+    for d in SETTING_DEFINITIONS {
+        writeln!(
+            now,
+            "{}\t{}\t{:?}\t{}\t{:?}\t{}\t{}\t{}\t{}",
+            d.id,
+            d.legacy_key,
+            d.setting_type,
+            d.scope.name(),
+            d.disposition,
+            flag(d.legacy_audio_file),
+            encoded(&d.default.to_value()),
+            flag(d.projectable()),
+            flag(d.widens())
+        )
+        .unwrap();
+    }
+    assert_eq!(now, golden("definitions.tsv"));
+}
+
+#[test]
+fn every_setting_is_found_by_its_id_and_legacy_key() {
+    for d in SETTING_DEFINITIONS {
+        assert_eq!(find_setting(d.id), Some(d));
+        if !d.legacy_key.is_empty() {
+            assert_eq!(find_legacy_setting(d.legacy_key), Some(d));
+        }
+    }
+    assert_eq!(find_setting("no.such.setting"), None);
+    assert_eq!(find_legacy_setting(""), None);
 }
