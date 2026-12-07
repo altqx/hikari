@@ -278,6 +278,8 @@ Pane {
             spacing: 4
             SegmentedButtons {
                 objectName: "automationView"
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 readonly property var views: ["scripts", "runs", "recommended"]
                 choices: [{text: qsTr("Scripts"), name: "automationViewScripts"},
                           {text: root.runs && root.runs.count > 0 ? qsTr("Runs %1").arg(root.runs.count) : qsTr("Runs"),
