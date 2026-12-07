@@ -28602,7 +28602,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(!settings.boolean("grid.ignoreFiltering"));
-        QVERIFY(filter.ignoreInActions());
+        QVERIFY(!filter.ignoreInActions());
         QCOMPARE(h.accelOf(QStringLiteral("GRID_FILTER_IGNORE_IN_ACTIONS"), 1), QStringLiteral("Ctrl-Shift-Y"));
         item<QQuickItem>("editingGrid")->forceActiveFocus();
         press(Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
