@@ -59,12 +59,20 @@ add_test(NAME rust.deny
     WORKING_DIRECTORY "${workspace}")
 add_test(NAME rust.unsafe-only-in-bridges
     COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_unsafe.cmake")
+add_test(NAME rust.one-staticlib
+    COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+add_test(NAME rust.one-staticlib-violation-rejected
+    COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${PROJECT_SOURCE_DIR}/tests/rust/fixtures/two-staticlibs"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+set_tests_properties(rust.one-staticlib-violation-rejected PROPERTIES
+    PASS_REGULAR_EXPRESSION "Rust static libraries: staticlibs/app, staticlibs/helpers\\.")
 set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny PROPERTIES
     ENVIRONMENT_MODIFICATION "${cargo_environment}")
 set_tests_properties(rust.nextest rust.clippy PROPERTIES RESOURCE_LOCK rust-test-target TIMEOUT 600)
-set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.unsafe-only-in-bridges PROPERTIES
-    LABELS rust)
-set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges PROPERTIES TIMEOUT 60)
+set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.unsafe-only-in-bridges rust.one-staticlib
+    rust.one-staticlib-violation-rejected PROPERTIES LABELS rust)
+set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges rust.one-staticlib rust.one-staticlib-violation-rejected
+    PROPERTIES TIMEOUT 60)
 
 set(HIKARI_FUZZ_SECONDS 30 CACHE STRING "Seconds each cargo-fuzz target runs under ctest -L fuzz")
 file(GLOB fuzz_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_targets/*.rs")
