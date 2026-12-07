@@ -62,3 +62,17 @@ set_tests_properties(rust.nextest rust.clippy PROPERTIES RESOURCE_LOCK rust-test
 set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.unsafe-only-in-bridges PROPERTIES
     LABELS rust)
 set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges PROPERTIES TIMEOUT 60)
+
+set(HIKARI_FUZZ_SECONDS 30 CACHE STRING "Seconds each cargo-fuzz target runs under ctest -L fuzz")
+file(GLOB fuzz_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_targets/*.rs")
+foreach(source IN LISTS fuzz_sources)
+    cmake_path(GET source STEM fuzz_target)
+    add_test(NAME rust.fuzz.${fuzz_target}
+        COMMAND "${CMAKE_COMMAND}" "-DFUZZ_DIR=${CMAKE_CURRENT_SOURCE_DIR}/fuzz" "-DTARGET=${fuzz_target}"
+            "-DSECONDS=${HIKARI_FUZZ_SECONDS}" "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/fuzz" "-DRUSTUP=${HIKARI_RUSTUP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/run_fuzz.cmake")
+    math(EXPR fuzz_timeout "${HIKARI_FUZZ_SECONDS} + 900")
+    set_tests_properties(rust.fuzz.${fuzz_target} PROPERTIES LABELS fuzz SKIP_REGULAR_EXPRESSION "fuzz skipped:"
+        RESOURCE_LOCK rust-fuzz TIMEOUT ${fuzz_timeout}
+        ENVIRONMENT_MODIFICATION "CC=set:${CMAKE_C_COMPILER};CXX=set:${CMAKE_CXX_COMPILER}")
+endforeach()
