@@ -209,3 +209,92 @@ fn every_setting_is_found_by_its_id_and_legacy_key() {
     assert_eq!(find_setting("no.such.setting"), None);
     assert_eq!(find_legacy_setting(""), None);
 }
+
+const DEFINITIONS_HEADER: &str =
+    "use crate::schema::{DefaultValue, SettingDefinition, SettingDisposition, SettingScope};
+use crate::value::SettingType;
+
+const fn setting(
+    id: &'static str,
+    legacy_key: &'static str,
+    setting_type: SettingType,
+    scope: SettingScope,
+    disposition: SettingDisposition,
+    legacy_audio_file: bool,
+    default: DefaultValue,
+) -> SettingDefinition {
+    SettingDefinition {
+        id,
+        legacy_key,
+        setting_type,
+        scope,
+        disposition,
+        legacy_audio_file,
+        default,
+    }
+}
+
+/// HikariSub legacy's settings first, then HikariSub's own.
+#[rustfmt::skip]
+pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
+";
+
+fn default_literal(code: &str) -> String {
+    match decoded(code) {
+        SettingValue::Bool(b) => format!("DefaultValue::Bool({b})"),
+        SettingValue::Int(i) => format!("DefaultValue::Int({i})"),
+        SettingValue::Text(s) => format!("DefaultValue::Text({s:?})"),
+        SettingValue::List(l) => format!(
+            "DefaultValue::List(&[{}])",
+            l.iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn scope_variant(name: &str) -> &'static str {
+    match name {
+        "profile" => "Profile",
+        "collections" => "Collection",
+        "workspace" => "Workspace",
+        other => panic!("no scope {other}"),
+    }
+}
+
+fn definitions_rs(tsv: &str) -> String {
+    let mut out = String::from(DEFINITIONS_HEADER);
+    for row in rows(tsv) {
+        writeln!(
+            out,
+            "    setting({:?}, {:?}, SettingType::{}, SettingScope::{}, SettingDisposition::{}, {}, {}),",
+            row[0],
+            row[1],
+            row[2],
+            scope_variant(row[3]),
+            row[4],
+            row[5] == "1",
+            default_literal(row[6])
+        )
+        .unwrap();
+    }
+    out.push_str("];\n");
+    out
+}
+
+#[test]
+fn definitions_rs_is_the_cxx_golden_rendered() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/definitions.rs");
+    let rendered = definitions_rs(&golden("definitions.tsv"));
+    if std::env::var_os("HIKARI_WRITE_SETTINGS_DEFINITIONS").is_some() {
+        std::fs::write(&path, &rendered).unwrap();
+        return;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        rendered,
+        "src/definitions.rs no longer matches tests/fixtures/settings/definitions.tsv; \
+         HIKARI_WRITE_SETTINGS_DEFINITIONS=1 cargo test -p hikari-settings rewrites it"
+    );
+}
