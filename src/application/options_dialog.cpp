@@ -476,7 +476,7 @@ std::vector<std::string> commitOptionsDialog(Settings &settings, const OptionsLi
     };
     for (const auto &b : kBindings) {
         const std::string_view id = b.setting;
-        if (!state.contains(id))
+        if (!state.contains(id) && !(b.control == Font && state.contains(b.sizeSetting)))
             continue;
         switch (b.control) {
         case Check: {
@@ -486,9 +486,9 @@ std::vector<std::string> commitOptionsDialog(Settings &settings, const OptionsLi
             break;
         }
         case Font: {
-            const std::string face = textOf(state, id);
-            if (settings.text(id) != face)
-                write(id, face);
+            if (state.contains(id))
+                if (const std::string face = textOf(state, id); settings.text(id) != face)
+                    write(id, face);
             if (state.contains(b.sizeSetting)) {
                 const std::int64_t size = intOf(state, b.sizeSetting);
                 if (legacyAtoi(settings.text(b.sizeSetting)) != size)
