@@ -171,7 +171,7 @@ TEST(SettingsRegistry, DefaultsAreLegacyDefaults)
             continue;
         const auto it = kExplicitDefaults.find(std::string(s.legacyKey));
         SettingValue expected = it != kExplicitDefaults.end() ? it->second : emptyOf(s.type);
-        if (s.legacyKey == "AUTO_MOVE_TAGS_FROM_ORIGINAL")
+        if (s.legacyKey == "AUTO_MOVE_TAGS_FROM_ORIGINAL" || s.legacyKey == "AUDIO_LOCK_SCROLL_ON_CURSOR")
             expected = true;
         if (s.legacyKey == "STYLE_PREVIEW_TEXT")
             expected = std::string(reinterpret_cast<const char *>(u8"光 Hikari 日本"));
@@ -357,7 +357,7 @@ TEST(SettingsRegistry, ThemesAreExcludedAndUnresolvedOnesKept)
     Settings settings(storage);
     EXPECT_FALSE(settings.set(theme->id, std::string("LightSentro")));
     EXPECT_FALSE(settings.isSet(theme->id));
-    for (const char *key : {"AUDIO_DRAW_TIME_CURSOR", "AUDIO_LOCK_SCROLL_ON_CURSOR", "COLORPICKER_RECENT_COLORS",
+    for (const char *key : {"AUDIO_DRAW_TIME_CURSOR", "COLORPICKER_RECENT_COLORS",
                             "FFMS2_VIDEO_SEEKING", "SHIFT_TIMES_BY_TIME", "SHIFT_TIMES_MOVE_FORWARD",
                             "SHIFT_TIMES_PROFILES", "VIDEO_GPU_CONVERSION", "VSFILTER_INSTANCE", "DONT_SHOW_CRASH_INFO"}) {
         const auto *s = findLegacySetting(key);

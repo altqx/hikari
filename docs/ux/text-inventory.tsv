@@ -2436,7 +2436,6 @@ Settings	Options	Accent color	spelling:colour	src/ui/AppearancePage.qml src/ui/t
 Settings	Options	Active line		src/ui/SettingsDialog.qml
 Settings	Options	Added %n script hotkey(s).		src/ui/SettingsDialog.qml
 Settings	Options	After a crash or a freeze, the report is sent without asking: what crashed, your system, settings and the last Log lines. Never your subtitles, files or their names.		src/ui/SettingsDialog.qml
-Settings	Options	Aggressive (fast in rewind)		src/ui/SettingsDialog.qml
 Settings	Options	All		Automation/automation/Autoload/gradient-factory.lua Automation/automation/Autoload/skew gradient.lua src/ui/FixMinorErrors.qml …
 Settings	Options	All files (*)		src/ui/AutomationManager.qml src/ui/Main.qml src/ui/SessionWindows.qml …
 Settings	Options	All visible		src/ui/SettingsDialog.qml
@@ -2480,7 +2479,6 @@ Settings	Options	Clear last answers		src/ui/SettingsDialog.qml
 Settings	Options	Clear last answers…		src/ui/SettingsDialog.qml
 Settings	Options	Columns		src/ui/SettingsDialog.qml
 Settings	Options	Conversion		src/ui/Main.qml src/ui/SettingsDialog.qml
-Settings	Options	Convert video colours on the GPU		src/ui/SettingsDialog.qml
 Settings	Options	Count spaces and punctuation for CPS		src/ui/SettingsDialog.qml
 Settings	Options	Count spaces and punctuation for wraps		src/ui/SettingsDialog.qml
 Settings	Options	Counting		src/ui/SettingsDialog.qml
@@ -2629,7 +2627,6 @@ Settings	Options	Script dialogs open with the answers you gave last time. A valu
 Settings	Options	Script resolution		src/ui/ScriptResolutionDialog.qml src/ui/SettingsDialog.qml
 Settings	Options	Scripts a subtitle file names load without asking when they are in one of these folders.		src/ui/SettingsDialog.qml
 Settings	Options	Search hotkeys		src/ui/SettingsDialog.qml
-Settings	Options	Seeking method		src/ui/SettingsDialog.qml
 Settings	Options	Send anonymous usage data		src/ui/GettingStartedDialog.qml src/ui/SettingsDialog.qml
 Settings	Options	Separated by semicolons.		src/ui/SettingsDialog.qml
 Settings	Options	Set a missing script resolution from the video without asking		src/ui/SettingsDialog.qml
@@ -2681,7 +2678,6 @@ Settings	Options	Trusted script folders		src/ui/SettingsDialog.qml
 Settings	Options	Turn off the edits preview		src/ui/SettingsDialog.qml
 Settings	Options	Turn off the visual tools warning		src/ui/SettingsDialog.qml
 Settings	Options	UI colors	spelling:colour	src/ui/AppearancePage.qml
-Settings	Options	Unsafe (always fast)		src/ui/SettingsDialog.qml
 Settings	Options	Updates and privacy		src/ui/GettingStartedDialog.qml src/ui/SettingsDialog.qml
 Settings	Options	Use numpad shortcuts in text fields		src/ui/SettingsDialog.qml
 Settings	Options	Use system title bar		src/ui/AppearancePage.qml

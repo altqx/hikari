@@ -138,6 +138,9 @@ public:
     Q_INVOKABLE QString panelTip(const QString &uniqueName) const;
     Q_INVOKABLE bool hasPlace(const QString &uniqueName) const;
     Q_INVOKABLE QQuickItem *toolbar(const QString &uniqueName) const;
+    /// While the panel's toolbar is out of view: its buttons in order, each as {button, choice}; `choice` marks a
+    /// segment of a SegmentedButtons. Empty while the toolbar shows.
+    Q_INVOKABLE QVariantList hiddenToolbarButtons(const QString &uniqueName) const;
     Q_INVOKABLE void requestMenu(const QString &uniqueName, QQuickItem *anchor);
     Q_INVOKABLE QStringList titleBarPanels(QObject *titleBarView) const;
     /// False when nothing handles closeRequested, so the caller closes the panels itself.
