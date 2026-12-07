@@ -224,6 +224,10 @@ struct EditSession::History {
     void prune()
     {
         std::erase_if(documents, [&](const auto &entry) { return bridge::history_index_of(*core, entry.first) < 0; });
+        const std::uint64_t current = bridge::history_content(*core, bridge::history_cursor(*core));
+        for (const auto &[content, document] : documents)
+            if (content != current)
+                core::DocumentCoreAccess::dropCaches(document);
     }
 };
 

@@ -628,6 +628,11 @@ const bridge::DocumentCore &DocumentCoreAccess::core(const Document &document)
     return core;
 }
 
+void DocumentCoreAccess::dropCaches(const Document &document)
+{
+    document.m_impl->changed();
+}
+
 SourceText &DocumentBuilder::source(Document &d)
 {
     return d.m_impl->unsealed().source;

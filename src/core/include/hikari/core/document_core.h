@@ -12,6 +12,8 @@ struct DocumentCoreAccess {
     static const hikari::rust::document::DocumentCore &core(const Document &document);
     static ::rust::Box<hikari::rust::document::DocumentCore> clone(const Document &document);
     static ::rust::Box<hikari::rust::document::DocumentCore> take(Document &&document);
+    // Frees the C++ read caches (Line pointers, section view); they are rebuilt on the next read.
+    static void dropCaches(const Document &document);
 };
 
 }
