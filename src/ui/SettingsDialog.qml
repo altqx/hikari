@@ -322,11 +322,26 @@ DialogWindow {
     function put(setting, value) {
         const v = Object.assign({}, values)
         v[setting] = value
+        const one = {}
+        one[setting] = value
         values = v
-        app.applySettings(values, false)
+        app.applySettings(one, false)
         if (setting.startsWith("appearance."))
             Theme.endPreview()
         refreshChanged()
+    }
+    function changedSince(before, after) {
+        const out = {}
+        for (const key of Object.keys(after))
+            if (JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+                out[key] = after[key]
+        return out
+    }
+    function applyChangedSince(before, stylesReloaded) {
+        const changed = changedSince(before, values)
+        if (stylesReloaded)
+            changed["convert.style"] = values["convert.style"]
+        app.applySettings(changed, false)
     }
     function projectPut(setting, value) {
         const v = Object.assign({}, projectValues)
@@ -442,8 +457,9 @@ DialogWindow {
             hotkeys.optionsResetAll()
             return
         }
+        const before = values
         values = app.resetSettingsPage(values, page)
-        app.applySettings(values, false)
+        applyChangedSince(before, page === "conversion")
         if (page === "lineEditor") {
             tagButtonList = []
             commitTagButtons()
@@ -542,8 +558,9 @@ DialogWindow {
         const r = app.chooseSettingsCatalog(values, index)
         styles = r.styles
         put("convert.styleCatalog", values["convert.styleCatalog"])
+        const before = values
         values = Object.assign({}, values, r.values)
-        app.applySettings(values, false)
+        applyChangedSince(before, true)
         reloaded()
     }
 
