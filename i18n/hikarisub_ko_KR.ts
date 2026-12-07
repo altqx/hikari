@@ -2535,6 +2535,11 @@ Output device: %2</source>
         <translation>확인 중…</translation>
     </message>
     <message>
+        <source>Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB</source>
+        <extracomment>Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Can’t run on this selection</source>
         <translation>선택한 줄에서 실행할 수 없습니다</translation>
     </message>
