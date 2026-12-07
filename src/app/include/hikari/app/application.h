@@ -1874,8 +1874,6 @@ private:
     bool m_spellingWaitsForPlugins = false;
     void readPluginDictionaries();
     SpellSlot *spellSlot(const QString &language, const QString &projectRoot = {});
-    // MUST KILL: the editor keeps the toggle's value after a failed start unless the Project sets it
-    bool editorSpellingOn() const;
     application::SpellingText m_spellingText;
     application::SpellingBackendLoader m_spellingLoader;
     std::unique_ptr<application::SpellChecker> m_sampleChecker;
@@ -1883,8 +1881,6 @@ private:
     bool m_sampleCheckerReady = false;
     std::unique_ptr<backends::SubtitleRendererSelection> m_sampleRenderer;
     int m_testSounds = 0;
-    // MUST KILL: the Line editor's own switch, apart from the editor.spellchecker setting.
-    bool m_spellingOn = true;
     QString m_dictionaryDir;
     QString m_bundledDictionaryDir;
     struct GrammarCheck {
