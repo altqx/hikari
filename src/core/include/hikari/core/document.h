@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -98,11 +99,23 @@ enum class SubtitleFormat { Ass = 1, Srt, TMPlayer, MicroDvd, Mpl2, PlainText = 
 
 class Document {
 public:
-    const SourceText &source() const { return m_source; }
-    const std::vector<Section> &sections() const { return m_sections; }
+    Document();
+    ~Document();
+    Document(const Document &other);
+    Document &operator=(const Document &other);
+    Document(Document &&other) noexcept;
+    Document &operator=(Document &&other) noexcept;
+
+    SourceView source() const;
+    // Valid until the Document changes.
+    const std::vector<Section> &sections() const;
 
     // Lines in document order across all Events sections.
     std::vector<const LineRecord *> lines() const;
+    // Null when no Line has this id. Valid until the Document changes.
+    const LineRecord *line(LineId id) const;
+    // The Line's 0-based place among all Lines.
+    std::optional<std::size_t> row(LineId id) const;
 
     // Replaces one Line's text. The record's source span becomes stale and the
     // Line is regenerated on save; every other record keeps its exact bytes.
@@ -196,23 +209,20 @@ public:
     bool removeProjectGarbage(std::u8string_view key);
 
     // Every [Aegisub Extradata] entry as loaded, unused ones too. Lines carry their values by copy.
-    const std::vector<ExtradataEntry> &extradata() const { return m_extradata; }
+    const std::vector<ExtradataEntry> &extradata() const;
 
-    SubtitleFormat format() const { return m_format; }
+    SubtitleFormat format() const;
     // MicroDVD frame rate for this Document only; nullopt while unknown.
-    const std::optional<FrameRate> &frameRate() const { return m_frameRate; }
+    const std::optional<FrameRate> &frameRate() const;
     // Sets the rate and resolves every frame-timed Line's start/end from its
     // authored frames, exactly (nearest microsecond). Other Documents are untouched.
     void setFrameRate(FrameRate rate);
 
 private:
     friend struct DocumentBuilder;
-    SourceText m_source;
-    std::vector<Section> m_sections;
-    std::uint64_t m_nextLineId = 1;
-    SubtitleFormat m_format = SubtitleFormat::Ass;
-    std::optional<FrameRate> m_frameRate;
-    std::vector<ExtradataEntry> m_extradata;
+    friend struct DocumentCoreAccess;
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
 };
 
 struct LoadResult {

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,12 @@ struct SourceText {
     TextEncoding encoding = TextEncoding::Utf8;
 };
 
+// The input bytes as a Document holds them, shared by its copies.
+struct SourceView {
+    std::span<const std::byte> bytes;
+    TextEncoding encoding = TextEncoding::Utf8;
+};
+
 // Stable within a Document's lifetime; not a row number, never serialized.
 struct LineId {
     std::uint64_t value = 0;
@@ -39,12 +46,14 @@ struct LineId {
 struct TimeField {
     std::u8string lexeme;
     DocumentTime value;
+    bool operator==(const TimeField &) const = default;
 };
 
 // The value is read like C atoi.
 struct IntField {
     std::u8string lexeme;
     std::int64_t value = 0;
+    bool operator==(const IntField &) const = default;
 };
 
 // Actor-field markers: on load only the first marker kind found is removed.
@@ -105,6 +114,7 @@ struct LineRecord {
     std::vector<std::uint32_t> extradataIds;
     // The values those ids name, in their order; the text never carries them.
     std::vector<Extradata> extra;
+    bool operator==(const LineRecord &) const = default;
 };
 
 }

@@ -1,4 +1,5 @@
 #include "hikari/core/ass_save.h"
+#include "hikari/core/document_core.h"
 #include "hikari/core/ass_attachments.h"
 #include "hikari/core/extradata.h"
 
@@ -114,6 +115,8 @@ std::vector<std::byte> encodeAss(const Document &document)
 {
     return encodeAss(document, AssSaveOptions{});
 }
+
+namespace cpp {
 
 std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions &options)
 {
@@ -410,6 +413,17 @@ std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions 
         newlines.openEnd = false;
         flushHeld();
     }
+    return out;
+}
+
+}
+
+std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions &options)
+{
+    const auto bytes = hikari::rust::document::encode(DocumentCoreAccess::core(document), options.renderer,
+                                                      options.hideOriginalOnVideo);
+    std::vector<std::byte> out(bytes.size());
+    std::memcpy(out.data(), bytes.data(), bytes.size());
     return out;
 }
 
