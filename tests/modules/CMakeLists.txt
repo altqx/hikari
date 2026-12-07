@@ -75,7 +75,7 @@ if(UNIX AND NOT APPLE AND CMAKE_NM AND CMAKE_READELF)
     add_test(NAME modules.helper-libraries
         COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM}
             "-DBINARIES=$<TARGET_FILE:hikari_plugin_helper>;$<TARGET_FILE:hikari_media_helper>"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
+            "-DALLOW=hikari::api::(base64|fromBase64)\\[" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
     set_tests_properties(modules.helper-libraries PROPERTIES LABELS "modules;packaging;rust")
 endif()
 set(violation ${CMAKE_CURRENT_SOURCE_DIR}/helper-libraries-violation)

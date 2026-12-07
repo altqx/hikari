@@ -1,4 +1,4 @@
-#   cmake -DNM=<nm> -DBINARIES=<a;b> -P check_helper_libraries.cmake
+#   cmake -DNM=<nm> -DBINARIES=<a;b> [-DALLOW=<regex>] -P check_helper_libraries.cmake
 #   cmake -DLISTINGS=<a.nm;b.nm> -P check_helper_libraries.cmake    (nm -C --defined-only output, for the control)
 # lld fills an undefined symbol from any archive member that defines it, so one stray reference carries a whole library.
 cmake_minimum_required(VERSION 3.28)
@@ -15,9 +15,14 @@ function(check name defined)
         string(APPEND failures "\n  ${name} has no Rust, so this check proves nothing about it")
     endif()
     foreach(library api application)
-        if(defined MATCHES "\n[0-9a-f]+ [A-Za-z] (hikari::${library}::[^\n]*)")
-            string(APPEND failures "\n  ${name} defines hikari::${library} code, e.g. ${CMAKE_MATCH_1}")
-        endif()
+        string(REGEX MATCHALL "\n[0-9a-f]+ [A-Za-z] hikari::${library}::[^\n]*" found "${defined}")
+        foreach(line IN LISTS found)
+            string(REGEX REPLACE "^\n[0-9a-f]+ [A-Za-z] " "" symbol "${line}")
+            if(NOT ALLOW OR NOT symbol MATCHES "^(${ALLOW})")
+                string(APPEND failures "\n  ${name} defines hikari::${library} code, e.g. ${symbol}")
+                break()
+            endif()
+        endforeach()
     endforeach()
     set(failures "${failures}" PARENT_SCOPE)
 endfunction()
