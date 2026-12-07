@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 
 namespace hikari::application {
 
@@ -35,6 +36,28 @@ std::string toUtf8(const std::filesystem::path &path)
 {
     const auto text = path.u8string();
     return std::string(text.begin(), text.end());
+}
+
+std::string baseName(const std::string &path)
+{
+    const auto slash = path.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (const auto dot = name.rfind('.'); dot != std::string::npos && dot > 0)
+        name.resize(dot);
+    return name;
+}
+
+std::string folderHash(const std::string &path)
+{
+    const auto slash = path.find_last_of("/\\");
+    std::uint64_t hash = 0xcbf29ce484222325ULL;
+    for (std::size_t i = 0; slash != std::string::npos && i < slash; ++i) {
+        hash ^= static_cast<unsigned char>(path[i] == '\\' ? '/' : path[i]);
+        hash *= 0x100000001b3ULL;
+    }
+    char text[17];
+    std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(hash));
+    return text;
 }
 
 }
@@ -112,14 +135,10 @@ std::vector<std::string> legacyAcceptedStreams(const std::string &value)
     return out;
 }
 
-std::string legacyAudioCacheName(const std::string &path, int track, int channels, std::int64_t delayFrames)
+std::string audioCacheName(const std::string &path, int track, int channels, std::int64_t delayFrames)
 {
-    const auto slash = path.find_last_of("/\\");
-    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
-    if (const auto dot = name.rfind('.'); dot != std::string::npos && dot > 0)
-        name.resize(dot);
-    return name + "_track" + std::to_string(track) + "_" + std::to_string(channels) + "ch_" +
-           std::to_string(delayFrames) + ".w64";
+    return baseName(path) + "_" + folderHash(path) + "_track" + std::to_string(track) + "_" +
+           std::to_string(channels) + "ch_" + std::to_string(delayFrames) + ".w64";
 }
 
 std::string AudioBox::dummyName(std::int64_t samples)
@@ -142,11 +161,28 @@ std::int64_t AudioBox::dummySamples(std::string_view name)
 
 std::string legacyIndexName(const std::string &path, int track)
 {
-    const auto slash = path.find_last_of("/\\");
-    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
-    if (const auto dot = name.rfind('.'); dot != std::string::npos && dot > 0)
-        name.resize(dot);
-    return name + "_" + std::to_string(track) + ".ffindex";
+    return baseName(path) + "_" + std::to_string(track) + ".ffindex";
+}
+
+std::string indexName(const std::string &path, int track)
+{
+    return baseName(path) + "_" + folderHash(path) + "_" + std::to_string(track) + ".ffindex";
+}
+
+std::filesystem::path indexFile(const std::filesystem::path &dir, const std::string &path, int track)
+{
+    std::filesystem::path file = dir / fromUtf8(indexName(path, track));
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec))
+        return file;
+    const std::filesystem::path legacy = dir / fromUtf8(legacyIndexName(path, track));
+    if (!std::filesystem::exists(legacy, ec))
+        return file;
+    if (std::filesystem::copy_file(legacy, file, ec)) {
+        if (const auto written = std::filesystem::last_write_time(legacy, ec); !ec)
+            std::filesystem::last_write_time(file, written, ec);
+    }
+    return file;
 }
 
 AudioBox::AudioBox(DisplayAudioPort &own) : m_own(own) {}
@@ -288,11 +324,10 @@ void AudioBox::openTrack(std::uint64_t request, int track)
         this->opened(request, opened->info, opened->newIndex || m_videoNewIndex);
     });
     const auto settings = m_settings ? m_settings() : AudioCacheSettings{};
-    const std::string indexFile =
-        m_fromVideo && !m_videoIndexFile.empty() ? m_videoIndexFile
-        : settings.indexDir.empty()              ? std::string()
-                                                 : toUtf8(settings.indexDir / fromUtf8(legacyIndexName(m_path, track)));
-    m_own.openDisplayAudio(m_path, track, indexFile, guard(request, [this](std::int64_t indexed, std::int64_t total) {
+    const std::string index = m_fromVideo && !m_videoIndexFile.empty() ? m_videoIndexFile
+                              : settings.indexDir.empty()              ? std::string()
+                                                                       : toUtf8(indexFile(settings.indexDir, m_path, track));
+    m_own.openDisplayAudio(m_path, track, index, guard(request, [this](std::int64_t indexed, std::int64_t total) {
                                const bool moved = progressPermille(m_indexing.first, m_indexing.second) !=
                                                   progressPermille(indexed, total);
                                m_indexing = {indexed, total};
@@ -324,7 +359,7 @@ void AudioBox::opened(std::uint64_t request, const AudioInfo &info, bool newInde
     if (m_ram) {
         store = ramAudioStore(m_channels);
     } else {
-        m_cacheFile = settings.cacheDir / fromUtf8(legacyAudioCacheName(m_path, m_track, m_channels, m_delay));
+        m_cacheFile = settings.cacheDir / fromUtf8(audioCacheName(m_path, m_track, m_channels, m_delay));
         std::error_code ec;
         if (!newIndex && std::filesystem::exists(m_cacheFile, ec)) {
             store = cachedAudioStore(m_cacheFile, m_channels);
