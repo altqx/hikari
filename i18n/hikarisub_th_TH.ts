@@ -1602,6 +1602,11 @@ Output device: %2</source>
         <translation>เลิกทำ “%1” แล้ว</translation>
     </message>
     <message>
+        <source>Looking for devices…</source>
+        <extracomment>In the audio panel&apos;s output menu while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 is not connected. No output device is available.</source>
         <extracomment>The output device chosen on the audio panel or in Settings &gt; Audio was unplugged and no other is connected; %1 is its name</extracomment>
         <translation>%1 ไม่ได้เชื่อมต่ออยู่ ไม่มีอุปกรณ์เอาต์พุตที่ใช้ได้</translation>
@@ -7346,6 +7351,11 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Editing</source>
         <translation>แก้ไข</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Getting started &gt; Video and audio &gt; Sound plays on, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Welcome</source>
@@ -17460,6 +17470,11 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     <message>
         <source>Built-in Default</source>
         <translation>Default ในตัว</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Settings &gt; Audio &gt; Device, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>A project can’t set “%1”, so it opens on the Yours tab.</source>
