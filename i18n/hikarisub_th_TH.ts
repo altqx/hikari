@@ -16789,15 +16789,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Normal</source>
-        <translation>ปกติ</translation>
+        <translation type="vanished">ปกติ</translation>
     </message>
     <message>
         <source>Unsafe (always fast)</source>
-        <translation>ไม่ปลอดภัย (เร็วเสมอ)</translation>
+        <translation type="vanished">ไม่ปลอดภัย (เร็วเสมอ)</translation>
     </message>
     <message>
         <source>Aggressive (fast in rewind)</source>
-        <translation>เชิงรุก (กรอกลับได้เร็ว)</translation>
+        <translation type="vanished">เชิงรุก (กรอกลับได้เร็ว)</translation>
     </message>
     <message>
         <source>Subtitle display filter</source>
@@ -17427,15 +17427,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Seeking method</source>
-        <translation>วิธีการค้นหาตำแหน่ง</translation>
+        <translation type="vanished">วิธีการค้นหาตำแหน่ง</translation>
     </message>
     <message>
         <source>Applies when the video opens again.</source>
-        <translation>มีผลเมื่อเปิดวิดีโออีกครั้ง</translation>
+        <translation type="vanished">มีผลเมื่อเปิดวิดีโออีกครั้ง</translation>
     </message>
     <message>
         <source>Convert video colours on the GPU</source>
-        <translation>แปลงสีวิดีโอด้วย GPU</translation>
+        <translation type="vanished">แปลงสีวิดีโอด้วย GPU</translation>
     </message>
     <message>
         <source>Preferred audio</source>

@@ -98,7 +98,7 @@ std::optional<PlayRange> AudioPlayback::stop(int sampleRate, std::int64_t sample
     return std::nullopt;
 }
 
-AudioPlayback::Redraw AudioPlayback::tick(AudioView &view, int scrollbarThickness)
+AudioPlayback::Redraw AudioPlayback::tick(AudioView &view, int scrollbarThickness, bool follow)
 {
     if (!m_timer)
         return Redraw::None;
@@ -111,7 +111,7 @@ AudioPlayback::Redraw AudioPlayback::tick(AudioView &view, int scrollbarThicknes
     const std::int64_t position = m_player.position();
     if (position > m_player.startPosition() && position < m_player.endPosition()) {
         const int posX = static_cast<int>(view.xAtSample(position));
-        if (posX < kEdge || posX > view.width() - kEdge) {
+        if (follow && (posX < kEdge || posX > view.width() - kEdge)) {
             const int goTo = static_cast<int>(std::max<std::int64_t>(0, position - kEdge * view.samples()));
             view.updatePosition(goTo, true, scrollbarThickness);
             return Redraw::Image;

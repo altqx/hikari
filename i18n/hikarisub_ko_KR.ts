@@ -16793,15 +16793,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Normal</source>
-        <translation>기본</translation>
+        <translation type="vanished">기본</translation>
     </message>
     <message>
         <source>Unsafe (always fast)</source>
-        <translation>안전하지 않음 (항상 빠름)</translation>
+        <translation type="vanished">안전하지 않음 (항상 빠름)</translation>
     </message>
     <message>
         <source>Aggressive (fast in rewind)</source>
-        <translation>공격적 (되감기 시 빠름)</translation>
+        <translation type="vanished">공격적 (되감기 시 빠름)</translation>
     </message>
     <message>
         <source>Subtitle display filter</source>
@@ -17431,15 +17431,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Seeking method</source>
-        <translation>탐색 방식</translation>
+        <translation type="vanished">탐색 방식</translation>
     </message>
     <message>
         <source>Applies when the video opens again.</source>
-        <translation>영상을 다시 열 때 적용됩니다.</translation>
+        <translation type="vanished">영상을 다시 열 때 적용됩니다.</translation>
     </message>
     <message>
         <source>Convert video colours on the GPU</source>
-        <translation>GPU에서 영상 색상 변환</translation>
+        <translation type="vanished">GPU에서 영상 색상 변환</translation>
     </message>
     <message>
         <source>Preferred audio</source>
