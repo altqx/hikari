@@ -1,0 +1,276 @@
+== load 7682
+document format=ass encoding=utf8 source-bytes=1911
+extradata id=0 key="_aegi_folddata" value="0;0;1"
+extradata id=1 key="_aegi_folddata" value="0;1;2"
+extradata id=2 key="_aegi_folddata" value="1;1;2"
+extradata id=3 key="_aegi_folddata" value="1;0;1"
+extradata id=4 key="_aegi_folddata" value="0;0;3"
+extradata id=5 key="_aegi_folddata" value="1;0;3"
+extradata id=6 key="_aegi_folddata" value="0;0;4"
+extradata id=7 key="_aegi_folddata" value="1;0;4"
+extradata id=8 key="hikari.fixture" value="a,b,c:d|e#f,g,h,i:j|k#"
+extradata id=9 key="_aegi_folddata" value="0;0;9"
+section kind=script-info header="[Script Info]" header-span=0+13+2
+  opaque span=15+35+2
+  opaque span=52+25+2
+  property key="Title" value="HikariSub extradata fixture" span=79+34+2 edited=0 inserted=0
+  property key="ScriptType" value="v4.00+" span=115+18+2 edited=0 inserted=0
+  property key="WrapStyle" value="0" span=135+12+2 edited=0 inserted=0
+  property key="ScaledBorderAndShadow" value="yes" span=149+26+2 edited=0 inserted=0
+  property key="YCbCr Matrix" value="TV.709" span=177+20+2 edited=0 inserted=0
+  property key="PlayResX" value="1920" span=199+14+2 edited=0 inserted=0
+  property key="PlayResY" value="1080" span=215+14+2 edited=0 inserted=0
+  opaque span=231+0+2
+section kind=styles header="[V4+ Styles]" header-span=233+12+2
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=247+237+2
+  style name="Default" fields=[" Default","Arial","48","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","2","2","2","10","10","10","1"] span=486+106+2 inserted=0 edited=0
+  opaque span=594+0+2
+section kind=events header="[Events]" header-span=596+8+2
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=606+79+2
+  line id=1 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:02.00" end-us=2000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Outer fold opens" span=687+69+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[0] extra=["_aegi_folddata":"0;0;1"]
+  line id=2 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:02.00" start-us=2000000 end="0:00:03.00" end-us=3000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Inner fold opens, collapsed" span=758+80+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[1] extra=["_aegi_folddata":"0;1;2"]
+  line id=3 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ci1}Inside both{\x5ci0}" span=840+71+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:04.00" start-us=4000000 end="0:00:05.00" end-us=5000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Inner fold closes" span=913+70+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[2] extra=["_aegi_folddata":"1;1;2"]
+  line id=5 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Outer fold closes" span=985+70+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[3] extra=["_aegi_folddata":"1;0;1"]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:07.00" end-us=7000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="First adjacent fold" span=1057+73+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[4] extra=["_aegi_folddata":"0;0;3"]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:07.00" start-us=7000000 end="0:00:08.00" end-us=8000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="First adjacent fold ends" span=1132+78+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[5] extra=["_aegi_folddata":"1;0;3"]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:08.00" start-us=8000000 end="0:00:09.00" end-us=9000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Second adjacent fold" span=1212+74+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[6] extra=["_aegi_folddata":"0;0;4"]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:10.00" end-us=10000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Second adjacent fold ends, with a script value" span=1288+102+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[7,8] extra=["_aegi_folddata":"1;0;4","hikari.fixture":"a,b,c:d|e#f,g,h,i:j|k#"]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:10.00" start-us=10000000 end="0:00:11.00" end-us=11000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Shares the script value" span=1392+77+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[8] extra=["hikari.fixture":"a,b,c:d|e#f,g,h,i:j|k#"]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:12.00" end-us=12000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Names an id with no entry" span=1471+80+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[42] extra=[]
+  opaque span=1553+0+2
+section kind=aegisub-extradata header="[Aegisub Extradata]" header-span=1555+19+2
+  opaque span=1576+29+2
+  opaque span=1607+29+2
+  opaque span=1638+29+2
+  opaque span=1669+29+2
+  opaque span=1700+29+2
+  opaque span=1731+29+2
+  opaque span=1762+29+2
+  opaque span=1793+29+2
+  opaque span=1824+54+2
+  opaque span=1880+29+2
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 1904
+[Script Info]
+; Script generated by Golden
+; https://example.invalid
+Title: HikariSub extradata fixture
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=0}Outer fold opens
+Comment: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{=1}Inner fold opens, collapsed
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\i1}Inside both{\i0}
+Comment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{=2}Inner fold closes
+Comment: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{=3}Outer fold closes
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{=4}First adjacent fold
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,{=5}First adjacent fold ends
+Dialogue: 0,0:00:08.00,0:00:09.00,Default,,0,0,0,,{=6}Second adjacent fold
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,{=7=8}Second adjacent fold ends, with a script value
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,{=8}Shares the script value
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,{=42}Names an id with no entry
+
+[Aegisub Extradata]
+Data: 0,_aegi_folddata,e0;0;1
+Data: 1,_aegi_folddata,e0;1;2
+Data: 2,_aegi_folddata,e1;1;2
+Data: 3,_aegi_folddata,e1;0;1
+Data: 4,_aegi_folddata,e0;0;3
+Data: 5,_aegi_folddata,e1;0;3
+Data: 6,_aegi_folddata,e0;0;4
+Data: 7,_aegi_folddata,e1;0;4
+Data: 8,hikari.fixture,u93RC,'-[:(RF)W9M:SRI,'E[;HRL)Q
+Data: 9,_aegi_folddata,e0;0;9
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 1
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 8417
+document format=ass encoding=utf8 source-bytes=1911
+extradata id=0 key="_aegi_folddata" value="0;0;1"
+extradata id=1 key="_aegi_folddata" value="0;1;2"
+extradata id=2 key="_aegi_folddata" value="1;1;2"
+extradata id=3 key="_aegi_folddata" value="1;0;1"
+extradata id=4 key="_aegi_folddata" value="0;0;3"
+extradata id=5 key="_aegi_folddata" value="1;0;3"
+extradata id=6 key="_aegi_folddata" value="0;0;4"
+extradata id=7 key="_aegi_folddata" value="1;0;4"
+extradata id=8 key="hikari.fixture" value="a,b,c:d|e#f,g,h,i:j|k#"
+extradata id=9 key="_aegi_folddata" value="0;0;9"
+section kind=script-info header="[Script Info]" header-span=0+13+2
+  opaque span=15+35+2
+  opaque span=52+25+2
+  property key="Title" value="Golden" span=79+34+2 edited=1 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=231+0+2
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=233+12+2
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=247+237+2
+  style name=" Default" fields=[" Default","Arial","77","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","2","2","2","10","10","10","1"] span=486+106+2 inserted=0 edited=1
+  opaque span=594+0+2
+section kind=events header="[Events]" header-span=596+8+2
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=606+79+2
+  line id=1 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:02.00" end-us=2000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}" span=687+69+2 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[0] extra=["_aegi_folddata":"0;0;1"]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:12.00" end-us=12000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Names an id with no entry{\x5cb1}" span=1471+80+2 edited=1 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[42] extra=[]
+  line id=13 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before" span=1471+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:10.00" start-us=10000000 end="0:00:11.00" end-us=11000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Shares the script value" span=1392+77+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[8] extra=["hikari.fixture":"a,b,c:d|e#f,g,h,i:j|k#"]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:10.00" end-us=10000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Second adjacent fold ends, with a script value" span=1288+102+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[7,8] extra=["_aegi_folddata":"1;0;4","hikari.fixture":"a,b,c:d|e#f,g,h,i:j|k#"]
+  line id=14 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=1392+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:07.00" start-us=7000000 end="0:00:08.00" end-us=8000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="First adjacent fold ends{\x5cb1}" span=1132+78+2 edited=1 inserted=0 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[5] extra=["_aegi_folddata":"1;0;3"]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:07.00" end-us=7000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="First adjacent fold" span=1057+73+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[4] extra=["_aegi_folddata":"0;0;3"]
+  line id=5 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Outer fold closes" span=985+70+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[3] extra=["_aegi_folddata":"1;0;1"]
+  line id=2 comment=0 unparsed=0 layer="3" layer-value=3 start="0:00:02.00" start-us=61230000 end="0:00:03.00" end-us=3000000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="Inner fold opens, collapsed" span=758+80+2 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=6 generated-from=0 extradata-ids=[1] extra=["_aegi_folddata":"0;1;2"]
+  line id=12 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=758+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:04.00" start-us=4000000 end="0:00:05.00" end-us=5000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Inner fold closes{\x5cb1}" span=913+70+2 edited=1 inserted=0 translation="" unconfirmed=0 change=8 generated-from=0 extradata-ids=[2] extra=["_aegi_folddata":"1;1;2"]
+  opaque span=1553+0+2
+section kind=aegisub-extradata header="[Aegisub Extradata]" header-span=1555+19+2
+  opaque span=1576+29+2
+  opaque span=1607+29+2
+  opaque span=1638+29+2
+  opaque span=1669+29+2
+  opaque span=1700+29+2
+  opaque span=1731+29+2
+  opaque span=1762+29+2
+  opaque span=1793+29+2
+  opaque span=1824+54+2
+  opaque span=1880+29+2
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 2261
+[Script Info]
+; Script generated by Aegisub 3.5.1
+; http://www.aegisub.org/
+Title: Golden
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=0}Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,{=42}Names an id with no entry{\b1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,{=8}Shares the script value
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,{=7=8}Second adjacent fold ends, with a script value
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,{=5}First adjacent fold ends{\b1}
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{=4}First adjacent fold
+Comment: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{=3}Outer fold closes
+Dialogue: 3,0:01:01.23,0:00:03.00,Golden,Gate kept,12,0,0,Banner;10,{=1}Inner fold opens, collapsed
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Comment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{=2}Inner fold closes{\b1}
+
+[Aegisub Extradata]
+Data: 0,_aegi_folddata,e0;0;1
+Data: 1,_aegi_folddata,e0;1;2
+Data: 2,_aegi_folddata,e1;1;2
+Data: 3,_aegi_folddata,e1;0;1
+Data: 4,_aegi_folddata,e0;0;3
+Data: 5,_aegi_folddata,e1;0;3
+Data: 6,_aegi_folddata,e0;0;4
+Data: 7,_aegi_folddata,e1;0;4
+Data: 8,hikari.fixture,u93RC,'-[:(RF)W9M:SRI,'E[;HRL)Q
+Data: 9,_aegi_folddata,e0;0;9
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 1908
+[Script Info]
+; Script generated by Aegisub 3.5.1
+; http://www.aegisub.org/
+Title: Golden
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,Names an id with no entry{\b1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,{=8}Shares the script value
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,{=7=8}Second adjacent fold ends, with a script value
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,First adjacent fold ends{\b1}
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{=4}First adjacent fold
+Comment: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{=3}Outer fold closes
+Dialogue: 3,0:01:01.23,0:00:03.00,Golden,Gate kept,12,0,0,Banner;10,Inner fold opens, collapsed
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Comment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,Inner fold closes{\b1}
+
+[Aegisub Extradata]
+Data: 0,_aegi_folddata,e0;0;1
+Data: 1,_aegi_folddata,e0;1;2
+Data: 2,_aegi_folddata,e1;1;2
+Data: 3,_aegi_folddata,e1;0;1
+Data: 4,_aegi_folddata,e0;0;3
+Data: 5,_aegi_folddata,e1;0;3
+Data: 6,_aegi_folddata,e0;0;4
+Data: 7,_aegi_folddata,e1;0;4
+Data: 8,hikari.fixture,u93RC,'-[:(RF)W9M:SRI,'E[;HRL)Q
+Data: 9,_aegi_folddata,e0;0;9
+

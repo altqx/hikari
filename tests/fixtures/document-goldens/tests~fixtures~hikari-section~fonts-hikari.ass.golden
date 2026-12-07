@@ -1,0 +1,286 @@
+== load 13396
+document format=ass encoding=utf8 source-bytes=10914
+section kind=script-info header="[Script Info]" header-span=0+13+2
+  opaque span=15+80+2
+  property key="Title" value="WS2 compatibility" span=97+24+2 edited=0 inserted=0
+  property key="ScriptType" value="v4.00+" span=123+18+2 edited=0 inserted=0
+  property key="PlayResX" value="640" span=143+13+2 edited=0 inserted=0
+  property key="PlayResY" value="360" span=158+13+2 edited=0 inserted=0
+  property key="WrapStyle" value="0" span=173+12+2 edited=0 inserted=0
+  property key="ScaledBorderAndShadow" value="yes" span=187+26+2 edited=0 inserted=0
+  property key="YCbCr Matrix" value="TV.709" span=215+20+2 edited=0 inserted=0
+  opaque span=237+0+2
+section kind=styles header="[V4+ Styles]" header-span=239+12+2
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=253+237+2
+  style name="Default" fields=[" Default","Arial","36","&H00FFFFFF","&H000000FF","&H00000000","&H80000000","0","0","0","0","100","100","0","0","1","2","1","2","20","20","20","1"] span=492+106+2 inserted=0 edited=0
+  style name="Sign" fields=[" Sign","Arial","28","&H0000FFFF","&H000000FF","&H00400000","&H00000000","1","0","0","0","100","100","0","0","1","3","0","8","10","10","10","1"] span=600+103+2 inserted=0 edited=0
+  style name="Attached" fields=[" Attached","HikariAttachedTest","60","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","0","0","7","0","0","0","1"] span=705+117+2 inserted=0 edited=0
+  opaque span=824+0+2
+section kind=events header="[Events]" header-span=826+8+2
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=836+79+2
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Bottom line one\x5cNand a second row" span=917+83+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="1" layer-value=1 start="0:00:00.50" start-us=500000 end="0:00:03.50" end-us=3500000 style="Sign" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(320,60)\x5cfrz8\x5cc&H3060FF&}Rotated sign" span=1002+89+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:02.00" end-us=2000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="a comment line" span=1093+63+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can7\x5cpos(20,120)\x5cp1\x5cc&H00FF00&}m 0 0 l 80 0 80 40 0 40{\x5cp0}" span=1158+110+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.00" end-us=4000000 style="Attached" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(460,140)}HH" span=1270+68+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:02.00" start-us=2000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can5\x5cpos(320,200)\x5ck50}Ka{\x5ck50}ra{\x5ck50}o{\x5ck50}ke" span=1340+98+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  opaque span=1440+0+2
+section kind=hikari header="[Hikari]" header-span=1442+8+2
+  property key="Layout" value="eyJlbmdpbmUiOiJLRERvY2tXaWRnZXRzIDIuNC4xIiwicGFuZWxSZWdpc3RyeSI6MywicGFuZWxzIjpbIlZpZGVvIiwiQXVkaW8iLCJFZGl0b3IiLCJHcmlkIiwiUmVmZXJlbmNlIiwiVGltaW5nIiwiU2VhcmNoIl0sInBheWxvYWQiOnsiYWxsRG9ja1dpZGdldHMiOlt7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6MCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6MCwid2FzRmxvYXRpbmciOmZhbHNlfSwidW5pcXVlTmFtZSI6IlNlYXJjaCJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjozLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjoxLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVGltaW5nIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjUsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJSZWZlcmVuY2UifSx7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6NCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6LTEsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJHcmlkIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjMsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOi0xLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiRWRpdG9yIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjIsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9LHsiaW5kZXhPZkZsb2F0aW5nV2luZG93IjowLCJpc0Zsb2F0aW5nV2luZG93Ijp0cnVlLCJpdGVtSW5kZXgiOjB9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJBdWRpbyJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjoxLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjowLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVmlkZW8ifV0sImNsb3NlZERvY2tXaWRnZXRzIjpbIlNlYXJjaCIsIlRpbWluZyIsIlJlZmVyZW5jZSIsIlZpZGVvIl0sImZsb2F0aW5nV2luZG93cyI6W3siZmxhZ3MiOjMyLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwiaXNWaXNpYmxlIjp0cnVlLCJtdWx0aVNwbGl0dGVyTGF5b3V0Ijp7ImZyYW1lcyI6eyIxMDQ0Ijp7ImN1cnJlbnRUYWJJbmRleCI6MCwiZG9ja1dpZGdldHMiOlsiQXVkaW8iXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwiaWQiOiIxMDQ0IiwiaXNOdWxsIjpmYWxzZSwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiIiLCJvYmplY3ROYW1lIjoiQXVkaW8iLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siZ3Vlc3RJZCI6IjEwNDQiLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjE2MCwid2lkdGgiOjEyNjIsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTI1LCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjoxfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwicGFyZW50SW5kZXgiOjAsIndpbmRvd1N0YXRlIjowfV0sIm1haW5XaW5kb3dzIjpbeyJhZmZpbml0aWVzIjpudWxsLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpc1Zpc2libGUiOnRydWUsIm11bHRpU3BsaXR0ZXJMYXlvdXQiOnsiZnJhbWVzIjp7IjEwNyI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkdyaWQiXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoyNzAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo0NDR9LCJpZCI6IjEwNyIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJHcmlkIiwib3B0aW9ucyI6MX0sIjE5NCI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkVkaXRvciJdLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpZCI6IjE5NCIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJFZGl0b3IiLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOmZhbHNlLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NzE0LCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjo4MH0sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjB9fSx7ImNoaWxkcmVuIjpbeyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjo2NDAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjM1LCJ3aWR0aCI6NDU2fSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MH19LHsiY2hpbGRyZW4iOlt7ImlzQ29udGFpbmVyIjpmYWxzZSwiaXNWaXNpYmxlIjpmYWxzZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjIxMywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX0seyJndWVzdElkIjoiMTk0IiwiaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOnRydWUsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjEyNSwid2lkdGgiOjUzM30sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjF9fV0sImlzQ29udGFpbmVyIjp0cnVlLCJpc1Zpc2libGUiOmZhbHNlLCJvcmllbnRhdGlvbiI6Miwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjUxLCJ3aWR0aCI6NTMzfSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MX19XSwiaXNDb250YWluZXIiOnRydWUsImlzVmlzaWJsZSI6ZmFsc2UsIm9yaWVudGF0aW9uIjoxLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NDQzLCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjozNTUsIndpZHRoIjo5OTB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjYyMTMxODM3MzA3MTUyODd9fSx7Imd1ZXN0SWQiOiIxMDciLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjI3MCwid2lkdGgiOjEyODAsIngiOjAsInkiOjQ0NH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjoyNDh9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjM3ODY4MTYyNjkyODQ3MTI0fX0seyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo1NTR9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo3MTQsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJvcHRpb25zIjowLCJ1bmlxdWVOYW1lIjoiQ2xhc3NpYyIsIndpbmRvd1N0YXRlIjowfV0sInNlcmlhbGl6YXRpb25WZXJzaW9uIjozfSwicHJlc2V0IjoiRWRpdGluZyIsInNjaGVtYSI6MX0=" span=1452+7919+2 edited=0 inserted=0
+  opaque span=9373+0+2
+section kind=fonts header="[Fonts]" header-span=9375+7+2
+  opaque span=9384+34+2
+  opaque span=9420+80+2
+  opaque span=9502+80+2
+  opaque span=9584+80+2
+  opaque span=9666+80+2
+  opaque span=9748+80+2
+  opaque span=9830+80+2
+  opaque span=9912+80+2
+  opaque span=9994+80+2
+  opaque span=10076+80+2
+  opaque span=10158+80+2
+  opaque span=10240+80+2
+  opaque span=10322+80+2
+  opaque span=10404+80+2
+  opaque span=10486+80+2
+  opaque span=10568+80+2
+  opaque span=10650+80+2
+  opaque span=10732+80+2
+  opaque span=10814+80+2
+  opaque span=10896+16+2
+
+== renderer 1442
+[Script Info]
+; HikariSub test script: the [Hikari] section's compatibility (make-fixtures.py)
+Title: WS2 compatibility
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+Style: Sign,Arial,28,&H0000FFFF,&H000000FF,&H00400000,&H00000000,1,0,0,0,100,100,0,0,1,3,0,8,10,10,10,1
+Style: Attached,HikariAttachedTest,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,Bottom line one\Nand a second row
+Dialogue: 1,0:00:00.50,0:00:03.50,Sign,,0,0,0,,{\pos(320,60)\frz8\c&H3060FF&}Rotated sign
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a comment line
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(20,120)\p1\c&H00FF00&}m 0 0 l 80 0 80 40 0 40{\p0}
+Dialogue: 0,0:00:00.00,0:00:04.00,Attached,,0,0,0,,{\pos(460,140)}HH
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(320,200)\k50}Ka{\k50}ra{\k50}o{\k50}ke
+
+
+== renderer-hidden 1442
+[Script Info]
+; HikariSub test script: the [Hikari] section's compatibility (make-fixtures.py)
+Title: WS2 compatibility
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+Style: Sign,Arial,28,&H0000FFFF,&H000000FF,&H00400000,&H00000000,1,0,0,0,100,100,0,0,1,3,0,8,10,10,10,1
+Style: Attached,HikariAttachedTest,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,Bottom line one\Nand a second row
+Dialogue: 1,0:00:00.50,0:00:03.50,Sign,,0,0,0,,{\pos(320,60)\frz8\c&H3060FF&}Rotated sign
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a comment line
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(20,120)\p1\c&H00FF00&}m 0 0 l 80 0 80 40 0 40{\p0}
+Dialogue: 0,0:00:00.00,0:00:04.00,Attached,,0,0,0,,{\pos(460,140)}HH
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(320,200)\k50}Ka{\k50}ra{\k50}o{\k50}ke
+
+
+== hidden input
+== generator 10971
+[Script Info]
+; Script generated by Golden
+; https://example.invalid
+; HikariSub test script: the [Hikari] section's compatibility (make-fixtures.py)
+Title: WS2 compatibility
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+Style: Sign,Arial,28,&H0000FFFF,&H000000FF,&H00400000,&H00000000,1,0,0,0,100,100,0,0,1,3,0,8,10,10,10,1
+Style: Attached,HikariAttachedTest,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,Bottom line one\Nand a second row
+Dialogue: 1,0:00:00.50,0:00:03.50,Sign,,0,0,0,,{\pos(320,60)\frz8\c&H3060FF&}Rotated sign
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a comment line
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(20,120)\p1\c&H00FF00&}m 0 0 l 80 0 80 40 0 40{\p0}
+Dialogue: 0,0:00:00.00,0:00:04.00,Attached,,0,0,0,,{\pos(460,140)}HH
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(320,200)\k50}Ka{\k50}ra{\k50}o{\k50}ke
+
+[Hikari]
+Layout=eyJlbmdpbmUiOiJLRERvY2tXaWRnZXRzIDIuNC4xIiwicGFuZWxSZWdpc3RyeSI6MywicGFuZWxzIjpbIlZpZGVvIiwiQXVkaW8iLCJFZGl0b3IiLCJHcmlkIiwiUmVmZXJlbmNlIiwiVGltaW5nIiwiU2VhcmNoIl0sInBheWxvYWQiOnsiYWxsRG9ja1dpZGdldHMiOlt7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6MCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6MCwid2FzRmxvYXRpbmciOmZhbHNlfSwidW5pcXVlTmFtZSI6IlNlYXJjaCJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjozLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjoxLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVGltaW5nIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjUsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJSZWZlcmVuY2UifSx7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6NCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6LTEsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJHcmlkIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjMsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOi0xLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiRWRpdG9yIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjIsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9LHsiaW5kZXhPZkZsb2F0aW5nV2luZG93IjowLCJpc0Zsb2F0aW5nV2luZG93Ijp0cnVlLCJpdGVtSW5kZXgiOjB9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJBdWRpbyJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjoxLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjowLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVmlkZW8ifV0sImNsb3NlZERvY2tXaWRnZXRzIjpbIlNlYXJjaCIsIlRpbWluZyIsIlJlZmVyZW5jZSIsIlZpZGVvIl0sImZsb2F0aW5nV2luZG93cyI6W3siZmxhZ3MiOjMyLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwiaXNWaXNpYmxlIjp0cnVlLCJtdWx0aVNwbGl0dGVyTGF5b3V0Ijp7ImZyYW1lcyI6eyIxMDQ0Ijp7ImN1cnJlbnRUYWJJbmRleCI6MCwiZG9ja1dpZGdldHMiOlsiQXVkaW8iXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwiaWQiOiIxMDQ0IiwiaXNOdWxsIjpmYWxzZSwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiIiLCJvYmplY3ROYW1lIjoiQXVkaW8iLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siZ3Vlc3RJZCI6IjEwNDQiLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjE2MCwid2lkdGgiOjEyNjIsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTI1LCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjoxfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwicGFyZW50SW5kZXgiOjAsIndpbmRvd1N0YXRlIjowfV0sIm1haW5XaW5kb3dzIjpbeyJhZmZpbml0aWVzIjpudWxsLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpc1Zpc2libGUiOnRydWUsIm11bHRpU3BsaXR0ZXJMYXlvdXQiOnsiZnJhbWVzIjp7IjEwNyI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkdyaWQiXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoyNzAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo0NDR9LCJpZCI6IjEwNyIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJHcmlkIiwib3B0aW9ucyI6MX0sIjE5NCI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkVkaXRvciJdLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpZCI6IjE5NCIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJFZGl0b3IiLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOmZhbHNlLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NzE0LCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjo4MH0sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjB9fSx7ImNoaWxkcmVuIjpbeyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjo2NDAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjM1LCJ3aWR0aCI6NDU2fSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MH19LHsiY2hpbGRyZW4iOlt7ImlzQ29udGFpbmVyIjpmYWxzZSwiaXNWaXNpYmxlIjpmYWxzZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjIxMywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX0seyJndWVzdElkIjoiMTk0IiwiaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOnRydWUsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjEyNSwid2lkdGgiOjUzM30sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjF9fV0sImlzQ29udGFpbmVyIjp0cnVlLCJpc1Zpc2libGUiOmZhbHNlLCJvcmllbnRhdGlvbiI6Miwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjUxLCJ3aWR0aCI6NTMzfSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MX19XSwiaXNDb250YWluZXIiOnRydWUsImlzVmlzaWJsZSI6ZmFsc2UsIm9yaWVudGF0aW9uIjoxLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NDQzLCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjozNTUsIndpZHRoIjo5OTB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjYyMTMxODM3MzA3MTUyODd9fSx7Imd1ZXN0SWQiOiIxMDciLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjI3MCwid2lkdGgiOjEyODAsIngiOjAsInkiOjQ0NH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjoyNDh9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjM3ODY4MTYyNjkyODQ3MTI0fX0seyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo1NTR9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo3MTQsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJvcHRpb25zIjowLCJ1bmlxdWVOYW1lIjoiQ2xhc3NpYyIsIndpbmRvd1N0YXRlIjowfV0sInNlcmlhbGl6YXRpb25WZXJzaW9uIjozfSwicHJlc2V0IjoiRWRpdGluZyIsInNjaGVtYSI6MX0=
+
+[Fonts]
+fontname: HikariAttachedTest_0.ttf
+!!%!!!!+!)!!!Q!A4V-P-FA+4G-!!!%I!!!!9'.N98!".Q(F!!!"F!!!!+RH<(FG[^%F`!!!!EA!!!!;
+;'6B:$$IZW!!!!#M!!!!.GBI:7%(#A.7!!!!Z!!!!#2I<82Y#=1!-A!!!9A!!!!-<'^D91!!!!U!!!*!
+!!!!#'VB?(!!"1!'!!!"#!!!!#"O97VF^#F,F1!!!G1!!!'T='^T>!.K=(I!!!19!!!!,!!"!!!!!1!!
+K.2>(&]0005!!Q0I!!!!!/<V5?)!!!!!ZP62YA!S!!!$NA+]!!!!!Q!#!!!!!!!!!!%!!!-A`TA!!!0I
+!$)!-A/W!!%!!!!!!!!!!!!!!!!!!!!$!!%!!!!$!!1!!1!!!!!!!A!!!!!!!!!!!!!!!!!!!!!!!Q."
+!:!!"1!%!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"!!!!!!!!!!!!!!!!3%N331!!
+!#!!?A-A`TA!!!-A!-A!!!!!!!!!!!!!!!!!!!!A!!!$[!!!!@1!!!0I!$)!!!!#!!!!!Q!!!"1!!Q!"
+!!!!&!!%!*A!!!!)!!A!!A!!!#!!7A"[``]!!!!A!%%!9@```_%!!!!!!!%!!!!'!$A!!!!#!!)!!A!#
+!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#
+!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!)!!A!#!!!!!!!!!!U!!1!S!!!$NA+]!!-!!$-2
+)2%S!Y1#P0V%!!!!!!!!$A#O!!%!!!!!!!%!%A!!!!%!!!!!!!)!"Q!3!!%!!!!!!!-!'A!:!!%!!!!!
+!!1!%A!!!!%!!!!!!!5!$1!T!!%!!!!!!!9!'A!:!!%!!!!!!!U!&Q"!!!-!!11*!!%!*!"8!!-!!11*
+!!)!$A"\!!-!!11*!!-!.!#*!!-!!11*!!1!*!"8!!-!!11*!!5!'A#^!!-!!11*!!9!.!#*!!-!!11*
+!!U!,A$83'FL98*J182U97.I:725:8.U5G6H>7RB=EBJ;W&S;5&U>'&D;'6E6'6T>#V3:7>V<'&S6G6S
+=WFP<C!R,D!Q-&"V9GRJ9S"E<WVB;7YA>'6T>#"G<WZU!%A!;1"L!'%!=A"J!%%!>!"U!'%!9Q"I!'5!
+:!"5!'5!=Q"U!&)!:1"H!(5!<!"B!()!3!"J!'M!91"S!'E!11"U!(1!91"D!'A!:1"E!&1!:1"T!(1!
+,1"3!'5!:Q"V!'Q!91"S!&9!:1"S!(-!;1"P!'Y!)!!R!#Y!-!!Q!$!!5!"V!')!<!"J!'-!)!"E!']!
+<1"B!'E!<A!A!(1!:1"T!(1!)!"G!']!<A"U!!!#!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!-!!!!$!1)$9G^Y
+
+== edit-results 432
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 1
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+removeAttachment 1
+
+== edited 13601
+document format=ass encoding=utf8 source-bytes=10914
+section kind=script-info header="[Script Info]" header-span=0+13+2
+  opaque span=15+80+2
+  property key="Title" value="Golden" span=97+24+2 edited=1 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=237+0+2
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=239+12+2
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=253+237+2
+  style name="Attached" fields=[" Attached","HikariAttachedTest","60","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","0","0","7","0","0","0","1"] span=705+117+2 inserted=0 edited=0
+  style name="Sign" fields=[" Sign","Arial","28","&H0000FFFF","&H000000FF","&H00400000","&H00000000","1","0","0","0","100","100","0","0","1","3","0","8","10","10","10","1"] span=600+103+2 inserted=0 edited=0
+  style name=" Default" fields=[" Default","Arial","77","&H00FFFFFF","&H000000FF","&H00000000","&H80000000","0","0","0","0","100","100","0","0","1","2","1","2","20","20","20","1"] span=492+106+2 inserted=0 edited=1
+  opaque span=824+0+2
+section kind=events header="[Events]" header-span=826+8+2
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=836+79+2
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:02.00" start-us=2000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can5\x5cpos(320,200)\x5ck50}Ka{\x5ck50}ra{\x5ck50}o{\x5ck50}ke{\x5cb1}" span=1340+98+2 edited=1 inserted=0 translation="" unconfirmed=0 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before" span=1340+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.00" end-us=4000000 style="Attached" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(460,140)}HH" span=1270+68+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=1340+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:00.50" start-us=61230000 end="0:00:03.50" end-us=3500000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="{\x5cpos(320,60)\x5cfrz8\x5cc&H3060FF&}Rotated sign" span=1002+89+2 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=1002+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can7\x5cpos(20,120)\x5cp1\x5cc&H00FF00&}m 0 0 l 80 0 80 40 0 40{\x5cp0}{\x5cb1}" span=1158+110+2 edited=1 inserted=0 translation="" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  opaque span=1440+0+2
+section kind=hikari header="[Hikari]" header-span=1442+8+2
+  property key="Layout" value="eyJlbmdpbmUiOiJLRERvY2tXaWRnZXRzIDIuNC4xIiwicGFuZWxSZWdpc3RyeSI6MywicGFuZWxzIjpbIlZpZGVvIiwiQXVkaW8iLCJFZGl0b3IiLCJHcmlkIiwiUmVmZXJlbmNlIiwiVGltaW5nIiwiU2VhcmNoIl0sInBheWxvYWQiOnsiYWxsRG9ja1dpZGdldHMiOlt7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6MCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6MCwid2FzRmxvYXRpbmciOmZhbHNlfSwidW5pcXVlTmFtZSI6IlNlYXJjaCJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjozLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjoxLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVGltaW5nIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjUsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJSZWZlcmVuY2UifSx7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6NCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6LTEsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJHcmlkIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjMsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOi0xLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiRWRpdG9yIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjIsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9LHsiaW5kZXhPZkZsb2F0aW5nV2luZG93IjowLCJpc0Zsb2F0aW5nV2luZG93Ijp0cnVlLCJpdGVtSW5kZXgiOjB9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJBdWRpbyJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjoxLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjowLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVmlkZW8ifV0sImNsb3NlZERvY2tXaWRnZXRzIjpbIlNlYXJjaCIsIlRpbWluZyIsIlJlZmVyZW5jZSIsIlZpZGVvIl0sImZsb2F0aW5nV2luZG93cyI6W3siZmxhZ3MiOjMyLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwiaXNWaXNpYmxlIjp0cnVlLCJtdWx0aVNwbGl0dGVyTGF5b3V0Ijp7ImZyYW1lcyI6eyIxMDQ0Ijp7ImN1cnJlbnRUYWJJbmRleCI6MCwiZG9ja1dpZGdldHMiOlsiQXVkaW8iXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwiaWQiOiIxMDQ0IiwiaXNOdWxsIjpmYWxzZSwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiIiLCJvYmplY3ROYW1lIjoiQXVkaW8iLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siZ3Vlc3RJZCI6IjEwNDQiLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjE2MCwid2lkdGgiOjEyNjIsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTI1LCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjoxfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwicGFyZW50SW5kZXgiOjAsIndpbmRvd1N0YXRlIjowfV0sIm1haW5XaW5kb3dzIjpbeyJhZmZpbml0aWVzIjpudWxsLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpc1Zpc2libGUiOnRydWUsIm11bHRpU3BsaXR0ZXJMYXlvdXQiOnsiZnJhbWVzIjp7IjEwNyI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkdyaWQiXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoyNzAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo0NDR9LCJpZCI6IjEwNyIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJHcmlkIiwib3B0aW9ucyI6MX0sIjE5NCI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkVkaXRvciJdLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpZCI6IjE5NCIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJFZGl0b3IiLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOmZhbHNlLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NzE0LCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjo4MH0sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjB9fSx7ImNoaWxkcmVuIjpbeyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjo2NDAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjM1LCJ3aWR0aCI6NDU2fSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MH19LHsiY2hpbGRyZW4iOlt7ImlzQ29udGFpbmVyIjpmYWxzZSwiaXNWaXNpYmxlIjpmYWxzZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjIxMywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX0seyJndWVzdElkIjoiMTk0IiwiaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOnRydWUsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjEyNSwid2lkdGgiOjUzM30sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjF9fV0sImlzQ29udGFpbmVyIjp0cnVlLCJpc1Zpc2libGUiOmZhbHNlLCJvcmllbnRhdGlvbiI6Miwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjUxLCJ3aWR0aCI6NTMzfSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MX19XSwiaXNDb250YWluZXIiOnRydWUsImlzVmlzaWJsZSI6ZmFsc2UsIm9yaWVudGF0aW9uIjoxLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NDQzLCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjozNTUsIndpZHRoIjo5OTB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjYyMTMxODM3MzA3MTUyODd9fSx7Imd1ZXN0SWQiOiIxMDciLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjI3MCwid2lkdGgiOjEyODAsIngiOjAsInkiOjQ0NH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjoyNDh9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjM3ODY4MTYyNjkyODQ3MTI0fX0seyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo1NTR9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo3MTQsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJvcHRpb25zIjowLCJ1bmlxdWVOYW1lIjoiQ2xhc3NpYyIsIndpbmRvd1N0YXRlIjowfV0sInNlcmlhbGl6YXRpb25WZXJzaW9uIjozfSwicHJlc2V0IjoiRWRpdGluZyIsInNjaGVtYSI6MX0=" span=1452+7919+2 edited=0 inserted=0
+  property key="golden" value="1" span=9373+0+0 edited=1 inserted=1
+  opaque span=9373+0+2
+section kind=fonts header="[Fonts]" header-span=9375+7+2
+  opaque span=10914+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=10914+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=10914+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=10914+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=10914+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 9708
+[Script Info]
+; HikariSub test script: the [Hikari] section's compatibility (make-fixtures.py)
+Title: Golden
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Attached,HikariAttachedTest,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Sign,Arial,28,&H0000FFFF,&H000000FF,&H00400000,&H00000000,1,0,0,0,100,100,0,0,1,3,0,8,10,10,10,1
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(320,200)\k50}Ka{\k50}ra{\k50}o{\k50}ke{\b1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:00.00,0:00:04.00,Attached,,0,0,0,,{\pos(460,140)}HH
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Comment: 3,0:01:01.23,0:00:03.50,Golden,Gate kept,12,0,0,Banner;10,{\pos(320,60)\frz8\c&H3060FF&}Rotated sign
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(20,120)\p1\c&H00FF00&}m 0 0 l 80 0 80 40 0 40{\p0}{\b1}
+
+[Hikari]
+Layout=eyJlbmdpbmUiOiJLRERvY2tXaWRnZXRzIDIuNC4xIiwicGFuZWxSZWdpc3RyeSI6MywicGFuZWxzIjpbIlZpZGVvIiwiQXVkaW8iLCJFZGl0b3IiLCJHcmlkIiwiUmVmZXJlbmNlIiwiVGltaW5nIiwiU2VhcmNoIl0sInBheWxvYWQiOnsiYWxsRG9ja1dpZGdldHMiOlt7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6MCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6MCwid2FzRmxvYXRpbmciOmZhbHNlfSwidW5pcXVlTmFtZSI6IlNlYXJjaCJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjozLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjoxLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVGltaW5nIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjUsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJSZWZlcmVuY2UifSx7Imxhc3RDbG9zZVJlYXNvbiI6MCwibGFzdFBvc2l0aW9uIjp7Imxhc3RGbG9hdGluZ0dlb21ldHJ5Ijp7ImhlaWdodCI6MCwid2lkdGgiOjAsIngiOjAsInkiOjB9LCJsYXN0T3ZlcmxheWVkR2VvbWV0cmllcyI6W10sInBsYWNlaG9sZGVycyI6W3siaXNGbG9hdGluZ1dpbmRvdyI6ZmFsc2UsIml0ZW1JbmRleCI6NCwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiJDbGFzc2ljIn1dLCJ0YWJJbmRleCI6LTEsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJHcmlkIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjMsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9XSwidGFiSW5kZXgiOi0xLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiRWRpdG9yIn0seyJsYXN0Q2xvc2VSZWFzb24iOjAsImxhc3RQb3NpdGlvbiI6eyJsYXN0RmxvYXRpbmdHZW9tZXRyeSI6eyJoZWlnaHQiOjAsIndpZHRoIjowLCJ4IjowLCJ5IjowfSwibGFzdE92ZXJsYXllZEdlb21ldHJpZXMiOltdLCJwbGFjZWhvbGRlcnMiOlt7ImlzRmxvYXRpbmdXaW5kb3ciOmZhbHNlLCJpdGVtSW5kZXgiOjIsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyJ9LHsiaW5kZXhPZkZsb2F0aW5nV2luZG93IjowLCJpc0Zsb2F0aW5nV2luZG93Ijp0cnVlLCJpdGVtSW5kZXgiOjB9XSwidGFiSW5kZXgiOjAsIndhc0Zsb2F0aW5nIjpmYWxzZX0sInVuaXF1ZU5hbWUiOiJBdWRpbyJ9LHsibGFzdENsb3NlUmVhc29uIjowLCJsYXN0UG9zaXRpb24iOnsibGFzdEZsb2F0aW5nR2VvbWV0cnkiOnsiaGVpZ2h0IjowLCJ3aWR0aCI6MCwieCI6MCwieSI6MH0sImxhc3RPdmVybGF5ZWRHZW9tZXRyaWVzIjpbXSwicGxhY2Vob2xkZXJzIjpbeyJpc0Zsb2F0aW5nV2luZG93IjpmYWxzZSwiaXRlbUluZGV4IjoxLCJtYWluV2luZG93VW5pcXVlTmFtZSI6IkNsYXNzaWMifV0sInRhYkluZGV4IjowLCJ3YXNGbG9hdGluZyI6ZmFsc2V9LCJ1bmlxdWVOYW1lIjoiVmlkZW8ifV0sImNsb3NlZERvY2tXaWRnZXRzIjpbIlNlYXJjaCIsIlRpbWluZyIsIlJlZmVyZW5jZSIsIlZpZGVvIl0sImZsb2F0aW5nV2luZG93cyI6W3siZmxhZ3MiOjMyLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwiaXNWaXNpYmxlIjp0cnVlLCJtdWx0aVNwbGl0dGVyTGF5b3V0Ijp7ImZyYW1lcyI6eyIxMDQ0Ijp7ImN1cnJlbnRUYWJJbmRleCI6MCwiZG9ja1dpZGdldHMiOlsiQXVkaW8iXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwiaWQiOiIxMDQ0IiwiaXNOdWxsIjpmYWxzZSwibWFpbldpbmRvd1VuaXF1ZU5hbWUiOiIiLCJvYmplY3ROYW1lIjoiQXVkaW8iLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siZ3Vlc3RJZCI6IjEwNDQiLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjE2MCwid2lkdGgiOjEyNjIsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTI1LCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjoxfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjYyLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjE3OCwid2lkdGgiOjEyODAsIngiOjAsInkiOjU5fSwicGFyZW50SW5kZXgiOjAsIndpbmRvd1N0YXRlIjowfV0sIm1haW5XaW5kb3dzIjpbeyJhZmZpbml0aWVzIjpudWxsLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpc1Zpc2libGUiOnRydWUsIm11bHRpU3BsaXR0ZXJMYXlvdXQiOnsiZnJhbWVzIjp7IjEwNyI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkdyaWQiXSwiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoyNzAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo0NDR9LCJpZCI6IjEwNyIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJHcmlkIiwib3B0aW9ucyI6MX0sIjE5NCI6eyJjdXJyZW50VGFiSW5kZXgiOjAsImRvY2tXaWRnZXRzIjpbIkVkaXRvciJdLCJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJpZCI6IjE5NCIsImlzTnVsbCI6ZmFsc2UsIm1haW5XaW5kb3dVbmlxdWVOYW1lIjoiQ2xhc3NpYyIsIm9iamVjdE5hbWUiOiJFZGl0b3IiLCJvcHRpb25zIjoxfX0sImxheW91dCI6eyJjaGlsZHJlbiI6W3siaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOmZhbHNlLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NzE0LCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjo4MH0sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjB9fSx7ImNoaWxkcmVuIjpbeyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjo2NDAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjM1LCJ3aWR0aCI6NDU2fSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MH19LHsiY2hpbGRyZW4iOlt7ImlzQ29udGFpbmVyIjpmYWxzZSwiaXNWaXNpYmxlIjpmYWxzZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjIxMywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6OTN9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX0seyJndWVzdElkIjoiMTk0IiwiaXNDb250YWluZXIiOmZhbHNlLCJpc1Zpc2libGUiOnRydWUsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo0NDMsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjEyNSwid2lkdGgiOjUzM30sInBlcmNlbnRhZ2VXaXRoaW5QYXJlbnQiOjF9fV0sImlzQ29udGFpbmVyIjp0cnVlLCJpc1Zpc2libGUiOmZhbHNlLCJvcmllbnRhdGlvbiI6Miwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjQ0Mywid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MjUxLCJ3aWR0aCI6NTMzfSwicGVyY2VudGFnZVdpdGhpblBhcmVudCI6MX19XSwiaXNDb250YWluZXIiOnRydWUsImlzVmlzaWJsZSI6ZmFsc2UsIm9yaWVudGF0aW9uIjoxLCJzaXppbmdJbmZvIjp7Imdlb21ldHJ5Ijp7ImhlaWdodCI6NDQzLCJ3aWR0aCI6MTI4MCwieCI6MCwieSI6MH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjozNTUsIndpZHRoIjo5OTB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjYyMTMxODM3MzA3MTUyODd9fSx7Imd1ZXN0SWQiOiIxMDciLCJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6dHJ1ZSwic2l6aW5nSW5mbyI6eyJnZW9tZXRyeSI6eyJoZWlnaHQiOjI3MCwid2lkdGgiOjEyODAsIngiOjAsInkiOjQ0NH0sIm1heFNpemVIaW50Ijp7ImhlaWdodCI6MTY3NzcyMTUsIndpZHRoIjoxNjc3NzIxNX0sIm1pblNpemUiOnsiaGVpZ2h0IjoxMzMsIndpZHRoIjoyNDh9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowLjM3ODY4MTYyNjkyODQ3MTI0fX0seyJpc0NvbnRhaW5lciI6ZmFsc2UsImlzVmlzaWJsZSI6ZmFsc2UsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0IjoxNjAsIndpZHRoIjoxMjgwLCJ4IjowLCJ5Ijo1NTR9LCJtYXhTaXplSGludCI6eyJoZWlnaHQiOjE2Nzc3MjE1LCJ3aWR0aCI6MTY3NzcyMTV9LCJtaW5TaXplIjp7ImhlaWdodCI6MTMzLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX1dLCJpc0NvbnRhaW5lciI6dHJ1ZSwiaXNWaXNpYmxlIjpmYWxzZSwib3JpZW50YXRpb24iOjIsInNpemluZ0luZm8iOnsiZ2VvbWV0cnkiOnsiaGVpZ2h0Ijo3MTQsIndpZHRoIjoxMjgwLCJ4IjowLCJ5IjowfSwibWF4U2l6ZUhpbnQiOnsiaGVpZ2h0IjoxNjc3NzIxNSwid2lkdGgiOjE2Nzc3MjE1fSwibWluU2l6ZSI6eyJoZWlnaHQiOjkwLCJ3aWR0aCI6ODB9LCJwZXJjZW50YWdlV2l0aGluUGFyZW50IjowfX19LCJub3JtYWxHZW9tZXRyeSI6eyJoZWlnaHQiOjgwMCwid2lkdGgiOjEyODAsIngiOjAsInkiOjB9LCJvcHRpb25zIjowLCJ1bmlxdWVOYW1lIjoiQ2xhc3NpYyIsIndpbmRvd1N0YXRlIjowfV0sInNlcmlhbGl6YXRpb25WZXJzaW9uIjozfSwicHJlc2V0IjoiRWRpdGluZyIsInNjaGVtYSI6MX0=
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 1457
+[Script Info]
+; HikariSub test script: the [Hikari] section's compatibility (make-fixtures.py)
+Title: Golden
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Attached,HikariAttachedTest,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Sign,Arial,28,&H0000FFFF,&H000000FF,&H00400000,&H00000000,1,0,0,0,100,100,0,0,1,3,0,8,10,10,10,1
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(320,200)\k50}Ka{\k50}ra{\k50}o{\k50}ke{\b1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:00.00,0:00:04.00,Attached,,0,0,0,,{\pos(460,140)}HH
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Comment: 3,0:01:01.23,0:00:03.50,Golden,Gate kept,12,0,0,Banner;10,{\pos(320,60)\frz8\c&H3060FF&}Rotated sign
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(20,120)\p1\c&H00FF00&}m 0 0 l 80 0 80 40 0 40{\p0}{\b1}
+
+

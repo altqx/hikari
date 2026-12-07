@@ -1,0 +1,20 @@
+[package]
+name = "hikari-helper-framing-bridge"
+description = "The cxx seam behind helper_protocol.h: frame encoding and the incremental decoder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+cxx.workspace = true
+hikari-bridge-guard.workspace = true
+hikari-helper-framing.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+
+[lints]
+workspace = true

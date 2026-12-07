@@ -21,13 +21,14 @@ if(HIKARI_DEBUG_SYMBOLS)
 endif()
 corrosion_set_env_vars(hikari_app_rs ${rust_build_environment})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # compiler_builtins defines libm functions as weak symbols; libm.so must come first or a link takes those instead.
-    target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
+    # Weak definitions in static archives (compiler_builtins' libm functions, C++23 std::string members) beat libm.so and libstdc++.so unless they come first.
+    target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,-lstdc++,--pop-state")
 endif()
 
 add_library(hikari_rust_headers INTERFACE)
 target_include_directories(hikari_rust_headers INTERFACE "${HIKARI_RUST_INCLUDE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/foundation/include")
+    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/foundation/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/document/include")
 add_dependencies(hikari_rust_headers cargo-build_hikari_app_rs)
 
 if(NOT BUILD_TESTING)

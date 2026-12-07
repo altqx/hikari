@@ -1,4 +1,5 @@
 #include "hikari/core/ass_save.h"
+#include "hikari/core/document_core.h"
 #include "hikari/core/ass_attachments.h"
 #include "hikari/core/extradata.h"
 
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <functional>
 #include <ranges>
+#include <span>
 #include <string_view>
 
 namespace hikari::core {
@@ -74,7 +76,7 @@ std::u8string assLineText(const LineRecord &line, std::u8string_view textPrefix)
 
 namespace {
 
-bool startsWithComment(const std::vector<std::byte> &src, const SourceSpan &span)
+bool startsWithComment(std::span<const std::byte> src, const SourceSpan &span)
 {
     static constexpr std::string_view prefix = "Comment";
     if (span.length < prefix.size())
@@ -86,7 +88,7 @@ bool startsWithComment(const std::vector<std::byte> &src, const SourceSpan &span
 }
 
 // The first line end in the source, "\n" without one.
-std::u8string sourceNewline(const std::vector<std::byte> &src)
+std::u8string sourceNewline(std::span<const std::byte> src)
 {
     for (std::size_t i = 0; i < src.size(); ++i)
         if (src[i] == std::byte{'\n'})
@@ -114,6 +116,8 @@ std::vector<std::byte> encodeAss(const Document &document)
 {
     return encodeAss(document, AssSaveOptions{});
 }
+
+namespace cpp {
 
 std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions &options)
 {
@@ -411,6 +415,16 @@ std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions 
         flushHeld();
     }
     return out;
+}
+
+}
+
+std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions &options)
+{
+    const auto bytes = hikari::rust::document::encode(DocumentCoreAccess::core(document), options.renderer,
+                                                      options.hideOriginalOnVideo);
+    const auto *data = reinterpret_cast<const std::byte *>(bytes.data());
+    return {data, data + bytes.size()};
 }
 
 

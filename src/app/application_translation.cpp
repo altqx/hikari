@@ -33,7 +33,8 @@ void Application::setUpTranslationControls()
         if (id == QLatin1String(kMoveTags))
             refreshViews();
         if (id == QLatin1String(kHideOriginal))
-            activeMedia().videoRevision.reset();
+            for (auto *media : allMedia())
+                media->videoRevision.reset();
     });
 }
 

@@ -37,6 +37,7 @@ on:
       - tests/ui/**
       - tests/fixtures/**
       - docs/fixtures/**
+      - .gitattributes
       - .github/workflows/windows.yml
   workflow_dispatch:
 

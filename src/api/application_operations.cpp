@@ -148,7 +148,10 @@ std::string_view typeName(application::SettingType type)
 const application::SettingDefinition *offered(std::string_view id)
 {
     const auto *definition = application::findSetting(id);
-    return definition && definition->disposition == application::SettingDisposition::Mapped ? definition : nullptr;
+    if (!definition || definition->disposition != application::SettingDisposition::Mapped ||
+        std::ranges::contains(application::unreadSettings(), id))
+        return nullptr;
+    return definition;
 }
 
 bool keptFrom(const Caller &caller, std::string_view id)
@@ -198,8 +201,7 @@ Result settingsList(const Context &context, const Json &params)
     const std::string prefix = params.find("prefix") ? params.find("prefix")->asString() : std::string();
     Json list = Json::array();
     for (const application::SettingDefinition &definition : application::settingDefinitions()) {
-        if (definition.disposition != application::SettingDisposition::Mapped || !definition.id.starts_with(prefix) ||
-            keptFrom(context.caller, definition.id))
+        if (!offered(definition.id) || !definition.id.starts_with(prefix) || keptFrom(context.caller, definition.id))
             continue;
         Json entry = Json::object({{"setting", Json(definition.id)},
                                    {"type", Json(typeName(definition.type))},
@@ -476,7 +478,8 @@ void addApplicationOperations(Registry &registry)
              "required": ["settings"], "additionalProperties": false})",
          settingsList);
     read(registry, "settings.get", "The current values of the settings named.",
-         R"({"type": "object", "properties": {"settings": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+         R"({"type": "object", "properties": {"settings": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+             "description": "Setting ids from settings.list; any other id answers not_found."}},
              "required": ["settings"], "additionalProperties": false})",
          R"({"type": "object", "properties": {"values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/SettingValue"}}},
              "required": ["values"], "additionalProperties": false})",
@@ -502,7 +505,9 @@ void addApplicationOperations(Registry &registry)
           R"({"type": "object", "properties": {"opened": {"const": true}}, "required": ["opened"], "additionalProperties": false})",
           settingsOpen);
     write(registry, "settings.set", "Changes a setting; the value must have the setting's type.",
-          R"({"type": "object", "properties": {"setting": {"type": "string"}, "value": {"$ref": "#/$defs/SettingValue"}},
+          R"({"type": "object", "properties": {"setting": {"type": "string",
+              "description": "A setting id from settings.list; any other id answers not_found."},
+              "value": {"$ref": "#/$defs/SettingValue"}},
               "required": ["setting", "value"], "additionalProperties": false})",
           R"({"type": "object", "properties": {"setting": {"type": "string"}, "value": {"$ref": "#/$defs/SettingValue"}},
               "required": ["setting", "value"], "additionalProperties": false})",

@@ -21,6 +21,20 @@ add_test(NAME perf.subtitles
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.subtitles PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
+add_executable(hikari_video_perf video_perf.cpp)
+target_link_libraries(hikari_video_perf PRIVATE hikari_perf_harness hikari_backends)
+add_test(NAME perf.video
+    COMMAND hikari_video_perf "${CMAKE_BINARY_DIR}/perf-report-video.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.video PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_keyframes_perf keyframes_perf.cpp ../application/legacy_keyframe_files.cpp)
+target_link_libraries(hikari_keyframes_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
+add_test(NAME perf.keyframes
+    COMMAND hikari_keyframes_perf "${CMAKE_BINARY_DIR}/perf-report-keyframes.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.keyframes PROPERTIES LABELS perf TIMEOUT 900 RUN_SERIAL TRUE)
+
 hikari_add_gtest(hikari_perf_harness_tests SOURCES harness_tests.cpp
     LIBRARIES hikari_perf_fresh LABELS control)
 
