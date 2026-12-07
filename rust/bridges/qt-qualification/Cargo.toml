@@ -1,5 +1,6 @@
 [package]
-name = "hikari-qt-qualification"
+# cxx-qt-build exports to CMake only when the package name is Corrosion's target name, which has underscores.
+name = "hikari_qt_qualification"
 description = "The cxx-qt fork's Qt qualification: one QObject, one QML element and one list model, outside the app"
 version.workspace = true
 edition.workspace = true

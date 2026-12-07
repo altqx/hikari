@@ -293,7 +293,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "hikari-qt-qualification"
+name = "hikari_qt_qualification"
 version = "0.1.0"
 dependencies = [
  "cxx",

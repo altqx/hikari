@@ -1,6 +1,6 @@
 # cmake -DWORKSPACE=<rust/> -DCARGO=<cargo> -DSCRATCH=<dir> -P check_qml_cache.cmake
 # cxx-qt #1508: qmlcachegen must compile QML against the plugin.qmltypes of its own build, not the previous one.
-set(crate_name hikari-qt-qualification)
+set(crate_name hikari_qt_qualification)
 set(copy "${SCRATCH}/workspace")
 set(target_dir "${SCRATCH}/target")
 set(counter "${copy}/bridges/qt-qualification/src/counter.rs")

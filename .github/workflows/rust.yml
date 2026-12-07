@@ -67,11 +67,11 @@ jobs:
 
       - name: clippy
         working-directory: rust
-        run: cargo clippy --workspace --exclude hikari-qt-qualification --all-targets --frozen -- -D warnings
+        run: cargo clippy --workspace --exclude hikari_qt_qualification --all-targets --frozen -- -D warnings
 
       - name: nextest
         working-directory: rust
-        run: '"$NEXTEST" nextest run --workspace --exclude hikari-qt-qualification --frozen --no-fail-fast'
+        run: '"$NEXTEST" nextest run --workspace --exclude hikari_qt_qualification --frozen --no-fail-fast'
 
       - name: Licences, bans and sources
         run: '"$CARGO_DENY" --manifest-path rust/Cargo.toml --frozen check licenses bans sources'
@@ -126,11 +126,11 @@ jobs:
       - name: clippy
         working-directory: rust
         run: |
-          cargo clippy --workspace --exclude hikari-qt-qualification --all-targets --frozen -- -D warnings
+          cargo clippy --workspace --exclude hikari_qt_qualification --all-targets --frozen -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: nextest
         working-directory: rust
         run: |
-          & $env:NEXTEST nextest run --workspace --exclude hikari-qt-qualification --frozen --no-fail-fast
+          & $env:NEXTEST nextest run --workspace --exclude hikari_qt_qualification --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

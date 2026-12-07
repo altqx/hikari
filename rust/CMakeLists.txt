@@ -30,7 +30,7 @@ if(NOT BUILD_TESTING)
     return()
 endif()
 
-cxx_qt_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-qt-qualification FROZEN
+cxx_qt_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari_qt_qualification FROZEN
     QMAKE "$<TARGET_FILE:Qt6::qmake>" QT_MODULES Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick)
 cxx_qt_import_qml_module(hikari_qt_qualification_qml URI Hikari.QtQualification
     SOURCE_CRATE hikari_qt_qualification)

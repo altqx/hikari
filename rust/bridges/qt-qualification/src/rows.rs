@@ -47,7 +47,7 @@ pub mod qobject {
         #[inherit]
         #[cxx_name = "beginInsertRows"]
         unsafe fn begin_insert_rows(
-            self: Pin<&mut Self>,
+            self: Pin<&mut Rows>,
             parent: &QModelIndex,
             first: i32,
             last: i32,
@@ -55,11 +55,12 @@ pub mod qobject {
 
         #[inherit]
         #[cxx_name = "endInsertRows"]
-        unsafe fn end_insert_rows(self: Pin<&mut Self>);
+        unsafe fn end_insert_rows(self: Pin<&mut Rows>);
     }
 }
 
 use core::pin::Pin;
+use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
 
 const LABEL_ROLE: i32 = 0x0100;

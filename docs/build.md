@@ -291,7 +291,7 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 - `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic;
 - `hikari_rust_qt_qualification_tests.*`: Qt Quick Test drives the qualification's QML module: a compiled QML function calls a Rust invokable and gets its signal, and rows appended in Rust reach a ListView.
 
-`rust.yml` builds no Qt, so it leaves out `hikari-qt-qualification`. The CTest checks above build every crate, with `QMAKE` set to the build's Qt.
+`rust.yml` builds no Qt, so it leaves out `hikari_qt_qualification`. The CTest checks above build every crate, with `QMAKE` set to the build's Qt.
 
 cargo-nextest 0.9.152 and cargo-deny 0.22.2 are upstream's release builds, pinned by SHA-256 in `cmake/HikariRust.cmake` (archive and binary). Configure fetches them into `<build>/rust-tool-downloads` (the cache path `HIKARI_RUST_TOOL_DOWNLOADS` names another, and a folder that holds them works offline). `cmake -DDOWNLOADS=<dir> -P cmake/HikariRust.cmake` fetches them on their own.
 
