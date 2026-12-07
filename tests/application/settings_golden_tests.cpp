@@ -270,7 +270,11 @@ std::filesystem::path golden(std::string_view name)
 void matches(std::string_view name, const std::string &now)
 {
     if (std::getenv("HIKARI_WRITE_SETTINGS_GOLDENS")) {
-        std::ofstream(golden(name), std::ios::binary) << now;
+        std::filesystem::create_directories(golden(name).parent_path());
+        std::ofstream out(golden(name), std::ios::binary);
+        ASSERT_TRUE(out << now) << golden(name).string();
+        out.close();
+        ASSERT_TRUE(out) << golden(name).string();
         GTEST_SKIP() << "wrote " << golden(name).string();
     }
     std::ifstream in(golden(name), std::ios::binary);
