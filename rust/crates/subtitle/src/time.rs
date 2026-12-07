@@ -25,3 +25,19 @@ pub struct IntField {
     pub lexeme: Vec<u8>,
     pub value: i64,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Provenance {
+    #[default]
+    Exact,
+    Estimated,
+    Unknown,
+}
+
+/// Frames per second as an exact positive rational: 24000/1001 stays that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameRate {
+    pub numerator: i64,
+    pub denominator: i64,
+    pub provenance: Provenance,
+}

@@ -12,6 +12,11 @@ namespace hikari::core {
 // interpret stays opaque with a diagnostic.
 LoadResult loadAss(std::span<const std::byte> bytes);
 
+namespace cpp {
+// The C++ reader the Rust one replaces, kept for the side-by-side test until it is deleted (ADR 0038).
+LoadResult loadAss(std::span<const std::byte> bytes);
+}
+
 namespace legacy {
 // Positional fields around the first ':', as HikariSub legacy parses them.
 std::int64_t assTimeMilliseconds(std::u8string_view lexeme);

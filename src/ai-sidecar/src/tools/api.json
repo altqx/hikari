@@ -1593,7 +1593,8 @@
             "items": {
               "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "Setting ids from settings.list; any other id answers not_found."
           }
         },
         "required": [
@@ -1839,7 +1840,8 @@
         "type": "object",
         "properties": {
           "setting": {
-            "type": "string"
+            "type": "string",
+            "description": "A setting id from settings.list; any other id answers not_found."
           },
           "value": {
             "$ref": "#/$defs/SettingValue"

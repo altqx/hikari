@@ -13,4 +13,4 @@ pub use extradata::{
 };
 pub use generator::with_generator_comment;
 pub use reader::{Loaded, UNCONFIRMED_EFFECT, load_ass};
-pub use writer::{SaveOptions, ass_line_text, ass_time_text, continues_attachment, encode_ass};
+pub use writer::{SaveOptions, ass_line_text, ass_time_text, encode_ass};

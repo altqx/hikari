@@ -145,6 +145,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 name = "hikari-app-rs"
 version = "0.1.0"
 dependencies = [
+ "hikari-document-bridge",
  "hikari-foundation-bridge",
  "hikari-helper-framing-bridge",
 ]
@@ -159,6 +160,17 @@ dependencies = [
 [[package]]
 name = "hikari-bridge-guard"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-document-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-ass",
+ "hikari-bridge-guard",
+ "hikari-subtitle",
+]
 
 [[package]]
 name = "hikari-foundation-bridge"

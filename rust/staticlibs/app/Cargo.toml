@@ -13,6 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
+hikari-document-bridge.workspace = true
 hikari-foundation-bridge.workspace = true
 hikari-helper-framing-bridge.workspace = true
 
