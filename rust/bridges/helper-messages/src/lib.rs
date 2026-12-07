@@ -1,5 +1,4 @@
-//! A panic in any entry leaves C++ with a failed field (`false`, or a failed reader), never an exception: these run
-//! once per field.
+//! A panic in any entry leaves C++ with a failed field (`false`, or a failed reader), never an exception.
 
 use hikari_bridge_guard::guard;
 use hikari_helper_messages as messages;

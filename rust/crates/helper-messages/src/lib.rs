@@ -88,7 +88,7 @@ impl Writer {
     }
 
     /// The length is written as a `u32`; a field over 4 GiB keeps only the low 32 bits of its length, as the C++
-    /// writer did. Frames stop at 64 MiB, so no such payload is ever sent.
+    /// writer did.
     pub fn bytes(&mut self, value: &[u8]) -> &mut Self {
         self.out
             .extend_from_slice(&(value.len() as u32).to_le_bytes());
