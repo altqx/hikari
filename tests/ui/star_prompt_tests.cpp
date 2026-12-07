@@ -13,6 +13,7 @@
 #include <QtTest>
 
 #include <memory>
+#include <optional>
 
 using hikari::app::Analytics;
 using hikari::app::StarPrompt;
@@ -24,7 +25,7 @@ class StarPromptTest : public QObject {
     bool editing = true;
     std::unique_ptr<hikari::ui::SettingsStore> settings;
     std::unique_ptr<Analytics> analytics;
-    QTemporaryDir dir;
+    std::optional<QTemporaryDir> dir;
 
     StarPrompt::Config config()
     {
@@ -63,6 +64,7 @@ private slots:
     {
         t = QDateTime(QDate(2026, 11, 2), QTime(9, 0));
         editing = true;
+        dir.emplace();
         useSettings({});
     }
     void cleanup()
@@ -97,22 +99,83 @@ private slots:
 
     void countsForegroundEditingOnly()
     {
-        StarPrompt prompt(*settings, *analytics, config());
-        advance(60);
-        prompt.tick();
-        QCOMPARE(counter("starPrompt.editingSeconds"), 60);
-        editing = false;
-        advance(60);
-        prompt.tick();
-        QCOMPARE(counter("starPrompt.editingSeconds"), 60);
-        editing = true;
-        advance(2 * 60 * 60);
-        prompt.tick();
+        {
+            StarPrompt prompt(*settings, *analytics, config());
+            advance(60);
+            prompt.tick();
+            editing = false;
+            advance(60);
+            prompt.tick();
+            editing = true;
+            advance(2 * 60 * 60);
+            prompt.tick();
+        }
         QCOMPARE(counter("starPrompt.editingSeconds"), 180);
+    }
+
+    void savesTheEditingTimeEveryTenMinutesAndOnQuit()
+    {
+        {
+            StarPrompt prompt(*settings, *analytics, config());
+            for (int minute = 1; minute < 10; ++minute) {
+                advance(60);
+                prompt.tick();
+            }
+            QCOMPARE(counter("starPrompt.editingSeconds"), 0);
+            advance(60);
+            prompt.tick();
+            QCOMPARE(counter("starPrompt.editingSeconds"), 600);
+            advance(3 * 60);
+            prompt.tick();
+            QCOMPARE(counter("starPrompt.editingSeconds"), 600);
+        }
+        QCOMPARE(counter("starPrompt.editingSeconds"), 720);
+    }
+
+    void countersLiveInTheStateFile()
+    {
+        const QString file = dir->filePath(QStringLiteral("settings.toml"));
+        useSettings(file);
+        {
+            StarPrompt prompt(*settings, *analytics, config());
+            advance(60);
+            prompt.tick();
+        }
+        QVERIFY(settings->sync());
+        QFile toml(file);
+        QVERIFY(toml.open(QIODevice::ReadOnly));
+        QVERIFY(!toml.readAll().contains("starPrompt"));
+        QFile state(dir->filePath(QStringLiteral("state.json")));
+        QVERIFY(state.open(QIODevice::ReadOnly));
+        const QByteArray json = state.readAll();
+        QVERIFY(json.contains("\"starPrompt\""));
+        QVERIFY(json.contains("\"editingSeconds\": 60"));
+    }
+
+    void countersMoveOutOfSettingsToml()
+    {
+        const QString file = dir->filePath(QStringLiteral("settings.toml"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("version = 1\n[starPrompt]\ndays = 4\neditingSeconds = 7200\nlastDay = \"2026-11-01\"\n");
+        }
+        useSettings(file);
+        QCOMPARE(counter("starPrompt.days"), 4);
+        QCOMPARE(counter("starPrompt.editingSeconds"), 7200);
+        QCOMPARE(settings->text("starPrompt.lastDay"), QStringLiteral("2026-11-01"));
+        QVERIFY(settings->sync());
+        QFile toml(file);
+        QVERIFY(toml.open(QIODevice::ReadOnly));
+        QVERIFY(!toml.readAll().contains("starPrompt"));
+        useSettings(file);
+        QCOMPARE(counter("starPrompt.days"), 4);
+        QCOMPARE(counter("starPrompt.editingSeconds"), 7200);
     }
 
     void waitsForDaysHoursAndTenMinutes()
     {
+        editing = false;
         StarPrompt prompt(*settings, *analytics, config());
         QSignalSpy due(&prompt, &StarPrompt::due);
         settings->set("starPrompt.days", 4);
@@ -225,7 +288,7 @@ private slots:
 
     void anOldTurnedOffSettingIsIgnored()
     {
-        const QString file = dir.filePath(QStringLiteral("settings.toml"));
+        const QString file = dir->filePath(QStringLiteral("settings.toml"));
         {
             QFile f(file);
             QVERIFY(f.open(QIODevice::WriteOnly));

@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QPoint>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -67,6 +68,8 @@ class WorkspaceLayoutController : public QObject {
     Q_PROPERTY(bool menuHasFocus READ menuHasFocus NOTIFY menuHasFocusChanged)
     Q_PROPERTY(bool modalOpen READ modalOpen NOTIFY modalOpenChanged)
     Q_PROPERTY(bool nodeEffects READ nodeEffects NOTIFY changed)
+    /// The saved layout is restored and the window's panels are in their places.
+    Q_PROPERTY(bool arranged READ arranged NOTIFY arrangedChanged)
 public:
     enum class TabStart { Copy, Translation };
 
@@ -93,6 +96,10 @@ public:
     Q_INVOKABLE void captureDefault();
     Q_INVOKABLE void buildsArrangement(const QString &name);
     Q_INVOKABLE bool restoreSaved();
+    bool arranged() const { return m_arranged; }
+    Q_INVOKABLE void markArranged();
+    /// Fits restored floating windows to their layouts again once they have real sizes.
+    Q_INVOKABLE int fitFloatingWindows();
     Q_INVOKABLE bool save();
     // A hidden window's layout lists every panel as closed, so it is never saved over the shown one.
     void setWindowHidden(bool hidden) { m_windowHidden = hidden; }
@@ -162,11 +169,15 @@ public:
     bool modalOpen() const { return m_modalOpen; }
     bool hasBackup() const;
     FileWriteQueue &fileWrites() { return m_writes; }
+    std::uint64_t serialisations() const { return m_serialisations; }
 
     static QByteArray envelope(const QByteArray &payload, const QString &preset = QStringLiteral("Editing"),
                                const QString &layout = {}, bool locked = false);
     static std::optional<QByteArray> payloadOf(const QByteArray &file, QString *problem, QString *preset = nullptr,
                                                QString *layout = nullptr, bool *locked = nullptr);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
     void changed();
@@ -177,6 +188,7 @@ signals:
     void savedLayoutsChanged();
     void savedLayoutsWritten();
     void arrangementSwapped();
+    void arrangedChanged();
     void presetModeChosen(const QString &mode);
     void presetModeLeft(const QString &mode);
     void presetApplied(const QString &name);
@@ -282,14 +294,19 @@ private:
     void takeLock(bool locked);
     bool m_restoring = false;
     bool m_loaded = false;
+    bool m_arranged = false;
     bool m_quitting = false;
     bool m_windowHidden = false;
     bool m_fileLocked = false;
     bool m_menuHasFocus = false;
     bool m_modalOpen = false;
     QTimer m_screenCheck;
+    void watchLayout();
+    QTimer m_settledSave;
+    QSet<const QObject *> m_watched;
     std::optional<QByteArray> m_beforeNodeEffects;
     FileWriteQueue m_writes;
+    mutable std::uint64_t m_serialisations = 0;
 };
 
 }

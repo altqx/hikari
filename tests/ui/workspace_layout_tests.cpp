@@ -57,6 +57,7 @@ class WorkspaceLayoutTest : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         QVERIFY(QTest::qWaitForWindowExposed(window));
         // On a real platform's render thread the first frame comes after the window is exposed.
@@ -387,6 +388,7 @@ private slots:
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         QVERIFY(!engine->rootObjects().first()->property("arrangementSettled").toBool());
         QVERIFY(!application->workspaceLayout().save());
         QVERIFY(f.open(QIODevice::ReadOnly));
@@ -427,6 +429,97 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(written > 0 && closedInFile(), 10000);
         QVERIFY2(ticks - before >= 25, qPrintable(QString::number(ticks - before)));
         layouts.fileWrites().setBeforeEachWrite({});
+        stop();
+    }
+
+    void anIdleWindowDoesNotSerialiseItsLayout()
+    {
+        start();
+        auto &layouts = application->workspaceLayout();
+        QTest::qWait(3500);
+        const std::uint64_t before = layouts.serialisations();
+        QTest::qWait(5500);
+        QCOMPARE(layouts.serialisations(), before);
+        stop();
+    }
+
+    void aBurstOfWindowResizesIsSavedOnceAfterItSettles()
+    {
+        start();
+        auto &layouts = application->workspaceLayout();
+        auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        QTest::qWait(3500);
+        std::atomic<int> written = 0;
+        layouts.fileWrites().setBeforeEachWrite([&written] { ++written; });
+        const QSize size = window->size();
+        for (int step = 1; step <= 7; ++step) {
+            window->resize(size + QSize(10 * step, 0));
+            QTest::qWait(1000);
+        }
+        QTest::qWait(5500);
+        QCOMPARE(written.load(), 1);
+        layouts.fileWrites().setBeforeEachWrite({});
+        stop();
+    }
+
+    void aPanelClosedByTheAppIsSavedWithoutInput()
+    {
+        start();
+        auto &layouts = application->workspaceLayout();
+        QTest::qWait(3500);
+        std::atomic<int> written = 0;
+        layouts.fileWrites().setBeforeEachWrite([&written] { ++written; });
+        QVERIFY(QMetaObject::invokeMethod(dock("audioDock"), "close"));
+        QTRY_COMPARE_WITH_TIMEOUT(written.load(), 1, 3500);
+        const QJsonObject payload =
+            QJsonDocument::fromJson(readAll(layoutFile())).object().value(QStringLiteral("payload")).toObject();
+        QVERIFY(payload.value(QStringLiteral("closedDockWidgets")).toArray().contains(QStringLiteral("Audio")));
+        QTest::qWait(2500);
+        QCOMPARE(written.load(), 1);
+        layouts.fileWrites().setBeforeEachWrite({});
+        stop();
+    }
+
+    void aWindowTheAppFloatsIsSavedAndSoIsItsMove()
+    {
+        if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+            QSKIP("On Wayland the compositor places windows (docs/docking.md)");
+        start();
+        auto &layouts = application->workspaceLayout();
+        QTest::qWait(3500);
+        std::atomic<int> written = 0;
+        layouts.fileWrites().setBeforeEachWrite([&written] { ++written; });
+        QVERIFY(dock("editorDock")->setProperty("isFloating", true));
+        QTRY_COMPARE_WITH_TIMEOUT(written.load(), 1, 3500);
+        QTest::qWait(2500);
+        QCOMPARE(written.load(), 1);
+        QQuickItem *panel = engine->rootObjects().first()->findChild<QQuickItem *>(QStringLiteral("editorPanel"));
+        QVERIFY(panel);
+        QWindow *floating = panel->window();
+        QVERIFY(floating && floating != engine->rootObjects().first());
+        floating->setPosition(floating->position() + QPoint(40, 40));
+        QTRY_COMPARE_WITH_TIMEOUT(written.load(), 2, 3500);
+        QTest::qWait(2500);
+        QCOMPARE(written.load(), 2);
+        layouts.fileWrites().setBeforeEachWrite({});
+        stop();
+    }
+
+    void typingDoesNotSerialiseTheLayout()
+    {
+        start();
+        auto &layouts = application->workspaceLayout();
+        auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        auto *field = engine->rootObjects().first()->findChild<QQuickItem *>(QStringLiteral("lineText"));
+        QVERIFY(field);
+        field->forceActiveFocus();
+        QTest::qWait(3500);
+        const std::uint64_t before = layouts.serialisations();
+        for (int key = 0; key < 12; ++key) {
+            QTest::keyClick(window, char('a' + key));
+            QTest::qWait(500);
+        }
+        QCOMPARE(layouts.serialisations(), before);
         stop();
     }
 

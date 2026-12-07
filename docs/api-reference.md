@@ -387,7 +387,7 @@ The current values of the settings named.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `settings` | array of string | yes | At least 1 items. |
+| `settings` | array of string | yes | Setting ids from settings.list; any other id answers not_found. At least 1 items. |
 
 **Result**
 
@@ -509,7 +509,7 @@ Changes a setting; the value must have the setting's type.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `setting` | string | yes |  |
+| `setting` | string | yes | A setting id from settings.list; any other id answers not_found. |
 | `value` | [SettingValue](#settingvalue) | yes |  |
 
 **Result**

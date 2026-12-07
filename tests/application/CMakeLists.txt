@@ -84,6 +84,10 @@ hikari_add_gtest(hikari_application_reading_limits_tests SOURCES reading_limits_
     LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_shift_times_tests SOURCES shift_times_tests.cpp
     LIBRARIES hikari_application LABELS application)
+hikari_add_gtest(hikari_application_keyframes_oracle_tests SOURCES keyframes_oracle_tests.cpp legacy_keyframe_files.cpp
+    LIBRARIES hikari_application LABELS application rust)
+target_compile_definitions(hikari_application_keyframes_oracle_tests PRIVATE
+    HIKARI_KEYFRAMES_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/keyframes/goldens.txt")
 hikari_add_gtest(hikari_application_select_lines_tests SOURCES select_lines_tests.cpp
     LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_update_check_tests SOURCES update_check_tests.cpp
@@ -105,6 +109,10 @@ hikari_add_gtest(hikari_application_spell_checker_tests SOURCES spell_checker_te
 target_include_directories(hikari_application_spell_checker_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 hikari_add_gtest(hikari_application_settings_tests SOURCES settings_tests.cpp
     LIBRARIES hikari_application LABELS application)
+hikari_add_gtest(hikari_application_settings_golden_tests SOURCES settings_golden_tests.cpp
+    LIBRARIES hikari_application LABELS application)
+target_compile_definitions(hikari_application_settings_golden_tests PRIVATE
+    HIKARI_SETTINGS_GOLDENS="${PROJECT_SOURCE_DIR}/tests/fixtures/settings")
 hikari_add_gtest(hikari_application_options_dialog_tests SOURCES options_dialog_tests.cpp
     LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_setting_link_tests SOURCES setting_link_tests.cpp

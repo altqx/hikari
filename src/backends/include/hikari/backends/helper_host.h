@@ -15,7 +15,7 @@ namespace hikari::backends::helper {
 
 enum class HostError {
     NotReady,   // not started, still starting, refused or lost
-    Busy,       // the outstanding-request limits are reached
+    Busy,       // the outstanding-request limits are reached, or the payload is over kMaxPayload
     HelperLost,
 };
 
@@ -59,7 +59,8 @@ public:
     // An Event frame: it waits behind the helper's running work, under the same limits.
     std::expected<std::uint64_t, HostError> push(std::uint64_t run, std::vector<std::byte> payload, Handler handler);
     void cancel(std::uint64_t request);
-    // False, dropping the answer, when the call is unknown, answered, or its request ended.
+    // False, dropping the answer, when the call is unknown, answered, or its request ended. A payload over
+    // kMaxPayload reaches the helper as Failed.
     bool answer(std::uint64_t request, std::uint64_t call, Outcome outcome, std::vector<std::byte> payload = {});
     void stop(); // ends the helper; pending requests resolve as HelperLost
     // Handles what the helper already wrote; a busy owner may not have been told of it yet.

@@ -276,6 +276,7 @@ class ShellWindowsTest : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         QVERIFY(QTest::qWaitForWindowExposed(first()));
         QTRY_VERIFY(first()->property("arrangementSettled").toBool());
     }
@@ -821,6 +822,7 @@ private slots:
     void aHotkeyChangeAppliesToBothWindows()
     {
         QVERIFY(QMetaObject::invokeMethod(second.get(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(second.get(), "buildPanelBodies"));
         QObject *firstClose = first()->findChild<QObject *>(QStringLiteral("closeMenuItem"));
         QObject *secondClose = second->findChild<QObject *>(QStringLiteral("closeMenuItem"));
         QVERIFY(firstClose && secondClose);
@@ -1323,6 +1325,7 @@ private slots:
         hotkeys.commitOptions();
         QCOMPARE(hotkeys.accelOf(QStringLiteral("GLOBAL_QUIT"), 0), QStringLiteral("Ctrl-Alt-Q"));
         QVERIFY(QMetaObject::invokeMethod(second, "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(second, "buildPanelBodies"));
         QObject *exitItem = second->findChild<QObject *>(QStringLiteral("exitMenuItem"));
         QVERIFY(exitItem);
         QTRY_COMPARE(exitItem->property("keysText").toString(), QStringLiteral("Ctrl+Alt+Q"));
