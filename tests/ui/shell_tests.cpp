@@ -24105,7 +24105,7 @@ private slots:
                 QTRY_VERIFY2(row->property("hovered").toBool(), qPrintable(name));
                 QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + name));
             }
-            for (const char *node : {"ai.aiFeatures", "plugins", "general"}) {
+            for (const char *node : {"ai.aiFeatures", "ai", "general"}) {
                 QVERIFY(QMetaObject::invokeMethod(dialog, "showNode", Q_ARG(QVariant, QString::fromLatin1(node))));
                 QTRY_COMPARE(dialog->property("currentNode").toString(), QString::fromLatin1(node));
                 QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + QLatin1String(node)));
