@@ -94,6 +94,17 @@ impl Hub {
         self.bindings.retain(|b| b.id != binding);
     }
 
+    /// The settings bound in `window`, in bind order.
+    pub fn bindings(
+        &self,
+        window: WindowId,
+    ) -> impl Iterator<Item = (&'static SettingDefinition, BindingId)> + '_ {
+        self.bindings
+            .iter()
+            .filter(move |b| b.window == window)
+            .map(|b| (b.setting, b.id))
+    }
+
     pub fn value(&self, setting: &SettingDefinition, window: WindowId) -> SettingValue {
         self.layers.value(setting, window)
     }
