@@ -140,7 +140,7 @@ public:
     QSGSimpleTextureNode *overlay = nullptr;
     std::shared_ptr<const application::IndexedFrame> frameLease;
     std::shared_ptr<const application::IndexedFrame> bgraLease;
-    std::shared_ptr<application::IndexedFrame> converted; // reused while nothing else holds it
+    std::shared_ptr<application::IndexedFrame> converted;
     std::shared_ptr<const application::OverlayFrame> overlayLease;
     QRect overlayRegion;
     QSizeF overlayScale{1, 1};

@@ -511,8 +511,6 @@ private slots:
 
     void cpuConversionsReuseOneBuffer()
     {
-        if (presenter->convertsYcbcr())
-            QSKIP("this surface takes the planes as they are");
         const auto matrix = application::yuv::matrix(application::yuv::Space::Bt709, false);
         const auto before = presenter->uploadStats();
         for (unsigned i = 0; i < 3; ++i) {
@@ -520,6 +518,8 @@ private slots:
             QVERIFY(shown);
             QCOMPARE(shown->outcome, PresentOutcome::Accepted);
         }
+        if (presenter->convertsYcbcr())
+            QSKIP("this surface takes the planes as they are");
         const auto after = presenter->uploadStats();
         QCOMPARE(after.cpuConvertedFrames, before.cpuConvertedFrames + 3);
         QVERIFY(after.cpuConversionBuffers <= before.cpuConversionBuffers + 1);
