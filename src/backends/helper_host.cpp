@@ -63,10 +63,12 @@ void HelperHost::readPending()
 
 void HelperHost::write(const Frame &frame)
 {
-    const auto bytes = encode(frame);
-    if (!bytes)
+    const auto header = encodeHeader(frame);
+    if (!header)
         return;
-    m_outgoing.append(reinterpret_cast<const char *>(bytes->data()), static_cast<qsizetype>(bytes->size()));
+    m_outgoing.append(reinterpret_cast<const char *>(header->data()), static_cast<qsizetype>(header->size()));
+    m_outgoing.append(reinterpret_cast<const char *>(frame.payload.data()),
+                      static_cast<qsizetype>(frame.payload.size()));
     if (!m_flushQueued) {
         m_flushQueued = true;
         QMetaObject::invokeMethod(this, &HelperHost::flush, Qt::QueuedConnection);
