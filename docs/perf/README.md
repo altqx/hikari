@@ -56,6 +56,7 @@ With `HIKARISUB_PERF_TRACE=<file>` set, the app appends one line per event, `<ev
 | `qguiapp_ready` | the `QGuiApplication` exists |
 | `window_complete` | the main window finished incubating |
 | `first_frame` | the main window's first `frameSwapped` |
+| `arrangement_settled` | the main window's saved layout is restored and its panels placed; since #1685 this comes before `first_frame` |
 | `memory.first_frame` | `rss=`, `peak=` and `private=` bytes right after it (Linux: `VmRSS`, `VmHWM`, PSS from `smaps_rollup`; Windows: working set, peak working set, private bytes) |
 
 `first_frame` is a frame callback, not a native presentation trace, so startup results stay observations even on a bound host.

@@ -44,15 +44,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-ass"
+version = "0.1.0"
+dependencies = [
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-fuzz"
 version = "0.0.0"
 dependencies = [
+ "hikari-ass",
  "hikari-helper-framing",
  "libfuzzer-sys",
 ]
 
 [[package]]
 name = "hikari-helper-framing"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-subtitle"
 version = "0.1.0"
 
 [[package]]

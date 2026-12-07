@@ -63,3 +63,14 @@
 /tests/fixtures/au20/** -text
 /tests/fixtures/shape-kernel/** -text
 /tests/application/typesetting-graphs/** -text
+
+# The Document goldens and their inputs are compared byte for byte.
+/tests/fixtures/document-goldens/** -text
+/tests/fixtures/legacy-observations/** -text
+/tests/fixtures/legacy-cases/** -text
+/tests/fixtures/hikari-section/** -text
+/tests/fixtures/karaoke/** -text
+/tests/fixtures/associations/** -text
+/tests/fixtures/automation-thirdparty/** -text
+/tests/fixtures/matroska-muxed/** -text
+/docs/fixtures/approved-departures/** -text
