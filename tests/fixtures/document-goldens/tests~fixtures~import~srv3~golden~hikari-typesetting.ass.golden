@@ -1,0 +1,360 @@
+== load 22577
+document format=ass encoding=utf8-bom source-bytes=5894
+section kind=script-info header="[Script Info]" header-span=3+13+1
+  opaque span=17+42+1
+  opaque span=60+49+1
+  property key="ScriptType" value="v4.00+" span=110+18+1 edited=0 inserted=0
+  property key="WrapStyle" value="0" span=129+12+1 edited=0 inserted=0
+  property key="ScaledBorderAndShadow" value="yes" span=142+26+1 edited=0 inserted=0
+  property key="PlayResX" value="1280" span=169+14+1 edited=0 inserted=0
+  property key="PlayResY" value="720" span=184+13+1 edited=0 inserted=0
+  opaque span=198+0+1
+section kind=styles header="[V4+ Styles]" header-span=199+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=212+237+1
+  style name="YTPlain" fields=[" YTPlain","Roboto","38","&H01FEFEFE","&HFF000000","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","0","0","2","25","25","15","1"] span=450+107+1 inserted=0 edited=0
+  style name="YTPlainBox" fields=[" YTPlainBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","0","2","25","25","15","1"] span=558+113+1 inserted=0 edited=0
+  style name="YTGlow" fields=[" YTGlow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","2","0","2","25","25","15","1"] span=672+106+1 inserted=0 edited=0
+  style name="YTGlowBox" fields=[" YTGlowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=779+112+1 inserted=0 edited=0
+  style name="YTSoftShadow" fields=[" YTSoftShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=892+112+1 inserted=0 edited=0
+  style name="YTSoftShadowBox" fields=[" YTSoftShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1005+118+1 inserted=0 edited=0
+  style name="YTHardShadow" fields=[" YTHardShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1124+112+1 inserted=0 edited=0
+  style name="YTHardShadowBox" fields=[" YTHardShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1237+118+1 inserted=0 edited=0
+  style name="YTBevel" fields=[" YTBevel","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1356+107+1 inserted=0 edited=0
+  style name="YTBevelBox" fields=[" YTBevelBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1464+113+1 inserted=0 edited=0
+  opaque span=1578+0+1
+section kind=events header="[Events]" header-span=1579+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=1588+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:20.00" start-us=20000000 end="0:00:24.00" end-us=24000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can8\x5cpos(640,76.607994)\x5cfnTimes New Roman\x5cfs33.82\x5cb1\x5cc&H1E1EB4&\x5c1a&H3C&\x5c3c&HFFFFFF&}SHIBUYA STATION" span=1668+149+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:20.00" start-us=20000000 end="0:00:24.00" end-us=24000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can7\x5cpos(62.464005,131.904)\x5cfnTimes New Roman\x5cfs28.5}Exit A3\x5chWest gate" span=1818+121+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.00" start-us=21000000 end="0:00:21.07" end-us=21070000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(996.3519,601.92)\x5cc&H0000FF&\x5c1a&HE6&}Moving {\x5cc&H00FF00&}sign" span=1940+115+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.07" start-us=21070000 end="0:00:21.13" end-us=21130000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1008.6399,601.92)\x5cc&H0000FF&\x5c1a&H80&}Moving {\x5cc&H00FF00&}sign" span=2056+116+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.13" start-us=21130000 end="0:00:21.20" end-us=21200000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1008.6399,601.92)\x5cc&H0000FF&\x5c1a&H1A&}Moving {\x5cc&H00FF00&}sign" span=2173+116+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.20" start-us=21200000 end="0:00:21.27" end-us=21270000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1008.6399,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2290+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.27" start-us=21270000 end="0:00:21.33" end-us=21330000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1020.928,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2399+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.33" start-us=21330000 end="0:00:21.40" end-us=21400000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1020.928,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2507+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.40" start-us=21400000 end="0:00:21.47" end-us=21470000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1033.2161,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2615+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.47" start-us=21470000 end="0:00:21.53" end-us=21530000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1033.2161,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2724+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.53" start-us=21530000 end="0:00:21.60" end-us=21600000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1033.2161,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2833+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.60" start-us=21600000 end="0:00:21.67" end-us=21670000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1045.504,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2942+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.67" start-us=21670000 end="0:00:21.73" end-us=21730000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1045.504,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3050+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.73" start-us=21730000 end="0:00:21.80" end-us=21800000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1045.504,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3158+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=15 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.80" start-us=21800000 end="0:00:21.87" end-us=21870000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1057.792,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3266+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=16 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.87" start-us=21870000 end="0:00:21.93" end-us=21930000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1057.792,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3374+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=17 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.93" start-us=21930000 end="0:00:22.00" end-us=22000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1070.08,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3482+106+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=18 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.00" start-us=22000000 end="0:00:22.07" end-us=22070000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1070.08,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3589+106+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=19 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.00" start-us=22000000 end="0:00:24.00" end-us=24000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}m 0 0 l 100 0 100 100 0 100\x5cNClipped half" span=3696+111+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=20 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.07" start-us=22070000 end="0:00:22.13" end-us=22130000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1070.08,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3808+106+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=21 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.13" start-us=22130000 end="0:00:22.20" end-us=22200000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1082.3679,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3915+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=22 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.20" start-us=22200000 end="0:00:22.27" end-us=22270000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1082.3679,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4024+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=23 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.27" start-us=22270000 end="0:00:22.33" end-us=22330000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1082.3679,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4133+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=24 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.33" start-us=22330000 end="0:00:22.40" end-us=22400000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1094.656,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4242+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=25 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.40" start-us=22400000 end="0:00:22.47" end-us=22470000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1094.656,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4350+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=26 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.47" start-us=22470000 end="0:00:22.53" end-us=22530000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1094.656,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4458+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=27 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.53" start-us=22530000 end="0:00:22.60" end-us=22600000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1106.944,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4566+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=28 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.60" start-us=22600000 end="0:00:22.67" end-us=22670000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1106.944,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4674+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=29 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.67" start-us=22670000 end="0:00:22.74" end-us=22740000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1119.2319,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4782+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=30 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.74" start-us=22740000 end="0:00:22.80" end-us=22800000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1119.2319,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4891+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=31 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.80" start-us=22800000 end="0:00:22.87" end-us=22870000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1119.2319,601.92)\x5cc&H0000FF&\x5c1a&H19&}Moving {\x5cc&H00FF00&}sign" span=5000+116+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=32 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.87" start-us=22870000 end="0:00:22.94" end-us=22940000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1131.52,601.92)\x5cc&H0000FF&\x5c1a&H7F&}Moving {\x5cc&H00FF00&}sign" span=5117+114+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=33 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.94" start-us=22940000 end="0:00:23.00" end-us=23000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1131.52,601.92)\x5cc&H0000FF&\x5c1a&HE5&}Moving {\x5cc&H00FF00&}sign" span=5232+114+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=34 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:23.00" start-us=23000000 end="0:00:26.01" end-us=26010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can9\x5cpos(1254.4,14.4)}Top right note" span=5347+86+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=35 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:24.00" start-us=24000000 end="0:00:25.00" end-us=25000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}Ticker news\x5cNm 0 0 l 100 0 100 100 0 100\x5cNClipped half" span=5434+124+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=36 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:25.00" start-us=25000000 end="0:00:28.01" end-us=28010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}Ticker news" span=5559+81+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=37 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:26.01" start-us=26010000 end="0:00:28.01" end-us=28010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can5\x5cpos(640,360)}Centre {\x5ci1}reset {\x5cfnTimes New Roman\x5cfs33.82\x5cb1\x5ci0\x5cc&H1E1EB4&\x5c1a&H3C&\x5c3c&HFFFFFF&}styled" span=5641+157+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=38 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:29.01" start-us=29010000 end="0:00:30.01" end-us=30010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}Unclosed {brace \x5cN stays" span=5799+94+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 5856
+﻿[Script Info]
+; Script generated by Golden
+; https://example.invalid
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: YTPlain,Roboto,38,&H01FEFEFE,&HFF000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,25,25,15,1
+Style: YTPlainBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,0,2,25,25,15,1
+Style: YTGlow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,2,0,2,25,25,15,1
+Style: YTGlowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTSoftShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTSoftShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTHardShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTHardShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTBevel,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTBevelBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:20.00,0:00:24.00,YTGlow,,0,0,0,,{\an8\pos(640,76.607994)\fnTimes New Roman\fs33.82\b1\c&H1E1EB4&\1a&H3C&\3c&HFFFFFF&}SHIBUYA STATION
+Dialogue: 0,0:00:20.00,0:00:24.00,YTGlow,,0,0,0,,{\an7\pos(62.464005,131.904)\fnTimes New Roman\fs28.5}Exit A3\hWest gate
+Dialogue: 0,0:00:21.00,0:00:21.07,YTGlow,,0,0,0,,{\pos(996.3519,601.92)\c&H0000FF&\1a&HE6&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.07,0:00:21.13,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&\1a&H80&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.13,0:00:21.20,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&\1a&H1A&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.20,0:00:21.27,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.27,0:00:21.33,YTGlow,,0,0,0,,{\pos(1020.928,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.33,0:00:21.40,YTGlow,,0,0,0,,{\pos(1020.928,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.40,0:00:21.47,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.47,0:00:21.53,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.53,0:00:21.60,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.60,0:00:21.67,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.67,0:00:21.73,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.73,0:00:21.80,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.80,0:00:21.87,YTGlow,,0,0,0,,{\pos(1057.792,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.87,0:00:21.93,YTGlow,,0,0,0,,{\pos(1057.792,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.93,0:00:22.00,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.00,0:00:22.07,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.00,0:00:24.00,YTGlow,,0,0,0,,{\pos(640,705.60004)}m 0 0 l 100 0 100 100 0 100\NClipped half
+Dialogue: 0,0:00:22.07,0:00:22.13,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.13,0:00:22.20,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.20,0:00:22.27,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.27,0:00:22.33,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.33,0:00:22.40,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.40,0:00:22.47,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.47,0:00:22.53,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.53,0:00:22.60,YTGlow,,0,0,0,,{\pos(1106.944,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.60,0:00:22.67,YTGlow,,0,0,0,,{\pos(1106.944,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.67,0:00:22.74,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.74,0:00:22.80,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.80,0:00:22.87,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&\1a&H19&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.87,0:00:22.94,YTGlow,,0,0,0,,{\pos(1131.52,601.92)\c&H0000FF&\1a&H7F&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.94,0:00:23.00,YTGlow,,0,0,0,,{\pos(1131.52,601.92)\c&H0000FF&\1a&HE5&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:23.00,0:00:26.01,YTGlow,,0,0,0,,{\an9\pos(1254.4,14.4)}Top right note
+Dialogue: 0,0:00:24.00,0:00:25.00,YTGlow,,0,0,0,,{\pos(640,705.60004)}Ticker news\Nm 0 0 l 100 0 100 100 0 100\NClipped half
+Dialogue: 0,0:00:25.00,0:00:28.01,YTGlow,,0,0,0,,{\pos(640,705.60004)}Ticker news
+Dialogue: 0,0:00:26.01,0:00:28.01,YTGlow,,0,0,0,,{\an5\pos(640,360)}Centre {\i1}reset {\fnTimes New Roman\fs33.82\b1\i0\c&H1E1EB4&\1a&H3C&\3c&HFFFFFF&}styled
+Dialogue: 0,0:00:29.01,0:00:30.01,YTGlow,,0,0,0,,{\pos(640,705.60004)}Unclosed {brace \N stays
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 1
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 21368
+document format=ass encoding=utf8-bom source-bytes=5894
+section kind=script-info header="[Script Info]" header-span=3+13+1
+  opaque span=17+42+1
+  opaque span=60+49+1
+  property key="ScriptType" value="v4.00+" span=110+18+1 edited=0 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=198+0+1
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=199+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=212+237+1
+  style name="YTBevelBox" fields=[" YTBevelBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1464+113+1 inserted=0 edited=0
+  style name="YTBevel" fields=[" YTBevel","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1356+107+1 inserted=0 edited=0
+  style name="YTHardShadowBox" fields=[" YTHardShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1237+118+1 inserted=0 edited=0
+  style name="YTHardShadow" fields=[" YTHardShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1124+112+1 inserted=0 edited=0
+  style name="YTSoftShadowBox" fields=[" YTSoftShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1005+118+1 inserted=0 edited=0
+  style name="YTSoftShadow" fields=[" YTSoftShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=892+112+1 inserted=0 edited=0
+  style name="YTGlowBox" fields=[" YTGlowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=779+112+1 inserted=0 edited=0
+  style name="YTGlow" fields=[" YTGlow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","2","0","2","25","25","15","1"] span=672+106+1 inserted=0 edited=0
+  style name="YTPlainBox" fields=[" YTPlainBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","0","2","25","25","15","1"] span=558+113+1 inserted=0 edited=0
+  style name=" YTPlain" fields=[" YTPlain","Roboto","77","&H01FEFEFE","&HFF000000","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","0","0","2","25","25","15","1"] span=450+107+1 inserted=0 edited=1
+  opaque span=1578+0+1
+section kind=events header="[Events]" header-span=1579+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=1588+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:20.00" start-us=20000000 end="0:00:24.00" end-us=24000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}" span=1668+149+1 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=38 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:29.01" start-us=29010000 end="0:00:30.01" end-us=30010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}Unclosed {brace \x5cN stays" span=5799+94+1 edited=0 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=40 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before" span=5799+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=37 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:26.01" start-us=26010000 end="0:00:28.01" end-us=28010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can5\x5cpos(640,360)}Centre {\x5ci1}reset {\x5cfnTimes New Roman\x5cfs33.82\x5cb1\x5ci0\x5cc&H1E1EB4&\x5c1a&H3C&\x5c3c&HFFFFFF&}styled{\x5cb1}" span=5641+157+1 edited=1 inserted=0 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=35 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:24.00" start-us=24000000 end="0:00:25.00" end-us=25000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}Ticker news\x5cNm 0 0 l 100 0 100 100 0 100\x5cNClipped half" span=5434+124+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=34 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:23.00" start-us=23000000 end="0:00:26.01" end-us=26010000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can9\x5cpos(1254.4,14.4)}Top right note" span=5347+86+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=33 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.94" start-us=22940000 end="0:00:23.00" end-us=23000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1131.52,601.92)\x5cc&H0000FF&\x5c1a&HE5&}Moving {\x5cc&H00FF00&}sign" span=5232+114+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=32 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.87" start-us=22870000 end="0:00:22.94" end-us=22940000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1131.52,601.92)\x5cc&H0000FF&\x5c1a&H7F&}Moving {\x5cc&H00FF00&}sign{\x5cb1}" span=5117+114+1 edited=1 inserted=0 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=31 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.80" start-us=22800000 end="0:00:22.87" end-us=22870000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1119.2319,601.92)\x5cc&H0000FF&\x5c1a&H19&}Moving {\x5cc&H00FF00&}sign" span=5000+116+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=30 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.74" start-us=22740000 end="0:00:22.80" end-us=22800000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1119.2319,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4891+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=28 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.60" start-us=22600000 end="0:00:22.67" end-us=22670000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1106.944,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4674+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=27 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.53" start-us=22530000 end="0:00:22.60" end-us=22600000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1106.944,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign{\x5cb1}" span=4566+107+1 edited=1 inserted=0 translation="" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  line id=26 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.47" start-us=22470000 end="0:00:22.53" end-us=22530000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1094.656,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4458+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=25 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.40" start-us=22400000 end="0:00:22.47" end-us=22470000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1094.656,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4350+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=24 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.33" start-us=22330000 end="0:00:22.40" end-us=22400000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1094.656,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4242+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=23 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.27" start-us=22270000 end="0:00:22.33" end-us=22330000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1082.3679,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=4133+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=21 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.13" start-us=22130000 end="0:00:22.20" end-us=22200000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1082.3679,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3915+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=41 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=4024+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+  line id=20 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.07" start-us=22070000 end="0:00:22.13" end-us=22130000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1070.08,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3808+106+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=19 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.00" start-us=22000000 end="0:00:24.00" end-us=24000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)}m 0 0 l 100 0 100 100 0 100\x5cNClipped half" span=3696+111+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=18 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.00" start-us=22000000 end="0:00:22.07" end-us=22070000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1070.08,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3589+106+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=17 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.93" start-us=21930000 end="0:00:22.00" end-us=22000000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1070.08,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign{\x5cb1}" span=3482+106+1 edited=1 inserted=0 translation="" unconfirmed=0 change=8 generated-from=0 extradata-ids=[] extra=[]
+  line id=16 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.87" start-us=21870000 end="0:00:21.93" end-us=21930000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1057.792,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3374+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.73" start-us=21730000 end="0:00:21.80" end-us=21800000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1045.504,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3158+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.67" start-us=21670000 end="0:00:21.73" end-us=21730000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1045.504,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=3050+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.60" start-us=21600000 end="0:00:21.67" end-us=21670000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1045.504,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign{\x5cb1}" span=2942+107+1 edited=1 inserted=0 translation="" unconfirmed=0 change=9 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.53" start-us=21530000 end="0:00:21.60" end-us=21600000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1033.2161,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2833+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.47" start-us=21470000 end="0:00:21.53" end-us=21530000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1033.2161,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2724+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.40" start-us=21400000 end="0:00:21.47" end-us=21470000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1033.2161,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2615+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.27" start-us=21270000 end="0:00:21.33" end-us=21330000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1020.928,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign{\x5cb1}" span=2399+107+1 edited=1 inserted=0 translation="" unconfirmed=0 change=10 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.20" start-us=21200000 end="0:00:21.27" end-us=21270000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1008.6399,601.92)\x5cc&H0000FF&}Moving {\x5cc&H00FF00&}sign" span=2290+108+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.13" start-us=21130000 end="0:00:21.20" end-us=21200000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1008.6399,601.92)\x5cc&H0000FF&\x5c1a&H1A&}Moving {\x5cc&H00FF00&}sign" span=2173+116+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:20.00" start-us=61230000 end="0:00:24.00" end-us=24000000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="{\x5can7\x5cpos(62.464005,131.904)\x5cfnTimes New Roman\x5cfs28.5}Exit A3\x5chWest gate" span=1818+121+1 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=11 generated-from=0 extradata-ids=[] extra=[]
+  line id=39 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=1818+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=12 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.07" start-us=21070000 end="0:00:21.13" end-us=21130000 style="YTGlow" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(1008.6399,601.92)\x5cc&H0000FF&\x5c1a&H80&}Moving {\x5cc&H00FF00&}sign{\x5cb1}" span=2056+116+1 edited=1 inserted=0 translation="" unconfirmed=0 change=13 generated-from=0 extradata-ids=[] extra=[]
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 5747
+﻿[Script Info]
+; Script generated by YTSubConverter 1.0.0
+; https://github.com/arcusmaximus/YTSubConverter/
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: YTBevelBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTBevel,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTHardShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTHardShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTSoftShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTSoftShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTGlowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTGlow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,2,0,2,25,25,15,1
+Style: YTPlainBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,0,2,25,25,15,1
+Style:  YTPlain,Roboto,77,&H01FEFEFE,&HFF000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,25,25,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:20.00,0:00:24.00,YTGlow,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:29.01,0:00:30.01,YTGlow,,0,0,0,,{\pos(640,705.60004)}Unclosed {brace \N stays
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:26.01,0:00:28.01,YTGlow,,0,0,0,,{\an5\pos(640,360)}Centre {\i1}reset {\fnTimes New Roman\fs33.82\b1\i0\c&H1E1EB4&\1a&H3C&\3c&HFFFFFF&}styled{\b1}
+Dialogue: 0,0:00:24.00,0:00:25.00,YTGlow,,0,0,0,,{\pos(640,705.60004)}Ticker news\Nm 0 0 l 100 0 100 100 0 100\NClipped half
+Dialogue: 0,0:00:23.00,0:00:26.01,YTGlow,,0,0,0,,{\an9\pos(1254.4,14.4)}Top right note
+Dialogue: 0,0:00:22.94,0:00:23.00,YTGlow,,0,0,0,,{\pos(1131.52,601.92)\c&H0000FF&\1a&HE5&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.87,0:00:22.94,YTGlow,,0,0,0,,{\pos(1131.52,601.92)\c&H0000FF&\1a&H7F&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:22.80,0:00:22.87,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&\1a&H19&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.74,0:00:22.80,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.60,0:00:22.67,YTGlow,,0,0,0,,{\pos(1106.944,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.53,0:00:22.60,YTGlow,,0,0,0,,{\pos(1106.944,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:22.47,0:00:22.53,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.40,0:00:22.47,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.33,0:00:22.40,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.27,0:00:22.33,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.13,0:00:22.20,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:22.07,0:00:22.13,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.00,0:00:24.00,YTGlow,,0,0,0,,{\pos(640,705.60004)}m 0 0 l 100 0 100 100 0 100\NClipped half
+Dialogue: 0,0:00:22.00,0:00:22.07,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.93,0:00:22.00,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:21.87,0:00:21.93,YTGlow,,0,0,0,,{\pos(1057.792,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.73,0:00:21.80,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.67,0:00:21.73,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.60,0:00:21.67,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:21.53,0:00:21.60,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.47,0:00:21.53,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.40,0:00:21.47,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.27,0:00:21.33,YTGlow,,0,0,0,,{\pos(1020.928,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:21.20,0:00:21.27,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.13,0:00:21.20,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&\1a&H1A&}Moving {\c&H00FF00&}sign
+Comment: 3,0:01:01.23,0:00:24.00,Golden,Gate kept,12,0,0,Banner;10,{\an7\pos(62.464005,131.904)\fnTimes New Roman\fs28.5}Exit A3\hWest gate
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:21.07,0:00:21.13,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&\1a&H80&}Moving {\c&H00FF00&}sign{\b1}
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 5425
+﻿[Script Info]
+; Script generated by YTSubConverter 1.0.0
+; https://github.com/arcusmaximus/YTSubConverter/
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: YTBevelBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTBevel,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTHardShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTHardShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTSoftShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTSoftShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTGlowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTGlow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,2,0,2,25,25,15,1
+Style: YTPlainBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,0,2,25,25,15,1
+Style:  YTPlain,Roboto,77,&H01FEFEFE,&HFF000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,25,25,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:20.00,0:00:24.00,YTGlow,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:29.01,0:00:30.01,YTGlow,,0,0,0,,{\pos(640,705.60004)}Unclosed {brace \N stays
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:26.01,0:00:28.01,YTGlow,,0,0,0,,{\an5\pos(640,360)}Centre {\i1}reset {\fnTimes New Roman\fs33.82\b1\i0\c&H1E1EB4&\1a&H3C&\3c&HFFFFFF&}styled{\b1}
+Dialogue: 0,0:00:24.00,0:00:25.00,YTGlow,,0,0,0,,{\pos(640,705.60004)}Ticker news\Nm 0 0 l 100 0 100 100 0 100\NClipped half
+Dialogue: 0,0:00:23.00,0:00:26.01,YTGlow,,0,0,0,,{\an9\pos(1254.4,14.4)}Top right note
+Dialogue: 0,0:00:22.94,0:00:23.00,YTGlow,,0,0,0,,{\pos(1131.52,601.92)\c&H0000FF&\1a&HE5&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.87,0:00:22.94,YTGlow,,0,0,0,,{\pos(1131.52,601.92)\c&H0000FF&\1a&H7F&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:22.80,0:00:22.87,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&\1a&H19&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.74,0:00:22.80,YTGlow,,0,0,0,,{\pos(1119.2319,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.60,0:00:22.67,YTGlow,,0,0,0,,{\pos(1106.944,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.53,0:00:22.60,YTGlow,,0,0,0,,{\pos(1106.944,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:22.47,0:00:22.53,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.40,0:00:22.47,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.33,0:00:22.40,YTGlow,,0,0,0,,{\pos(1094.656,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.27,0:00:22.33,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.13,0:00:22.20,YTGlow,,0,0,0,,{\pos(1082.3679,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:22.07,0:00:22.13,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:22.00,0:00:24.00,YTGlow,,0,0,0,,{\pos(640,705.60004)}m 0 0 l 100 0 100 100 0 100\NClipped half
+Dialogue: 0,0:00:22.00,0:00:22.07,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.93,0:00:22.00,YTGlow,,0,0,0,,{\pos(1070.08,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:21.87,0:00:21.93,YTGlow,,0,0,0,,{\pos(1057.792,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.73,0:00:21.80,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.67,0:00:21.73,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.60,0:00:21.67,YTGlow,,0,0,0,,{\pos(1045.504,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:21.53,0:00:21.60,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.47,0:00:21.53,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.40,0:00:21.47,YTGlow,,0,0,0,,{\pos(1033.2161,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.27,0:00:21.33,YTGlow,,0,0,0,,{\pos(1020.928,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign{\b1}
+Dialogue: 0,0:00:21.20,0:00:21.27,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&}Moving {\c&H00FF00&}sign
+Dialogue: 0,0:00:21.13,0:00:21.20,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&\1a&H1A&}Moving {\c&H00FF00&}sign
+Comment: 3,0:01:01.23,0:00:24.00,Golden,Gate kept,12,0,0,Banner;10,{\an7\pos(62.464005,131.904)\fnTimes New Roman\fs28.5}Exit A3\hWest gate
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:21.07,0:00:21.13,YTGlow,,0,0,0,,{\pos(1008.6399,601.92)\c&H0000FF&\1a&H80&}Moving {\c&H00FF00&}sign{\b1}
+
