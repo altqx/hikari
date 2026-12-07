@@ -9,6 +9,9 @@
 
 #include <cstdio>
 #include <cstring>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <iostream>
 #include <optional>
 #include <string>
@@ -62,6 +65,17 @@ std::vector<std::byte> generateScript(int lines, ScriptShape shape = {})
     return out;
 }
 
+// Resident memory misses growth that reuses pages freed by earlier workloads; the allocator's bytes in use don't.
+double heapMiB()
+{
+#if defined(__GLIBC__)
+    const auto info = mallinfo2();
+    return static_cast<double>(info.uordblks + info.hblkhd) / 1048576.0;
+#else
+    return -1;
+#endif
+}
+
 class Commits {
 public:
     explicit Commits(const core::Document &document) : m_document(document)
@@ -103,11 +117,16 @@ public:
         };
         perf::BenchmarkResult history{std::move(name), std::chrono::milliseconds(0), {}, 0, {}};
         const double before = residentMiB();
+        const double heapBefore = heapMiB();
         std::optional<application::EditSession> session(std::in_place, m_document);
         for (std::size_t step = 1; step <= commits; ++step) {
             commitOne(*session);
-            if (step == 20 || step == 100 || step == commits)
-                history.observations["residentMiBAfter" + std::to_string(step) + "Commits"] = residentMiB() - before;
+            if (step == 20 || step == 100 || step == commits) {
+                const std::string after = "After" + std::to_string(step) + "Commits";
+                history.observations["residentMiB" + after] = residentMiB() - before;
+                if (heapBefore >= 0)
+                    history.observations["heapMiB" + after] = heapMiB() - heapBefore;
+            }
         }
         return history;
     }
