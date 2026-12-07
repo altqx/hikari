@@ -152,6 +152,7 @@ private slots:
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         window = qobject_cast<QQuickWindow *>(root());
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(window));
@@ -244,7 +245,7 @@ private slots:
     void f1InTheGrammarModeOpensItsPage()
     {
         run(QStringLiteral("showPanel(spellDock); focusPanel(spellPanel, Qt.OtherFocusReason)"));
-        auto *tool = qvariant_cast<QObject *>(run(QStringLiteral("spellTool")));
+        auto *tool = qvariant_cast<QObject *>(run(QStringLiteral("spellPanel.bodyItem")));
         QVERIFY(tool);
         QVERIFY(QMetaObject::invokeMethod(tool, "setMode", Q_ARG(QVariant, QStringLiteral("grammar"))));
         auto *panel = qvariant_cast<QQuickItem *>(run(QStringLiteral("spellPanel")));

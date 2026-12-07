@@ -1,0 +1,187 @@
+== load 6369
+document format=ass encoding=utf8 source-bytes=1456
+section kind=script-info header="[Script Info]" header-span=0+13+1
+  opaque span=14+68+1
+  property key="Title" value="Karaoke checks" span=83+21+1 edited=0 inserted=0
+  property key="ScriptType" value="v4.00+" span=105+18+1 edited=0 inserted=0
+  property key="PlayResX" value="1280" span=124+14+1 edited=0 inserted=0
+  property key="PlayResY" value="720" span=139+13+1 edited=0 inserted=0
+  opaque span=153+0+1
+section kind=styles header="[V4+ Styles]" header-span=154+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=167+237+1
+  style name="Default" fields=[" Default","Arial","40","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","2","2","8","20","20","20","1"] span=405+106+1 inserted=0 edited=0
+  opaque span=512+0+1
+section kind=events header="[Events]" header-span=513+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=522+79+1
+  line id=1 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:00.00" end-us=0 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="template line" text="{\x5ck0\x5cfad(300,200)}" span=602+80+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck50}Twin{\x5ck50}kle {\x5ck100}twin{\x5ck100}kle" span=683+91+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:04.00" start-us=4000000 end="0:00:05.00" end-us=5000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}lit{\x5ck100tle" span=775+69+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}star{\x5ck}" span=845+65+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:09.00" end-us=9000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck50}How {\x5ck50}I {\x5ckf100}won{\x5cko50}der" span=911+89+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:11.00" end-us=11000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}what {\x5cK0}{\x5ck100}you" span=1001+77+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:12.00" end-us=12000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}are{\x5ck30} so" span=1079+69+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:12.00" start-us=12000000 end="0:00:13.00" end-us=13000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck-20}{\x5ck120}up" span=1149+66+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:13.00" start-us=13000000 end="0:00:14.00" end-us=14000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="karaoke" text="{\x5ck50}a{\x5ck25}{\x5ck25}bove" span=1216+79+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.00" start-us=14000000 end="0:00:16.00" end-us=16000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="The world so high" span=1296+67+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:16.00" start-us=16000000 end="0:00:18.00" end-us=18000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can8\x5ck200}Like a diamond {\x5ci1}in the sky" span=1364+91+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 1511
+[Script Info]
+; Script generated by Golden
+; https://example.invalid
+; KA7: one Line per karaoke check, and Lines the checks leave alone.
+Title: Karaoke checks
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template line,{\k0\fad(300,200)}
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\k50}Twin{\k50}kle {\k100}twin{\k100}kle
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\k100}lit{\k100tle
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\k100}star{\k}
+Dialogue: 0,0:00:06.00,0:00:09.00,Default,,0,0,0,,{\k50}How {\k50}I {\kf100}won{\ko50}der
+Dialogue: 0,0:00:09.00,0:00:11.00,Default,,0,0,0,,{\k100}what {\K0}{\k100}you
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,{\k100}are{\k30} so
+Dialogue: 0,0:00:12.00,0:00:13.00,Default,,0,0,0,,{\k-20}{\k120}up
+Comment: 0,0:00:13.00,0:00:14.00,Default,,0,0,0,karaoke,{\k50}a{\k25}{\k25}bove
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,The world so high
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,,0,0,0,,{\an8\k200}Like a diamond {\i1}in the sky
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 0
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 7368
+document format=ass encoding=utf8 source-bytes=1456
+section kind=script-info header="[Script Info]" header-span=0+13+1
+  opaque span=14+68+1
+  property key="Title" value="Golden" span=83+21+1 edited=1 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=153+0+1
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=154+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=167+237+1
+  style name=" Default" fields=[" Default","Arial","77","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","2","2","8","20","20","20","1"] span=405+106+1 inserted=0 edited=1
+  opaque span=512+0+1
+section kind=events header="[Events]" header-span=513+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=522+79+1
+  line id=1 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:00.00" end-us=0 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="template line" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}" span=602+80+1 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:16.00" start-us=16000000 end="0:00:18.00" end-us=18000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can8\x5ck200}Like a diamond {\x5ci1}in the sky{\x5cb1}" span=1364+91+1 edited=1 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before" span=1364+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.00" start-us=14000000 end="0:00:16.00" end-us=16000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="The world so high" span=1296+67+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:13.00" start-us=13000000 end="0:00:14.00" end-us=14000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="karaoke" text="{\x5ck50}a{\x5ck25}{\x5ck25}bove" span=1216+79+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=1296+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:12.00" end-us=12000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}are{\x5ck30} so{\x5cb1}" span=1079+69+1 edited=1 inserted=0 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:11.00" end-us=11000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}what {\x5cK0}{\x5ck100}you" span=1001+77+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:09.00" end-us=9000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck50}How {\x5ck50}I {\x5ckf100}won{\x5cko50}der" span=911+89+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:01.00" start-us=61230000 end="0:00:04.00" end-us=4000000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="{\x5ck50}Twin{\x5ck50}kle {\x5ck100}twin{\x5ck100}kle" span=683+91+1 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=683+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5ck100}star{\x5ck}{\x5cb1}" span=845+65+1 edited=1 inserted=0 translation="" unconfirmed=0 change=8 generated-from=0 extradata-ids=[] extra=[]
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 1878
+[Script Info]
+; KA7: one Line per karaoke check, and Lines the checks leave alone.
+Title: Golden
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template line,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,,0,0,0,,{\an8\k200}Like a diamond {\i1}in the sky{\b1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,The world so high
+Comment: 0,0:00:13.00,0:00:14.00,Default,,0,0,0,karaoke,{\k50}a{\k25}{\k25}bove
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,{\k100}are{\k30} so{\b1}
+Dialogue: 0,0:00:09.00,0:00:11.00,Default,,0,0,0,,{\k100}what {\K0}{\k100}you
+Dialogue: 0,0:00:06.00,0:00:09.00,Default,,0,0,0,,{\k50}How {\k50}I {\kf100}won{\ko50}der
+Comment: 3,0:01:01.23,0:00:04.00,Golden,Gate kept,12,0,0,Banner;10,{\k50}Twin{\k50}kle {\k100}twin{\k100}kle
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\k100}star{\k}{\b1}
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 1556
+[Script Info]
+; KA7: one Line per karaoke check, and Lines the checks leave alone.
+Title: Golden
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template line,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,,0,0,0,,{\an8\k200}Like a diamond {\i1}in the sky{\b1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,The world so high
+Comment: 0,0:00:13.00,0:00:14.00,Default,,0,0,0,karaoke,{\k50}a{\k25}{\k25}bove
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,{\k100}are{\k30} so{\b1}
+Dialogue: 0,0:00:09.00,0:00:11.00,Default,,0,0,0,,{\k100}what {\K0}{\k100}you
+Dialogue: 0,0:00:06.00,0:00:09.00,Default,,0,0,0,,{\k50}How {\k50}I {\kf100}won{\ko50}der
+Comment: 3,0:01:01.23,0:00:04.00,Golden,Gate kept,12,0,0,Banner;10,{\k50}Twin{\k50}kle {\k100}twin{\k100}kle
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\k100}star{\k}{\b1}
+

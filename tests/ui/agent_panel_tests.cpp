@@ -538,8 +538,8 @@ class AgentPanelTest : public QObject {
     }
     void narrowPanel(int width)
     {
-        QVERIFY(shell(QStringLiteral("agentLoader.anchors.fill = undefined, agentLoader.width = %1,"
-                                     " agentLoader.height = agentLoader.parent.height, true").arg(width)).toBool());
+        QVERIFY(shell(QStringLiteral("(loader => (loader.anchors.fill = undefined, loader.width = %1,"
+                                     " loader.height = loader.parent.height, true))(agentPanel.ensureBody().parent)").arg(width)).toBool());
         QQuickTest::qWaitForPolish(window());
     }
     QList<qulonglong> openTabs(const QStringList &names)

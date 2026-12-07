@@ -23,7 +23,8 @@ endif()
 
 add_library(hikari_rust_headers INTERFACE)
 target_include_directories(hikari_rust_headers INTERFACE "${HIKARI_RUST_INCLUDE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/foundation/include")
+    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/foundation/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bridges/document/include")
 add_dependencies(hikari_rust_headers cargo-build_hikari_app_rs)
 
 if(NOT BUILD_TESTING)
