@@ -114,7 +114,9 @@ std::expected<StagedOpen, StageFailure> DocumentFiles::stageReload(DocumentId do
 
 std::expected<DocumentId, OpenError> DocumentFiles::activate(StagedOpen staged)
 {
-    std::vector<std::byte> bytes = staged.fileBytes ? std::move(*staged.fileBytes) : staged.load.document.source().bytes;
+    const auto source = staged.load.document.source().bytes;
+    std::vector<std::byte> bytes =
+        staged.fileBytes ? std::move(*staged.fileBytes) : std::vector<std::byte>(source.begin(), source.end());
     if (staged.replaces) {
         Entry *entry = find(*staged.replaces);
         if (!entry)

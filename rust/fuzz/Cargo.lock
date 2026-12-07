@@ -57,6 +57,7 @@ dependencies = [
  "hikari-ass",
  "hikari-helper-framing",
  "hikari-keyframes",
+ "hikari-settings",
  "libfuzzer-sys",
 ]
 
@@ -66,6 +67,10 @@ version = "0.1.0"
 
 [[package]]
 name = "hikari-keyframes"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-settings"
 version = "0.1.0"
 
 [[package]]

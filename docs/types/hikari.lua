@@ -418,7 +418,7 @@ function Change:set_info(key, value) end
 
 ---The params of settings.get.
 ---@class hikari.SettingsGetParams
----@field settings string[]
+---@field settings string[] Setting ids from settings.list; any other id answers not_found.
 
 ---The result of settings.get.
 ---@class hikari.SettingsGetResult
@@ -480,7 +480,7 @@ function Change:set_info(key, value) end
 
 ---The params of settings.set.
 ---@class hikari.SettingsSetParams
----@field setting string
+---@field setting string A setting id from settings.list; any other id answers not_found.
 ---@field value hikari.SettingValue
 
 ---The result of settings.set.
