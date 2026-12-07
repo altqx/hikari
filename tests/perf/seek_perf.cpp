@@ -14,6 +14,7 @@
 #include <functional>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -97,6 +98,20 @@ int main(int argc, char **argv)
     results.back().observations["guiBusyMsP95"] = perf::nearestRank(worstGapsMs, 95);
     results.back().observations["guiBusyMsP99"] = perf::nearestRank(worstGapsMs, 99);
     results.back().observations["guiBusyMsMax"] = worstGapsMs.back();
+
+    std::vector<double> batchMs;
+    for (int i = 0; i < 4; ++i) {
+        std::optional<std::expected<application::IndexedSourcePort::ShrunkFrames, application::SourceError>> batch;
+        QElapsedTimer t;
+        t.start();
+        source.shrunkFrames(0, video.frameCount() - 1, 10, 160, false, [&](auto r) { batch = std::move(r); });
+        if (!waitFor([&] { return batch.has_value(); }) || !*batch)
+            std::abort();
+        if (i > 0)
+            batchMs.push_back(static_cast<double>(t.nsecsElapsed()) / 1e6);
+    }
+    std::ranges::sort(batchMs);
+    results.back().observations["batchEvery10thMsMedian"] = batchMs[batchMs.size() / 2];
 
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, argv[2]);
