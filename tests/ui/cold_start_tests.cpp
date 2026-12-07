@@ -531,6 +531,38 @@ private slots:
         QVERIFY(!window->findChild<QObject *>(QStringLiteral("logDock"))->property("isOpen").toBool());
     }
 
+    void aPanelTheDefaultLayoutLeavesOpenIsBuiltBeforeTheArrangementSettles()
+    {
+        prepare();
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        QVERIFY(application->openFolder(project.path(), 0).value(QStringLiteral("ok")).toBool());
+        bool arranged = false;
+        bool explorerOpen = false;
+        bool explorerBuilt = false;
+        QObject::connect(
+            &application->workspaceLayout(), &ui::WorkspaceLayoutController::arrangedChanged, application.get(),
+            [&] {
+                arranged = true;
+                QObject *root = engine->rootObjects().first();
+                auto *dock = root->findChild<QObject *>(QStringLiteral("explorerDock"));
+                explorerOpen = dock && dock->property("isOpen").toBool();
+                const QJSValue panels = root->property("panels").value<QJSValue>();
+                for (quint32 i = 0, n = panels.property(QStringLiteral("length")).toUInt(); i < n; ++i)
+                    if (QObject *panel = panels.property(i).toQObject(); panel && panel->objectName() == u"explorerPanel")
+                        explorerBuilt = panel->property("bodyItem").value<QQuickItem *>() != nullptr;
+            },
+            static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+        engine->setInitialProperties(application->qmlProperties());
+        engine->loadFromModule("Hikari.Ui", "Main");
+        QVERIFY(!engine->rootObjects().isEmpty());
+        window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(arranged);
+        QVERIFY(explorerOpen);
+        QVERIFY(explorerBuilt);
+    }
+
     void anIncubatedMainRestoresItsSavedLayoutBeforeTheFirstFrame()
     {
         load();
