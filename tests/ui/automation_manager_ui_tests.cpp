@@ -8,6 +8,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QtMath>
 #include <QtTest>
 
 #include <vector>
@@ -207,6 +208,31 @@ private slots:
         QCOMPARE(scriptState(0), QStringLiteral("loading"));
         QCOMPARE(controller->scripts().value(0).toMap().value("generation").toULongLong(), 2ull);
         QTRY_COMPARE(scriptState(0), QStringLiteral("ready"));
+    }
+
+    void theNarrowestPanelKeepsEveryRowsControlsInside()
+    {
+        controller->load(QStringLiteral(HIKARI_LUA_FIXTURES "/host-fixture.lua"));
+        QTRY_COMPARE(scriptState(0), QStringLiteral("ready"));
+        const qreal narrowest = view->rootObject()->property("minimumSize").toSizeF().width();
+        QVERIFY(narrowest > 0);
+        view->resize(qCeil(narrowest), 640);
+        QTRY_COMPARE(view->rootObject()->width(), qreal(qCeil(narrowest)));
+        QQuickItem *macro = nullptr;
+        QTRY_VERIFY((macro = qobject_cast<QQuickItem *>(item(QStringLiteral("macro_0_2")))) && macro->isVisible());
+        QTest::mouseClick(view.get(), Qt::LeftButton, {}, macro->mapToScene(QPointF(48, macro->height() / 2)).toPoint());
+
+        for (const char *name : {"automationView", "automationRepeat", "automationFilter", "scripts", "reload_0",
+                                 "scriptMenu_0", "run_0_2", "keys_0_2"}) {
+            QQuickItem *control = nullptr;
+            QTRY_VERIFY2((control = qobject_cast<QQuickItem *>(item(QLatin1StringView(name)))) && control->isVisible(),
+                         name);
+            const qreal right = control->mapToScene(QPointF(control->width(), 0)).x();
+            QVERIFY2(right <= view->width() + 0.5, qPrintable(QStringLiteral("%1 ends at %2 in a %3 wide panel")
+                                                                  .arg(QLatin1StringView(name))
+                                                                  .arg(right)
+                                                                  .arg(view->width())));
+        }
     }
 
     void runningOneMacroDisablesTheOthers()
