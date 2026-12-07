@@ -6137,7 +6137,11 @@ ApplicationWindow {
             return bodyItem
         }
         readonly property bool opened: dock !== null && dock.isOpen
-        onOpenedChanged: if (opened) ensureBody()
+        function buildIfOpen() {
+            if (opened)
+                ensureBody()
+        }
+        onOpenedChanged: if (opened) Qt.callLater(buildIfOpen)
         property Item keyTarget: null
         readonly property size minimumSize: Qt.size(Math.ceil(minimumBodySize.width) + 2 * body.anchors.margins,
                                                     Math.ceil(minimumBodySize.height) + 2 * body.anchors.margins)
@@ -6147,8 +6151,7 @@ ApplicationWindow {
         }
         onMinimumSizeChanged: reportMinimumSize()
         Component.onCompleted: {
-            if (opened)
-                ensureBody()
+            Qt.callLater(buildIfOpen)
             Qt.callLater(reportMinimumSize)
         }
         activeFocusOnTab: false
@@ -9728,6 +9731,8 @@ ApplicationWindow {
         Docking.guardClose(root, root.admitClose)
         Docking.followLayoutMinimum(dockingArea.uniqueName)
         root.loadSideBars()
+        for (const panel of root.panels)
+            panel.buildIfOpen()
         root.workspaceLayout.markArranged()
         root.afterFirstFrame(() => root.workspaceLayout.fitFloatingWindows())
     }
