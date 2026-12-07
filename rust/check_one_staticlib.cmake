@@ -1,0 +1,21 @@
+# cmake -DWORKSPACE=<rust/> -P check_one_staticlib.cmake
+# Each Rust static library carries its own standard library, so the workspace builds exactly one (ADR 0038).
+file(GLOB manifests "${WORKSPACE}/*/Cargo.toml" "${WORKSPACE}/*/*/Cargo.toml")
+set(staticlibs "")
+foreach(manifest IN LISTS manifests)
+    file(STRINGS "${manifest}" declares REGEX "^crate-type *=.*\"staticlib\"")
+    if(declares)
+        cmake_path(GET manifest PARENT_PATH crate)
+        cmake_path(RELATIVE_PATH crate BASE_DIRECTORY "${WORKSPACE}" OUTPUT_VARIABLE name)
+        list(APPEND staticlibs "${name}")
+    endif()
+endforeach()
+if(NOT staticlibs STREQUAL "staticlibs/app")
+    list(JOIN staticlibs ", " found)
+    if(NOT found)
+        set(found "none")
+    endif()
+    message(FATAL_ERROR "Rust static libraries: ${found}. staticlibs/app must be the only one; "
+        "re-export new bridges from it instead.")
+endif()
+message(STATUS "staticlibs/app is the only Rust static library")

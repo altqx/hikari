@@ -15,6 +15,13 @@ ShellMenu {
     readonly property int firstDevice: 5
     signal settingsRequested()
     onAboutToShow: rows = app.audioOutputMenu()
+    Connections {
+        target: outputMenu.app
+        function onAudioOutputsChanged() {
+            if (outputMenu.visible)
+                outputMenu.rows = outputMenu.app.audioOutputMenu()
+        }
+    }
     AudioSliderRow {
         visible: outputMenu.audio !== null
         height: visible ? implicitHeight : 0
@@ -173,7 +180,8 @@ ShellMenu {
             required property int index
             objectName: "audioOutput" + index
             text: modelData.label
-            checked: modelData.checked
+            checked: modelData.checked ?? false
+            enabled: !(modelData.looking ?? false)
             onTriggered: {
                 outputMenu.app.chooseAudioOutput(modelData.id, modelData.name)
                 outputMenu.rows = outputMenu.app.audioOutputMenu()
