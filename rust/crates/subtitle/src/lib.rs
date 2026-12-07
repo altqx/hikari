@@ -23,4 +23,4 @@ pub use records::{
     PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan, StyleRecord,
     SubtitleFormat, TextEncoding,
 };
-pub use time::{DocumentTime, IntField, TimeField};
+pub use time::{DocumentTime, FrameRate, IntField, Provenance, TimeField};

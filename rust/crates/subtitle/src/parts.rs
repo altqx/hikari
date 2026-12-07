@@ -1,5 +1,6 @@
 use crate::line::Line;
 use crate::records::{ExtradataEntry, Record, Section, SectionKind, SubtitleFormat, TextEncoding};
+use crate::time::FrameRate;
 use std::sync::Arc;
 
 /// A whole Document as plain values: what a reader produces and a Document is built from.
@@ -12,6 +13,7 @@ pub struct DocumentParts<L: Clone = Line> {
     pub extradata: Vec<ExtradataEntry>,
     /// The id the next new Line gets.
     pub next_line_id: u64,
+    pub frame_rate: Option<FrameRate>,
 }
 
 impl<L: Clone> DocumentParts<L> {

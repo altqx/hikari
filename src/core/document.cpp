@@ -69,14 +69,31 @@ struct Staging {
     std::uint64_t nextLineId = 1;
     SubtitleFormat format = SubtitleFormat::Ass;
     std::vector<ExtradataEntry> extradata;
+    std::optional<FrameRate> frameRate;
 };
+
+bridge::FrameRateData frameRateIn(const std::optional<FrameRate> &rate)
+{
+    if (!rate)
+        return {};
+    return {true, rate->framesPerSecond().numerator(), rate->framesPerSecond().denominator(),
+            static_cast<std::uint8_t>(rate->provenance())};
+}
+
+std::optional<FrameRate> frameRateOut(const bridge::FrameRateData &rate)
+{
+    if (!rate.present)
+        return std::nullopt;
+    const auto made = FrameRate::make(rate.numerator, rate.denominator, static_cast<Provenance>(rate.provenance));
+    return made ? std::optional(*made) : std::nullopt;
+}
 
 }
 
 struct Document::Impl {
     mutable std::optional<::rust::Box<bridge::DocumentCore>> core;
     mutable std::optional<Staging> staging;
-    std::optional<FrameRate> frameRate;
+    mutable std::optional<FrameRate> frameRate;
     mutable std::optional<std::vector<const LineRecord *>> lines;
     mutable std::optional<std::vector<Section>> sections;
     mutable std::optional<std::vector<ExtradataEntry>> extradata;
@@ -126,6 +143,7 @@ struct Document::Impl {
         }
         for (const auto &entry : plain.extradata)
             bridge::push_extradata(**core, entry.id, bytes(entry.data.key), bytes(entry.data.value));
+        bridge::set_frame_rate(**core, frameRateIn(plain.frameRate));
         changed();
     }
 
@@ -223,6 +241,7 @@ struct Document::Impl {
             plain.format = static_cast<SubtitleFormat>(bridge::format(doc));
             for (const auto &e : bridge::extradata(doc))
                 plain.extradata.push_back({e.id, {text(e.key), text(e.value)}});
+            plain.frameRate = frameRateOut(bridge::frame_rate(doc));
             core.reset();
         }
         staging = std::move(plain);
@@ -248,7 +267,6 @@ Document &Document::operator=(const Document &other)
     if (other.m_impl->core)
         impl->core = bridge::clone_document(**other.m_impl->core);
     impl->staging = other.m_impl->staging;
-    impl->frameRate = other.m_impl->frameRate;
     m_impl = std::move(impl);
     return *this;
 }
@@ -575,13 +593,16 @@ SubtitleFormat Document::format() const
 
 const std::optional<FrameRate> &Document::frameRate() const
 {
+    if (m_impl->staging)
+        return m_impl->staging->frameRate;
+    m_impl->frameRate = frameRateOut(bridge::frame_rate(m_impl->sealed()));
     return m_impl->frameRate;
 }
 
 void Document::setFrameRate(FrameRate rate)
 {
-    m_impl->frameRate = rate;
     auto &doc = m_impl->sealed();
+    bridge::set_frame_rate(doc, frameRateIn(rate));
     for (const LineRecord *line : lines()) {
         if (!line->startFrame && !line->endFrame)
             continue;

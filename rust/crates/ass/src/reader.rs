@@ -144,6 +144,7 @@ impl Loader {
                 sections: self.sections,
                 extradata: self.extradata,
                 next_line_id: self.next_line_id,
+                frame_rate: None,
             },
             diagnostics: self.diagnostics,
         }

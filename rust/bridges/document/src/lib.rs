@@ -3,10 +3,10 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_bridge_guard::{Panicked, guard};
 use hikari_subtitle::{
     Arranged, AttachmentKind, Diagnostic, DiagnosticKind, Document, DocumentParts, DocumentTime,
-    Extradata, ExtradataEntry, FormatRecord, GroupMarker, History, Jump, Line, LineFields, LineId,
-    LinePayload, LineView, LineVisibility, OpaqueRecord, PropertyRecord, PropertySlot, Record,
-    Section, SectionKind, Severity, SourceSpan, StepSelection, StyleRecord, StyleSlot,
-    SubtitleFormat, TextEncoding,
+    Extradata, ExtradataEntry, FormatRecord, FrameRate, GroupMarker, History, Jump, Line,
+    LineFields, LineId, LinePayload, LineView, LineVisibility, OpaqueRecord, PropertyRecord,
+    PropertySlot, Provenance, Record, Section, SectionKind, Severity, SourceSpan, StepSelection,
+    StyleRecord, StyleSlot, SubtitleFormat, TextEncoding,
 };
 use std::sync::Arc;
 
@@ -197,6 +197,14 @@ mod ffi {
         diagnostics: Vec<DiagnosticOut>,
     }
 
+    #[derive(Default)]
+    struct FrameRateData {
+        present: bool,
+        numerator: i64,
+        denominator: i64,
+        provenance: u8,
+    }
+
     // SAFETY: the declarations match document_lines.h and the LineRecord in hikari/core/line_record.h.
     unsafe extern "C++" {
         include!("hikari/rust/document_lines.h");
@@ -250,6 +258,8 @@ mod ffi {
         fn encoding(document: &DocumentCore) -> u8;
         fn format(document: &DocumentCore) -> u8;
         fn set_format(document: &mut DocumentCore, format: u8);
+        fn frame_rate(document: &DocumentCore) -> FrameRateData;
+        fn set_frame_rate(document: &mut DocumentCore, rate: FrameRateData);
         fn next_line_id(document: &DocumentCore) -> u64;
         fn extradata(document: &DocumentCore) -> Vec<ExtradataOut>;
 
@@ -614,6 +624,7 @@ fn to_cxx_parts(parts: DocumentParts<Line>) -> DocumentParts<CxxLine> {
             .collect(),
         extradata: parts.extradata,
         next_line_id: parts.next_line_id,
+        frame_rate: parts.frame_rate,
     }
 }
 
@@ -645,6 +656,7 @@ fn new_document(
             sections: Vec::new(),
             extradata: Vec::new(),
             next_line_id,
+            frame_rate: None,
         })))
     })
 }
@@ -758,6 +770,31 @@ fn format(document: &DocumentCore) -> u8 {
 
 fn set_format(document: &mut DocumentCore, format: u8) {
     document.0.set_format(format_in(format));
+}
+
+fn frame_rate(document: &DocumentCore) -> ffi::FrameRateData {
+    document
+        .0
+        .parts()
+        .frame_rate
+        .map_or(ffi::FrameRateData::default(), |rate| ffi::FrameRateData {
+            present: true,
+            numerator: rate.numerator,
+            denominator: rate.denominator,
+            provenance: rate.provenance as u8,
+        })
+}
+
+fn set_frame_rate(document: &mut DocumentCore, rate: ffi::FrameRateData) {
+    document.0.set_frame_rate(rate.present.then_some(FrameRate {
+        numerator: rate.numerator,
+        denominator: rate.denominator,
+        provenance: match rate.provenance {
+            0 => Provenance::Exact,
+            1 => Provenance::Estimated,
+            _ => Provenance::Unknown,
+        },
+    }));
 }
 
 fn next_line_id(document: &DocumentCore) -> u64 {

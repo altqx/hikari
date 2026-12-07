@@ -6,6 +6,7 @@ use crate::records::{
     OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
     SubtitleFormat,
 };
+use crate::time::FrameRate;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -253,6 +254,11 @@ impl<L: LinePayload> Document<L> {
 
     pub fn set_format(&mut self, format: SubtitleFormat) {
         self.parts.format = format;
+    }
+
+    /// Only the rate: callers re-time the Lines authored in frames.
+    pub fn set_frame_rate(&mut self, rate: Option<FrameRate>) {
+        self.parts.frame_rate = rate;
     }
 
     /// Payload and record bytes `self` holds that `before` doesn't share, for the undo budget.
