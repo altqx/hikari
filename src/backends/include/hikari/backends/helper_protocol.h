@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -51,14 +52,15 @@ std::vector<std::byte> encode(const Frame &frame);
 // (bad magic, oversized payload) sets failed() and yields nothing more.
 class Decoder {
 public:
+    Decoder();
+    ~Decoder();
     void feed(const std::byte *data, std::size_t size);
     std::optional<Frame> next();
-    bool failed() const { return m_failed; }
+    bool failed() const;
 
 private:
-    std::vector<std::byte> m_buffer;
-    std::size_t m_offset = 0;
-    bool m_failed = false;
+    struct State;
+    std::unique_ptr<State> m_state;
 };
 
 // Payload fields: little-endian integers, length-prefixed strings and bytes.
