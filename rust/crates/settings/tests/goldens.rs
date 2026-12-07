@@ -3,11 +3,15 @@ use hikari_settings::migrations::{
     fold_into, grid_tags_mode_of_hide_tags,
 };
 use hikari_settings::{
-    SETTING_DEFINITIONS, SettingType, SettingValue, convert, find_legacy_setting, find_setting,
-    parse_colour,
+    LayeredStorage, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingDisposition,
+    SettingType, SettingValue, Settings, SettingsStorage, convert, find_legacy_setting,
+    find_setting, parse_colour,
 };
+use std::cell::RefCell;
 use std::fmt::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 
 fn golden(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -297,4 +301,153 @@ fn definitions_rs_is_the_cxx_golden_rendered() {
         "src/definitions.rs no longer matches tests/fixtures/settings/definitions.tsv; \
          HIKARI_WRITE_SETTINGS_DEFINITIONS=1 cargo test -p hikari-settings rewrites it"
     );
+}
+
+fn first_with(projectable: bool, widens: bool) -> Option<&'static SettingDefinition> {
+    SETTING_DEFINITIONS.iter().find(|d| {
+        d.projectable() == projectable
+            && d.widens() == widens
+            && d.disposition == SettingDisposition::Mapped
+    })
+}
+
+fn sample(d: &SettingDefinition, which: i64) -> SettingValue {
+    let text = if which == 1 { "user" } else { "project" };
+    match d.setting_type {
+        SettingType::Bool => SettingValue::Bool(which == 1),
+        SettingType::Int => SettingValue::Int(100 + which),
+        SettingType::String => SettingValue::Text(text.to_owned()),
+        SettingType::StringList => SettingValue::List(vec![text.to_owned()]),
+    }
+}
+
+fn encoded_or_none(value: Option<SettingValue>) -> String {
+    value.as_ref().map_or("none".to_owned(), encoded)
+}
+
+#[test]
+fn every_layering_matches_the_cxx() {
+    let mut now = String::from(
+        "id\tprojectable\twidens\ttrusted\tuser\tproject\thasProject\tread\tfromProject\twaitsForTrust\tvalue\n",
+    );
+    for (projectable, widens) in [(false, false), (true, false), (true, true)] {
+        let Some(d) = first_with(projectable, widens) else {
+            continue;
+        };
+        for trusted in [false, true] {
+            for user in [false, true] {
+                for project in [false, true] {
+                    for has_project in [false, true] {
+                        let mut user_storage = MemoryStorage::default();
+                        if user {
+                            user_storage.write(d, sample(d, 1));
+                        }
+                        let mut project_storage = MemoryStorage::default();
+                        if project {
+                            project_storage.write(d, sample(d, 2));
+                        }
+                        let mut layered = LayeredStorage::new(user_storage);
+                        if has_project {
+                            layered.set_project(Arc::new(project_storage), trusted);
+                        }
+                        let settings = Settings::new(layered);
+                        let layered = settings.storage();
+                        writeln!(
+                            now,
+                            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                            d.id,
+                            flag(projectable),
+                            flag(widens),
+                            flag(trusted),
+                            flag(user),
+                            flag(project),
+                            flag(has_project),
+                            encoded_or_none(layered.read(d)),
+                            flag(layered.from_project(d)),
+                            flag(layered.waits_for_trust(d)),
+                            encoded(&settings.value(d.id))
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(now, golden("layers.tsv"));
+}
+
+struct Operations {
+    settings: Settings<MemoryStorage>,
+    heard: Rc<RefCell<Vec<&'static str>>>,
+    out: String,
+}
+
+impl Operations {
+    fn new() -> Self {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut settings = Settings::new(MemoryStorage::default());
+        let sink = Rc::clone(&heard);
+        settings.set_observer(move |d| sink.borrow_mut().push(d.id));
+        Self {
+            settings,
+            heard,
+            out: String::from("op\tid\targ\treturn\theard\tvalue\tisSet\n"),
+        }
+    }
+
+    fn row(&mut self, op: &str, id: &str, arg: &str, result: &str) {
+        let calls = self
+            .heard
+            .borrow_mut()
+            .drain(..)
+            .collect::<Vec<_>>()
+            .join(",");
+        writeln!(
+            self.out,
+            "{op}\t{id}\t{arg}\t{result}\t{calls}\t{}\t{}",
+            encoded(&self.settings.value(id)),
+            flag(self.settings.is_set(id))
+        )
+        .unwrap();
+    }
+
+    fn set(&mut self, id: &str, value: impl Into<SettingValue>) {
+        let value = value.into();
+        let kept = self.settings.set(id, value.clone()).is_ok();
+        self.row("set", id, &encoded(&value), flag(kept));
+    }
+
+    fn reset(&mut self, id: &str) {
+        self.settings.reset(id);
+        self.row("reset", id, "", "");
+    }
+}
+
+#[test]
+fn every_operation_matches_the_cxx() {
+    let mut o = Operations::new();
+    o.set("grid.copyColumns", 0i64);
+    o.set("grid.copyColumns", 3i64);
+    o.set("grid.copyColumns", 3i64);
+    o.set("grid.copyColumns", "7");
+    o.set("grid.copyColumns", "seven");
+    o.set("grid.copyColumns", true);
+    o.reset("grid.copyColumns");
+    o.reset("grid.copyColumns");
+    o.set("program.theme", "LightSentro");
+    o.set("video.ffms2Seeking", 1i64);
+    o.set("no.such.setting", true);
+    o.set("styles.previewText", "Podgląd");
+    o.set("styles.previewText", "Mine");
+    o.set("editor.spellchecker", "false");
+    o.set("editor.spellchecker", vec!["1".to_owned()]);
+    o.set("recent.subtitles", "one");
+    o.set("recent.subtitles", vec!["a".to_owned(), "b".to_owned()]);
+    o.set("audio.lockScrollOnCursor", false);
+    o.reset("no.such.setting");
+    o.reset("program.theme");
+    o.row("value", "no.such.setting", "", "");
+    o.settings.reset_all();
+    o.row("resetAll", "grid.copyColumns", "", "");
+    assert_eq!(o.out, golden("operations.tsv"));
 }

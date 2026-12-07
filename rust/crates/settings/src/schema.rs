@@ -145,3 +145,34 @@ pub fn find_legacy_setting(legacy_key: &str) -> Option<&'static SettingDefinitio
         .iter()
         .find(|s| s.legacy_key == legacy_key)
 }
+
+/// Mapped settings nothing in HikariSub reads: kept for import and hand edits, never offered to
+/// API callers.
+pub const UNREAD_SETTINGS: &[&str] = &[
+    "audio.grabTimesOnSelect",
+    "workspace.audioBoxHeight",
+    "automation.loadingMethod",
+    "automation.oldScriptsCompatibility",
+    "grid.autoSelectLinesFromLastTab",
+    "convert.showSettings",
+    "grid.font",
+    "grid.fontSize",
+    "grid.loadSortedSubs",
+    "grid.dontCenterActiveLine",
+    "shiftTimes.changeValuesWithTab",
+    "workspace.shiftTimesOn",
+    "workspace.styleManagerPosition",
+    "workspace.styleManagerDetachEditWindow",
+    "textEditor.fontSize",
+    "textEditor.hideStatusBar",
+    "textEditor.changeQuotes",
+    "toolbar.actions",
+    "toolbar.alignment",
+    "video.index",
+    "workspace.videoWindowSize",
+    "workspace.windowMaximized",
+    "workspace.windowPosition",
+    "workspace.windowSize",
+    "workspace.monitorPosition",
+    "workspace.monitorSize",
+];
