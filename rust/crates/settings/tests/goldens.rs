@@ -1,0 +1,168 @@
+use hikari_settings::migrations::{
+    FOLDED_SETTINGS, INTERIM_KEYS, INTERIM_SHIFT_OPTION_BITS, RENAMED_SETTINGS, RETIRED_SETTINGS,
+    fold_into, grid_tags_mode_of_hide_tags,
+};
+use hikari_settings::{SettingType, SettingValue, convert, parse_colour};
+use std::fmt::Write;
+use std::path::PathBuf;
+
+fn golden(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/settings")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            ',' => out.push_str("\\,"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescaped_items(text: &str) -> Vec<String> {
+    let mut items = vec![String::new()];
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => items.last_mut().unwrap().push(match chars.next() {
+                Some('t') => '\t',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some(other) => other,
+                None => panic!("a trailing backslash in {text:?}"),
+            }),
+            ',' => items.push(String::new()),
+            c => items.last_mut().unwrap().push(c),
+        }
+    }
+    items
+}
+
+fn encoded(value: &SettingValue) -> String {
+    match value {
+        SettingValue::Bool(b) => format!("bool:{b}"),
+        SettingValue::Int(i) => format!("int:{i}"),
+        SettingValue::Text(s) => format!("str:{}", escaped(s)),
+        SettingValue::List(l) => {
+            format!(
+                "list{}:{}",
+                l.len(),
+                l.iter()
+                    .map(String::as_str)
+                    .map(escaped)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }
+    }
+}
+
+fn decoded(text: &str) -> SettingValue {
+    let (kind, rest) = text
+        .split_once(':')
+        .unwrap_or_else(|| panic!("no kind in {text:?}"));
+    match kind {
+        "bool" => SettingValue::Bool(rest == "true"),
+        "int" => SettingValue::Int(rest.parse().unwrap()),
+        "str" => SettingValue::Text(unescaped_items(rest).concat()),
+        list => {
+            let count: usize = list.strip_prefix("list").unwrap().parse().unwrap();
+            SettingValue::List(if count == 0 {
+                Vec::new()
+            } else {
+                unescaped_items(rest)
+            })
+        }
+    }
+}
+
+fn type_named(name: &str) -> SettingType {
+    match name {
+        "Bool" => SettingType::Bool,
+        "Int" => SettingType::Int,
+        "String" => SettingType::String,
+        "StringList" => SettingType::StringList,
+        other => panic!("no type {other}"),
+    }
+}
+
+fn rows(text: &str) -> impl Iterator<Item = Vec<&str>> {
+    text.lines().skip(1).map(|line| line.split('\t').collect())
+}
+
+#[test]
+fn every_conversion_matches_the_cxx() {
+    let frozen = golden("conversions.tsv");
+    let mut checked = 0;
+    for row in rows(&frozen) {
+        let input = decoded(row[0]);
+        assert_eq!(encoded(&input), row[0], "the golden codec round-trips");
+        assert_eq!(
+            encoded(&convert(&input, type_named(row[1]))),
+            row[2],
+            "{} as {}",
+            row[0],
+            row[1]
+        );
+        checked += 1;
+    }
+    assert!(checked > 100, "only {checked} conversions");
+}
+
+#[test]
+fn every_colour_matches_the_cxx() {
+    let frozen = golden("colours.tsv");
+    for row in rows(&frozen) {
+        let input = unescaped_items(row[0]).join(",");
+        let now = parse_colour(&input).map_or("none".to_owned(), |c| c.to_string());
+        assert_eq!(now, row[1], "{input:?}");
+    }
+}
+
+#[test]
+fn the_migration_tables_match_the_cxx() {
+    let mut now = String::from("table\tfrom\tto\textra\n");
+    for k in INTERIM_KEYS {
+        writeln!(now, "interim\t{}\t{}\t", k.key, k.setting).unwrap();
+    }
+    for b in INTERIM_SHIFT_OPTION_BITS {
+        writeln!(now, "interimBit\t{}\t\t{}", b.key, b.bit).unwrap();
+    }
+    for r in RENAMED_SETTINGS {
+        writeln!(now, "renamed\t{}\t{}\t", r.from, r.to).unwrap();
+    }
+    for f in FOLDED_SETTINGS {
+        writeln!(now, "folded\t{}\t{}\t{}", f.from, f.to, f.entry_key).unwrap();
+    }
+    for id in RETIRED_SETTINGS {
+        writeln!(now, "retired\t{id}\t\t").unwrap();
+    }
+    for hide in [false, true] {
+        for swap in [None, Some(""), Some("*")] {
+            let shown = swap.map_or("none".to_owned(), |s| format!("str:{}", escaped(s)));
+            let mode = grid_tags_mode_of_hide_tags(hide, swap) as i64;
+            writeln!(now, "gridTagsMode\t{}\t{shown}\t{mode}", u8::from(hide)).unwrap();
+        }
+    }
+    for f in FOLDED_SETTINGS {
+        for list in [
+            Vec::new(),
+            vec![format!("{}=old", f.entry_key)],
+            vec!["other=1".to_owned()],
+        ] {
+            let before = encoded(&SettingValue::List(list.clone()));
+            let after = encoded(&SettingValue::List(fold_into(list, f, "new")));
+            writeln!(now, "foldInto\t{}\t{before}\t{after}", f.from).unwrap();
+        }
+    }
+    assert_eq!(now, golden("migrations.tsv"));
+}
