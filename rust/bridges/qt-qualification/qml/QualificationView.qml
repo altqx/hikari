@@ -17,7 +17,7 @@ Item {
 
     function appendRow(label: string): int {
         rows.append(label)
-        return rows.rowCount()
+        return list.count
     }
 
     width: 200
