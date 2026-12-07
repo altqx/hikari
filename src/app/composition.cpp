@@ -1,6 +1,7 @@
 #include "hikari/app/composition.h"
 #include "docking.h"
 #include "theme.h"
+#include "workspace_layout.h"
 
 #include "hikari/app/application.h"
 #include "hikari/app/crash_record.h"
@@ -416,6 +417,11 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                              markMemory("first_frame");
                          },
                          static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+                 ui::WorkspaceLayoutController &layout = application.workspaceLayout();
+                 QObject::connect(
+                     &layout, &ui::WorkspaceLayoutController::arrangedChanged, window,
+                     [] { application::perf_trace::mark("arrangement_settled"); },
+                     static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
                  QTimer::singleShot(0, &application, [&application] {
                      application.updates().startUp();
                      application.updates().checkOnStartup();
@@ -423,23 +429,30 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                      application.whatsNew().start();
                      application.pluginMarketplace()->start();
                  });
+                 const auto reportStart = [&application, &started, window, portableCopy = folderEnvironment.portable,
+                                           kind = updateEnvironment.package.kind] {
+                     const qint64 elapsed = started.elapsed();
+                     QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
+                         Analytics::StartFacts facts;
+                         facts.package = usagePackage(kind, portableCopy);
+                         facts.screens = int(QGuiApplication::screens().size());
+                         facts.scale = window->devicePixelRatio();
+                         facts.startupMs = elapsed;
+                         facts.layout = application.workspaceLayout().layout().isEmpty()
+                                            ? application.workspaceLayout().preset()
+                                            : QStringLiteral("saved");
+                         application.analytics().appStarted(facts);
+                         application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
+                     });
+                 };
                  QObject::connect(
                      window, &QQuickWindow::frameSwapped, &application,
-                     [&application, &started, window, portableCopy = folderEnvironment.portable,
-                      kind = updateEnvironment.package.kind] {
-                         const qint64 elapsed = started.elapsed();
-                         QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
-                             Analytics::StartFacts facts;
-                             facts.package = usagePackage(kind, portableCopy);
-                             facts.screens = int(QGuiApplication::screens().size());
-                             facts.scale = window->devicePixelRatio();
-                             facts.startupMs = elapsed;
-                             facts.layout = application.workspaceLayout().layout().isEmpty()
-                                                ? application.workspaceLayout().preset()
-                                                : QStringLiteral("saved");
-                             application.analytics().appStarted(facts);
-                             application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
-                         });
+                     [layout = &layout, &application, reportStart] {
+                         if (layout->arranged())
+                             reportStart();
+                         else
+                             QObject::connect(layout, &ui::WorkspaceLayoutController::arrangedChanged, &application,
+                                              reportStart, Qt::SingleShotConnection);
                      },
                      Qt::SingleShotConnection);
                  whenFirstShown(window, &application,
