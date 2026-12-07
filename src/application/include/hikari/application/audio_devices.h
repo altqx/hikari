@@ -1,6 +1,8 @@
 #pragma once
 
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,12 +25,47 @@ public:
     virtual ~AudioDevicesPort() = default;
     virtual std::vector<SystemOutputDevice> outputs() const = 0;
     virtual void setChangedCallback(std::function<void()> changed) = 0;
+    // False while the first listing is still under way; outputs() is empty until then.
+    virtual bool listed() const { return true; }
 };
 
 class NoAudioDevices final : public AudioDevicesPort {
 public:
     std::vector<SystemOutputDevice> outputs() const override { return {}; }
     void setChangedCallback(std::function<void()>) override {}
+};
+
+// Runs `firstList` once on `background`, so a platform listing that stalls (PulseAudio unreachable, #1717) never
+// blocks the owner's thread. That listing can outlive this object, so `firstList` must not touch anything the owner
+// owns, and `post` is never called once this object is gone. Until the listing is posted back, outputs() is empty;
+// then the changed callback runs, and from then on `inner` is asked and watched on the owner's thread.
+class FirstListingInBackground final : public AudioDevicesPort {
+public:
+    using List = std::function<std::vector<SystemOutputDevice>()>;
+    using Run = std::function<void(std::function<void()>)>;
+    FirstListingInBackground(std::unique_ptr<AudioDevicesPort> inner, List firstList, Run background, Run post);
+    ~FirstListingInBackground() override;
+    FirstListingInBackground(FirstListingInBackground &&) = default;
+    std::vector<SystemOutputDevice> outputs() const override;
+    void setChangedCallback(std::function<void()> changed) override;
+    bool listed() const override { return m_state->listed; }
+
+private:
+    struct Gate {
+        std::mutex mutex;
+        bool open = true;
+    };
+    struct State {
+        std::unique_ptr<AudioDevicesPort> inner;
+        bool listed = false;
+        std::function<void()> changed;
+    };
+    std::shared_ptr<State> m_state;
+    std::shared_ptr<Gate> m_gate;
+    List m_firstList;
+    Run m_background;
+    Run m_post;
+    mutable bool m_started = false;
 };
 
 struct OutputRoute {
@@ -48,8 +85,9 @@ OutputRoute resolveOutputRoute(const std::vector<SystemOutputDevice> &devices, s
 class AudioOutputRouting {
 public:
     using Moved = std::function<void(const OutputRoute &)>;
-    // `chosen` is read each time the route is resolved.
-    AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved);
+    // `chosen` is read each time the route is resolved. `listChanged` runs after each change of the device list.
+    AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved,
+                       std::function<void()> listChanged = {});
     ~AudioOutputRouting();
     AudioOutputRouting(const AudioOutputRouting &) = delete;
     AudioOutputRouting &operator=(const AudioOutputRouting &) = delete;
@@ -63,6 +101,7 @@ private:
     AudioDevicesPort &m_devices;
     std::function<std::string()> m_chosen;
     Moved m_moved;
+    std::function<void()> m_listChanged;
     OutputRoute m_route;
 };
 

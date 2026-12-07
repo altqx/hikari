@@ -93,6 +93,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
+#include <thread>
 #include <QFileInfo>
 #include <QBuffer>
 #include <QLinearGradient>
@@ -1518,7 +1519,10 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     if (options.makeAudioDevices)
         m_audioDevices = options.makeAudioDevices();
     else if (options.playbackAudio)
-        m_audioDevices = std::make_unique<backends::QtAudioDevices>();
+        m_audioDevices = std::make_unique<application::FirstListingInBackground>(
+            std::make_unique<backends::QtAudioDevices>(), &backends::QtAudioDevices::systemOutputs,
+            [](std::function<void()> work) { std::thread(std::move(work)).detach(); },
+            [this](std::function<void()> task) { QMetaObject::invokeMethod(this, std::move(task), Qt::QueuedConnection); });
     else
         m_audioDevices = std::make_unique<application::NoAudioDevices>();
     m_recentAudio.set(m_settings->settings().list("recent.audio"));
@@ -1868,7 +1872,8 @@ void Application::ensureAudioRoute()
         return;
     m_audioRouting = std::make_unique<application::AudioOutputRouting>(
         *m_audioDevices, [this] { return m_settings->settings().text("audio.outputDevice"); },
-        [this](const application::OutputRoute &route) { routeAudio(route, true); });
+        [this](const application::OutputRoute &route) { routeAudio(route, true); },
+        [this] { emit audioOutputsChanged(); });
     routeAudio(m_audioRouting->route(), false);
 }
 
@@ -8193,10 +8198,6 @@ QVariantMap Application::openSettingsDialog()
     }
     lists.styles = stdList(m_styleManager->storeStyles());
     lists.renderers = m_renderer.providers();
-    ensureAudioRoute();
-    lists.outputDevices = application::outputDeviceChoices(m_audioDevices->outputs(),
-                                                           m_settings->settings().text("audio.outputDevice"),
-                                                           m_settings->settings().text("audio.outputDeviceName"));
 #ifdef _WIN32
     lists.pathSeparator = '\\';
     lists.slashesForBackslashes = false;
@@ -8233,6 +8234,25 @@ QVariantMap Application::openSettingsDialog()
             {QStringLiteral("rendererLabels"), rendererLabels},
             {QStringLiteral("outputDevices"), outputDeviceLabels},
             {QStringLiteral("warnings"), warnings}};
+}
+
+QVariantMap Application::audioOutputChoices()
+{
+    ensureAudioRoute();
+    if (!m_audioDevices->listed())
+        return {{QStringLiteral("looking"), true}};
+    const auto &settings = m_settings->settings();
+    const std::string chosen = settings.text("audio.outputDevice");
+    m_optionsLists.outputDevices =
+        application::outputDeviceChoices(m_audioDevices->outputs(), chosen, settings.text("audio.outputDeviceName"));
+    QStringList labels;
+    int index = 0;
+    for (const auto &choice : m_optionsLists.outputDevices) {
+        if (choice.id == chosen)
+            index = int(labels.size());
+        labels << outputDeviceLabel(choice);
+    }
+    return {{QStringLiteral("looking"), false}, {QStringLiteral("labels"), labels}, {QStringLiteral("index"), index}};
 }
 
 QVariantMap Application::currentSettings()
