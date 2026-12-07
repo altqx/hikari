@@ -67,6 +67,8 @@ class WorkspaceLayoutController : public QObject {
     Q_PROPERTY(bool menuHasFocus READ menuHasFocus NOTIFY menuHasFocusChanged)
     Q_PROPERTY(bool modalOpen READ modalOpen NOTIFY modalOpenChanged)
     Q_PROPERTY(bool nodeEffects READ nodeEffects NOTIFY changed)
+    /// The saved layout is restored and the window's panels are in their places.
+    Q_PROPERTY(bool arranged READ arranged NOTIFY arrangedChanged)
 public:
     enum class TabStart { Copy, Translation };
 
@@ -93,6 +95,10 @@ public:
     Q_INVOKABLE void captureDefault();
     Q_INVOKABLE void buildsArrangement(const QString &name);
     Q_INVOKABLE bool restoreSaved();
+    bool arranged() const { return m_arranged; }
+    Q_INVOKABLE void markArranged();
+    /// Fits restored floating windows to their layouts again once they have real sizes.
+    Q_INVOKABLE int fitFloatingWindows();
     Q_INVOKABLE bool save();
     // A hidden window's layout lists every panel as closed, so it is never saved over the shown one.
     void setWindowHidden(bool hidden) { m_windowHidden = hidden; }
@@ -177,6 +183,7 @@ signals:
     void savedLayoutsChanged();
     void savedLayoutsWritten();
     void arrangementSwapped();
+    void arrangedChanged();
     void presetModeChosen(const QString &mode);
     void presetModeLeft(const QString &mode);
     void presetApplied(const QString &name);
@@ -282,6 +289,7 @@ private:
     void takeLock(bool locked);
     bool m_restoring = false;
     bool m_loaded = false;
+    bool m_arranged = false;
     bool m_quitting = false;
     bool m_windowHidden = false;
     bool m_fileLocked = false;

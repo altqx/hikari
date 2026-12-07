@@ -99,3 +99,9 @@ if(NOT WIN32)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_ttml_schema.cmake")
     set_tests_properties(Export.TtmlGoldensMatchTheImsc1Schema PROPERTIES LABELS "core" TIMEOUT 60)
 endif()
+
+hikari_add_gtest(hikari_core_document_golden_tests SOURCES document_golden_tests.cpp document_dump.cpp
+    LIBRARIES hikari_core LABELS core)
+target_compile_definitions(hikari_core_document_golden_tests PRIVATE
+    HIKARI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    HIKARI_DOCUMENT_GOLDENS="${PROJECT_SOURCE_DIR}/tests/fixtures/document-goldens")
