@@ -16,29 +16,54 @@ Today the helper is 1,115 lines of C++ (`src/helpers/media/media_helper.cpp` 888
 
 ## The crates
 
-All logic crates have `#![forbid(unsafe_code)]`. The only `unsafe` is in the FFMS2 bridge.
+Logic crates have `#![forbid(unsafe_code)]` and never depend on a bridge. Bridges depend on logic crates, as the framing and keyframes bridges do.
 
-| Crate | Kind | Holds | Used by |
+| Crate | Kind | Holds | Depends on |
 | --- | --- | --- | --- |
-| `hikari-helper-messages` | logic | `Writer`, `Reader`: `u8`, `i32`, `i64`, `f64`, `str` and `bytes`, little-endian, the sticky failure | the media helper; the C++ `Writer` and `Reader` through the bridge below |
-| `rust/bridges/helper-messages` | cxx bridge | the C++ `Writer` and `Reader` delegate to it, as `encode` and `Decoder` delegate to the framing bridge | `hikari_backends` |
-| `hikari-helper-endpoint` | logic | the stdin reader thread, the cancel slot, the Responder (`progress`, `reply`, `finish`, `cancelled`), the 64 MiB limit per request | the media helper |
-| `hikari-media-protocol` | logic | the commands as typed requests and replies, encoded and decoded with `hikari-helper-messages`; the literal `"EOF"` and `"not open"` texts the host matches | the media helper, and a Rust test client |
-| `rust/bridges/ffms2` | C bridge | `extern "C"` declarations of the C layer, and safe owners: `Index`, `Indexer`, `VideoSource`, `AudioSource`, `Attachment` | `hikari-media-helper` |
-| `hikari-media-helper` | logic | the command handlers, `Source`, `FrameBatch`, `shrink_frame`, the PCM session, the index file rules | `hikari_app_rs`, which exports one entry: `hikari_media_helper_main` |
+| `hikari-helper-messages` | logic | `Writer`, `Reader`: `u8`, `i32`, `i64`, `f64`, `str` and `bytes`, little-endian, the sticky failure | – |
+| `hikari-helper-messages-bridge` (`rust/bridges/helper-messages`) | cxx bridge | the C++ `Writer` and `Reader` delegate to it, as `encode` and `Decoder` delegate to the framing bridge | `hikari-helper-messages` |
+| `hikari-helper-endpoint` | logic | the stdin reader thread, the cancel slot, the Responder (`progress`, `reply`, `finish`, `cancelled`), the 64 MiB limit per request, behind a generic `Handler` trait with no media types | `hikari-helper-framing`, `hikari-helper-messages` |
+| `hikari-media-protocol` | logic | the commands as typed requests and replies; the literal `"EOF"` and `"not open"` texts the host matches | `hikari-helper-messages` |
+| `hikari-media-helper` | logic | the `MediaBackend` trait (the seam), the command handlers, `Source`, `FrameBatch`, `shrink_frame`, the PCM session, the index file rules | the three above |
+| `hikari-ffms2-bridge` (`rust/bridges/ffms2`) | C and cxx bridge | the `extern "C"` declarations of the C layer, the owner types, `MediaBackend` for FFMS2, and the helper's entry `media_helper_main` as a cxx `extern "Rust"` fn | `hikari-media-helper` |
 
-None of them needs a new crates.io crate: the threads, channels and mutexes come from `std`. If a step finds it needs one, the coordinator signs it off in that PR and `cargo-deny` checks it.
+`hikari_app_rs` only re-exports `hikari-ffms2-bridge` and `hikari-helper-messages-bridge`. Because cxx generates the exported symbol, no crate needs a hand-written `#[unsafe(no_mangle)]`, and `staticlibs/app` keeps `#![forbid(unsafe_code)]`. C++ gets the declaration through `hikari_rust_headers`.
+
+None of these crates needs a new crates.io crate: the threads, channels and mutexes come from `std`. Each new workspace crate gets the coordinator's sign-off in the step PR that adds it, and `cargo-deny` checks it.
+
+### The seam is a trait
+
+`hikari-media-helper` defines what it needs from a decoder library as a trait, and knows nothing about FFMS2:
+
+- open an indexer, index with progress and cancel, read and write an index file, check it belongs to a source;
+- open a video source on an index with a thread count, read its properties, set the output and input formats, get a frame as a borrowed view;
+- open an audio source, read its properties, read samples into a caller's buffer, resample;
+- read chapters, subtitle tracks, subtitle packets and attachments.
+
+This splits the tests in two:
+
+- **Logic tests run in `cargo nextest`** against a fake backend that serves synthetic frames, samples, packets and failures. They cover the command handlers, `Source`, `FrameBatch` scheduling (segments, read-ahead caps, generations, idle close), the PCM session, the index-file rules and `shrink_frame`. None of them links FFMS2.
+- **The real-FFMS2 tests run in CTest.** `hikari-ffms2-bridge` exports a check entry through cxx. A CMake-linked executable, `ffms2_bridge_tests`, links `hikari_app_rs`, the C layer and `Hikari::media_deps`, then runs that entry on the fixtures. This is the same "C++ `main` calls Rust" shape as the helper itself. `rust.nextest` runs with `--exclude hikari-ffms2-bridge`, because cargo can't link that crate's test binary without the vcpkg link line. `rust.clippy` doesn't link anything, so it still covers the crate. The check code sits in `hikari_app_rs` but costs nothing in shipped binaries, because only the test executable pulls it.
 
 ## The FFMS2 C seam
 
-The C layer is one C file, `src/helpers/media/media_c.c`, built into the helper by CMake. Rust never reads an FFMS2 or FFmpeg struct field. Every value crosses as a plain integer, a pointer and length, or an opaque handle, so a vcpkg bump that moves a field can't break the Rust side silently.
+The C layer is `rust/bridges/ffms2/media_c.c` and `media_c.h`. They sit next to the Rust declarations, so the declaration and the definition are reviewed in one place. CMake builds them as a small static target, `hikari_media_c`, which the helper and `ffms2_bridge_tests` link. The legacy C++ helper keeps calling FFMS2 directly, as it does today.
+
+Rust never reads an FFMS2 or FFmpeg struct field. Every value crosses as a plain integer, a pointer and length, an opaque handle, or one of our own flat structs.
 
 **What crosses it**
 
-- **Handles:** opaque pointers to `FFMS_Indexer`, `FFMS_Index`, `FFMS_VideoSource`, `FFMS_AudioSource` and the subtitle demuxer. Rust holds each in an owner type whose `Drop` frees it.
-- **Properties:** the C layer copies what Open, OpenAudio and Probe report into flat C structs of integers (frame count, rates, time base, size, SAR, colour fields, pixel format flags). Track names, languages, codec names and the pixel format name are copied into caller-sized byte buffers. They stay bytes, not `String`: today's code passes FFMS2's bytes through without a UTF-8 check, and so will Rust.
+- **Handles:** opaque pointers to `FFMS_Indexer`, `FFMS_Index`, `FFMS_VideoSource`, `FFMS_AudioSource`, the subtitle demuxer and the resampler. Rust holds each in an owner type whose `Drop` frees it.
+- **Properties:** the C layer copies what Open, OpenAudio and Probe report into our own flat structs (frame count, rates, time base, size, SAR, colour fields, pixel format flags). The layout is still shared between C and Rust, so it is pinned on both sides:
+  - only fixed-width fields (`int32_t`, `int64_t`, `uint8_t`);
+  - `#[repr(C)]` on the Rust side;
+  - a C `_Static_assert` on each struct's `sizeof` and every field's `offsetof`;
+  - a Rust `const` assert on the same numbers.
+
+  A drift then fails the build on both sides.
+- **Names:** track names, languages, codec names and the pixel format name are copied into caller-sized byte buffers. They stay bytes, not `String`: today's code passes FFMS2's bytes through without a UTF-8 check, and so will Rust.
 - **Errors:** each call takes a caller-owned 1,024-byte buffer, as `FFMS_ErrorInfo` does today. Rust passes a stack array and copies the text out.
-- **Progress:** a C function pointer and a `void *` context. The bridge's trampoline runs the Rust closure inside `catch_unwind` and returns non-zero to cancel indexing. A panic in it cancels the indexing and ends the request `Failed`; it never unwinds into FFMS2.
+- **Callbacks:** indexing progress, and the packet callback for subtitles and chapters. Each is a C function pointer plus a `void *` context.
 - **Pixels and samples:** see ownership below.
 
 **Who owns the buffers**
@@ -48,16 +73,30 @@ The C layer is one C file, `src/helpers/media/media_c.c`, built into the helper 
 | `FFMS_Frame` | the `VideoSource` | Valid until the next call on that source. `VideoSource::frame(&mut self, n)` returns a view that borrows the source mutably, so Rust can't keep it past the next call. The helper copies rows by `Linesize[0]` straight into the outgoing reply, which keeps #1756's single copy. |
 | `FFMS_Index` | Rust, `Arc<Index>` | `FrameBatch`'s decoders share it read-only. `FFMS_CreateVideoSource` keeps running under one process-wide mutex, as `frame_batch.cpp` does now. |
 | `FFMS_Indexer` | Rust, until it is spent | `Indexer::index(self)` consumes it; FFMS2 frees it inside `FFMS_DoIndexing2`. `Drop` on an unspent indexer calls `FFMS_CancelIndexing`. |
+| Index files | the C layer, for the call | `FFMS_ReadIndex`, `FFMS_IndexBelongsToFile` and `FFMS_WriteIndex` take UTF-8 paths as pointer and length, copied into a NUL-terminated buffer by C. A read returns a new `Index` owner. The age check against the source and the handoff rules are Rust, in `hikari-media-helper`. |
 | Audio and display audio samples | Rust | Rust allocates the `Vec`, and FFMS2 fills it through a pointer and a sample count. The display buffer is reused between reads, as today. |
 | `FFMS_Attachment` | FFMS2 | The owner type copies the data into the reply, then calls `FFMS_FreeAttachment` in `Drop`. |
-| Subtitle and chapter text | the C layer | Packets are handed to a Rust callback as a pointer and length for the duration of the call, then unreffed by C. |
+| Subtitle and chapter text | the C layer | Packets are handed to the Rust callback as a pointer and length for the duration of the call, then unreffed by C. |
 | swresample output | Rust | Rust sizes the output `Vec<f32>`; the C layer converts into it. The resampler handle is an owner type, so `PcmSession` keeps its state across chunks. |
 
 **Threads.** `VideoSource` and `AudioSource` are `Send` but not `Sync`: each decoder thread owns its own source, as each `FrameBatcher` worker does today. `Index` is `Send` and `Sync` once built. Each type's `// SAFETY:` comment cites the FFMS2 rule it relies on.
 
+## Panics
+
+The workspace uses the default `panic = "unwind"`, so `catch_unwind` works.
+
+- **Every Rust callback that C calls** runs its body inside `catch_unwind`. That covers indexing progress and the packet callback, and any callback added later. A panic in a callback stops the C operation: progress returns non-zero, so FFMS2 cancels the indexing, and the packet loop stops. The request then ends `Failed`. Nothing unwinds into FFMS2 or FFmpeg.
+- **A panic inside a request** is caught by the endpoint. The request ends with a `Failed` terminal frame, the foundation panic hook reports it, and the helper takes the next request.
+- **A panic outside a request** (the reader thread, start-up) goes through the foundation hook and aborts. The host sees the helper die, the same as a crash today, and restarts it as it does now.
+- `media_helper_main` runs through `hikari_bridge_guard::guard`, as every bridge entry does.
+
+## stdout
+
+Rust owns fd 1 alone. The endpoint duplicates fd 1 for the protocol and points fd 1 at stderr, as `helper_endpoint.cpp` does today. Frames are written to that duplicate through a locked, unbuffered handle with an explicit flush per frame, never through Rust's line-buffered `Stdout`. The C layer never writes to stdout: `av_log` stays quiet or goes to stderr, as it does today.
+
 ## A Rust binary, or a C++ `main` that calls Rust
 
-**Recommended: a C++ `main` that calls Rust.** `src/helpers/media/main.cpp` keeps `FFMS_Init` and then calls `hikari_media_helper_main()` from `hikari_app_rs`. CMake still links the helper, as it does every other binary.
+**Recommended: a C++ `main` that calls Rust.** `src/helpers/media/main.cpp` keeps `FFMS_Init` and then calls `media_helper_main()` from `hikari_app_rs`. CMake still links the helper, as it does every other binary.
 
 | | C++ `main` calling Rust (recommended) | Rust binary built by cargo |
 | --- | --- | --- |
@@ -75,11 +114,14 @@ A cargo-built binary would only make sense once the endpoint, `shrinkFrame` and 
 
 As with framing (#1753) and keyframes (#1766):
 
-1. **Goldens from the C++ first.** Before the Rust helper exists, a recorder drives today's C++ helper through every command on our own fixtures: the 22 generated MKV kinds, the six `mkv-*` files, mp4, mov, ts and the checked-in webm files. It records each Reply, Progress and Terminal frame. Pixel, sample and attachment payloads are stored as their length and a SHA-256, so the goldens stay small and hold no media. The goldens are recorded after #1756 and #1757 merge, because both change the wire (#1756 sends large frames in parts; #1757 adds the decoder thread counts to Open), and the card orders the copy fix before the Rust trial so the oracle pins the better behaviour.
+1. **Goldens from the C++ first.** Before the Rust helper exists, a recorder drives today's C++ helper through every command on our own fixtures: the 22 generated MKV kinds, the six `mkv-*` files, mp4, mov, ts and the checked-in webm files. It records each Reply, Progress and Terminal frame.
+   - Pixel, sample and attachment payloads are stored as their length and a SHA-256, so the goldens stay small and hold no media.
+   - The goldens are recorded after #1756 and #1757 merge, because both change the wire: #1756 sends large frames in parts, and #1757 adds the decoder thread counts to Open. The card also orders the copy fix before the Rust trial, so the oracle pins the better behaviour.
 2. **Side by side while both exist.** The C++ helper moves unchanged to `tests/support/legacy_media_helper/` and builds as `hikari-media-helper-legacy`, for tests only; it is never packaged. `media_helper_oracle_tests` runs the same request script against both helpers over real pipes and compares their frames byte for byte. Cancel timing isn't deterministic, so cancel cases compare only the outcome.
-3. **The existing suites unchanged.** `indexed_source_tests` (57), `matroska_tests` (13), `video_session_tests`, `general_player_tests`, `line_audition_tests`, `transport_tests` and the UI workflows that open video run against the Rust helper with no edits. The literal `"EOF"` and `"not open"` failure texts are part of that contract.
-4. **Fuzzing.** Each parser gets a `cargo fuzz` target with a 60-second run in its merge bar: the payload `Reader`, the request decoder (`hikari-media-protocol`) and the reply decoder.
-5. **Deletion.** The legacy helper is deleted after one beta ships with zero differences. The goldens stay.
+3. **One endpoint conformance script** covers cancel, the 64 MiB limit, one request at a time and stdin EOF. It runs against the C++ endpoint and the Rust endpoint for as long as both exist.
+4. **The existing suites unchanged.** `indexed_source_tests` (57), `matroska_tests` (13), `video_session_tests`, `general_player_tests`, `line_audition_tests`, `transport_tests` and the UI workflows that open video run against the Rust helper with no edits. The literal `"EOF"` and `"not open"` failure texts are part of that contract.
+5. **Fuzzing.** Each parser that untrusted or helper-made bytes reach gets a `cargo fuzz` target, with a 60-second run in its merge bar. That means the payload `Reader` (the host reads helper replies through it) and the request decoder in `hikari-media-protocol`. The protocol crate's reply decoder serves only the recorder and the test client, so it gets a target when the host parsers move to it, not before.
+6. **Deletion.** The legacy helper is deleted after one beta ships with zero differences. The goldens stay.
 
 The same pattern covers the smaller pieces: `legacy_helper_messages` for `Writer` and `Reader`, and `shrinkFrame`'s C++ kept beside `shrink_frame` with a golden per fixture frame.
 
@@ -88,17 +130,33 @@ The same pattern covers the smaller pieces: `legacy_helper_messages` for `Writer
 Each step is one PR, fail-first where it fixes behaviour, with the three helper sizes and the `--why-extract` rows in its body.
 
 0. **This note.** RF review, coordinator sign-off. The card says implementation waits for the owner's go; this note is the thing that go applies to.
-1. **Payload messages.** `hikari-helper-messages` and its bridge; the C++ `Writer` and `Reader` delegate to it. The old C++ is kept as `tests/backends/legacy_helper_messages` with goldens and seeded random payloads, as framing did. Fuzz target for `Reader`. This touches the plugin and Lua helpers too, so `modules.helper-libraries` runs on all three.
-2. **Goldens and the recorder.** Record the C++ helper's goldens on main after #1756 and #1757. No Rust helper code yet. The recorder is a Rust test client on `hikari-media-protocol`, so the protocol crate lands here with its request and reply fuzz targets.
-3. **The C layer and the FFMS2 bridge.** `media_c.c`, `rust/bridges/ffms2` and its owner types, with Rust tests on the fixtures (paths from CTest, as `indexed_source_tests` gets them). The C++ helper doesn't change.
-4. **The helper in Rust.** `hikari-helper-endpoint` and `hikari-media-helper`, with `shrink_frame` and its golden. Built and tested against the goldens, not yet shipped.
+1. **Payload messages.** `hikari-helper-messages` and its bridge; the C++ `Writer` and `Reader` delegate to it.
+   - Byte fields cross the bridge as borrowed slices, never as a copied `Vec`, because the host `Reader` is on the frame path.
+   - The old C++ is kept as `tests/backends/legacy_helper_messages`, with goldens and seeded random payloads, as framing did.
+   - Fuzz target for `Reader`.
+   - perf.seek before and after, since this step already sits on the frame path.
+   - It touches the plugin and Lua helpers too, so `modules.helper-libraries` runs on all three.
+2. **Goldens and the recorder.** Record the C++ helper's goldens on main after #1756 and #1757. No Rust helper code yet. The recorder is a Rust test client on `hikari-media-protocol`, so the protocol crate lands here with its request fuzz target.
+3. **The C layer and the FFMS2 bridge.** `media_c.{c,h}` with their layout asserts, `hikari-ffms2-bridge` with its owner types, and `ffms2_bridge_tests` in CTest on the fixtures. The C++ helper doesn't change.
+4. **The helper in Rust.**
+   - `hikari-helper-endpoint`, with the conformance script running against both endpoints.
+   - `hikari-media-helper`, with its nextest suite on the fake backend, and `shrink_frame` with its golden.
+   - `MediaBackend` for FFMS2 in the bridge.
+   - Built and tested against the goldens, not yet shipped.
 5. **The switch.** `hikari-media-helper` becomes `main.cpp` plus Rust; the C++ becomes `hikari-media-helper-legacy`; `media_helper_oracle_tests` runs both. Linux and Windows suites, sizes on both, and perf.seek and perf.video against step 4's numbers. This is the step that needs a VM window.
 6. **After one beta with zero differences,** delete the legacy helper and `legacy_helper_messages`. The goldens stay.
 
 #1691 and #1693 (Q1082) were fixed in the Rust framing by #1753, so no step carries them.
 
-## Open points for review
+## Settled in review
 
-- **The endpoint.** This note ports it for the media helper only, so two endpoints exist until the plugin and Lua helpers move. The other choice is to port it in step 1 for all three helpers behind a bridge; that is bigger, and it touches the plugin helper's sandbox start-up.
-- **`docs/proposals/` or an ADR.** ADRs here record the owner's decisions. If the coordinator and RF accept this note, its decisions (crate split, C seam, C++ `main`) can become ADR 0039 with the owner's question numbers.
+- **The endpoint** moves for the media helper only (RF, 2026-12-08). Porting the plugin helper's sandbox start-up in step 1 would widen the change for no PERF-7 gain. Two conditions: `hikari-helper-endpoint` has no media types, and the conformance script above runs against both endpoints.
+- **Where the decisions go.** Two rules here are general, not media-specific:
+  - C libraries sit behind a C seam, and Rust never reads a foreign struct field.
+  - A Rust program is a C++ `main` plus `hikari_app_rs`, never a cargo-built binary.
+
+  Once this note is accepted, RF suggests adding both to ADR 0038's Rust rules, beside the one-staticlib rule. The media specifics stay in this proposal. Whether they also become ADR 0039 is the coordinator's call.
+
+## Open points
+
 - **Collisions.** #1572 (MKV mux) and #1660 (MKV fonts) are beta.8 cards that may add media helper commands. If either starts before step 5, its commands go into both helpers and both goldens.
