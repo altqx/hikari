@@ -7,6 +7,7 @@
 #include "hikari/app/session_json.h"
 #include "hikari/app/skills_settings.h"
 #include "hikari/api/skill_check.h"
+#include "hikari/backends/audio_box_player.h"
 #include "hikari/backends/desktop_handoff.h"
 #include "hikari/app/style_manager_controller.h"
 #include "hikari/application/owned_file.h"
@@ -24,6 +25,7 @@
 #include "shift_times_controller.h"
 #include "spelling/fake_spelling.h"
 #include "theme.h"
+#include "video_controller.h"
 #include "visual_tools_controller.h"
 #include "workspace_layout.h"
 
@@ -522,6 +524,43 @@ private slots:
         QVERIFY(application->moveTab(loose, 0, -1));
         QVERIFY(application->moveTabToNewWindow(loose, QPointF(), false));
         QCOMPARE(joined.size(), 1);
+    }
+
+    void mediaSettingsReachEveryWindowNotOnlyTheActiveOne()
+    {
+        start();
+        QVERIFY(application->openFile(writeAss(dir.filePath(QStringLiteral("loose.ass")), "loose")));
+        const int other = application->openFolder(folder("Show S01"), 0).value(QStringLiteral("window")).toInt();
+        QVERIFY(other != 0);
+        QTRY_VERIFY(shell(other) && shell(other)->isVisible());
+        auto &settings = *application->settingsStore();
+        application->activateShellWindow(0);
+        QCOMPARE(application->workspace().activeWindow(), 0);
+        settings.set("audio.playMono", true);
+        settings.set("video.previewSubtitlesAt", 1);
+        QVERIFY(application->audioPlayer().mono());
+        QVERIFY(application->video().subtitlesAtScreenSize());
+        application->activateShellWindow(other);
+        QCOMPARE(application->workspace().activeWindow(), other);
+        QVERIFY(application->audioPlayer().mono());
+        QVERIFY(application->video().subtitlesAtScreenSize());
+
+        application->activateShellWindow(0);
+        const int third = application->openFolder(folder("Show S02"), 0).value(QStringLiteral("window")).toInt();
+        QVERIFY(third != 0 && third != other);
+        QTRY_VERIFY(shell(third) && shell(third)->isVisible());
+        application->activateShellWindow(third);
+        QCOMPARE(application->workspace().activeWindow(), third);
+        QVERIFY(application->audioPlayer().mono());
+        QVERIFY(application->video().subtitlesAtScreenSize());
+
+        settings.reset(QStringLiteral("audio.playMono"));
+        settings.reset(QStringLiteral("video.previewSubtitlesAt"));
+        for (const int window : {0, other, third}) {
+            application->activateShellWindow(window);
+            QVERIFY2(!application->audioPlayer().mono(), qPrintable(QString::number(window)));
+            QVERIFY2(!application->video().subtitlesAtScreenSize(), qPrintable(QString::number(window)));
+        }
     }
 
     void aFileOrAMissingFolderIsNoProject()
