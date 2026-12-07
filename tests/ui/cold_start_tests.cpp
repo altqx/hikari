@@ -387,6 +387,71 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(gettingStarted(), 10000);
     }
 
+    void aClosedPanelsBodyIsBuiltOnItsFirstOpenAndKept()
+    {
+        start();
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        const auto body = [&](const char *panel) {
+            auto *item = window->findChild<QQuickItem *>(QLatin1StringView(panel));
+            return item ? item->property("bodyItem").value<QQuickItem *>() : nullptr;
+        };
+        for (const char *closed : {"historyPanel", "searchPanel", "automationPanel", "spellPanel", "qcNotesPanel", "logPanel",
+                                   "nodeGraphPanel", "templatePanel", "timingPanel", "postprocessorPanel"})
+            QVERIFY2(!body(closed), closed);
+        QVERIFY(!window->findChild<QObject *>(QStringLiteral("historyTool")));
+
+        QVERIFY(QMetaObject::invokeMethod(window, "showPanel", Q_ARG(QVariant, QVariant::fromValue(window->findChild<QObject *>(QStringLiteral("historyDock"))))));
+        QTRY_VERIFY(body("historyPanel"));
+        QQuickItem *built = body("historyPanel");
+        QCOMPARE(built->objectName(), QStringLiteral("historyTool"));
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject *>(QStringLiteral("historyDock")), "close"));
+        QTRY_VERIFY(!window->findChild<QObject *>(QStringLiteral("historyDock"))->property("isOpen").toBool());
+        QCOMPARE(body("historyPanel"), built);
+
+        QQuickItem *log = ui::Docking().ensureBody(QStringLiteral("Log"));
+        QVERIFY(log);
+        QCOMPARE(body("logPanel"), log);
+        QVERIFY(!window->findChild<QObject *>(QStringLiteral("logDock"))->property("isOpen").toBool());
+    }
+
+    void anIncubatedMainRestoresItsSavedLayoutBeforeTheFirstFrame()
+    {
+        load();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->property("arrangementSettled").toBool());
+        auto *history = window->findChild<QObject *>(QStringLiteral("historyDock"));
+        QVERIFY(QMetaObject::invokeMethod(window, "showPanel", Q_ARG(QVariant, QVariant::fromValue(history))));
+        QTRY_VERIFY(history->property("isOpen").toBool());
+        QVERIFY(application->workspaceLayout().save());
+        QTRY_VERIFY(QFileInfo::exists(dir->filePath(QStringLiteral("layout.json"))));
+        reopen(false);
+
+        bool firstFrame = false;
+        bool arrangedAtTheFirstFrame = false;
+        bool historyOpenAtTheFirstFrame = false;
+        bool historyBuiltAtTheFirstFrame = false;
+        incubate({.complete =
+                      [&](QQuickWindow &built) {
+                          QObject::connect(
+                              &built, &QQuickWindow::afterAnimating, application.get(),
+                              [&, window = &built] {
+                                  firstFrame = true;
+                                  arrangedAtTheFirstFrame = application->workspaceLayout().arranged();
+                                  auto *dock = window->findChild<QObject *>(QStringLiteral("historyDock"));
+                                  auto *panel = window->findChild<QQuickItem *>(QStringLiteral("historyPanel"));
+                                  historyOpenAtTheFirstFrame = dock && dock->property("isOpen").toBool();
+                                  historyBuiltAtTheFirstFrame = panel && panel->property("bodyItem").value<QQuickItem *>();
+                              },
+                              static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+                      }});
+        if (QTest::currentTestFailed())
+            return;
+        QTRY_VERIFY(firstFrame);
+        QVERIFY(arrangedAtTheFirstFrame);
+        QVERIFY(historyOpenAtTheFirstFrame);
+        QVERIFY(historyBuiltAtTheFirstFrame);
+    }
+
     void aFileForwardedWhileMainIncubatesOpensInIt()
     {
         prepare();
