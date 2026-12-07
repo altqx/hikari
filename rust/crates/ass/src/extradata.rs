@@ -191,7 +191,7 @@ fn same_extra<'a>(
     resolved.next().is_none()
 }
 
-pub fn plan_extradata<L: LineFields>(document: &DocumentParts<L>) -> ExtradataPlan {
+pub fn plan_extradata<L: LineFields + Clone>(document: &DocumentParts<L>) -> ExtradataPlan {
     let table = &document.extradata;
     let mut next = table
         .iter()
