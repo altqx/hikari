@@ -17,41 +17,44 @@ OutputRoute resolveOutputRoute(const std::vector<SystemOutputDevice> &devices, s
     return {};
 }
 
-FirstListingInBackground::FirstListingInBackground(std::shared_ptr<AudioDevicesPort> inner, Run background, Run owner)
-    : m_state(std::make_shared<State>(State{std::move(inner)})), m_background(std::move(background)),
-      m_owner(std::move(owner))
+FirstListingInBackground::FirstListingInBackground(std::unique_ptr<AudioDevicesPort> inner, List firstList,
+                                                   Run background, Run post)
+    : m_state(std::make_shared<State>(State{std::move(inner)})), m_gate(std::make_shared<Gate>()),
+      m_firstList(std::move(firstList)), m_background(std::move(background)), m_post(std::move(post))
 {
 }
 
 FirstListingInBackground::~FirstListingInBackground()
 {
-    if (!m_state)
+    if (!m_gate)
         return;
-    m_state->alive = false;
-    if (m_state->listed)
-        m_state->inner->setChangedCallback({});
+    const std::lock_guard lock(m_gate->mutex);
+    m_gate->open = false;
 }
 
 std::vector<SystemOutputDevice> FirstListingInBackground::outputs() const
 {
     if (m_state->listed)
         return m_state->inner->outputs();
-    if (!std::exchange(m_state->started, true)) {
-        m_background([state = m_state, owner = m_owner] {
-            state->inner->outputs();
-            owner([state] {
-                if (!state->alive)
+    if (!std::exchange(m_started, true))
+        m_background([list = m_firstList, gate = m_gate, post = m_post, state = std::weak_ptr<State>(m_state)] {
+            list();
+            const std::lock_guard lock(gate->mutex);
+            if (!gate->open)
+                return;
+            post([state] {
+                const auto s = state.lock();
+                if (!s)
                     return;
-                state->listed = true;
-                state->inner->setChangedCallback([weak = std::weak_ptr<State>(state)] {
-                    if (const auto s = weak.lock(); s && s->alive && s->changed)
-                        s->changed();
+                s->listed = true;
+                s->inner->setChangedCallback([weak = std::weak_ptr<State>(s)] {
+                    if (const auto t = weak.lock(); t && t->changed)
+                        t->changed();
                 });
-                if (state->changed)
-                    state->changed();
+                if (s->changed)
+                    s->changed();
             });
         });
-    }
     return {};
 }
 

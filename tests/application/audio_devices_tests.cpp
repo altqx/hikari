@@ -174,24 +174,22 @@ TEST(OutputDeviceChoices, ListsTheDefaultTheDevicesAndAMissingChoice)
 
 namespace {
 
-class BlockedFirstListing final : public AudioDevicesPort {
+class BlockedLister {
 public:
-    std::vector<SystemOutputDevice> list{monitor, headset};
-    std::function<void()> changed;
-    mutable std::latch release{1};
+    std::latch release{1};
     std::atomic<int> listings{0};
 
-    std::vector<SystemOutputDevice> outputs() const override
+    std::vector<SystemOutputDevice> list()
     {
-        if (listings.fetch_add(1) == 0)
-            release.wait();
-        return list;
+        ++listings;
+        release.wait();
+        return {monitor, headset};
     }
-    void setChangedCallback(std::function<void()> callback) override { changed = std::move(callback); }
 };
 
 struct InBackground : ::testing::Test {
-    std::shared_ptr<BlockedFirstListing> inner = std::make_shared<BlockedFirstListing>();
+    std::shared_ptr<BlockedLister> lister = std::make_shared<BlockedLister>();
+    FakeDevices *inner = nullptr;
     std::vector<std::thread> threads;
     std::mutex mutex;
     std::vector<std::function<void()>> posted;
@@ -199,8 +197,12 @@ struct InBackground : ::testing::Test {
 
     FirstListingInBackground make()
     {
+        auto devices = std::make_unique<FakeDevices>();
+        devices->list = {monitor, headset};
+        inner = devices.get();
         return FirstListingInBackground(
-            inner, [this](std::function<void()> work) { threads.emplace_back(std::move(work)); },
+            std::move(devices), [lister = lister] { return lister->list(); },
+            [this](std::function<void()> work) { threads.emplace_back(std::move(work)); },
             [this](std::function<void()> task) {
                 std::lock_guard lock(mutex);
                 posted.push_back(std::move(task));
@@ -218,18 +220,13 @@ struct InBackground : ::testing::Test {
     }
     void finishListing()
     {
-        inner->release.count_down();
+        if (!lister->release.try_wait())
+            lister->release.count_down();
         for (auto &t : threads)
             t.join();
         threads.clear();
     }
-    void TearDown() override
-    {
-        if (inner->release.try_wait() == false)
-            inner->release.count_down();
-        for (auto &t : threads)
-            t.join();
-    }
+    void TearDown() override { finishListing(); }
 };
 
 }
@@ -269,15 +266,16 @@ TEST_F(InBackground, RoutingFollowsTheDefaultUntilTheListingArrives)
     EXPECT_EQ(moves.size(), 1u);
 }
 
-TEST_F(InBackground, AListingThatArrivesAfterTheOwnerIsGoneIsDropped)
+TEST_F(InBackground, AListingThatOutlivesItsOwnerPostsNothing)
 {
     {
         auto devices = make();
         devices.setChangedCallback([this] { ++changes; });
         EXPECT_TRUE(devices.outputs().empty());
+        while (lister->listings == 0)
+            std::this_thread::yield();
     }
     finishListing();
-    runPosted();
+    EXPECT_TRUE(posted.empty());
     EXPECT_EQ(changes, 0);
-    EXPECT_FALSE(inner->changed);
 }

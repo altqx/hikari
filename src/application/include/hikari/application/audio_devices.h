@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,13 +35,15 @@ public:
     void setChangedCallback(std::function<void()>) override {}
 };
 
-// Lists `inner` for the first time on `background`, so a platform listing that stalls (PulseAudio unreachable, #1717)
-// never blocks the owner's thread. Until that listing arrives on `owner`, outputs() is empty; then the changed
-// callback runs, and from then on `inner` is asked and watched on the owner's thread.
+// Runs `firstList` once on `background`, so a platform listing that stalls (PulseAudio unreachable, #1717) never
+// blocks the owner's thread. That listing can outlive this object, so `firstList` must not touch anything the owner
+// owns, and `post` is never called once this object is gone. Until the listing is posted back, outputs() is empty;
+// then the changed callback runs, and from then on `inner` is asked and watched on the owner's thread.
 class FirstListingInBackground final : public AudioDevicesPort {
 public:
+    using List = std::function<std::vector<SystemOutputDevice>()>;
     using Run = std::function<void(std::function<void()>)>;
-    FirstListingInBackground(std::shared_ptr<AudioDevicesPort> inner, Run background, Run owner);
+    FirstListingInBackground(std::unique_ptr<AudioDevicesPort> inner, List firstList, Run background, Run post);
     ~FirstListingInBackground() override;
     FirstListingInBackground(FirstListingInBackground &&) = default;
     std::vector<SystemOutputDevice> outputs() const override;
@@ -48,16 +51,21 @@ public:
     bool listed() const override { return m_state->listed; }
 
 private:
+    struct Gate {
+        std::mutex mutex;
+        bool open = true;
+    };
     struct State {
-        std::shared_ptr<AudioDevicesPort> inner;
-        bool started = false;
+        std::unique_ptr<AudioDevicesPort> inner;
         bool listed = false;
-        bool alive = true;
         std::function<void()> changed;
     };
     std::shared_ptr<State> m_state;
+    std::shared_ptr<Gate> m_gate;
+    List m_firstList;
     Run m_background;
-    Run m_owner;
+    Run m_post;
+    mutable bool m_started = false;
 };
 
 struct OutputRoute {

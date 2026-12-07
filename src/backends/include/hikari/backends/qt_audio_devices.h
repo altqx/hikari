@@ -10,12 +10,13 @@ class QMediaDevices;
 
 namespace hikari::backends {
 
-// outputs() may run on any thread; the device watch starts on the thread that sets the changed callback.
 class QtAudioDevices final : public QObject, public application::AudioDevicesPort {
     Q_OBJECT
 public:
     explicit QtAudioDevices(QObject *parent = nullptr);
     ~QtAudioDevices() override;
+    // Needs no instance, so it may run on any thread and outlive every QtAudioDevices.
+    static std::vector<application::SystemOutputDevice> systemOutputs();
     std::vector<application::SystemOutputDevice> outputs() const override;
     // Fires on device add/remove and default change, on the thread that made this object.
     void setChangedCallback(std::function<void()> changed) override;

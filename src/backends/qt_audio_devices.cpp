@@ -22,6 +22,11 @@ void QtAudioDevices::watch()
 
 std::vector<application::SystemOutputDevice> QtAudioDevices::outputs() const
 {
+    return systemOutputs();
+}
+
+std::vector<application::SystemOutputDevice> QtAudioDevices::systemOutputs()
+{
     std::vector<application::SystemOutputDevice> out;
     const QByteArray defaultId = QMediaDevices::defaultAudioOutput().id();
     for (const QAudioDevice &device : QMediaDevices::audioOutputs())

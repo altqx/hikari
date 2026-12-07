@@ -352,8 +352,11 @@ private slots:
         });
         prepare(false, [&](app::Application::Options &options) {
             options.makeAudioDevices = [&] {
+                auto listed = std::make_unique<StuckFirstListing>();
+                listed->release->count_down();
                 return std::make_unique<application::FirstListingInBackground>(
-                    stuck, [&](std::function<void()> work) { threads.emplace_back(std::move(work)); },
+                    std::move(listed), [stuck] { return stuck->outputs(); },
+                    [&](std::function<void()> work) { threads.emplace_back(std::move(work)); },
                     [](std::function<void()> task) {
                         QMetaObject::invokeMethod(QCoreApplication::instance(), std::move(task), Qt::QueuedConnection);
                     });

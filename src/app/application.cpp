@@ -1520,7 +1520,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         m_audioDevices = options.makeAudioDevices();
     else if (options.playbackAudio)
         m_audioDevices = std::make_unique<application::FirstListingInBackground>(
-            std::make_shared<backends::QtAudioDevices>(),
+            std::make_unique<backends::QtAudioDevices>(), &backends::QtAudioDevices::systemOutputs,
             [](std::function<void()> work) { std::thread(std::move(work)).detach(); },
             [this](std::function<void()> task) { QMetaObject::invokeMethod(this, std::move(task), Qt::QueuedConnection); });
     else
