@@ -1885,16 +1885,6 @@ DialogWindow {
                         key: "video.decoding"
                         SettingsRow {
                             host: dialog
-                            setting: "video.ffms2Seeking"
-                            SettingChoice {
-                                setting: "video.ffms2Seeking"
-                                model: [qsTr("Linear"), qsTr("Normal"), qsTr("Unsafe (always fast)"), qsTr("Aggressive (fast in rewind)")]
-                                Accessible.name: qsTr("Seeking method")
-                            }
-                        }
-                        SettingCheck { setting: "video.gpuConversion" }
-                        SettingsRow {
-                            host: dialog
                             setting: "video.acceptedAudioStream"
                             SettingText { setting: "video.acceptedAudioStream"; Accessible.name: qsTr("Preferred audio") }
                         }

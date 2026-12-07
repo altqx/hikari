@@ -2555,6 +2555,11 @@ Output device: %2</source>
         <translation>சரிபார்க்கிறது…</translation>
     </message>
     <message>
+        <source>Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB</source>
+        <extracomment>Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Can’t run on this selection</source>
         <translation>இந்தத் தேர்வில் இயங்க முடியாது</translation>
     </message>
@@ -16948,15 +16953,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Normal</source>
-        <translation>சாதாரண</translation>
+        <translation type="vanished">சாதாரண</translation>
     </message>
     <message>
         <source>Unsafe (always fast)</source>
-        <translation>பாதுகாப்பற்ற (எப்போதும் வேகமாக)</translation>
+        <translation type="vanished">பாதுகாப்பற்ற (எப்போதும் வேகமாக)</translation>
     </message>
     <message>
         <source>Aggressive (fast in rewind)</source>
-        <translation>தீவிரம் (பின்னோக்கிச் செல்லும்போது வேகமாக)</translation>
+        <translation type="vanished">தீவிரம் (பின்னோக்கிச் செல்லும்போது வேகமாக)</translation>
     </message>
     <message>
         <source>Subtitle display filter</source>
@@ -17587,15 +17592,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Seeking method</source>
-        <translation>தேடல் முறை</translation>
+        <translation type="vanished">தேடல் முறை</translation>
     </message>
     <message>
         <source>Applies when the video opens again.</source>
-        <translation>வீடியோ மீண்டும் திறக்கும்போது பொருந்தும்.</translation>
+        <translation type="vanished">வீடியோ மீண்டும் திறக்கும்போது பொருந்தும்.</translation>
     </message>
     <message>
         <source>Convert video colours on the GPU</source>
-        <translation>வீடியோ வண்ணங்களை GPU வில் மாற்று</translation>
+        <translation type="vanished">வீடியோ வண்ணங்களை GPU வில் மாற்று</translation>
     </message>
     <message>
         <source>Preferred audio</source>

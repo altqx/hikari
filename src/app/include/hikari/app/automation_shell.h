@@ -406,6 +406,7 @@ private:
         bool pending = false;
         bool done = false;
         bool rerun = false;
+        std::optional<std::size_t> refusedSize;
         std::map<int, application::MacroCheck> byOrdinal;
     };
     std::map<std::string, MacroChecks> m_checks;

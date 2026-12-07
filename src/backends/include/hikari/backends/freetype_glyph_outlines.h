@@ -18,6 +18,9 @@ public:
     ~FreetypeGlyphOutlines() override;
     std::optional<application::shape::TextOutline> outline(const application::shape::GlyphStyle &style,
                                                            std::string_view utf8) override;
+    // Forgets which faces libass picked, so the next outline asks again.
+    void fontsChanged();
+    std::size_t openFaces() const;
 
 private:
     struct Impl;

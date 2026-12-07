@@ -1740,6 +1740,56 @@ TEST_F(LuaHelper, BundledScriptsLoadUnchanged)
     }
 }
 
+TEST_F(LuaHelper, AssFoundationDefaultsBelongToTheirLineAndDocument)
+{
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString automation = work.filePath(QStringLiteral("Automation"));
+    for (const char *sub : {"log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    disableDependencyControlUpdater(automation);
+    hikari::application::AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    auto host = load(fixture("assf-default-tags.lua"),
+                     [&](const hikari::application::HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+                         if (r.service != hikari::application::HostService::DecodePath)
+                             return reply(hikari::application::HostServiceReply::unavailable());
+                         hikari::application::HostServiceReply out;
+                         out.strings = {hikari::application::decodeAutomationPath(r.strings.at(0), paths)};
+                         reply(out);
+                     });
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    const std::string_view styles = kMacroScript.substr(kMacroScript.find("[V4+ Styles]"));
+    const std::string stylesAndFormat(styles.substr(0, styles.find("Dialogue:")));
+    const auto defaults = [&](int resX, int resY) {
+        const std::string script = "[Script Info]\nScriptType: v4.00+\nPlayResX: " + std::to_string(resX) +
+                                   "\nPlayResY: " + std::to_string(resY) + "\n\n" + stylesAndFormat +
+                                   "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\n"
+                                   "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,100,,two\n"
+                                   "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\an7}three\n";
+        std::vector<std::byte> bytes(script.size());
+        std::memcpy(bytes.data(), script.data(), bytes.size());
+        hikari::application::EditSession session(hikari::core::loadAss(bytes).document);
+        const hikari::core::LineId l1{1}, l2{2}, l3{3};
+        session.setSelection(hikari::application::Selection{l1, {l1, l2, l3}});
+        const auto snapshot = hikari::application::snapshotForMacro(session);
+        run = {};
+        EXPECT_TRUE(host->run(macro(*host, "Defaults"), *snapshot));
+        EXPECT_TRUE(waitFor([&] { return run.outcome.has_value(); }));
+        EXPECT_EQ(run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+        QStringList byLine = run.log;
+        byLine.sort();
+        return byLine;
+    };
+    EXPECT_EQ(defaults(1280, 720),
+              (QStringList{"one 640,710 clip 1280,720", "three 10,10 clip 1280,720", "two 640,620 clip 1280,720"}));
+    EXPECT_EQ(defaults(640, 360), (QStringList{"one 320,350 clip 640,360", "three 10,10 clip 640,360", "two 320,260 clip 640,360"}))
+        << "another Document, in the same helper";
+}
+
 TEST_F(LuaHelper, DependencyControlLoadsWhileTheScriptLoads)
 {
     QTemporaryDir work;
