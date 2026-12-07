@@ -414,6 +414,7 @@ aegisub.register_macro("Signs/Fade in and out", "Adds \\fad(200,200) to the sele
     void popupFromMenuBar(const char *name)
     {
         QVERIFY(QMetaObject::invokeMethod(root(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(root(), "buildPanelBodies"));
         QObject *menu = named(name);
         auto *menus = named("appMenus");
         QVERIFY2(menu && menus, name);
@@ -1371,6 +1372,7 @@ private slots:
         QVERIFY(openDialogue());
         app::attachStylePreview(*engine, styles);
         QVERIFY(QMetaObject::invokeMethod(root(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(root(), "buildPanelBodies"));
         QVERIFY(QMetaObject::invokeMethod(named("styleManagerMenuItem")->property("action").value<QObject *>(), "trigger"));
         auto *manager = qobject_cast<QQuickWindow *>(named("styleManager"));
         QVERIFY(manager);

@@ -113,6 +113,7 @@ private slots:
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         root = engine->rootObjects().first();
         window = qobject_cast<QQuickWindow *>(root);
         QVERIFY(window);

@@ -1196,6 +1196,19 @@ QSize Docking::minimumSize(const QString &uniqueName) const
     return dock ? dock->view()->minSize() : QSize();
 }
 
+QQuickItem *Docking::ensureBody(const QString &uniqueName) const
+{
+    KDDockWidgets::Core::DockWidget *dock = dockByName(uniqueName);
+    QQuickItem *guest = dock ? KDDockWidgets::QtQuick::asQQuickItem(dock->guestView().get()) : nullptr;
+    QQuickItem *body = nullptr;
+    if (guest && guest->metaObject()->indexOfMethod("ensureBody()") >= 0) {
+        QVariant built;
+        QMetaObject::invokeMethod(guest, "ensureBody", Q_RETURN_ARG(QVariant, built));
+        body = built.value<QQuickItem *>();
+    }
+    return body;
+}
+
 void Docking::setPanelHeader(const QString &uniqueName, bool horizontal, QQuickItem *toolbar)
 {
     m_headers.insert(uniqueName, Header{horizontal, toolbar});
