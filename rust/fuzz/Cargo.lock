@@ -48,11 +48,16 @@ name = "hikari-fuzz"
 version = "0.0.0"
 dependencies = [
  "hikari-helper-framing",
+ "hikari-keyframes",
  "libfuzzer-sys",
 ]
 
 [[package]]
 name = "hikari-helper-framing"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-keyframes"
 version = "0.1.0"
 
 [[package]]

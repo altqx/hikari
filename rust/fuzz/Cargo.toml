@@ -11,10 +11,18 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 hikari-helper-framing = { path = "../crates/helper-framing" }
+hikari-keyframes = { path = "../crates/keyframes" }
 
 [[bin]]
 name = "helper_framing"
 path = "fuzz_targets/helper_framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keyframes"
+path = "fuzz_targets/keyframes.rs"
 test = false
 doc = false
 bench = false
