@@ -24,6 +24,7 @@
 
 # The settings goldens are compared byte for byte by the C++ and Rust tests.
 /tests/fixtures/settings/** text eol=lf
+/rust/crates/settings/src/definitions.rs text eol=lf
 
 /tests/ui/layout-fixtures/** -text
 /.githooks/pre-push text eol=lf
@@ -77,7 +78,3 @@
 /tests/fixtures/automation-thirdparty/** -text
 /tests/fixtures/matroska-muxed/** -text
 /docs/fixtures/approved-departures/** -text
-
-# The settings goldens and the Rust table rendered from them are compared byte for byte by the C++ and Rust tests.
-/tests/fixtures/settings/** text eol=lf
-/rust/crates/settings/src/definitions.rs text eol=lf
