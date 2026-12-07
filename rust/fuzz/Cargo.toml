@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../crates/ass" }
 hikari-helper-framing = { path = "../crates/helper-framing" }
+hikari-helper-messages = { path = "../crates/helper-messages" }
 hikari-keyframes = { path = "../crates/keyframes" }
 hikari-settings = { path = "../crates/settings" }
 
@@ -49,6 +50,13 @@ bench = false
 [[bin]]
 name = "keyframes"
 path = "fuzz_targets/keyframes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_messages"
+path = "fuzz_targets/helper_messages.rs"
 test = false
 doc = false
 bench = false

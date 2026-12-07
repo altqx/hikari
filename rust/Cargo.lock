@@ -197,6 +197,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-helper-messages"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-keyframes"
 version = "0.1.0"
 
