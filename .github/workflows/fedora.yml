@@ -62,7 +62,7 @@ jobs:
                 which file perl
                 mesa-libGL-devel mesa-libEGL libxkbcommon libxkbcommon-devel libxkbcommon-x11 wayland-devel fontconfig dbus-libs dbus-daemon libsecret-devel
                 xcb-util-cursor xcb-util-wm xcb-util-keysyms xcb-util-renderutil xcb-util-image
-                pulseaudio-libs libX11 libXrandr libXext libdrm bzip2-libs zlib-ng-compat)
+                pulseaudio-libs libva libX11 libXrandr libXext libdrm bzip2-libs zlib-ng-compat)
           dnf -y -q install "${pkgs[@]}"
           mkdir -p /tmp/evidence
           rpm -q --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' "${pkgs[@]}" > /tmp/evidence/host-packages.tsv
