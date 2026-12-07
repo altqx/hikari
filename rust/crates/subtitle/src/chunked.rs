@@ -94,6 +94,19 @@ impl<T> Chunked<T> {
             .count()
     }
 
+    /// Items in chunks that none of `others` holds.
+    pub fn items_not_shared_with(&self, others: &[&Self]) -> usize {
+        let shared: std::collections::HashSet<*const Vec<T>> = others
+            .iter()
+            .flat_map(|other| other.chunks.iter().map(Arc::as_ptr))
+            .collect();
+        self.chunks
+            .iter()
+            .filter(|chunk| !shared.contains(&Arc::as_ptr(chunk)))
+            .map(|chunk| chunk.len())
+            .sum()
+    }
+
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }

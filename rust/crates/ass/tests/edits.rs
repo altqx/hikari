@@ -322,8 +322,84 @@ fn an_undo_step_shares_the_records_it_did_not_change() {
         old.records.chunk_count() - 1
     );
     assert_eq!(
-        after.take_touched().into_iter().collect::<Vec<_>>(),
+        after.take_touched().lines.into_iter().collect::<Vec<_>>(),
         vec![id]
     );
     assert_eq!(after.row(id), Some(2_500));
+}
+
+fn generated(lines: usize) -> Document {
+    let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
+    for i in 0..lines {
+        script.push_str(&format!(
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line {i}\n"
+        ));
+    }
+    Document::new(load_ass(script.as_bytes()).document)
+}
+
+#[test]
+fn a_hundred_commits_share_every_unchanged_line() {
+    use hikari_subtitle::{History, StepSelection, lines_touched};
+    let mut history = History::new(generated(50_000), b"Open".to_vec());
+    let ids: Vec<LineId> = history.document().lines().map(|line| line.id).collect();
+    let mut versions = Versions(0);
+    for step in 0..100 {
+        let mut next = history.document().clone();
+        let id = ids[step * 7_919 % ids.len()];
+        assert!(edit(&mut next, id, Some(versions.next()), |line| line
+            .text =
+            format!("Edit {step}").into_bytes()));
+        let selection = StepSelection {
+            active: Some(id),
+            ..StepSelection::default()
+        };
+        history.push(next, b"Edit Line".to_vec(), selection, None);
+        let current = history.current();
+        assert_eq!(current.touched.lines, 1);
+        assert_eq!(current.touched.row, step * 7_919 % ids.len() + 1);
+        assert_eq!(current.active_row, current.touched.row);
+        let before = &history
+            .step(history.cursor() - 1)
+            .expect("the step before")
+            .document;
+        assert_eq!(lines_touched(before, &current.document), current.touched);
+    }
+    assert_eq!(history.len(), 101);
+    let one_chunk = 256 * std::mem::size_of::<Record<Line>>();
+    assert!(
+        history.history_bytes() <= 100 * (one_chunk + 4 * 1024),
+        "{} bytes",
+        history.history_bytes()
+    );
+}
+
+#[test]
+fn the_budget_drops_old_steps_but_keeps_twenty() {
+    use hikari_subtitle::{History, MIN_STEPS, StepSelection};
+    let mut history = History::new(generated(2_000), b"Open".to_vec()).with_budget(1);
+    for step in 0..30 {
+        let mut next = history.document().clone();
+        let id = next.lines().nth(step).map(|line| line.id).expect("a Line");
+        assert!(edit(&mut next, id, None, |line| line.text = b"x".to_vec()));
+        history.push(next, b"Edit".to_vec(), StepSelection::default(), None);
+    }
+    assert_eq!(history.len(), MIN_STEPS);
+    assert_eq!(history.dropped_steps(), 31 - MIN_STEPS);
+    assert_eq!(history.cursor(), MIN_STEPS - 1);
+}
+
+#[test]
+fn moves_are_counted_as_the_cpp_diff_counts_them() {
+    use hikari_subtitle::{History, StepSelection, lines_touched};
+    let mut history = History::new(generated(1_000), b"Open".to_vec());
+    let mut next = history.document().clone();
+    let ids: Vec<LineId> = next.lines().map(|line| line.id).collect();
+    assert!(next.move_line(ids[10], Some(ids[500])));
+    assert!(next.remove_line(ids[20]));
+    history.push(next, b"Move".to_vec(), StepSelection::default(), None);
+    let before = &history.step(0).expect("step 0").document;
+    let current = history.current();
+    assert_eq!(current.touched, lines_touched(before, &current.document));
+    assert_eq!(current.touched.lines, 2);
 }

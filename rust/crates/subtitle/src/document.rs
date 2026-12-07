@@ -16,6 +16,8 @@ pub trait LinePayload: LineFields + Clone {
     /// This Line as newly inserted with `id` at byte `offset`: no source bytes, regenerated on save, no TLMode
     /// original span.
     fn inserted_as(&self, id: LineId, offset: usize) -> Self;
+    /// About how many heap bytes this payload holds, for the undo budget.
+    fn heap_bytes(&self) -> usize;
 }
 
 impl LinePayload for Line {
@@ -33,6 +35,39 @@ impl LinePayload for Line {
             ..self.clone()
         }
     }
+
+    fn heap_bytes(&self) -> usize {
+        let texts = [
+            &self.layer.lexeme,
+            &self.start.lexeme,
+            &self.end.lexeme,
+            &self.style,
+            &self.actor,
+            &self.effect,
+        ]
+        .into_iter()
+        .chain([
+            &self.margin_left.lexeme,
+            &self.margin_right.lexeme,
+            &self.margin_vertical.lexeme,
+        ])
+        .chain([&self.text, &self.translation])
+        .map(Vec::capacity)
+        .sum::<usize>();
+        let extra = self
+            .extra
+            .iter()
+            .map(|e| e.key.capacity() + e.value.capacity())
+            .sum::<usize>();
+        std::mem::size_of::<Line>() + texts + extra + self.extradata_ids.capacity() * 4
+    }
+}
+
+/// The Lines a run of mutations added, removed or changed, and whether any Line moved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Touched {
+    pub lines: BTreeSet<LineId>,
+    pub reordered: bool,
 }
 
 /// An entry of [`Document::arrange_lines`]: an existing Line by id, or a new one.
@@ -71,7 +106,7 @@ type Index = HashMap<LineId, Place>;
 pub struct Document<L: Clone = Line> {
     parts: DocumentParts<L>,
     index: OnceCell<Arc<Index>>,
-    touched: BTreeSet<LineId>,
+    touched: Touched,
 }
 
 impl<L: Clone> Clone for Document<L> {
@@ -79,7 +114,7 @@ impl<L: Clone> Clone for Document<L> {
         Self {
             parts: self.parts.clone(),
             index: self.index.clone(),
-            touched: BTreeSet::new(),
+            touched: Touched::default(),
         }
     }
 }
@@ -187,7 +222,7 @@ impl<L: LinePayload> Document<L> {
         Self {
             parts,
             index: OnceCell::new(),
-            touched: BTreeSet::new(),
+            touched: Touched::default(),
         }
     }
 
@@ -195,8 +230,27 @@ impl<L: LinePayload> Document<L> {
         &self.parts
     }
 
-    /// The Lines added, removed, changed or moved since the last call.
-    pub fn take_touched(&mut self) -> BTreeSet<LineId> {
+    /// Payload and record bytes `self` holds that `before` doesn't share, for the undo budget.
+    pub fn bytes_not_shared_with(&self, before: &Self, touched: &BTreeSet<LineId>) -> usize {
+        let shared: Vec<&Chunked<Record<L>>> =
+            before.parts.sections.iter().map(|s| &s.records).collect();
+        let records = self
+            .parts
+            .sections
+            .iter()
+            .map(|section| section.records.items_not_shared_with(&shared))
+            .sum::<usize>()
+            * std::mem::size_of::<Record<L>>();
+        let payloads = touched
+            .iter()
+            .filter_map(|id| self.line(*id))
+            .map(LinePayload::heap_bytes)
+            .sum::<usize>();
+        records + payloads
+    }
+
+    /// The Lines added, removed, changed or moved since the last call, or since this copy was made.
+    pub fn take_touched(&mut self) -> Touched {
         std::mem::take(&mut self.touched)
     }
 
@@ -256,14 +310,14 @@ impl<L: LinePayload> Document<L> {
             return false;
         };
         self.parts.sections[s].records.set(r, Record::Line(line));
-        self.touched.insert(id);
+        self.touched.lines.insert(id);
         true
     }
 
     /// Calls `change` on each Line; every Line it returns a new payload for is replaced.
     pub fn update_lines(&mut self, mut change: impl FnMut(&L) -> Option<L>) -> usize {
         let mut changed = 0;
-        let touched = &mut self.touched;
+        let touched = &mut self.touched.lines;
         for section in &mut self.parts.sections {
             changed += section.records.update(|record| match record {
                 Record::Line(line) => change(line).map(|new| {
@@ -287,7 +341,7 @@ impl<L: LinePayload> Document<L> {
         self.parts.sections[s]
             .records
             .insert(r, Record::Line(line.inserted_as(id, offset)));
-        self.touched.insert(id);
+        self.touched.lines.insert(id);
         self.moved();
         id
     }
@@ -324,14 +378,14 @@ impl<L: LinePayload> Document<L> {
             return false;
         };
         self.parts.sections[s].records.remove(r);
-        self.touched.insert(id);
+        self.touched.lines.insert(id);
         self.moved();
         true
     }
 
     pub fn remove_lines_if(&mut self, mut remove: impl FnMut(&L) -> bool) -> usize {
         let mut removed = 0;
-        let touched = &mut self.touched;
+        let touched = &mut self.touched.lines;
         for section in &mut self.parts.sections {
             removed += section.records.retain(|record| match record {
                 Record::Line(line) if remove(line) => {
@@ -374,7 +428,8 @@ impl<L: LinePayload> Document<L> {
             },
         };
         self.parts.sections[s].records.insert(r, moving);
-        self.touched.insert(id);
+        self.touched.lines.insert(id);
+        self.touched.reordered = true;
         self.moved();
         true
     }
@@ -580,7 +635,8 @@ impl<L: LinePayload> Document<L> {
                 self.parts.sections[s].records = Chunked::from(records);
             }
         }
-        self.touched.extend(touched);
+        self.touched.lines.extend(touched);
+        self.touched.reordered = true;
         self.moved();
         true
     }
