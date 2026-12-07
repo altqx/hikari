@@ -1,3 +1,4 @@
+use crate::chunked::Chunked;
 use crate::line::Line;
 
 /// A record's byte range in the source, without its line terminator.
@@ -107,21 +108,21 @@ pub enum SectionKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Section<L = Line> {
+pub struct Section<L: Clone = Line> {
     pub kind: SectionKind,
     /// As authored, such as `[Events]`; empty for the preamble.
     pub header: Vec<u8>,
     pub header_span: Option<SourceSpan>,
-    pub records: Vec<Record<L>>,
+    pub records: Chunked<Record<L>>,
 }
 
-impl<L> Default for Section<L> {
+impl<L: Clone> Default for Section<L> {
     fn default() -> Self {
         Self {
             kind: SectionKind::Preamble,
             header: Vec::new(),
             header_span: None,
-            records: Vec::new(),
+            records: Chunked::default(),
         }
     }
 }

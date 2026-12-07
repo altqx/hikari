@@ -6,9 +6,9 @@ use crate::text::{
     eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8,
 };
 use hikari_subtitle::{
-    Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line, LineId,
-    OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan, StyleRecord,
-    SubtitleFormat, TextEncoding, TimeField,
+    Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line,
+    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan,
+    StyleRecord, SubtitleFormat, TextEncoding, TimeField,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -144,6 +144,7 @@ impl Loader {
                 sections: self.sections,
                 extradata: self.extradata,
                 next_line_id: self.next_line_id,
+                frame_rate: None,
             },
             diagnostics: self.diagnostics,
         }
@@ -167,7 +168,7 @@ impl Loader {
         let lines = self
             .sections
             .iter_mut()
-            .flat_map(|s| &mut s.records)
+            .flat_map(|s| s.records.iter_mut())
             .filter_map(|record| match record {
                 Record::Line(line) if !line.extradata_ids.is_empty() => {
                     line.extra = resolve_extradata(table, &line.extradata_ids);
@@ -198,7 +199,7 @@ impl Loader {
         self.sections
             .iter()
             .filter(|section| section.kind == SectionKind::ScriptInfo)
-            .flat_map(|section| &section.records)
+            .flat_map(|section| section.records.iter())
             .filter_map(|record| match record {
                 Record::Property(p) if p.key == key => Some(p.value.as_slice()),
                 _ => None,
@@ -317,7 +318,7 @@ impl Loader {
             kind,
             header: text.to_vec(),
             header_span: Some(span),
-            records: Vec::new(),
+            records: Chunked::default(),
         });
     }
 

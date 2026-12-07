@@ -10,14 +10,15 @@
 
 namespace hikari::core {
 
+// MUST KILL: builder calls switch the Document to a plain C++ form until its next Document call
 struct DocumentBuilder {
-    static SourceText &source(Document &d) { return d.m_source; }
-    static std::vector<Section> &sections(Document &d) { return d.m_sections; }
-    static LineId nextLineId(Document &d) { return LineId{d.m_nextLineId++}; }
-    static void setFormat(Document &d, SubtitleFormat f) { d.m_format = f; }
-    static std::uint64_t peekNextLineId(const Document &d) { return d.m_nextLineId; }
-    static void setNextLineId(Document &d, std::uint64_t next) { d.m_nextLineId = next; }
-    static std::vector<ExtradataEntry> &extradata(Document &d) { return d.m_extradata; }
+    static SourceText &source(Document &d);
+    static std::vector<Section> &sections(Document &d);
+    static LineId nextLineId(Document &d);
+    static void setFormat(Document &d, SubtitleFormat f);
+    static std::uint64_t peekNextLineId(const Document &d);
+    static void setNextLineId(Document &d, std::uint64_t next);
+    static std::vector<ExtradataEntry> &extradata(Document &d);
 };
 
 

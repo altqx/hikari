@@ -1,0 +1,23 @@
+op	id	arg	return	heard	value	isSet
+set	grid.copyColumns	int:0	1		int:0	1
+set	grid.copyColumns	int:3	1	grid.copyColumns	int:3	1
+set	grid.copyColumns	int:3	1		int:3	1
+set	grid.copyColumns	str:7	1	grid.copyColumns	int:7	1
+set	grid.copyColumns	str:seven	1	grid.copyColumns	int:0	1
+set	grid.copyColumns	bool:true	1	grid.copyColumns	int:1	1
+reset	grid.copyColumns			grid.copyColumns	int:0	0
+reset	grid.copyColumns				int:0	0
+set	program.theme	str:LightSentro	0		str:DarkSentro	0
+set	video.ffms2Seeking	int:1	1	video.ffms2Seeking	int:1	1
+set	no.such.setting	bool:true	0		bool:false	0
+set	styles.previewText	str:Podgląd	1	styles.previewText	str:光 Hikari 日本	1
+set	styles.previewText	str:Mine	1	styles.previewText	str:Mine	1
+set	editor.spellchecker	str:false	1	editor.spellchecker	bool:false	1
+set	editor.spellchecker	list1:1	1	editor.spellchecker	bool:true	1
+set	recent.subtitles	str:one	1	recent.subtitles	list1:one	1
+set	recent.subtitles	list2:a,b	1	recent.subtitles	list2:a,b	1
+set	audio.lockScrollOnCursor	bool:false	1	audio.lockScrollOnCursor	bool:false	1
+reset	no.such.setting				bool:false	0
+reset	program.theme				str:DarkSentro	0
+value	no.such.setting				bool:false	0
+resetAll	grid.copyColumns			audio.lockScrollOnCursor,video.ffms2Seeking,styles.previewText,recent.subtitles	int:0	0
