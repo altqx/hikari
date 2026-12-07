@@ -1602,6 +1602,11 @@ Output device: %2</source>
         <translation>เลิกทำ “%1” แล้ว</translation>
     </message>
     <message>
+        <source>Looking for devices…</source>
+        <extracomment>In the audio panel&apos;s output menu while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 is not connected. No output device is available.</source>
         <extracomment>The output device chosen on the audio panel or in Settings &gt; Audio was unplugged and no other is connected; %1 is its name</extracomment>
         <translation>%1 ไม่ได้เชื่อมต่ออยู่ ไม่มีอุปกรณ์เอาต์พุตที่ใช้ได้</translation>
@@ -2533,6 +2538,11 @@ Output device: %2</source>
     <message>
         <source>Checking…</source>
         <translation>กำลังตรวจสอบ…</translation>
+    </message>
+    <message>
+        <source>Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB</source>
+        <extracomment>Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Can’t run on this selection</source>
@@ -7341,6 +7351,11 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Editing</source>
         <translation>แก้ไข</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Getting started &gt; Video and audio &gt; Sound plays on, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Welcome</source>
@@ -16784,15 +16799,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Normal</source>
-        <translation>ปกติ</translation>
+        <translation type="vanished">ปกติ</translation>
     </message>
     <message>
         <source>Unsafe (always fast)</source>
-        <translation>ไม่ปลอดภัย (เร็วเสมอ)</translation>
+        <translation type="vanished">ไม่ปลอดภัย (เร็วเสมอ)</translation>
     </message>
     <message>
         <source>Aggressive (fast in rewind)</source>
-        <translation>เชิงรุก (กรอกลับได้เร็ว)</translation>
+        <translation type="vanished">เชิงรุก (กรอกลับได้เร็ว)</translation>
     </message>
     <message>
         <source>Subtitle display filter</source>
@@ -17422,15 +17437,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Seeking method</source>
-        <translation>วิธีการค้นหาตำแหน่ง</translation>
+        <translation type="vanished">วิธีการค้นหาตำแหน่ง</translation>
     </message>
     <message>
         <source>Applies when the video opens again.</source>
-        <translation>มีผลเมื่อเปิดวิดีโออีกครั้ง</translation>
+        <translation type="vanished">มีผลเมื่อเปิดวิดีโออีกครั้ง</translation>
     </message>
     <message>
         <source>Convert video colours on the GPU</source>
-        <translation>แปลงสีวิดีโอด้วย GPU</translation>
+        <translation type="vanished">แปลงสีวิดีโอด้วย GPU</translation>
     </message>
     <message>
         <source>Preferred audio</source>
@@ -17455,6 +17470,11 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     <message>
         <source>Built-in Default</source>
         <translation>Default ในตัว</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Settings &gt; Audio &gt; Device, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>A project can’t set “%1”, so it opens on the Yours tab.</source>

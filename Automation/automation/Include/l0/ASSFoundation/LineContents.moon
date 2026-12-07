@@ -633,21 +633,11 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   decomposeAlpha = (tag, style) -> style[tag]\sub 3,4
   decomposeColor = (tag, style) -> style[tag]\sub(5,6), style[tag]\sub(7,8), style[tag]\sub(9,10)
 
-  LineContents.getDefaultTags = (style, copyTags = true, useOvrAlign = true) =>
-    style = @getStyleRef style
+  -- HikariSub (#1709): the cache holds only what the style decides; position and clip are each Line's own.
+  styleDefaults = (style) ->
+    return styleDefaultCache[style.raw] if styleDefaultCache[style.raw]
 
-    -- alignment override tag may affect the default position so we'll have to retrieve it
-    position, align = @getPosition style, not useOvrAlign and style.align, true
-    raw = (useOvrAlign and style.align != align.value) and "#{style.raw}_#{align.value}" or style.raw
-
-    if styleDefaultCache[raw]
-      -- always return at least a fresh ASSTagList object to prevent the cached one from being overwritten
-      return copyTags and styleDefaultCache[raw]\copy! or ASS.TagList styleDefaultCache[raw]
-
-    scriptInfo = @scriptInfo or ASS\getScriptInfo @sub
-    resX, resY = tonumber(scriptInfo.PlayResX), tonumber(scriptInfo.PlayResY)
-
-    tagList = ASS.TagList nil, @
+    tagList = ASS.TagList!
     tagList.tags = {
       scale_x:    ASS\createTag "scale_x",   style.scale_x
       scale_y:    ASS\createTag "scale_y",   style.scale_y
@@ -677,14 +667,8 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
       color4:     ASS\createTag "color4", decomposeColor "color4", style
 
       alpha: ASS\createTag "alpha", 0
-      clip_vect:  ASS\createTag "clip_vect",  {ASS.Draw.Move(0,0), ASS.Draw.Line(resX,0), ASS.Draw.Line(resX,resY), ASS.Draw.Line(0,resY), ASS.Draw.Line(0,0)}
       iclip_vect: ASS\createTag "iclip_vect", {ASS.Draw.Move(0,0), ASS.Draw.Line(0,0), ASS.Draw.Line(0,0), ASS.Draw.Line(0,0), ASS.Draw.Line(0,0)}
-      clip_rect:  ASS\createTag "clip_rect",  0, 0, resX, resY,
-      iclip_rect: ASS\createTag "iclip_rect", 0, 0, 0, 0,
-
-      position:   position,
-      move:       ASS\createTag "move",   position, position
-      origin:     ASS\createTag "origin", position
+      iclip_rect: ASS\createTag "iclip_rect", 0, 0, 0, 0
     }
 
     for name, tag in pairs ASS.tagMap
@@ -694,7 +678,27 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
         tagList.tags[name] = tag.type {raw: tag.default, tagProps: tag.props}
 
     styleDefaultCache[style.raw] = tagList
-    return copyTags and tagList\copy! or ASS.TagList tagList
+    return tagList
+
+  LineContents.getDefaultTags = (style, copyTags = true, useOvrAlign = true) =>
+    style = @getStyleRef style
+
+    -- alignment override tag may affect the default position so we'll have to retrieve it
+    position = @getPosition style, not useOvrAlign and style.align, true
+    scriptInfo = @scriptInfo or ASS\getScriptInfo @sub
+    resX, resY = tonumber(scriptInfo.PlayResX), tonumber(scriptInfo.PlayResY)
+
+    defaults = styleDefaults style
+    -- always return at least a fresh ASSTagList object to prevent the cached one from being overwritten
+    tagList = copyTags and defaults\copy! or ASS.TagList defaults
+    tagList.contentRef = @
+    with tagList.tags
+      .clip_vect = ASS\createTag "clip_vect", {ASS.Draw.Move(0,0), ASS.Draw.Line(resX,0), ASS.Draw.Line(resX,resY), ASS.Draw.Line(0,resY), ASS.Draw.Line(0,0)}
+      .clip_rect = ASS\createTag "clip_rect", 0, 0, resX, resY
+      .position = position
+      .move = ASS\createTag "move", position, position
+      .origin = ASS\createTag "origin", position
+    return tagList
 
   LineContents.getTextExtents = (coerce) =>   -- TODO: account for linebreaks
     width, other = 0, {0,0,0}

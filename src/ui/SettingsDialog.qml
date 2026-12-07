@@ -37,6 +37,29 @@ DialogWindow {
     property var renderers: []
     property var rendererLabels: []
     property var outputDevices: []
+    property bool outputDevicesLooking: false
+    function loadOutputDevices() {
+        const r = app.audioOutputChoices()
+        outputDevicesLooking = r.looking
+        if (r.looking) {
+            //: Settings > Audio > Device, while the system's output devices are first listed
+            outputDevices = [qsTr("Looking for devices…")]
+            return
+        }
+        outputDevices = r.labels
+        if (values["audio.outputDevice"] !== r.index) {
+            const v = Object.assign({}, values)
+            v["audio.outputDevice"] = r.index
+            values = v
+        }
+    }
+    Connections {
+        target: dialog.app
+        function onAudioOutputsChanged() {
+            if (dialog.outputDevices.length > 0)
+                dialog.loadOutputDevices()
+        }
+    }
     property ToastStack notices: null
     property var tagButtonList: []
     property int shellWindow: 0
@@ -87,8 +110,11 @@ DialogWindow {
         styles = r.styles
         renderers = r.renderers
         rendererLabels = r.rendererLabels
-        outputDevices = r.outputDevices
         values = r.values
+        outputDevices = []
+        outputDevicesLooking = false
+        if (outputDeviceChoice.visible)
+            loadOutputDevices()
         hasProject = app.projectRoot(shellWindow).length > 0
         projectTab = hasProject && projectPage !== undefined
         refreshChanged()
@@ -1885,16 +1911,6 @@ DialogWindow {
                         key: "video.decoding"
                         SettingsRow {
                             host: dialog
-                            setting: "video.ffms2Seeking"
-                            SettingChoice {
-                                setting: "video.ffms2Seeking"
-                                model: [qsTr("Linear"), qsTr("Normal"), qsTr("Unsafe (always fast)"), qsTr("Aggressive (fast in rewind)")]
-                                Accessible.name: qsTr("Seeking method")
-                            }
-                        }
-                        SettingCheck { setting: "video.gpuConversion" }
-                        SettingsRow {
-                            host: dialog
                             setting: "video.acceptedAudioStream"
                             SettingText { setting: "video.acceptedAudioStream"; Accessible.name: qsTr("Preferred audio") }
                         }
@@ -2022,9 +2038,13 @@ DialogWindow {
                             host: dialog
                             setting: "audio.outputDevice"
                             SettingChoice {
+                                id: outputDeviceChoice
                                 setting: "audio.outputDevice"
                                 model: dialog.outputDevices
+                                enabled: !dialog.outputDevicesLooking
+                                displayText: dialog.outputDevicesLooking ? dialog.outputDevices[0] : currentText
                                 Accessible.name: qsTr("Device")
+                                onVisibleChanged: if (visible && dialog.outputDevices.length === 0) dialog.loadOutputDevices()
                             }
                         }
                         Loader {

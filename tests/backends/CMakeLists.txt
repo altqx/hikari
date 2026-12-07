@@ -55,12 +55,12 @@ target_compile_definitions(hikari_backends_visual_perspective_render_tests PRIVA
     HIKARI_TEST_FONT="${HIKARI_QT_PREFIX}/../../Examples/Qt-${HIKARI_QT_VERSION}/quickcontrols/wearable/WearableStyle/fonts/TitilliumWeb-Regular.ttf")
 
 hikari_add_gtest(hikari_backends_helper_framing_tests SOURCES helper_framing_oracle_tests.cpp legacy_helper_framing.cpp
-    LIBRARIES hikari_helper_endpoint hikari_helpers_rs LABELS backends rust)
+    LIBRARIES hikari_helper_endpoint LABELS backends rust)
 target_compile_definitions(hikari_backends_helper_framing_tests PRIVATE
     HIKARI_FRAMING_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-framing/goldens.txt")
 
 add_executable(hikari_test_helper test_helper.cpp)
-target_link_libraries(hikari_test_helper PRIVATE hikari_helper_endpoint hikari_helpers_rs)
+target_link_libraries(hikari_test_helper PRIVATE hikari_helper_endpoint)
 hikari_add_gtest(hikari_backends_helper_tests SOURCES helper_host_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends)
 target_compile_definitions(hikari_backends_helper_tests PRIVATE HIKARI_TEST_HELPER="$<TARGET_FILE:hikari_test_helper>")
@@ -126,7 +126,7 @@ target_compile_definitions(hikari_backends_indexed_source_tests PRIVATE
     HIKARI_MEDIA_FIXTURES="${HIKARI_MEDIA_FIXTURE_DIR}"
     HIKARI_WEBM_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/webm")
 add_executable(hikari_failing_media_helper failing_media_helper.cpp)
-target_link_libraries(hikari_failing_media_helper PRIVATE hikari_helper_endpoint hikari_helpers_rs)
+target_link_libraries(hikari_failing_media_helper PRIVATE hikari_helper_endpoint)
 add_dependencies(hikari_backends_indexed_source_tests hikari_media_helper hikari_failing_media_helper
     hikari_media_fixtures)
 target_include_directories(hikari_backends_indexed_source_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
@@ -152,7 +152,7 @@ target_compile_definitions(hikari_backends_lua_helper_tests PRIVATE
 add_dependencies(hikari_backends_lua_helper_tests hikari_lua_helper hikari_automation_stage)
 
 add_executable(hikari_fake_lua_node_helper fake_lua_node_helper.cpp)
-target_link_libraries(hikari_fake_lua_node_helper PRIVATE hikari_lua_protocol hikari_helpers_rs)
+target_link_libraries(hikari_fake_lua_node_helper PRIVATE hikari_lua_protocol)
 hikari_add_gtest(hikari_backends_lua_node_helper_tests SOURCES lua_node_helper_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends)
 target_compile_definitions(hikari_backends_lua_node_helper_tests PRIVATE
