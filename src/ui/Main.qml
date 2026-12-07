@@ -9754,12 +9754,6 @@ ApplicationWindow {
         running: !root.arrangementSettled && !root.building
         onTriggered: root.settleArrangement()
     }
-    Timer {
-        interval: 5000
-        running: true
-        repeat: true
-        onTriggered: root.workspaceLayout.save()
-    }
 
     header: ColumnLayout {
         objectName: "windowTop"
