@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJSValue>
 #include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -439,15 +440,18 @@ private slots:
         QQuickItem *dock = item("referenceDock");
         QTRY_VERIFY(dock->property("isOpen").toBool());
         QQuickItem *bar = item("referenceBar");
-        QVERIFY(bar);
-        auto *docking = engine->singletonInstance<ui::Docking *>("Hikari.Ui", "Docking");
-        const QString name = dock->property("uniqueName").toString();
-        for (int edge = 0; edge < 2 && bar->isVisible(); ++edge) {
-            const int by = int(dock->width()) - 160;
-            QVERIFY(docking->resizeInLayout(name, edge == 0 ? by : 0, 0, edge == 1 ? by : 0, 0));
-            QTest::qWaitFor([&] { return !bar->isVisible(); }, 2000);
-        }
-        QVERIFY2(!bar->isVisible(), qPrintable(QStringLiteral("the Reference group is still %1 wide").arg(dock->width())));
+        QQuickItem *navigation = item("referenceNavigation");
+        QVERIFY(bar && navigation);
+        QTRY_VERIFY(bar->isVisible());
+        QVariant choices = navigation->property("choices");
+        if (choices.canConvert<QJSValue>())
+            choices = choices.value<QJSValue>().toVariant();
+        QVariantList wider = choices.toList();
+        QVariantMap independent = wider.value(0).toMap();
+        independent[QStringLiteral("text")] = QString(120, u'W');
+        wider[0] = independent;
+        navigation->setProperty("choices", wider);
+        QTRY_VERIFY(!bar->isVisible());
         QVERIFY(!shell().referenceHasNearest());
 
         QObject *menu = named("panelOptionsMenu");
