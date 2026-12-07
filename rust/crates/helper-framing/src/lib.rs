@@ -178,6 +178,33 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_whose_reads_all_end_mid_frame_keeps_the_buffer_small() {
+        let frame = encode(&header(1), &[7; 64 * 1024]);
+        let stream = frame.repeat(500);
+        let mut decoder = Decoder::new();
+        let mut taken = 0;
+        let mut largest = 0;
+        let mut done = 0;
+        let mut read = frame.len() / 2;
+        while done < stream.len() {
+            let end = (done + read).min(stream.len());
+            decoder.feed(&stream[done..end]);
+            largest = largest.max(decoder.buffer.capacity());
+            while decoder.take_frame().is_some() {
+                taken += 1;
+            }
+            done = end;
+            read = frame.len();
+        }
+        assert_eq!(taken, 500);
+        assert!(
+            largest <= 4 << 20,
+            "the buffer grew to {largest} bytes over a {} byte stream",
+            stream.len()
+        );
+    }
+
+    #[test]
     fn a_frame_round_trips() {
         let mut decoder = Decoder::new();
         decoder.feed(&encode(&header(1), b"payload"));

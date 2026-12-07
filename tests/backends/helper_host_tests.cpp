@@ -109,6 +109,25 @@ TEST_F(HelperHostTest, AHelperWithoutAnEventHandlerEndsAnEventUnsupported)
     EXPECT_EQ(r.events[0]->outcome, Outcome::Unsupported);
 }
 
+TEST_F(HelperHostTest, APayloadOverTheFrameLimitFailsOnlyItsRequest)
+{
+    auto host = startHelper();
+    ASSERT_TRUE(waitFor([&] { return host->state() == HelperHost::State::Ready; }));
+    for (const char *command : {"huge-reply", "huge-call", "huge-terminal"}) {
+        Results huge;
+        ASSERT_TRUE(host->request(1, bytesOf(command), huge.handler())) << command;
+        ASSERT_TRUE(waitFor([&] { return huge.resolved(); })) << command;
+        ASSERT_TRUE(huge.events.back()) << command << ": the helper was lost";
+        EXPECT_EQ(huge.events.back()->outcome, Outcome::Failed) << command;
+        EXPECT_EQ(textOf(huge.events.back()->payload), "the payload is over the 64 MiB frame limit") << command;
+        Results next;
+        ASSERT_TRUE(host->request(1, bytesOf("echo:after"), next.handler())) << command;
+        ASSERT_TRUE(waitFor([&] { return next.resolved(); })) << command;
+        ASSERT_TRUE(next.events.back()) << command;
+        EXPECT_EQ(next.events.back()->outcome, Outcome::Ok) << command;
+    }
+}
+
 TEST_F(HelperHostTest, IncompatibleHelperIsRefusedBeforeAnyWork)
 {
     auto host = startHelper({QStringLiteral("--version"), QStringLiteral("2")});
