@@ -442,6 +442,7 @@ private:
     int m_syllablesPlayed = 0;
     std::uint64_t m_playedSerial = 0;
     bool m_syncVideo = true;
+    bool m_followPlayback = true;
     bool m_followingVideo = false;
     std::function<void(int)> m_showVideoAt;
     application::AudioKaraoke m_karaoke;

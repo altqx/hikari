@@ -43,6 +43,7 @@ Q1075, Q780, Q781, Q792. AGENTS.md carries the working copy.
 - The AGENTS.md comment rules, plus a `// SAFETY:` comment on every `unsafe` block.
 - `unsafe` only in bridge crates (`rust/bridges/`). Logic crates have `#![forbid(unsafe_code)]`.
 - Every bridge entry catches panics and turns them into an error that C++ must handle.
+- One Rust static library per final binary, and one in the repo: `hikari-app-rs` re-exports every bridge (2026-12-07). Each static library carries its own copy of Rust's standard library, so two in one binary clash. A helper that would need its own static library would need every bridge its C++ libraries call, so it would become a copy of `hikari-app-rs`. The linker takes only the members a binary uses, so the one library costs nothing in binaries that don't call Rust. ctest `rust.one-staticlib` enforces this.
 - cxx for our Qt-free C++, a plain C interface for C libraries, and cxx-qt for Qt objects and QML models. No autocxx (Q777).
 - A new crate needs the coordinator's sign-off in its PR, and must pass `cargo-deny`: GPL-3.0-compatible licences only, no duplicate versions, crates.io only.
 
@@ -53,7 +54,7 @@ Q1075, Q780, Q781, Q792. AGENTS.md carries the working copy.
   - rustup is a declared host prerequisite, like the compiler. `rust-toolchain.toml` pins the stable toolchain, which moves at most once per beta, and a separate nightly for fuzzing only (Q1074).
   - **Nothing is vendored** (owner, 2026-12-05, replacing Q779's "vendored crates"). Crates come from crates.io, pinned by `Cargo.lock`, which names each version and checksum. Configure fetches them with `--locked`, as provisioning downloads vcpkg's sources, and the build runs `--frozen`, so it never fetches. Rust stays out of the vcpkg triplets.
   - The cxx-qt fork is a cargo git dependency on `altqx/cxx-qt`, pinned by `rev`.
-  - Each binary links one Rust static library.
+  - Each binary links at most one Rust static library, `hikari-app-rs` (see the rules above).
 - **[ADR 0013](0013-source-preserving-document-model.md), the Document model.**
   - The source-preserving model is unchanged. Its value records move from standard C++ to Rust types behind cxx seams, starting with the ASS reader and writer (Q785, #1676).
   - The Document then moves in one step with `EditSession` and the commands. From that step on, undo shares unchanged Lines between history steps instead of copying the whole Document.
