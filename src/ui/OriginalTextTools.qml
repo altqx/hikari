@@ -16,7 +16,7 @@ Item {
     implicitWidth: buttons.implicitWidth
     implicitHeight: buttons.implicitHeight
     readonly property real leastWidth: more.implicitWidth
-    readonly property bool folded: width + 0.5 < buttons.implicitWidth
+    readonly property bool folded: visible && width + 0.5 < buttons.implicitWidth
 
     function pasteAll() {
         if (!shellRoot.hotkeyGesture("EDITBOX_PASTE_ALL_TO_TRANSLATION", 2, true))

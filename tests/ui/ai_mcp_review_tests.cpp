@@ -167,16 +167,16 @@ private slots:
         QCOMPARE(session().history().back().name, std::string("Claude Code: Tightened"));
 
         QVERIFY(shell(QStringLiteral("root.showPanel(reviewDock), reviewDock.isOpen")).toBool());
-        QTRY_VERIFY(shell(QStringLiteral("reviewLoader.item !== null && reviewLoader.item.here.length === 1")).toBool());
-        QCOMPARE(shell(QStringLiteral("reviewLoader.item.here[0].changes[0].caller")).toString(), QStringLiteral("Claude Code"));
-        QCOMPARE(shell(QStringLiteral("reviewLoader.item.here[0].changes[0].name")).toString(), QStringLiteral("Tightened"));
+        QTRY_VERIFY(shell(QStringLiteral("reviewPanel.bodyItem !== null && reviewPanel.bodyItem.here.length === 1")).toBool());
+        QCOMPARE(shell(QStringLiteral("reviewPanel.bodyItem.here[0].changes[0].caller")).toString(), QStringLiteral("Claude Code"));
+        QCOMPARE(shell(QStringLiteral("reviewPanel.bodyItem.here[0].changes[0].name")).toString(), QStringLiteral("Tightened"));
 
         const std::size_t steps = session().historySize();
-        QVERIFY(shell(QStringLiteral("reviewLoader.item.review.keep(reviewLoader.item.here[0].changes[0].change, -1), true")).toBool());
+        QVERIFY(shell(QStringLiteral("reviewPanel.bodyItem.review.keep(reviewPanel.bodyItem.here[0].changes[0].change, -1), true")).toBool());
         QCOMPARE(application->review()->waiting(), 0);
         QCOMPARE(session().historySize(), steps);
         QCOMPARE(textAt(0), std::u8string(u8"changed by Claude Code"));
-        QTRY_COMPARE(shell(QStringLiteral("reviewLoader.item.here[0].changes[0].waiting")).toInt(), 0);
+        QTRY_COMPARE(shell(QStringLiteral("reviewPanel.bodyItem.here[0].changes[0].waiting")).toInt(), 0);
     }
 
     void theMainWindowsLineEditorTellsTheReviewItsLineChanged()

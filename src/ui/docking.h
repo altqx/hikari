@@ -119,6 +119,8 @@ public:
     Q_INVOKABLE bool resizeInLayout(const QString &uniqueName, int left, int top, int right, int bottom);
     Q_INVOKABLE bool setMinimumSize(const QString &uniqueName, QSize size);
     Q_INVOKABLE QSize minimumSize(const QString &uniqueName) const;
+    /// Builds a closed panel's body now, so anything reading the panel finds it; an open panel's body is already built.
+    Q_INVOKABLE QQuickItem *ensureBody(const QString &uniqueName) const;
     Q_INVOKABLE bool followLayoutMinimum(const QString &mainName);
     /// Width beside the main's view that the window minimum leaves out, because it can shrink (the side bars past their minimum).
     Q_INVOKABLE bool setShrinkableWidth(const QString &mainName, int width);
@@ -136,6 +138,9 @@ public:
     Q_INVOKABLE QString panelTip(const QString &uniqueName) const;
     Q_INVOKABLE bool hasPlace(const QString &uniqueName) const;
     Q_INVOKABLE QQuickItem *toolbar(const QString &uniqueName) const;
+    /// While the panel's toolbar is out of view: its buttons in order, each as {button, choice}; `choice` marks a
+    /// segment of a SegmentedButtons. Empty while the toolbar shows.
+    Q_INVOKABLE QVariantList hiddenToolbarButtons(const QString &uniqueName) const;
     Q_INVOKABLE void requestMenu(const QString &uniqueName, QQuickItem *anchor);
     Q_INVOKABLE QStringList titleBarPanels(QObject *titleBarView) const;
     /// False when nothing handles closeRequested, so the caller closes the panels itself.
