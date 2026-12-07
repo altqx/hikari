@@ -1602,6 +1602,11 @@ Output device: %2</source>
         <translation>“%1” 실행 취소됨</translation>
     </message>
     <message>
+        <source>Looking for devices…</source>
+        <extracomment>In the audio panel&apos;s output menu while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 is not connected. No output device is available.</source>
         <extracomment>The output device chosen on the audio panel or in Settings &gt; Audio was unplugged and no other is connected; %1 is its name</extracomment>
         <translation>%1의 연결이 끊어졌습니다. 사용할 수 있는 출력 장치가 없습니다.</translation>
@@ -7346,6 +7351,11 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Editing</source>
         <translation>편집</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Getting started &gt; Video and audio &gt; Sound plays on, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Welcome</source>
@@ -17464,6 +17474,11 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     <message>
         <source>Built-in Default</source>
         <translation>기본 제공 Default</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Settings &gt; Audio &gt; Device, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>A project can’t set “%1”, so it opens on the Yours tab.</source>
