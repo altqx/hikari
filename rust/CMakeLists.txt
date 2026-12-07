@@ -19,9 +19,8 @@ corrosion_set_env_vars(hikari_app_rs ${rust_build_environment})
 corrosion_set_env_vars(hikari_helpers_rs ${rust_build_environment})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # compiler_builtins defines libm functions as weak symbols; libm.so must come first or a link takes those instead.
-    foreach(staticlib hikari_app_rs hikari_helpers_rs)
-        target_link_options(${staticlib} INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
-    endforeach()
+    target_link_options(hikari_app_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
+    target_link_options(hikari_helpers_rs INTERFACE "LINKER:--push-state,--no-as-needed,-lm,--pop-state")
 endif()
 
 add_library(hikari_rust_headers INTERFACE)
