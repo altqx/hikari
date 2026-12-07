@@ -97,6 +97,15 @@ private slots:
         QCOMPARE(restarted.count(), 2);
     }
 
+    void choosingTheSameDictionaryAgainRestartsSpelling()
+    {
+        QSignalSpy restarted(application.get(), &app::Application::spellCheckerRestarted);
+        QSignalSpy spelling(application.get(), &app::Application::spellingChanged);
+        application->setDictionaryLanguage(store().text("editor.dictionaryLanguage"));
+        QCOMPARE(restarted.count(), 1);
+        QCOMPARE(spelling.count(), 1);
+    }
+
     void aFontChangeRebuildsOpenDialogsOnEveryWritePath()
     {
         QSignalSpy destroyed(application.get(), &app::Application::selectLinesDestroyed);
