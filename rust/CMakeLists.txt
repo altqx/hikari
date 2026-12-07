@@ -34,10 +34,66 @@ if(NOT BUILD_TESTING)
     return()
 endif()
 
-cxx_qt_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari_qt_qualification FROZEN
+set(TEST_ONLY_QML_STATICLIB hikari_qt_qualification)
+cxx_qt_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES ${TEST_ONLY_QML_STATICLIB} FROZEN
     QMAKE "$<TARGET_FILE:Qt6::qmake>" QT_MODULES Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick)
 cxx_qt_import_qml_module(hikari_qt_qualification_qml URI Hikari.QtQualification
-    SOURCE_CRATE hikari_qt_qualification)
+    SOURCE_CRATE ${TEST_ONLY_QML_STATICLIB})
+
+function(hikari_link_closure target out)
+    set(seen "")
+    set(queue "${target}")
+    while(queue)
+        list(POP_FRONT queue current)
+        if(current IN_LIST seen OR NOT TARGET "${current}")
+            continue()
+        endif()
+        list(APPEND seen "${current}")
+        foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+            get_target_property(items "${current}" ${property})
+            if(items)
+                string(REGEX MATCHALL "[A-Za-z0-9_.+:-]+" names "${items}")
+                list(APPEND queue ${names})
+            endif()
+        endforeach()
+    endwhile()
+    set(${out} "${seen}" PARENT_SCOPE)
+endfunction()
+
+function(hikari_list_rust_binaries test_only output)
+    set(rows "")
+    set(directories "${PROJECT_SOURCE_DIR}")
+    while(directories)
+        list(POP_FRONT directories directory)
+        get_directory_property(subdirectories DIRECTORY "${directory}" SUBDIRECTORIES)
+        list(APPEND directories ${subdirectories})
+        get_directory_property(targets DIRECTORY "${directory}" BUILDSYSTEM_TARGETS)
+        foreach(target IN LISTS targets)
+            get_target_property(type ${target} TYPE)
+            if(NOT type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+                continue()
+            endif()
+            hikari_link_closure(${target} links)
+            set(links_app 0)
+            set(links_test_only 0)
+            if(hikari_app_rs IN_LIST links)
+                set(links_app 1)
+            endif()
+            if(test_only IN_LIST links)
+                set(links_test_only 1)
+            endif()
+            if(links_app OR links_test_only)
+                cmake_path(RELATIVE_PATH directory BASE_DIRECTORY "${PROJECT_SOURCE_DIR}" OUTPUT_VARIABLE relative)
+                list(APPEND rows "${target}|${relative}|${links_app}|${links_test_only}")
+            endif()
+        endforeach()
+    endwhile()
+    list(JOIN rows "\n" text)
+    file(WRITE "${output}" "${text}\n")
+endfunction()
+set(rust_binaries "${CMAKE_CURRENT_BINARY_DIR}/rust-binaries.txt")
+cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${PROJECT_SOURCE_DIR}]]
+    CALL hikari_list_rust_binaries [[${TEST_ONLY_QML_STATICLIB}]] [[${rust_binaries}]])")
 
 set(HIKARI_RUST_TOOL_DOWNLOADS "${CMAKE_BINARY_DIR}/rust-tool-downloads" CACHE PATH
     "Folder the pinned cargo-nextest and cargo-deny are fetched into (seed it to configure offline)")
@@ -73,7 +129,16 @@ add_test(NAME rust.qml-cache-reads-current-types
     COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" "-DCARGO=${Rust_CARGO_CACHED}"
         "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/qml-cache-check" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_qml_cache.cmake")
 add_test(NAME rust.one-staticlib
-    COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+    COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" "-DTEST_ONLY_QML_STATICLIB=${TEST_ONLY_QML_STATICLIB}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+add_test(NAME rust.test-only-staticlib-stays-in-tests
+    COMMAND "${CMAKE_COMMAND}" "-DBINARIES=${rust_binaries}" "-DTEST_ONLY_QML_STATICLIB=${TEST_ONLY_QML_STATICLIB}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_test_only_staticlib.cmake")
+add_test(NAME rust.test-only-staticlib-violation-rejected
+    COMMAND "${CMAKE_COMMAND}" "-DBINARIES=${PROJECT_SOURCE_DIR}/tests/rust/fixtures/test-only-staticlib-shipped.txt"
+        "-DTEST_ONLY_QML_STATICLIB=${TEST_ONLY_QML_STATICLIB}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_test_only_staticlib.cmake")
+set_tests_properties(rust.test-only-staticlib-violation-rejected PROPERTIES PASS_REGULAR_EXPRESSION
+    "hikarisub links hikari_qt_qualification and hikari_app_rs\n.*hikari_plugin_helper links hikari_qt_qualification from src/helpers/plugin, outside tests/")
 add_test(NAME rust.one-staticlib-violation-rejected
     COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${PROJECT_SOURCE_DIR}/tests/rust/fixtures/two-staticlibs"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
@@ -84,9 +149,10 @@ set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.qml-cache-
 set_tests_properties(rust.nextest rust.clippy rust.qml-cache-reads-current-types PROPERTIES
     RESOURCE_LOCK rust-test-target TIMEOUT 600)
 set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.unsafe-only-in-bridges
-    rust.qml-cache-reads-current-types rust.one-staticlib rust.one-staticlib-violation-rejected PROPERTIES LABELS rust)
+    rust.qml-cache-reads-current-types rust.one-staticlib rust.one-staticlib-violation-rejected
+    rust.test-only-staticlib-stays-in-tests rust.test-only-staticlib-violation-rejected PROPERTIES LABELS rust)
 set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges rust.one-staticlib rust.one-staticlib-violation-rejected
-    PROPERTIES TIMEOUT 60)
+    rust.test-only-staticlib-stays-in-tests rust.test-only-staticlib-violation-rejected PROPERTIES TIMEOUT 60)
 
 set(HIKARI_FUZZ_SECONDS 30 CACHE STRING "Seconds each cargo-fuzz target runs under ctest -L fuzz")
 file(GLOB fuzz_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_targets/*.rs")
