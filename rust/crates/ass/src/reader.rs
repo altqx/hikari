@@ -307,7 +307,6 @@ impl Loader {
             self.diagnose(Severity::Info, DiagnosticKind::SsaStyles, span.offset, text);
         }
         if kind == SectionKind::Events {
-            // Evaluated at every "[Eve" header, from the Script Info read so far.
             let yes = self.script_info(b"TLMode") == Some(b"Yes");
             self.tl_style = self
                 .script_info(b"TLMode Style")
@@ -355,8 +354,6 @@ impl Loader {
         self.current().records.push(Record::Line(line));
     }
 
-    // An event needs a "Dialogue"/"Comment" prefix and at least 9 comma fields; otherwise the whole line is
-    // plain text.
     fn parse_event(&mut self, view: &[u8], span: SourceSpan) -> Line {
         let mut line = Line {
             span,
@@ -403,8 +400,6 @@ impl Loader {
         line
     }
 
-    // TLMode: the next non-empty line (a CRLF blank counts) is the translation, read without left trimming.
-    // False when the original stays unpaired.
     fn pair(&mut self, original: &mut Line, original_view: &[u8]) -> bool {
         let source = Arc::clone(&self.source);
         let mut j = self.next;

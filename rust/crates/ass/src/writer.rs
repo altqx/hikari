@@ -308,13 +308,10 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
         if options.renderer && fonts {
             continue;
         }
-        // The [Hikari] section's header and properties are the editor's; its Lines are drawn as the others are.
         let editor_only = options.renderer && section.kind == SectionKind::Hikari;
         if !editor_only && (section.header_span.is_some() || !section.header.is_empty()) {
             in_events = section.kind == SectionKind::Events;
         }
-        // The renderers read events only under [Events]: Lines held from other sections go into the next one, after
-        // its Format line, or before its first Line when it has none.
         let takes_held = options.renderer && !editor_only && section.kind == SectionKind::Events;
         let formatted = takes_held
             && section
@@ -341,16 +338,14 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
             if takes_held && !formatted && line.is_some() {
                 w.flush_held();
             }
-            // A renderer Line outside [Events] goes to `held`, ending with a line end; the output's own open end is
-            // kept for what follows.
             let hold = options.renderer && line.is_some() && (!in_events || holds_own);
             let open_before = w.newlines.open_end;
             if hold {
                 w.to_held = true;
                 w.newlines.open_end = false;
             }
-            let reached_end = write_record(&mut w, &tl, section, record, &event_text);
-            if reached_end && Some((section_index, record_index)) == last_entry {
+            let finish = write_record(&mut w, &tl, section, record, &event_text);
+            if finish == Finish::Full && Some((section_index, record_index)) == last_entry {
                 write_added_extradata(&mut w);
             }
             if hold {
@@ -369,8 +364,6 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
         if takes_held {
             w.flush_held();
         }
-        // The added Script Info at the top, and an added [Hikari] before embedded data, end with a blank line before
-        // the next section.
         let trailing = matches!(
             section.kind,
             SectionKind::Hikari | SectionKind::Fonts | SectionKind::Graphics
@@ -383,7 +376,6 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
         write_new_extradata_section(&mut w);
     }
     if !w.held.is_empty() {
-        // No [Events] section after them: one of their own at the end.
         w.start_appended_section();
         let header = [b"[Events]".as_slice(), w.newlines.newline].concat();
         w.append(&header);
@@ -406,8 +398,6 @@ fn write_header<L: LineFields>(w: &mut Writer<'_, L>, section: &Section<L>, adde
             SectionKind::Hikari | SectionKind::Unknown | SectionKind::Fonts | SectionKind::Graphics
         )
     {
-        // An added [Hikari] section (at the end, or before trailing embedded data), [Aegisub Project Garbage],
-        // [Fonts] or [Graphics]: after a blank line, in the line ends of the record before it.
         w.start_appended_section();
         w.append(&section.header);
         w.append(w.newlines.newline);
@@ -436,14 +426,19 @@ fn translated<'a>(v: &LineView<'a>) -> LineView<'a> {
     }
 }
 
-// False when the record ended early, as the C++ `continue`s do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Finish {
+    Early,
+    Full,
+}
+
 fn write_record<L: LineFields>(
     w: &mut Writer<'_, L>,
     tl: &Tl<'_>,
     section: &Section<L>,
     record: &Record<L>,
     event_text: &impl Fn(&L, &LineView<'_>) -> Vec<u8>,
-) -> bool {
+) -> Finish {
     let options = w.options;
     let span = record_span(record);
     let generated: Option<Vec<u8>> = match record {
@@ -470,7 +465,7 @@ fn write_record<L: LineFields>(
     if inserted {
         w.wrap(generated.as_deref().unwrap_or_default());
         w.newlines.open_end = false;
-        return false;
+        return Finish::Early;
     }
     let line = match record {
         Record::Line(line) => Some(line),
@@ -510,11 +505,9 @@ fn write_record<L: LineFields>(
                 w.append(&lines);
                 w.copy_terminator(&span);
             }
-            return false;
+            return Finish::Early;
         }
         if v.inserted {
-            // In translation mode a Line given a translation is an original line plus its translation line, as for
-            // edited Lines below.
             if tl.pairs() && (has_translation || v.unconfirmed) {
                 let mut original = Vec::new();
                 ass_line_text(
@@ -535,18 +528,16 @@ fn write_record<L: LineFields>(
                 w.wrap(&event_text(line, &single));
             }
             w.newlines.open_end = false;
-            return false;
+            return Finish::Early;
         }
     }
     w.newlines.see(&span);
     if let Some(generated) = generated {
         w.append(&generated);
         w.copy_terminator(&span);
-        return false;
+        return Finish::Early;
     }
     match line.map(|line| (line, line.view())) {
-        // A TLMode pair, or a Line that was given a translation, is written as an original line plus its
-        // translation line.
         Some((line, v))
             if v.edited
                 && (v.original_span.is_some() || !v.translation.is_empty())
@@ -589,8 +580,6 @@ fn write_record<L: LineFields>(
                     !starts_with_comment(&w.document.source, &original)
                 }) =>
         {
-            // With the option on every original is written again as a Comment; the translation line after it keeps
-            // its bytes.
             let original_span = v.original_span.expect("checked by the guard");
             let mut original = Vec::new();
             ass_line_text(line, &tl_original(&v, tl.style, true), &[], &mut original);
@@ -600,5 +589,5 @@ fn write_record<L: LineFields>(
         }
         _ => w.copy(span.offset, span.length + span.terminator_length),
     }
-    true
+    Finish::Full
 }

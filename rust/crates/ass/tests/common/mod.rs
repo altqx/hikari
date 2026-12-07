@@ -16,11 +16,13 @@ pub fn goldens_dir() -> PathBuf {
 
 pub fn inputs() -> Vec<String> {
     let manifest = std::fs::read_to_string(goldens_dir().join("inputs.txt")).expect("inputs.txt");
-    manifest
+    let inputs: Vec<String> = manifest
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(str::to_owned)
-        .collect()
+        .collect();
+    assert!(!inputs.is_empty(), "inputs.txt lists no inputs");
+    inputs
 }
 
 pub struct Golden {
