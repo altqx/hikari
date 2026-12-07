@@ -181,6 +181,7 @@ signals:
     void grammarWalkChanged();
     void playbackPlayerChanged();
     void audioOutputChanged();
+    void audioOutputsChanged();
     // kind: "styles" (some chosen styles missing), "noStyles" or "confirmFiles"
     // (replace in files); each waits for answerFindQuestion(id, ...).
     void findQuestion(int id, const QString &kind, const QVariantMap &question, int shellWindow);
@@ -923,6 +924,10 @@ public:
     // Opening fixes an FFMS2 seeking value outside 0-3 to 2 and loads the conversion
     // catalog.
     Q_INVOKABLE QVariantMap openSettingsDialog();
+    // {looking} while the system's output devices are first listed, then {labels, index}: the output device
+    // choices and the stored one, as Settings' audio.outputDevice values index them. audioOutputsChanged says
+    // when to ask again.
+    Q_INVOKABLE QVariantMap audioOutputChoices();
     // Writes only controls whose value differs from the stored one. resetAll: every
     // setting but the appearance, hotkeys and recent files goes back to its default first.
     Q_INVOKABLE void applySettings(const QVariantMap &values, bool resetAll = false);

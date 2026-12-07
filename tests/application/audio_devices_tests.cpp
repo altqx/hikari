@@ -2,6 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <latch>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 using namespace hikari::application;
 
 namespace {
@@ -139,6 +145,17 @@ TEST_F(Routing, ChoosingAnotherDeviceMovesTheOutputs)
     EXPECT_EQ(moves.size(), 2u);
 }
 
+TEST_F(Routing, EveryListChangeIsReported)
+{
+    int changes = 0;
+    const AudioOutputRouting routing(devices, [this] { return chosen; }, [this](const OutputRoute &r) { moves.push_back(r); },
+                                     [&] { ++changes; });
+    devices.add(spdif);
+    devices.makeDefault(headset.id);
+    EXPECT_EQ(changes, 2);
+    EXPECT_EQ(moves.size(), 1u);
+}
+
 TEST_F(Routing, NoCallbackAfterTheRoutingGoes)
 {
     {
@@ -164,4 +181,112 @@ TEST(OutputDeviceChoices, ListsTheDefaultTheDevicesAndAMissingChoice)
     missing.back().name = spdif.id;
     EXPECT_EQ(outputDeviceChoices(list, spdif.id, ""), missing);
     EXPECT_EQ(outputDeviceChoices({}, "", ""), (std::vector<OutputDeviceChoice>{{Kind::SystemDefault, "", ""}}));
+}
+
+namespace {
+
+class BlockedLister {
+public:
+    std::latch release{1};
+    std::atomic<int> listings{0};
+
+    std::vector<SystemOutputDevice> list()
+    {
+        ++listings;
+        release.wait();
+        return {monitor, headset};
+    }
+};
+
+struct InBackground : ::testing::Test {
+    std::shared_ptr<BlockedLister> lister = std::make_shared<BlockedLister>();
+    FakeDevices *inner = nullptr;
+    std::vector<std::thread> threads;
+    std::mutex mutex;
+    std::vector<std::function<void()>> posted;
+    int changes = 0;
+
+    FirstListingInBackground make()
+    {
+        auto devices = std::make_unique<FakeDevices>();
+        devices->list = {monitor, headset};
+        inner = devices.get();
+        return FirstListingInBackground(
+            std::move(devices), [lister = lister] { return lister->list(); },
+            [this](std::function<void()> work) { threads.emplace_back(std::move(work)); },
+            [this](std::function<void()> task) {
+                std::lock_guard lock(mutex);
+                posted.push_back(std::move(task));
+            });
+    }
+    void runPosted()
+    {
+        std::vector<std::function<void()>> tasks;
+        {
+            std::lock_guard lock(mutex);
+            tasks.swap(posted);
+        }
+        for (auto &task : tasks)
+            task();
+    }
+    void finishListing()
+    {
+        if (!lister->release.try_wait())
+            lister->release.count_down();
+        for (auto &t : threads)
+            t.join();
+        threads.clear();
+    }
+    void TearDown() override { finishListing(); }
+};
+
+}
+
+TEST_F(InBackground, TheFirstListingNeverBlocksTheCaller)
+{
+    auto devices = make();
+    devices.setChangedCallback([this] { ++changes; });
+    EXPECT_TRUE(devices.outputs().empty());
+    EXPECT_FALSE(devices.listed());
+    EXPECT_TRUE(devices.outputs().empty());
+    EXPECT_EQ(threads.size(), 1u) << "one first listing however often it is asked";
+    EXPECT_FALSE(inner->changed) << "the inner port is watched only once it has listed";
+    finishListing();
+    EXPECT_FALSE(devices.listed()) << "the result arrives on the owner's thread";
+    runPosted();
+    EXPECT_TRUE(devices.listed());
+    EXPECT_EQ(changes, 1);
+    EXPECT_EQ(devices.outputs(), (std::vector<SystemOutputDevice>{monitor, headset}));
+    ASSERT_TRUE(inner->changed);
+    inner->list = {headset};
+    inner->changed();
+    EXPECT_EQ(changes, 2);
+    EXPECT_EQ(devices.outputs(), (std::vector<SystemOutputDevice>{headset}));
+}
+
+TEST_F(InBackground, RoutingFollowsTheDefaultUntilTheListingArrives)
+{
+    auto devices = make();
+    std::vector<OutputRoute> moves;
+    const AudioOutputRouting routing(devices, [] { return std::string(); },
+                                     [&](const OutputRoute &r) { moves.push_back(r); });
+    EXPECT_EQ(routing.route(), OutputRoute{});
+    finishListing();
+    runPosted();
+    EXPECT_EQ(routing.route(), (OutputRoute{monitor.id, monitor.name, true}));
+    EXPECT_EQ(moves.size(), 1u);
+}
+
+TEST_F(InBackground, AListingThatOutlivesItsOwnerPostsNothing)
+{
+    {
+        auto devices = make();
+        devices.setChangedCallback([this] { ++changes; });
+        EXPECT_TRUE(devices.outputs().empty());
+        while (lister->listings == 0)
+            std::this_thread::yield();
+    }
+    finishListing();
+    EXPECT_TRUE(posted.empty());
+    EXPECT_EQ(changes, 0);
 }
