@@ -5,8 +5,8 @@
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
 #                                  [--only NAMES] [--diagnostics] [--drop-caches]
 #
-# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app and
-# perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
+# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app, perf.app.rs (the Rust runner's
+# startups, while both runners exist) and perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
 # repetitions of at least 200 timed operations after ten seconds of warmup,
 # reporting nearest-rank p95/p99/max per run (tests/support/perf). perf.app
 # starts the app 20 times per workload in the current session and times each
@@ -125,6 +125,12 @@ run_workload perf.spelling "$PERF/hikari_spelling_perf"
 run_workload perf.shell "$PERF/hikari_perf_shell" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
     --work "$ROOT/out/perf-shell/$LABEL" --video "$BUILD_DIR/tests/backends/media-fixtures/cfr.mkv"
 run_workload perf.app "$PERF/hikari_perf_app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- "${APP_ARGS[@]}"
+if [[ -x "$BUILD_DIR/rust/hikari-perf-app" ]]; then
+    RS_APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app-rs/$LABEL")
+    ((DROP_CACHES)) && RS_APP_ARGS+=(--drop-caches)
+    run_workload perf.app.rs "$BUILD_DIR/rust/hikari-perf-app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
+        "${RS_APP_ARGS[@]}"
+fi
 
 if ((DIAGNOSTICS)); then
     # HIKARI_TEST_AUDIO_DEVICE is unset so the PortAudio test skips instead of playing a loud ramp.

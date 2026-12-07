@@ -56,6 +56,13 @@ add_test(NAME perf.app
             --work "${CMAKE_CURRENT_BINARY_DIR}/perf-app")
 set_tests_properties(perf.app PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_test(NAME perf.app.rs
+    COMMAND hikari-perf-app "${CMAKE_BINARY_DIR}/perf-report-app-rs.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" --app $<TARGET_FILE:hikarisub>
+            --work "${CMAKE_CURRENT_BINARY_DIR}/perf-app-rs")
+set_tests_properties(perf.app.rs PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(hikari_perf_shell shell_perf.cpp)
 target_link_libraries(hikari_perf_shell PRIVATE hikari_perf_harness hikari_composition
     hikari_test_url_recorder hikari_test_desktop_routes Qt6::Test)

@@ -28,7 +28,7 @@ void reexecFromRealPath(char **argv)
 
 int main(int argc, char **argv)
 {
-    hikari::application::perf_trace::mark("process_start");
+    hikari::application::perf_trace::markWithWallClock("process_start");
 #ifdef __linux__
     reexecFromRealPath(argv);
 #endif

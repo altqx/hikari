@@ -175,7 +175,8 @@ def main():
                 main_span = next((x for x in f["spans"] if x["from"] == "spawn" or x["to"] == "grid_frame_swapped"),
                                  None)
                 spec = FRESH_WORKLOADS.get(f["name"], {"row": None})
-                entry = {"workload": f["name"], "run": os.path.basename(run_dir), "failures": f["failures"],
+                entry = {"workload": f["name"], "run": f"{os.path.basename(run_dir)} ({meta['name']})",
+                         "failures": f["failures"],
                          "process": f.get("process", "fresh"),
                          "spans": f["spans"], "memoryEvent": f["memoryEvent"], "residentMiB": f["residentMiB"],
                          "peakResidentMiB": f["peakResidentMiB"], "privateMiB": f["privateMiB"],
