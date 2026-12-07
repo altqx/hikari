@@ -7,7 +7,7 @@
 
 #include <atomic>
 #include <cstring>
-#include <deque>
+#include <map>
 
 namespace hikari::core {
 
@@ -80,7 +80,7 @@ struct Document::Impl {
     mutable std::optional<std::vector<const LineRecord *>> lines;
     mutable std::optional<std::vector<Section>> sections;
     mutable std::optional<std::vector<ExtradataEntry>> extradata;
-    mutable std::deque<std::u8string> hikariValues;
+    mutable std::map<std::u8string, std::u8string, std::less<>> hikariValues;
 
     void changed() const
     {
@@ -470,10 +470,12 @@ bool Document::removeScriptInfo(std::u8string_view key)
 
 std::optional<std::u8string_view> Document::hikariProperty(std::u8string_view key) const
 {
+    if (const auto cached = m_impl->hikariValues.find(key); cached != m_impl->hikariValues.end())
+        return std::u8string_view(cached->second);
     auto value = optionalText(bridge::hikari_property(m_impl->sealed(), bytes(key)));
     if (!value)
         return std::nullopt;
-    return m_impl->hikariValues.emplace_back(std::move(*value));
+    return std::u8string_view(m_impl->hikariValues.emplace(std::u8string(key), std::move(*value)).first->second);
 }
 
 bool Document::setHikariProperty(std::u8string_view key, std::u8string value)
