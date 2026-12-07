@@ -29,6 +29,9 @@ libglapi.so*
 libgbm.so*
 libdrm.so*
 libdrm_*.so*
+# libva loads the host's VA-API driver, which must match it.
+libva.so*
+libva-*.so*
 
 libX11.so*
 libX11-xcb.so*
