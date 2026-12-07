@@ -72,17 +72,19 @@ if(UNIX AND NOT APPLE AND CMAKE_NM AND CMAKE_READELF)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_binary_math.cmake")
     set_tests_properties(modules.binary-math-violation-rejected PROPERTIES
         PASS_REGULAR_EXPRESSION "hikarisub carries the Rust standard library" LABELS "modules;control")
-    set(lean_helpers $<TARGET_FILE:hikari_plugin_helper> $<TARGET_FILE:hikari_media_helper>)
     add_test(NAME modules.helper-libraries
-        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} "-DBINARIES=${lean_helpers}"
+        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM}
+            "-DBINARIES=$<TARGET_FILE:hikari_plugin_helper>;$<TARGET_FILE:hikari_media_helper>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
-    set_tests_properties(modules.helper-libraries PROPERTIES LABELS "modules;packaging")
-    add_test(NAME modules.helper-libraries-violation-rejected
-        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} "-DBINARIES=$<TARGET_FILE:hikarisub>"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
-    set_tests_properties(modules.helper-libraries-violation-rejected PROPERTIES
-        PASS_REGULAR_EXPRESSION "hikarisub defines hikari::application code" LABELS "modules;control")
+    set_tests_properties(modules.helper-libraries PROPERTIES LABELS "modules;packaging;rust")
 endif()
+set(violation ${CMAKE_CURRENT_SOURCE_DIR}/helper-libraries-violation)
+add_test(NAME modules.helper-libraries-violation-rejected
+    COMMAND "${CMAKE_COMMAND}" "-DLISTINGS=${violation}/api-helper.nm;${violation}/rust-free-helper.nm"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
+set_tests_properties(modules.helper-libraries-violation-rejected PROPERTIES PASS_REGULAR_EXPRESSION
+    "api-helper.nm defines hikari::api code, e.g. hikari::api::accessName.*rust-free-helper.nm has no Rust"
+    LABELS "modules;control;rust")
 
 if(UNIX AND NOT APPLE)
     add_test(NAME modules.first-start-system-ui-languages
