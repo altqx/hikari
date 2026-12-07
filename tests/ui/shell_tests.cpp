@@ -32628,7 +32628,8 @@ private slots:
         auto *dialog = openSettings();
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
-        QCOMPARE(dialog->property("outputDevices").toStringList(),
+        showSettingsPage("audio");
+        QTRY_COMPARE(dialog->property("outputDevices").toStringList(),
                  (QStringList{QStringLiteral("System default"), QString::fromStdString(monitor.name),
                               QString::fromStdString(headset.name)}));
         auto *choice = dialogItem("settingsDialog", "setting_audio.outputDevice");
@@ -32658,7 +32659,8 @@ private slots:
         audio.stopPlayback();
         dialog = openSettings();
         QTRY_VERIFY(dialog->property("visible").toBool());
-        QCOMPARE(dialog->property("outputDevices").toStringList(),
+        showSettingsPage("audio");
+        QTRY_COMPARE(dialog->property("outputDevices").toStringList(),
                  (QStringList{QStringLiteral("System default"), QString::fromStdString(headset.name),
                               QString::fromStdString(monitor.name) + QStringLiteral(" (not connected)")}));
         QCOMPARE(dialogItem("settingsDialog", "setting_audio.outputDevice")->property("currentIndex").toInt(), 2);
@@ -32688,6 +32690,8 @@ private slots:
         QCOMPARE(application->generalPlayer().outputDeviceRequest(), headset.id);
         dialog = openSettings();
         QTRY_VERIFY(dialog->property("visible").toBool());
+        showSettingsPage("audio");
+        QTRY_VERIFY(dialog->property("outputDevices").toStringList().size() > 1);
         QVERIFY(QMetaObject::invokeMethod(dialogItem("settingsDialog", "setting_audio.outputDevice"), "activated",
                                           Q_ARG(int, 0)));
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));

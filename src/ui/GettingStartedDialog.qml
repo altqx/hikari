@@ -28,6 +28,29 @@ DialogWindow {
     property var renderers: []
     property var rendererLabels: []
     property var outputDevices: []
+    property bool outputDevicesLooking: false
+    function loadOutputDevices() {
+        const r = app.audioOutputChoices()
+        outputDevicesLooking = r.looking
+        if (r.looking) {
+            //: Getting started > Video and audio > Sound plays on, while the system's output devices are first listed
+            outputDevices = [qsTr("Looking for devices…")]
+            return
+        }
+        outputDevices = r.labels
+        if (!touched["audio.outputDevice"] && values["audio.outputDevice"] !== r.index) {
+            const v = Object.assign({}, values)
+            v["audio.outputDevice"] = r.index
+            values = v
+        }
+    }
+    Connections {
+        target: setup.app
+        function onAudioOutputsChanged() {
+            if (setup.outputDevices.length > 0)
+                setup.loadOutputDevices()
+        }
+    }
     property bool legacy: false
     property bool importing: true
     property bool due: false
@@ -64,6 +87,7 @@ DialogWindow {
         renderers = r.renderers
         rendererLabels = r.rendererLabels
         outputDevices = r.outputDevices
+        outputDevicesLooking = false
         legacy = r.legacy === true
         importing = legacy
         importProblem = ""
@@ -1007,11 +1031,15 @@ DialogWindow {
                             PageChoice {
                                 setting: "audio.outputDevice"
                                 model: setup.outputDevices
+                                enabled: !setup.outputDevicesLooking
+                                displayText: setup.outputDevicesLooking ? setup.outputDevices[0] : currentText
                                 Accessible.name: qsTr("Sound plays on")
+                                onVisibleChanged: if (visible && setup.outputDevices.length === 0) setup.loadOutputDevices()
                             }
                             IconTextButton {
                                 iconRole: "volume"
                                 objectName: "gettingStartedTestSound"
+                                enabled: !setup.outputDevicesLooking && setup.outputDevices.length > 0
                                 text: qsTr("Test sound")
                                 onClicked: setup.app.playTestSound(setup.values["audio.outputDevice"] ?? 0)
                             }

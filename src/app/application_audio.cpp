@@ -13,6 +13,10 @@ namespace hikari::app {
 QVariantList Application::audioOutputMenu()
 {
     ensureAudioRoute();
+    if (!m_audioDevices->listed())
+        //: In the audio panel's output menu while the system's output devices are first listed
+        return {QVariantMap{{QStringLiteral("label"), QCoreApplication::translate("HikariSub.Audio", "Looking for devices…")},
+                            {QStringLiteral("looking"), true}}};
     const auto &settings = m_settings->settings();
     const std::string chosen = settings.text("audio.outputDevice");
     QVariantList rows;
