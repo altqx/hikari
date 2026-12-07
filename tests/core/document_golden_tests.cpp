@@ -244,3 +244,49 @@ TEST(DocumentGoldens, TheReaderAndWriterMatchTheirGoldens)
         EXPECT_EQ(ours, text(readBytes(golden))) << input;
     }
 }
+
+namespace {
+
+std::vector<std::vector<std::byte>> variantsOf(const std::vector<std::byte> &input)
+{
+    std::vector<std::vector<std::byte>> out{input};
+    for (const std::size_t cut : {input.size() / 3, input.size() / 2, input.size() - input.size() / 7})
+        out.emplace_back(input.begin(), input.begin() + static_cast<std::ptrdiff_t>(cut));
+    std::vector<std::byte> flipped = input;
+    for (std::size_t i = 13; i < flipped.size(); i += 97)
+        flipped[i] ^= std::byte{0x5a};
+    out.push_back(std::move(flipped));
+    return out;
+}
+
+std::string bothWays(const Document &document)
+{
+    std::string out;
+    for (const AssSaveOptions &options : {AssSaveOptions{}, AssSaveOptions{.renderer = true},
+                                          AssSaveOptions{.hideOriginalOnVideo = true, .renderer = true},
+                                          AssSaveOptions{.hideOriginalOnVideo = true}}) {
+        const std::string rust = text(encodeAss(document, options));
+        EXPECT_EQ(rust, text(cpp::encodeAss(document, options)));
+        out += rust;
+    }
+    return out;
+}
+
+}
+
+TEST(DocumentSideBySide, TheRustAndCppReadersAndWritersAgree)
+{
+    for (const fs::path &input : inputs()) {
+        for (const std::vector<std::byte> &bytes : variantsOf(readBytes(fs::path(HIKARI_SOURCE_DIR) / input))) {
+            SCOPED_TRACE(input.generic_string() + " at " + std::to_string(bytes.size()) + " bytes");
+            LoadResult rust = loadAss(bytes);
+            LoadResult cpp = cpp::loadAss(bytes);
+            ASSERT_EQ(golden::dumpDocument(rust.document, rust.diagnostics),
+                      golden::dumpDocument(cpp.document, cpp.diagnostics));
+            bothWays(rust.document);
+            ASSERT_EQ(runEditScript(rust.document), runEditScript(cpp.document));
+            EXPECT_EQ(golden::dumpDocument(rust.document), golden::dumpDocument(cpp.document));
+            EXPECT_EQ(bothWays(rust.document), bothWays(cpp.document));
+        }
+    }
+}
