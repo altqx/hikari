@@ -509,6 +509,22 @@ private slots:
         presenter->setSourceRect({});
     }
 
+    void cpuConversionsReuseOneBuffer()
+    {
+        if (presenter->convertsYcbcr())
+            QSKIP("this surface takes the planes as they are");
+        const auto matrix = application::yuv::matrix(application::yuv::Space::Bt709, false);
+        const auto before = presenter->uploadStats();
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto shown = presentAndWait({10 + i, planar(Planes::Nv12, kW, kH, matrix, i + 1), nullptr, {}});
+            QVERIFY(shown);
+            QCOMPARE(shown->outcome, PresentOutcome::Accepted);
+        }
+        const auto after = presenter->uploadStats();
+        QCOMPARE(after.cpuConvertedFrames, before.cpuConvertedFrames + 3);
+        QVERIFY(after.cpuConversionBuffers <= before.cpuConversionBuffers + 1);
+    }
+
     void aPlanarFrameShownAgainIsNotUploadedAgain()
     {
         const auto frame = planar(Planes::Nv12, kW, kH, application::yuv::matrix(application::yuv::Space::Bt709, false));

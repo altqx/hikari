@@ -140,6 +140,7 @@ public:
     QSGSimpleTextureNode *overlay = nullptr;
     std::shared_ptr<const application::IndexedFrame> frameLease;
     std::shared_ptr<const application::IndexedFrame> bgraLease;
+    std::shared_ptr<application::IndexedFrame> converted; // reused while nothing else holds it
     std::shared_ptr<const application::OverlayFrame> overlayLease;
     QRect overlayRegion;
     QSizeF overlayScale{1, 1};
@@ -412,16 +413,20 @@ QSGNode *VideoPresenter::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             node->showPlanes(false);
             std::shared_ptr<const application::IndexedFrame> bgra = m_shown.frame;
             if (bgra->ycbcr) {
-                auto converted = std::make_shared<application::IndexedFrame>();
-                if (!application::ycbcrToBgra(*bgra, *converted)) {
+                const long holders = node->bgraLease == node->converted ? 2 : 1;
+                const bool fresh = !node->converted || node->converted.use_count() > holders;
+                if (fresh)
+                    node->converted = std::make_shared<application::IndexedFrame>();
+                if (!application::ycbcrToBgra(*bgra, *node->converted)) {
                     if (uploaded)
                         resolveLater(std::move(uploaded->done), {m_shown.generation, PresentOutcome::Error,
                                                                  PresentStage::Submitted, "texture upload failed"});
                     return node;
                 }
-                bgra = std::move(converted);
+                bgra = node->converted;
                 std::lock_guard lock(m_stats->mutex);
                 ++m_stats->cpuConvertedFrames;
+                m_stats->cpuConversionBuffers += fresh;
             }
             const auto &f = *bgra;
             const QImage frameImage(reinterpret_cast<const uchar *>(f.bgra.data()), f.width, f.height, f.stride,
@@ -565,7 +570,8 @@ VideoPresenter::UploadStats VideoPresenter::uploadStats() const
 {
     std::lock_guard lock(m_stats->mutex);
     return {m_stats->frameUploads,       m_stats->overlayUploads,     m_stats->lastOverlayUpload,
-            m_stats->planarFrameUploads, m_stats->cpuConvertedFrames, m_stats->lastFrameBytes};
+            m_stats->planarFrameUploads, m_stats->cpuConvertedFrames, m_stats->lastFrameBytes,
+            m_stats->cpuConversionBuffers};
 }
 
 void VideoPresenter::onFrameSwapped()
