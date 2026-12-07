@@ -223,6 +223,7 @@ bool LuaScriptHost::send(lua::Command command, int index, std::size_t features,
 
 bool LuaScriptHost::check(const application::MacroSnapshot &snapshot, std::chrono::milliseconds budget)
 {
+    m_refusedSize.reset();
     if (m_state != State::Ready || m_checkRequest != 0 || budget.count() <= 0)
         return false;
     Writer w;
@@ -230,8 +231,10 @@ bool LuaScriptHost::check(const application::MacroSnapshot &snapshot, std::chron
     auto payload = w.take();
     const auto body = lua::encodeSnapshot(snapshot);
     payload.insert(payload.end(), body.begin(), body.end());
-    if (payload.size() > helper::kMaxPayload)
+    if (payload.size() > helper::kMaxPayload) {
+        m_refusedSize = payload.size();
         return false;
+    }
     m_lastChecks.reset();
     const auto sent =
         m_host->request(m_nextRun++, std::move(payload), [this](std::expected<Event, HostError> e) { onCheckEvent(std::move(e)); });
