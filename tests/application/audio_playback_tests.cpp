@@ -191,6 +191,23 @@ TEST(AudioPlayback, CursorFollowsThePosition)
     EXPECT_NEAR(playback.cursorX(), 1400000.0 / 1440 - 922, 1e-3);
 }
 
+TEST(AudioPlayback, NotFollowingKeepsTheViewWhileTheCursorPlaysOn)
+{
+    FakePlayer player;
+    AudioPlayback playback(player);
+    AudioView view = minuteView();
+    playback.play(48000, 48000 * 60, 1000, 40000);
+    player.pos = 1500000;
+    EXPECT_EQ(playback.tick(view, 16, false), AudioPlayback::Redraw::Cursor);
+    EXPECT_EQ(view.position(), 0);
+    EXPECT_FALSE(playback.cursorPainted());
+    player.pos = 60000;
+    EXPECT_EQ(playback.tick(view, 16, false), AudioPlayback::Redraw::Cursor);
+    EXPECT_EQ(view.position(), 0);
+    EXPECT_TRUE(playback.cursorPainted());
+    EXPECT_FLOAT_EQ(playback.cursorX(), 60000.f / 1440);
+}
+
 TEST(AudioPlayback, CursorNotDrawnInTheFirstFiftyColumns)
 {
     FakePlayer player;

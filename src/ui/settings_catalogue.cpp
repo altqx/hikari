@@ -183,8 +183,6 @@ constexpr Row kRows[] = {
     {"video.subtitleProvider", "video.subtitlesOnVideo", {QT_TRANSLATE_NOOP("HikariSub.Options", "Subtitle display filter")}, {}},
     {"video.previewSubtitlesAt", "video.subtitlesOnVideo", {QT_TRANSLATE_NOOP("HikariSub.Options", "Preview subtitles at")}, {}},
     {"video.disableLiveEditing", "video.subtitlesOnVideo", {QT_TRANSLATE_NOOP("HikariSub.Options", "Turn off the edits preview")}, {QT_TRANSLATE_NOOP("HikariSub.Options", "Applies when the tab opens again.")}},
-    {"video.ffms2Seeking", "video.decoding", {QT_TRANSLATE_NOOP("HikariSub.Options", "Seeking method")}, {QT_TRANSLATE_NOOP("HikariSub.Options", "Applies when the video opens again.")}},
-    {"video.gpuConversion", "video.decoding", {QT_TRANSLATE_NOOP("HikariSub.Options", "Convert video colours on the GPU")}, {QT_TRANSLATE_NOOP("HikariSub.Options", "Applies when the video opens again.")}},
     {"video.acceptedAudioStream", "video.decoding", {QT_TRANSLATE_NOOP("HikariSub.Options", "Preferred audio")}, {QT_TRANSLATE_NOOP("HikariSub.Options", "Separated by semicolons.")}},
     {"video.zoomModel", "video.view", {QT_TRANSLATE_NOOP("HikariSub.Options", "Zoom and pan")}, {}},
     {"video.zoomPercent", "video.view", {QT_TRANSLATE_NOOP("HikariSub.Options", "Start zoom")}, {}},
