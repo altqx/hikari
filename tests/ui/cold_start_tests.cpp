@@ -405,6 +405,14 @@ private slots:
             QVERIFY2(panel(closed) && !body(closed), closed);
         QVERIFY(!window->findChild<QObject *>(QStringLiteral("historyTool")));
 
+        auto *templateDock = window->findChild<QObject *>(QStringLiteral("templateDock"));
+        QVERIFY(QMetaObject::invokeMethod(templateDock, "open"));
+        QVERIFY(templateDock->property("isOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(templateDock, "close"));
+        QTest::qWait(200);
+        QVERIFY(!templateDock->property("isOpen").toBool());
+        QVERIFY(!body("templatePanel"));
+
         QVERIFY(QMetaObject::invokeMethod(window, "showPanel", Q_ARG(QVariant, QVariant::fromValue(window->findChild<QObject *>(QStringLiteral("historyDock"))))));
         QTRY_VERIFY(body("historyPanel"));
         QQuickItem *built = body("historyPanel");
