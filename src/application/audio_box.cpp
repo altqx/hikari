@@ -324,11 +324,10 @@ void AudioBox::openTrack(std::uint64_t request, int track)
         this->opened(request, opened->info, opened->newIndex || m_videoNewIndex);
     });
     const auto settings = m_settings ? m_settings() : AudioCacheSettings{};
-    const std::string indexFile =
-        m_fromVideo && !m_videoIndexFile.empty() ? m_videoIndexFile
-        : settings.indexDir.empty()              ? std::string()
-                                                 : toUtf8(indexFile(settings.indexDir, m_path, track));
-    m_own.openDisplayAudio(m_path, track, indexFile, guard(request, [this](std::int64_t indexed, std::int64_t total) {
+    const std::string index = m_fromVideo && !m_videoIndexFile.empty() ? m_videoIndexFile
+                              : settings.indexDir.empty()              ? std::string()
+                                                                       : toUtf8(indexFile(settings.indexDir, m_path, track));
+    m_own.openDisplayAudio(m_path, track, index, guard(request, [this](std::int64_t indexed, std::int64_t total) {
                                const bool moved = progressPermille(m_indexing.first, m_indexing.second) !=
                                                   progressPermille(indexed, total);
                                m_indexing = {indexed, total};
