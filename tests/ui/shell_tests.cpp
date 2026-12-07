@@ -17044,7 +17044,6 @@ private slots:
         };
         const auto before = snapshot();
         application->setReplaceBackupFolder(backup.path());
-        application->setFindProcessorCount(64);
         QStringList questions;
         application->setFindQuestionHandler([&](int, const QString &text) {
             questions << text;

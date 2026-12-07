@@ -1457,24 +1457,9 @@ void FindReplace::findReplaceInFiles(bool find)
         m_resultsInFiles = true;
         clearResults();
     }
-    // MUST KILL: the total re-adds each slice's running total per written file
-    const int processors = std::max(1, m_host.processorCount());
-    const std::size_t count = paths.size();
-    const std::size_t perThread = count / static_cast<std::size_t>(processors);
-    const std::size_t modulo = count % static_cast<std::size_t>(processors);
-    const std::size_t threads = perThread == 0 ? count : static_cast<std::size_t>(processors);
     long long replacements = 0;
-    std::size_t at = 0;
-    for (std::size_t thread = 0; thread < threads; ++thread) {
-        const std::size_t end = at + perThread + (thread < modulo ? 1 : 0);
-        long long subsAllReplacements = 0;
-        for (; at < end && at < count; ++at) {
-            const FileOutcome outcome = findReplaceInFile(paths[at], find);
-            subsAllReplacements += outcome.replacements;
-            if (outcome.reachedWrite && subsAllReplacements)
-                replacements += subsAllReplacements;
-        }
-    }
+    for (const auto &path : paths)
+        replacements += findReplaceInFile(path, find);
     if (!find && replacements) {
         const auto text = u8(number(replacements));
         tell({FindQuestion::Kind::Message, u8"Replaced " + text + u8" times.", text, u8"Find and Replace",
@@ -1486,13 +1471,12 @@ void FindReplace::findReplaceInFiles(bool find)
     addRecent(window);
 }
 
-FindReplace::FileOutcome FindReplace::findReplaceInFile(const std::u8string &path, bool find)
+int FindReplace::findReplaceInFile(const std::u8string &path, bool find)
 {
     const auto ext = extension(path);
     const auto read = m_host.readFile(path);
-    // unreadable: as if empty
     if (!read)
-        return {ext != u"ass", 0};
+        return 0;
     std::u16string subsText = *read;
     std::u16string replacedText;
     int tabLinePosition = 0;
@@ -1511,7 +1495,7 @@ FindReplace::FileOutcome FindReplace::findReplaceInFile(const std::u8string &pat
         }
         const auto events = assEventsStart(subsText);
         if (!events)
-            return {false, 0};
+            return 0;
         if (!find)
             replacedText = crlf(subsText.substr(0, *events));
         subsText = subsText.substr(*events);
@@ -1566,7 +1550,7 @@ FindReplace::FileOutcome FindReplace::findReplaceInFile(const std::u8string &pat
         // Counted whether or not the write works; the host logs a failure.
         m_host.writeFile(path, replacedText);
     }
-    return {true, fileReplacements};
+    return fileReplacements;
 }
 
 void FindReplace::checkAll(bool check)
