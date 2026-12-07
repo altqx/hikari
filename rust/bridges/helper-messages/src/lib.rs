@@ -152,6 +152,19 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_view_is_empty_at_the_start() {
+        let payload = [3, 0, 0, 0, b'a', b'b', b'c'];
+        let (mut at, mut ok) = (4, false);
+        let mut length = 9;
+        assert_eq!(read_view(&payload, &mut at, &mut ok, &mut length), 0);
+        assert_eq!((length, at, ok), (0, 4, false));
+        let (mut at, mut ok) = (0, true);
+        let mut length = 9;
+        assert_eq!(read_view(&payload[..5], &mut at, &mut ok, &mut length), 0);
+        assert_eq!((length, ok), (0, false));
+    }
+
+    #[test]
     fn a_wrong_slot_writes_nothing() {
         let mut slot = [0xaa; 3];
         assert!(!put_i32(&mut slot, 1));

@@ -5,7 +5,8 @@
 #include "rust/cxx.h"
 
 #include <array>
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace hikari::backends::helper {
@@ -29,10 +30,10 @@ template <typename Put> void putField(std::vector<std::byte> &out, std::size_t s
 {
     const std::size_t at = out.size();
     out.resize(at + size);
-    const bool written = put(::rust::Slice<std::uint8_t>(reinterpret_cast<std::uint8_t *>(out.data() + at), size));
-    assert(written);
-    if (!written)
-        out.resize(at);
+    if (!put(::rust::Slice<std::uint8_t>(reinterpret_cast<std::uint8_t *>(out.data() + at), size))) {
+        std::fputs("hikari: a payload field did not fit the size the Rust bridge gave for it\n", stderr);
+        std::abort();
+    }
 }
 
 ::rust::Slice<const std::uint8_t> payloadOf(const std::vector<std::byte> &payload)
