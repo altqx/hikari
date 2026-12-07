@@ -49,6 +49,7 @@ std::vector<fs::path> inputs()
     for (std::string line; std::getline(manifest, line);)
         if (!line.empty() && line.front() != '#')
             out.emplace_back(line);
+    EXPECT_FALSE(out.empty());
     return out;
 }
 
