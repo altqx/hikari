@@ -16,6 +16,7 @@ doctest = false
 hikari-document-bridge.workspace = true
 hikari-foundation-bridge.workspace = true
 hikari-helper-framing-bridge.workspace = true
+hikari-helper-messages-bridge.workspace = true
 hikari-keyframes-bridge.workspace = true
 
 [lints]

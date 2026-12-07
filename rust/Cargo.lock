@@ -148,6 +148,7 @@ dependencies = [
  "hikari-document-bridge",
  "hikari-foundation-bridge",
  "hikari-helper-framing-bridge",
+ "hikari-helper-messages-bridge",
  "hikari-keyframes-bridge",
 ]
 
@@ -199,6 +200,16 @@ dependencies = [
 [[package]]
 name = "hikari-helper-messages"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-helper-messages-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-bridge-guard",
+ "hikari-helper-messages",
+]
 
 [[package]]
 name = "hikari-keyframes"

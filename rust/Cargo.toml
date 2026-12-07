@@ -18,6 +18,8 @@ hikari-document-bridge = { path = "bridges/document" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
 hikari-helper-framing = { path = "crates/helper-framing" }
 hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
+hikari-helper-messages = { path = "crates/helper-messages" }
+hikari-helper-messages-bridge = { path = "bridges/helper-messages" }
 hikari-keyframes = { path = "crates/keyframes" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
 hikari-subtitle = { path = "crates/subtitle" }

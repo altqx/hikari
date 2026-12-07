@@ -58,6 +58,10 @@ hikari_add_gtest(hikari_backends_helper_framing_tests SOURCES helper_framing_ora
     LIBRARIES hikari_helper_endpoint LABELS backends rust)
 target_compile_definitions(hikari_backends_helper_framing_tests PRIVATE
     HIKARI_FRAMING_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-framing/goldens.txt")
+hikari_add_gtest(hikari_backends_helper_messages_tests SOURCES helper_messages_oracle_tests.cpp legacy_helper_messages.cpp
+    LIBRARIES hikari_helper_endpoint LABELS backends rust)
+target_compile_definitions(hikari_backends_helper_messages_tests PRIVATE
+    HIKARI_MESSAGES_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-messages/goldens.txt")
 
 add_executable(hikari_test_helper test_helper.cpp)
 target_link_libraries(hikari_test_helper PRIVATE hikari_helper_endpoint)

@@ -3,6 +3,54 @@
 //! A payload is a run of fields: `u8`, `i32` and `i64` little-endian, `f64` as the bits of an `i64`, and `str` or
 //! `bytes` as a `u32` length followed by that many bytes. Fields carry no tags; both sides know the order.
 
+pub const U8_LEN: usize = 1;
+pub const I32_LEN: usize = 4;
+pub const I64_LEN: usize = 8;
+pub const F64_LEN: usize = 8;
+const LENGTH_PREFIX: usize = 4;
+
+/// The bytes a `bytes` or `str` field holding `length` bytes takes.
+pub fn bytes_len(length: usize) -> usize {
+    LENGTH_PREFIX.saturating_add(length)
+}
+
+fn put(slot: &mut [u8], field: &[u8]) -> bool {
+    if slot.len() != field.len() {
+        return false;
+    }
+    slot.copy_from_slice(field);
+    true
+}
+
+/// Each `put_*` writes one field into `slot`, which must be exactly the field's size; otherwise it writes nothing and
+/// returns false.
+pub fn put_u8(slot: &mut [u8], value: u8) -> bool {
+    put(slot, &[value])
+}
+
+pub fn put_i32(slot: &mut [u8], value: i32) -> bool {
+    put(slot, &value.to_le_bytes())
+}
+
+pub fn put_i64(slot: &mut [u8], value: i64) -> bool {
+    put(slot, &value.to_le_bytes())
+}
+
+pub fn put_f64(slot: &mut [u8], value: f64) -> bool {
+    put(slot, &value.to_bits().to_le_bytes())
+}
+
+/// The length prefix keeps only the low 32 bits of the length, as `Writer::bytes` does.
+pub fn put_bytes(slot: &mut [u8], value: &[u8]) -> bool {
+    if slot.len() != bytes_len(value.len()) {
+        return false;
+    }
+    let (prefix, rest) = slot.split_at_mut(LENGTH_PREFIX);
+    prefix.copy_from_slice(&(value.len() as u32).to_le_bytes());
+    rest.copy_from_slice(value);
+    true
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Writer {
     out: Vec<u8>,
@@ -72,11 +120,20 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(input: &'a [u8]) -> Self {
+        Self::resume(input, 0, true)
+    }
+
+    /// Carries on where an earlier reader of `input` stopped. A position past the end fails the reader.
+    pub fn resume(input: &'a [u8], at: usize, ok: bool) -> Self {
         Self {
             input,
-            at: 0,
-            ok: true,
+            at,
+            ok: ok && at <= input.len(),
         }
+    }
+
+    pub fn position(&self) -> usize {
+        self.at
     }
 
     pub fn ok(&self) -> bool {
@@ -89,18 +146,21 @@ impl<'a> Reader<'a> {
 
     fn take<const N: usize>(&mut self) -> [u8; N] {
         self.field(N)
-            .map(|bytes| bytes.try_into().expect("field returns N bytes"))
+            .and_then(|bytes| bytes.try_into().ok())
             .unwrap_or([0; N])
     }
 
     fn field(&mut self, length: usize) -> Option<&'a [u8]> {
-        if !self.ok || self.input.len() - self.at < length {
-            self.ok = false;
-            return None;
+        let field = self
+            .at
+            .checked_add(length)
+            .filter(|_| self.ok)
+            .and_then(|end| self.input.get(self.at..end));
+        match field {
+            Some(_) => self.at += length,
+            None => self.ok = false,
         }
-        let field = &self.input[self.at..self.at + length];
-        self.at += length;
-        Some(field)
+        field
     }
 
     pub fn u8(&mut self) -> u8 {
@@ -281,6 +341,50 @@ mod tests {
         let mut reader = Reader::new(&payload);
         assert_eq!(reader.bytes(), b"");
         assert!(!reader.ok());
+    }
+
+    #[test]
+    fn a_resumed_reader_carries_on_or_stays_failed() {
+        let mut writer = Writer::new();
+        writer.i32(5).str(b"abc").u8(7);
+        let payload = writer.into_vec();
+        let mut first = Reader::new(&payload);
+        assert_eq!(first.i32(), 5);
+        let mut second = Reader::resume(&payload, first.position(), first.ok());
+        assert_eq!(second.str(), b"abc");
+        assert_eq!(second.u8(), 7);
+        assert!(second.ok() && second.at_end());
+        let mut failed = Reader::resume(&payload, 4, false);
+        assert_eq!(failed.str(), b"");
+        assert_eq!(failed.position(), 4);
+        for at in [payload.len() + 1, usize::MAX] {
+            let mut past = Reader::resume(&payload, at, true);
+            assert!(!past.ok());
+            assert_eq!(past.u8(), 0);
+            assert_eq!(past.bytes(), b"");
+            assert_eq!(past.position(), at);
+        }
+    }
+
+    #[test]
+    fn a_slot_takes_exactly_its_field() {
+        let mut slot = [0xaa; 8];
+        assert!(!put_i32(&mut slot, 1));
+        assert_eq!(slot, [0xaa; 8]);
+        assert!(put_i64(&mut slot, -2));
+        assert_eq!(slot, (-2_i64).to_le_bytes());
+        let mut field = vec![0; bytes_len(3)];
+        assert!(!put_bytes(&mut field[..6], b"abc"));
+        assert!(put_bytes(&mut field, b"abc"));
+        let mut writer = Writer::new();
+        writer.bytes(b"abc");
+        assert_eq!(field, writer.into_vec());
+        let mut one = [0];
+        assert!(put_u8(&mut one, 9) && one == [9]);
+        let mut wide = [0; F64_LEN];
+        assert!(put_f64(&mut wide, 0.25));
+        assert_eq!(wide, 0.25_f64.to_bits().to_le_bytes());
+        assert_eq!((U8_LEN, I32_LEN, I64_LEN), (1, 4, 8));
     }
 
     #[test]

@@ -1,10 +1,11 @@
 #include "hikari/backends/helper_protocol.h"
 
 #include "hikari-helper-framing-bridge/src/lib.rs.h"
+#include "hikari-helper-messages-bridge/src/lib.rs.h"
 #include "rust/cxx.h"
 
 #include <array>
-#include <bit>
+#include <cassert>
 #include <cstring>
 
 namespace hikari::backends::helper {
@@ -12,24 +13,31 @@ namespace hikari::backends::helper {
 namespace {
 
 namespace bridge = ::hikari::rust::framing;
+namespace messages = ::hikari::rust::messages;
 
 bridge::FrameHeader headerOf(const Frame &f)
 {
     return {static_cast<std::uint16_t>(f.kind), f.code, f.session, f.run, f.request};
 }
 
-template <typename T> void put(std::vector<std::byte> &out, T value)
+::rust::Slice<const std::uint8_t> rustBytes(const void *data, std::size_t size)
 {
-    for (std::size_t i = 0; i < sizeof(T); ++i)
-        out.push_back(static_cast<std::byte>((static_cast<std::uint64_t>(value) >> (8 * i)) & 0xff));
+    return {static_cast<const std::uint8_t *>(data), size};
 }
 
-template <typename T> T get(const std::byte *p)
+template <typename Put> void putField(std::vector<std::byte> &out, std::size_t size, Put put)
 {
-    std::uint64_t v = 0;
-    for (std::size_t i = 0; i < sizeof(T); ++i)
-        v |= static_cast<std::uint64_t>(p[i]) << (8 * i);
-    return static_cast<T>(v);
+    const std::size_t at = out.size();
+    out.resize(at + size);
+    const bool written = put(::rust::Slice<std::uint8_t>(reinterpret_cast<std::uint8_t *>(out.data() + at), size));
+    assert(written);
+    if (!written)
+        out.resize(at);
+}
+
+::rust::Slice<const std::uint8_t> payloadOf(const std::vector<std::byte> &payload)
+{
+    return rustBytes(payload.data(), payload.size());
 }
 
 }
@@ -96,28 +104,28 @@ bool Decoder::failed() const
 
 Writer &Writer::u8(std::uint8_t v)
 {
-    put<std::uint8_t>(m_out, v);
+    putField(m_out, messages::u8_len(), [v](auto slot) { return messages::put_u8(slot, v); });
     return *this;
 }
 Writer &Writer::i32(std::int32_t v)
 {
-    put<std::uint32_t>(m_out, static_cast<std::uint32_t>(v));
+    putField(m_out, messages::i32_len(), [v](auto slot) { return messages::put_i32(slot, v); });
     return *this;
 }
 Writer &Writer::i64(std::int64_t v)
 {
-    put<std::uint64_t>(m_out, static_cast<std::uint64_t>(v));
+    putField(m_out, messages::i64_len(), [v](auto slot) { return messages::put_i64(slot, v); });
     return *this;
 }
 Writer &Writer::f64(double v)
 {
-    return i64(std::bit_cast<std::int64_t>(v));
+    putField(m_out, messages::f64_len(), [v](auto slot) { return messages::put_f64(slot, v); });
+    return *this;
 }
 Writer &Writer::raw(const void *data, std::size_t size)
 {
-    put<std::uint32_t>(m_out, static_cast<std::uint32_t>(size));
-    const auto *b = static_cast<const std::byte *>(data);
-    m_out.insert(m_out.end(), b, b + size);
+    putField(m_out, messages::bytes_len(size),
+             [field = rustBytes(data, size)](auto slot) { return messages::put_bytes(slot, field); });
     return *this;
 }
 Writer &Writer::str(const std::string &v)
@@ -129,48 +137,27 @@ Writer &Writer::bytes(const std::vector<std::byte> &v)
     return raw(v.data(), v.size());
 }
 
-bool Reader::need(std::size_t n)
-{
-    if (!m_ok || m_in.size() - m_pos < n) {
-        m_ok = false;
-        return false;
-    }
-    return true;
-}
 std::uint8_t Reader::u8()
 {
-    if (!need(1))
-        return 0;
-    return get<std::uint8_t>(m_in.data() + m_pos++);
+    return messages::read_u8(payloadOf(m_in), m_pos, m_ok);
 }
 std::int32_t Reader::i32()
 {
-    if (!need(4))
-        return 0;
-    const auto v = static_cast<std::int32_t>(get<std::uint32_t>(m_in.data() + m_pos));
-    m_pos += 4;
-    return v;
+    return messages::read_i32(payloadOf(m_in), m_pos, m_ok);
 }
 std::int64_t Reader::i64()
 {
-    if (!need(8))
-        return 0;
-    const auto v = static_cast<std::int64_t>(get<std::uint64_t>(m_in.data() + m_pos));
-    m_pos += 8;
-    return v;
+    return messages::read_i64(payloadOf(m_in), m_pos, m_ok);
 }
 double Reader::f64()
 {
-    return std::bit_cast<double>(i64());
+    return messages::read_f64(payloadOf(m_in), m_pos, m_ok);
 }
 std::span<const std::byte> Reader::view()
 {
-    const auto n = static_cast<std::uint32_t>(i32());
-    if (!need(n))
-        return {};
-    const std::span<const std::byte> out(m_in.data() + m_pos, n);
-    m_pos += n;
-    return out;
+    std::size_t length = 0;
+    const std::size_t offset = messages::read_view(payloadOf(m_in), m_pos, m_ok, length);
+    return {m_in.data() + offset, length};
 }
 std::vector<std::byte> Reader::bytes()
 {

@@ -3,4 +3,5 @@
 pub use hikari_document_bridge;
 pub use hikari_foundation_bridge;
 pub use hikari_helper_framing_bridge;
+pub use hikari_helper_messages_bridge;
 pub use hikari_keyframes_bridge;
