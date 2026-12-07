@@ -1,10 +1,14 @@
-use crate::extradata::{extradata_prefix, link_generated_lines, parse_extradata_line, resolve_extradata};
+use crate::extradata::{
+    extradata_prefix, link_generated_lines, parse_extradata_line, resolve_extradata,
+};
 use crate::legacy::{actor_markers, ass_time_milliseconds, atoi, is_canonical_ass_time};
-use crate::text::{eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8};
+use crate::text::{
+    eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8,
+};
 use hikari_subtitle::{
-    Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line, LineId, OpaqueRecord,
-    PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan, StyleRecord, SubtitleFormat, TextEncoding,
-    TimeField,
+    Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line, LineId,
+    OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan, StyleRecord,
+    SubtitleFormat, TextEncoding, TimeField,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -40,15 +44,24 @@ fn header_kind(header: &[u8]) -> SectionKind {
         (b"[Graphics]", SectionKind::Graphics),
         (b"[Hikari]", SectionKind::Hikari),
     ];
-    PREFIXES.iter().find(|(prefix, _)| header.starts_with(prefix)).map_or(SectionKind::Unknown, |(_, kind)| *kind)
+    PREFIXES
+        .iter()
+        .find(|(prefix, _)| header.starts_with(prefix))
+        .map_or(SectionKind::Unknown, |(_, kind)| *kind)
 }
 
 fn fields(rest: &[u8]) -> Vec<Vec<u8>> {
-    split_all(rest, b',').into_iter().map(<[u8]>::to_vec).collect()
+    split_all(rest, b',')
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect()
 }
 
 fn int_field(lexeme: &[u8]) -> IntField {
-    IntField { lexeme: lexeme.to_vec(), value: atoi(lexeme) }
+    IntField {
+        lexeme: lexeme.to_vec(),
+        value: atoi(lexeme),
+    }
 }
 
 struct Loader {
@@ -88,13 +101,24 @@ impl Loader {
             pos = 3;
         } else if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) {
             self.diagnose(Severity::Error, DiagnosticKind::UnsupportedEncoding, 0, &[]);
-            let span = SourceSpan { offset: 0, length: b.len(), terminator_length: 0 };
-            self.current().records.push(Record::Opaque(OpaqueRecord { span, inserted: None }));
+            let span = SourceSpan {
+                offset: 0,
+                length: b.len(),
+                terminator_length: 0,
+            };
+            self.current().records.push(Record::Opaque(OpaqueRecord {
+                span,
+                inserted: None,
+            }));
             return self.finish();
         }
         while pos < b.len() {
             let end = find_byte(&b[pos..], b'\n').map_or(b.len(), |n| pos + n);
-            let mut span = SourceSpan { offset: pos, length: end - pos, terminator_length: usize::from(end < b.len()) };
+            let mut span = SourceSpan {
+                offset: pos,
+                length: end - pos,
+                terminator_length: usize::from(end < b.len()),
+            };
             if span.terminator_length == 1 && span.length > 0 && b[end - 1] == b'\r' {
                 span.length -= 1;
                 span.terminator_length = 2;
@@ -140,19 +164,34 @@ impl Loader {
 
     fn resolve_extra(&mut self) {
         let table = &self.extradata;
-        let lines = self.sections.iter_mut().flat_map(|s| &mut s.records).filter_map(|record| match record {
-            Record::Line(line) if !line.extradata_ids.is_empty() => {
-                line.extra = resolve_extradata(table, &line.extradata_ids);
-                Some(line)
-            }
-            _ => None,
-        });
+        let lines = self
+            .sections
+            .iter_mut()
+            .flat_map(|s| &mut s.records)
+            .filter_map(|record| match record {
+                Record::Line(line) if !line.extradata_ids.is_empty() => {
+                    line.extra = resolve_extradata(table, &line.extradata_ids);
+                    Some(line)
+                }
+                _ => None,
+            });
         link_generated_lines(lines);
     }
 
-    fn diagnose(&mut self, severity: Severity, kind: DiagnosticKind, offset: usize, excerpt: &[u8]) {
+    fn diagnose(
+        &mut self,
+        severity: Severity,
+        kind: DiagnosticKind,
+        offset: usize,
+        excerpt: &[u8],
+    ) {
         let excerpt = excerpt[..excerpt.len().min(EXCERPT_LIMIT)].to_vec();
-        self.diagnostics.push(Diagnostic { severity, kind, byte_offset: offset, excerpt });
+        self.diagnostics.push(Diagnostic {
+            severity,
+            kind,
+            byte_offset: offset,
+            excerpt,
+        });
     }
 
     fn script_info(&self, key: &[u8]) -> Option<&[u8]> {
@@ -164,15 +203,23 @@ impl Loader {
                 Record::Property(p) if p.key == key => Some(p.value.as_slice()),
                 _ => None,
             })
-            .last()
+            .next_back()
     }
 
     fn line(&mut self, span: SourceSpan) {
         let source = Arc::clone(&self.source);
         let raw = &source[span.offset..span.end()];
         if !valid_utf8(raw) {
-            self.diagnose(Severity::Warning, DiagnosticKind::InvalidUtf8, span.offset, &[]);
-            self.current().records.push(Record::Opaque(OpaqueRecord { span, inserted: None }));
+            self.diagnose(
+                Severity::Warning,
+                DiagnosticKind::InvalidUtf8,
+                span.offset,
+                &[],
+            );
+            self.current().records.push(Record::Opaque(OpaqueRecord {
+                span,
+                inserted: None,
+            }));
             return;
         }
         let view = trim_left(raw);
@@ -199,15 +246,30 @@ impl Loader {
                 find_byte(view, b'=').map(|equals| property(view, equals, span))
             }
             SectionKind::Styles | SectionKind::SsaStyles if view.starts_with(b"Format:") => {
-                Some(Record::Format(FormatRecord { fields: fields(&view[7..]), span }))
+                Some(Record::Format(FormatRecord {
+                    fields: fields(&view[7..]),
+                    span,
+                }))
             }
             SectionKind::Styles | SectionKind::SsaStyles if view.starts_with(b"Style:") => {
                 let parts = fields(&view[6..]);
-                let name = parts.first().map(|first| trim(first).to_vec()).unwrap_or_default();
-                Some(Record::Style(StyleRecord { name, fields: parts, span, inserted: false, edited: false }))
+                let name = parts
+                    .first()
+                    .map(|first| trim(first).to_vec())
+                    .unwrap_or_default();
+                Some(Record::Style(StyleRecord {
+                    name,
+                    fields: parts,
+                    span,
+                    inserted: false,
+                    edited: false,
+                }))
             }
             SectionKind::Events if view.starts_with(b"Format:") => {
-                Some(Record::Format(FormatRecord { fields: fields(&view[7..]), span }))
+                Some(Record::Format(FormatRecord {
+                    fields: fields(&view[7..]),
+                    span,
+                }))
             }
             SectionKind::AegisubExtradata => {
                 if let Some(entry) = parse_extradata_line(view) {
@@ -217,16 +279,29 @@ impl Loader {
             }
             _ => None,
         };
-        let record = record.unwrap_or(Record::Opaque(OpaqueRecord { span, inserted: None }));
+        let record = record.unwrap_or(Record::Opaque(OpaqueRecord {
+            span,
+            inserted: None,
+        }));
         self.current().records.push(record);
     }
 
     fn header(&mut self, text: &[u8], span: SourceSpan) {
         let kind = header_kind(text);
         if kind == SectionKind::Unknown {
-            self.diagnose(Severity::Info, DiagnosticKind::UnknownSection, span.offset, text);
+            self.diagnose(
+                Severity::Info,
+                DiagnosticKind::UnknownSection,
+                span.offset,
+                text,
+            );
         } else if !self.seen_kinds.insert(kind) {
-            self.diagnose(Severity::Info, DiagnosticKind::RepeatedSection, span.offset, text);
+            self.diagnose(
+                Severity::Info,
+                DiagnosticKind::RepeatedSection,
+                span.offset,
+                text,
+            );
         }
         if kind == SectionKind::SsaStyles {
             self.diagnose(Severity::Info, DiagnosticKind::SsaStyles, span.offset, text);
@@ -234,29 +309,47 @@ impl Loader {
         if kind == SectionKind::Events {
             // Evaluated at every "[Eve" header, from the Script Info read so far.
             let yes = self.script_info(b"TLMode") == Some(b"Yes");
-            self.tl_style = self.script_info(b"TLMode Style").filter(|style| yes && !style.is_empty()).map(<[u8]>::to_vec);
+            self.tl_style = self
+                .script_info(b"TLMode Style")
+                .filter(|style| yes && !style.is_empty())
+                .map(<[u8]>::to_vec);
         }
-        self.sections.push(Section { kind, header: text.to_vec(), header_span: Some(span), records: Vec::new() });
+        self.sections.push(Section {
+            kind,
+            header: text.to_vec(),
+            header_span: Some(span),
+            records: Vec::new(),
+        });
     }
 
     fn time(&mut self, lexeme: &[u8], offset: usize) -> TimeField {
         if !is_canonical_ass_time(lexeme) {
-            self.diagnose(Severity::Warning, DiagnosticKind::MalformedTime, offset, lexeme);
+            self.diagnose(
+                Severity::Warning,
+                DiagnosticKind::MalformedTime,
+                offset,
+                lexeme,
+            );
         }
         let value = DocumentTime::from_microseconds(ass_time_milliseconds(lexeme) * 1000);
-        TimeField { lexeme: lexeme.to_vec(), value }
+        TimeField {
+            lexeme: lexeme.to_vec(),
+            value,
+        }
     }
 
     fn event(&mut self, view: &[u8], span: SourceSpan) {
         let mut line = self.parse_event(view, span);
         if line.unparsed {
-            self.diagnose(Severity::Warning, DiagnosticKind::MalformedEvent, span.offset, view);
+            self.diagnose(
+                Severity::Warning,
+                DiagnosticKind::MalformedEvent,
+                span.offset,
+                view,
+            );
         }
-        if self.tl_style.as_deref() == Some(line.style.as_slice()) {
-            match self.pair(line, view) {
-                Ok(()) => return,
-                Err(unpaired) => line = unpaired,
-            }
+        if self.tl_style.as_deref() == Some(line.style.as_slice()) && self.pair(&mut line, view) {
+            return;
         }
         line.id = self.new_line_id();
         self.current().records.push(Record::Line(line));
@@ -265,12 +358,19 @@ impl Loader {
     // An event needs a "Dialogue"/"Comment" prefix and at least 9 comma fields; otherwise the whole line is
     // plain text.
     fn parse_event(&mut self, view: &[u8], span: SourceSpan) -> Line {
-        let mut line = Line { span, ..Line::default() };
+        let mut line = Line {
+            span,
+            ..Line::default()
+        };
         let parts = split_all(view, b',');
         if parts.len() < 9 || !(view.starts_with(b"Dialogue") || view.starts_with(b"Comment")) {
             line.unparsed = true;
             line.style = b"Default".to_vec();
-            line.text = trim_right(view).iter().copied().filter(|&c| c != b'\r').collect();
+            line.text = trim_right(view)
+                .iter()
+                .copied()
+                .filter(|&c| c != b'\r')
+                .collect();
             return line;
         }
         let first = parts[0];
@@ -278,7 +378,10 @@ impl Loader {
         let layer: &[u8] = if crate::text::find(first, b"arked=").is_none() {
             find_byte(first, b' ').map_or(&[], |space| &first[space + 1..])
         } else {
-            let equals = first.iter().rposition(|&c| c == b'=').expect("\"arked=\" holds an '='");
+            let equals = first
+                .iter()
+                .rposition(|&c| c == b'=')
+                .expect("\"arked=\" holds an '='");
             &first[equals + 1..]
         };
         line.layer = int_field(layer);
@@ -301,22 +404,37 @@ impl Loader {
     }
 
     // TLMode: the next non-empty line (a CRLF blank counts) is the translation, read without left trimming.
-    // Err gives the original back when it stays unpaired.
-    fn pair(&mut self, mut original: Line, original_view: &[u8]) -> Result<(), Line> {
+    // False when the original stays unpaired.
+    fn pair(&mut self, original: &mut Line, original_view: &[u8]) -> bool {
         let source = Arc::clone(&self.source);
         let mut j = self.next;
-        while j < self.spans.len() && self.spans[j].length == 0 && self.spans[j].terminator_length != 2 {
+        while j < self.spans.len()
+            && self.spans[j].length == 0
+            && self.spans[j].terminator_length != 2
+        {
             j += 1;
         }
-        let candidate = self.spans.get(j).copied().filter(|ps| valid_utf8(&source[ps.offset..ps.end()]));
+        let candidate = self
+            .spans
+            .get(j)
+            .copied()
+            .filter(|ps| valid_utf8(&source[ps.offset..ps.end()]));
         let mut merged = match candidate {
             Some(ps) => {
                 let raw = &source[ps.offset..ps.end()];
                 let count = |c: u8| raw.iter().filter(|&&x| x == c).count();
-                let braces = raw.starts_with(b"{") && raw.ends_with(b"}") && count(b'{') == 1 && count(b'}') == 1;
+                let braces = raw.starts_with(b"{")
+                    && raw.ends_with(b"}")
+                    && count(b'{') == 1
+                    && count(b'}') == 1;
                 if raw.starts_with(b";") || braces {
-                    self.diagnose(Severity::Warning, DiagnosticKind::MalformedPair, original.span.offset, &original.text);
-                    return Err(original);
+                    self.diagnose(
+                        Severity::Warning,
+                        DiagnosticKind::MalformedPair,
+                        original.span.offset,
+                        &original.text,
+                    );
+                    return false;
                 }
                 let mut merged = self.parse_event(raw, ps);
                 merged.span = SourceSpan {
@@ -327,10 +445,20 @@ impl Loader {
                 self.next = j + 1;
                 merged
             }
-            None => Line { unparsed: true, style: b"Default".to_vec(), span: original.span, ..Line::default() },
+            None => Line {
+                unparsed: true,
+                style: b"Default".to_vec(),
+                span: original.span,
+                ..Line::default()
+            },
         };
         if merged.unparsed {
-            self.diagnose(Severity::Warning, DiagnosticKind::MalformedPair, original.span.offset, &original.text);
+            self.diagnose(
+                Severity::Warning,
+                DiagnosticKind::MalformedPair,
+                original.span.offset,
+                &original.text,
+            );
         }
         merged.id = self.new_line_id();
         merged.original_span = Some(original.span);
@@ -339,9 +467,11 @@ impl Loader {
         if merged.extradata_ids.is_empty() {
             merged.extradata_ids = std::mem::take(&mut original.extradata_ids);
         }
-        merged.unconfirmed = split_all(original_view, b',').get(8).is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
+        merged.unconfirmed = split_all(original_view, b',')
+            .get(8)
+            .is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
         self.current().records.push(Record::Line(merged));
-        Ok(())
+        true
     }
 }
 

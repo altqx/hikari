@@ -1,5 +1,5 @@
 use crate::records::{Extradata, SourceSpan};
-use crate::time::{IntField, TimeField};
+use crate::time::{DocumentTime, IntField, TimeField};
 
 /// Unique within one Document's lifetime; never a row number and never saved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -69,9 +69,88 @@ impl Line {
         };
         self.outer_groups = memberships;
         if self.group != GroupMarker::None {
-            self.visibility = if closed { LineVisibility::Hidden } else { LineVisibility::Visible };
+            self.visibility = if closed {
+                LineVisibility::Hidden
+            } else {
+                LineVisibility::Visible
+            };
         } else if was_grouped && self.visibility == LineVisibility::Hidden {
             self.visibility = LineVisibility::Visible;
         }
+    }
+}
+
+/// The fields a writer reads, borrowed. A writer may swap fields, as when it writes a TLMode original.
+#[derive(Debug, Clone, Copy)]
+pub struct LineView<'a> {
+    pub id: LineId,
+    pub comment: bool,
+    pub layer: i64,
+    pub start: DocumentTime,
+    pub end: DocumentTime,
+    pub style: &'a [u8],
+    pub actor: &'a [u8],
+    pub bookmark: bool,
+    pub visibility: LineVisibility,
+    pub group: GroupMarker,
+    pub margin_left: i64,
+    pub margin_right: i64,
+    pub margin_vertical: i64,
+    pub effect: &'a [u8],
+    pub text: &'a [u8],
+    pub span: SourceSpan,
+    pub edited: bool,
+    pub inserted: bool,
+    pub original_span: Option<SourceSpan>,
+    pub translation: &'a [u8],
+    pub unconfirmed: bool,
+    pub extradata_ids: &'a [u32],
+}
+
+/// Read access to a Line payload, so one writer serves the Rust [`Line`] and the C++ `LineRecord`.
+pub trait LineFields {
+    fn view(&self) -> LineView<'_>;
+    /// The enclosing groups' markers, outermost first.
+    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker>;
+    /// The `[Aegisub Extradata]` values the Line carries, as (key, value), in order.
+    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])>;
+}
+
+impl LineFields for Line {
+    fn view(&self) -> LineView<'_> {
+        LineView {
+            id: self.id,
+            comment: self.comment,
+            layer: self.layer.value,
+            start: self.start.value,
+            end: self.end.value,
+            style: &self.style,
+            actor: &self.actor,
+            bookmark: self.bookmark,
+            visibility: self.visibility,
+            group: self.group,
+            margin_left: self.margin_left.value,
+            margin_right: self.margin_right.value,
+            margin_vertical: self.margin_vertical.value,
+            effect: &self.effect,
+            text: &self.text,
+            span: self.span,
+            edited: self.edited,
+            inserted: self.inserted,
+            original_span: self.original_span,
+            translation: &self.translation,
+            unconfirmed: self.unconfirmed,
+            extradata_ids: &self.extradata_ids,
+        }
+    }
+
+    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
+        self.outer_groups.iter().copied()
+    }
+
+    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        self.extra
+            .iter()
+            .map(|e| (e.key.as_slice(), e.value.as_slice()))
     }
 }

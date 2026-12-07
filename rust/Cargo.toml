@@ -16,7 +16,6 @@ cxx-build = "=1.0.205"
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
 hikari-subtitle = { path = "crates/subtitle" }
-hikari-ass = { path = "crates/ass" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

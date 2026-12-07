@@ -1,6 +1,6 @@
 use hikari_subtitle::{
-    Diagnostic, DiagnosticKind, DocumentParts, GroupMarker, Line, LineVisibility, Record, SectionKind, Severity,
-    SourceSpan, SubtitleFormat, TextEncoding,
+    Diagnostic, DiagnosticKind, DocumentParts, GroupMarker, Line, LineVisibility, Record,
+    SectionKind, Severity, SourceSpan, SubtitleFormat, TextEncoding,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -16,7 +16,11 @@ pub fn goldens_dir() -> PathBuf {
 
 pub fn inputs() -> Vec<String> {
     let manifest = std::fs::read_to_string(goldens_dir().join("inputs.txt")).expect("inputs.txt");
-    manifest.lines().filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect()
+    manifest
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub struct Golden {
@@ -30,10 +34,16 @@ impl Golden {
         let mut entries = BTreeMap::new();
         let mut rest = bytes.as_slice();
         while !rest.is_empty() {
-            let newline = rest.iter().position(|&c| c == b'\n').expect("a header line");
+            let newline = rest
+                .iter()
+                .position(|&c| c == b'\n')
+                .expect("a header line");
             let header = std::str::from_utf8(&rest[..newline]).expect("an ASCII header");
             rest = &rest[newline + 1..];
-            let mut words = header.strip_prefix("== ").expect("== <name> <length>").split(' ');
+            let mut words = header
+                .strip_prefix("== ")
+                .expect("== <name> <length>")
+                .split(' ');
             let name = words.next().expect("a name").to_owned();
             let size = words.next().expect("a length");
             if size == "input" {
@@ -48,7 +58,9 @@ impl Golden {
     }
 
     pub fn entry(&self, name: &str) -> &[u8] {
-        self.entries.get(name).unwrap_or_else(|| panic!("no {name} entry"))
+        self.entries
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name} entry"))
     }
 }
 
@@ -65,7 +77,7 @@ impl Dump {
     fn quoted(&mut self, bytes: &[u8]) {
         self.out.push(b'"');
         for &c in bytes {
-            if c < 0x20 || c >= 0x7f || c == b'"' || c == b'\\' {
+            if !(0x20..0x7f).contains(&c) || c == b'"' || c == b'\\' {
                 let mut escaped = String::new();
                 write!(escaped, "\\x{c:02x}").expect("writing to a String");
                 self.raw(&escaped);
@@ -96,7 +108,10 @@ impl Dump {
 
     fn span(&mut self, name: &str, s: &SourceSpan) {
         self.field(name);
-        self.raw(&format!("{}+{}+{}", s.offset, s.length, s.terminator_length));
+        self.raw(&format!(
+            "{}+{}+{}",
+            s.offset, s.length, s.terminator_length
+        ));
     }
 
     fn list(&mut self, name: &str, values: &[Vec<u8>]) {
@@ -290,12 +305,19 @@ fn format_name(format: SubtitleFormat) -> &'static str {
 
 /// The canonical dump that tests/core/document_dump.cpp writes.
 pub fn dump(document: &DocumentParts, diagnostics: &[Diagnostic]) -> Vec<u8> {
-    let mut d = Dump { out: Vec::new(), versions: BTreeMap::new() };
+    let mut d = Dump {
+        out: Vec::new(),
+        versions: BTreeMap::new(),
+    };
     d.raw("document");
     d.field("format");
     d.raw(format_name(document.format));
     d.field("encoding");
-    d.raw(if document.encoding == TextEncoding::Utf8WithBom { "utf8-bom" } else { "utf8" });
+    d.raw(if document.encoding == TextEncoding::Utf8WithBom {
+        "utf8-bom"
+    } else {
+        "utf8"
+    });
     d.number("source-bytes", document.source.len());
     d.raw("\n");
     for entry in &document.extradata {

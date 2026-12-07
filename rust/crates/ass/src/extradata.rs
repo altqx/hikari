@@ -1,9 +1,43 @@
 use crate::text::{find_byte, trim, trim_left};
-use hikari_subtitle::{Extradata, ExtradataEntry, Line, LineId};
-use std::collections::BTreeMap;
+use hikari_subtitle::{DocumentParts, Extradata, ExtradataEntry, Line, LineFields, LineId};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const KARA_SOURCE_KEY: &[u8] = b"_hikari_kara_source";
 pub const KARA_FROM_KEY: &[u8] = b"_hikari_kara_from";
+
+fn escaped(c: u8) -> bool {
+    c <= 0x1f || matches!(c, b'#' | b',' | b':' | b'|')
+}
+
+fn inline_encode(input: &[u8]) -> Vec<u8> {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = Vec::with_capacity(input.len());
+    for &c in input {
+        if escaped(c) {
+            out.extend_from_slice(&[b'#', HEX[usize::from(c >> 4)], HEX[usize::from(c & 0xf)]]);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn uu_encode(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (pos, chunk) in input.chunks(3).enumerate().map(|(i, chunk)| (i * 3, chunk)) {
+        let mut src = [0u8; 3];
+        src[..chunk.len()].copy_from_slice(chunk);
+        let dst = [
+            src[0] >> 2,
+            ((src[0] & 0x3) << 4) | (src[1] >> 4),
+            ((src[1] & 0xf) << 2) | (src[2] >> 6),
+            src[2] & 0x3f,
+        ];
+        let chars = (input.len() - pos + 1).min(4);
+        out.extend(dst[..chars].iter().map(|d| d + 33));
+    }
+    out
+}
 
 fn hex_digit(c: u8) -> Option<u8> {
     match c {
@@ -98,7 +132,115 @@ pub fn parse_extradata_line(line: &[u8]) -> Option<ExtradataEntry> {
         b'u' => uu_decode(value),
         _ => Vec::new(),
     };
-    Some(ExtradataEntry { id, data: Extradata { key: inline_decode(&rest[..key_end]), value } })
+    Some(ExtradataEntry {
+        id,
+        data: Extradata {
+            key: inline_decode(&rest[..key_end]),
+            value,
+        },
+    })
+}
+
+/// One `Data:` line. Aegisub's choice: uuencoded when escaping would grow the value more than uuencoding.
+pub fn extradata_line(entry: &ExtradataEntry) -> Vec<u8> {
+    let mut out = format!("Data: {},", entry.id).into_bytes();
+    out.extend_from_slice(&inline_encode(&entry.data.key));
+    out.push(b',');
+    let escaped_value = inline_encode(&entry.data.value);
+    if 4 * entry.data.value.len() < 3 * escaped_value.len() {
+        out.push(b'u');
+        out.extend_from_slice(&uu_encode(&entry.data.value));
+    } else {
+        out.push(b'e');
+        out.extend_from_slice(&escaped_value);
+    }
+    out
+}
+
+/// `{=1=2}`, or nothing for no ids.
+pub fn extradata_prefix_text(ids: &[u32]) -> Vec<u8> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut out = b"{".to_vec();
+    for id in ids {
+        out.extend_from_slice(format!("={id}").as_bytes());
+    }
+    out.push(b'}');
+    out
+}
+
+/// The ids each Line is saved with, and the entries that have to be added for values the table lacks.
+#[derive(Debug, Clone, Default)]
+pub struct ExtradataPlan {
+    pub ids: BTreeMap<LineId, Vec<u32>>,
+    pub added: Vec<ExtradataEntry>,
+}
+
+fn same_extra<'a>(
+    resolved: &[Extradata],
+    extra: impl Iterator<Item = (&'a [u8], &'a [u8])>,
+) -> bool {
+    let mut resolved = resolved.iter();
+    for (key, value) in extra {
+        match resolved.next() {
+            Some(e) if e.key == key && e.value == value => {}
+            _ => return false,
+        }
+    }
+    resolved.next().is_none()
+}
+
+pub fn plan_extradata<L: LineFields>(document: &DocumentParts<L>) -> ExtradataPlan {
+    let table = &document.extradata;
+    let mut next = table
+        .iter()
+        .map(|entry| entry.id.wrapping_add(1))
+        .max()
+        .unwrap_or(0);
+    for line in document.lines() {
+        for id in line.view().extradata_ids {
+            next = next.max(id.wrapping_add(1));
+        }
+    }
+    let mut plan = ExtradataPlan::default();
+    for line in document.lines() {
+        let v = line.view();
+        if line.extra().next().is_none() && v.extradata_ids.is_empty() {
+            continue;
+        }
+        if same_extra(&resolve_extradata(table, v.extradata_ids), line.extra()) {
+            plan.ids.insert(v.id, v.extradata_ids.to_vec());
+            continue;
+        }
+        let mut ids = BTreeSet::new();
+        for (key, value) in line.extra() {
+            let named = |e: &&ExtradataEntry| e.data.key == key && e.data.value == value;
+            let known = table
+                .iter()
+                .find(named)
+                .or_else(|| plan.added.iter().find(named))
+                .map(|entry| entry.id);
+            let id = match known {
+                Some(id) => id,
+                None => {
+                    let id = next;
+                    plan.added.push(ExtradataEntry {
+                        id,
+                        data: Extradata {
+                            key: key.to_vec(),
+                            value: value.to_vec(),
+                        },
+                    });
+                    next = next.wrapping_add(1);
+                    id
+                }
+            };
+            ids.insert(id);
+        }
+        plan.ids.insert(v.id, ids.into_iter().collect());
+    }
+    plan
 }
 
 /// The `{=1=2}` ids before a Line's text, and the prefix's length in bytes.
@@ -124,12 +266,23 @@ pub fn extradata_prefix(text: &[u8]) -> Option<(Vec<u32>, usize)> {
 
 /// The values `ids` name, in their order; unknown ids are skipped.
 pub fn resolve_extradata(table: &[ExtradataEntry], ids: &[u32]) -> Vec<Extradata> {
-    ids.iter().filter_map(|id| table.iter().find(|entry| entry.id == *id).map(|entry| entry.data.clone())).collect()
+    ids.iter()
+        .filter_map(|id| {
+            table
+                .iter()
+                .find(|entry| entry.id == *id)
+                .map(|entry| entry.data.clone())
+        })
+        .collect()
 }
 
 /// The last value for `key`.
 pub fn extradata_value<'a>(extra: &'a [Extradata], key: &[u8]) -> Option<&'a [u8]> {
-    extra.iter().rev().find(|e| e.key == key).map(|e| e.value.as_slice())
+    extra
+        .iter()
+        .rev()
+        .find(|e| e.key == key)
+        .map(|e| e.value.as_slice())
 }
 
 fn kara_token<'a>(line: &'a Line, key: &[u8]) -> Option<&'a [u8]> {
@@ -149,7 +302,9 @@ pub fn link_generated_lines<'a>(lines: impl Iterator<Item = &'a mut Line>) {
         }
     }
     for line in &mut lines {
-        let source = kara_token(line, KARA_FROM_KEY).and_then(|token| sources.get(token)).copied();
+        let source = kara_token(line, KARA_FROM_KEY)
+            .and_then(|token| sources.get(token))
+            .copied();
         if let Some(source) = source.filter(|source| *source != line.id) {
             line.generated_from = source;
         }

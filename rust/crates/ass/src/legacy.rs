@@ -27,7 +27,11 @@ pub fn atoi(text: &[u8]) -> i64 {
     let as_long = if saturated {
         if negative { i64::MIN } else { i64::MAX }
     } else if negative {
-        if magnitude == limit + 1 { i64::MIN } else { -(magnitude as i64) }
+        if magnitude == limit + 1 {
+            i64::MIN
+        } else {
+            -(magnitude as i64)
+        }
     } else {
         magnitude as i64
     };
@@ -155,7 +159,10 @@ mod tests {
     #[test]
     fn only_the_first_marker_kind_is_removed() {
         let mut line = Line::default();
-        assert_eq!(actor_markers(b"[hidden][bookmark] Name", &mut line), b"[hidden] Name");
+        assert_eq!(
+            actor_markers(b"[hidden][bookmark] Name", &mut line),
+            b"[hidden] Name"
+        );
         assert!(line.bookmark);
         assert_eq!(line.visibility, LineVisibility::Visible);
     }
@@ -163,7 +170,10 @@ mod tests {
     #[test]
     fn stacked_tree_markers_make_a_nested_group() {
         let mut line = Line::default();
-        assert_eq!(actor_markers(b"[tree_opened][tree_closed][bookmark]A", &mut line), b"A");
+        assert_eq!(
+            actor_markers(b"[tree_opened][tree_closed][bookmark]A", &mut line),
+            b"A"
+        );
         assert_eq!(line.group, GroupMarker::Closed);
         assert_eq!(line.outer_groups, vec![GroupMarker::Opened]);
         assert_eq!(line.visibility, LineVisibility::Hidden);

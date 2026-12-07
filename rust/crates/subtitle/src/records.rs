@@ -117,7 +117,12 @@ pub struct Section<L = Line> {
 
 impl<L> Default for Section<L> {
     fn default() -> Self {
-        Self { kind: SectionKind::Preamble, header: Vec::new(), header_span: None, records: Vec::new() }
+        Self {
+            kind: SectionKind::Preamble,
+            header: Vec::new(),
+            header_span: None,
+            records: Vec::new(),
+        }
     }
 }
 

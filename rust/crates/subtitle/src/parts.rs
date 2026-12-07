@@ -25,13 +25,26 @@ impl<L> DocumentParts<L> {
                 Record::Property(p) if p.key == key => Some(p.value.as_slice()),
                 _ => None,
             })
-            .last()
+            .next_back()
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = &L> {
+        self.sections
+            .iter()
+            .flat_map(|section| &section.records)
+            .filter_map(|record| match record {
+                Record::Line(line) => Some(line),
+                _ => None,
+            })
     }
 
     pub fn lines_mut(&mut self) -> impl Iterator<Item = &mut L> {
-        self.sections.iter_mut().flat_map(|section| &mut section.records).filter_map(|record| match record {
-            Record::Line(line) => Some(line),
-            _ => None,
-        })
+        self.sections
+            .iter_mut()
+            .flat_map(|section| &mut section.records)
+            .filter_map(|record| match record {
+                Record::Line(line) => Some(line),
+                _ => None,
+            })
     }
 }
