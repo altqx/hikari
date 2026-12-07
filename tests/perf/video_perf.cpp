@@ -55,14 +55,13 @@ perf::BenchmarkResult batchBuffer()
     std::vector<std::byte> stream;
     for (int i = 0; i < kFrames; ++i)
         stream.insert(stream.end(), one.begin(), one.end());
-    const std::size_t read = one.size() * 3 / 4;
     perf::BenchmarkResult result{"backends.helper_framing.batch_500_mid_frame", std::chrono::milliseconds(0), {}, 0, {}};
     const double before = residentMiB();
     double peak = 0;
     {
         Decoder decoder;
         int taken = 0;
-        for (std::size_t done = 0; done < stream.size(); done += read) {
+        for (std::size_t done = 0, read = one.size() / 2; done < stream.size(); done += read, read = one.size()) {
             decoder.feed(stream.data() + done, std::min(read, stream.size() - done));
             while (decoder.next())
                 ++taken;
