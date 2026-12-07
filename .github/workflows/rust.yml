@@ -2,7 +2,7 @@ name: Rust
 
 # The Rust workspace alone (rust/, ADR 0038), without Qt or vcpkg: rustfmt, clippy, nextest and cargo-deny on Linux,
 # and clippy and nextest with MSVC. Crates come from crates.io, pinned by rust/Cargo.lock. CTest runs the same checks
-# in the full builds; this one also checks advisories.
+# in the full builds; this one also checks advisories and fuzzes every rust/fuzz target on the pinned nightly (Q782).
 on:
   push:
     branches: [main]
@@ -134,3 +134,46 @@ jobs:
         run: |
           & $env:NEXTEST nextest run --workspace --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  fuzz:
+    name: Fuzz (Linux x64, nightly)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Cargo registry cache (keyed by both lock files)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/fuzz/Cargo.lock') }}
+          restore-keys: |
+            cargo-fuzz-${{ runner.os }}-
+
+      - name: cargo-fuzz cache
+        id: cargo-fuzz
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-0.13.2-${{ runner.os }}
+
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          nightly=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/fuzz/rust-toolchain.toml)
+          "$rust_bin/rustup" toolchain install "$nightly" --profile minimal --component llvm-tools
+          if [ ! -x ~/.cargo/bin/cargo-fuzz ]; then
+            "$rust_bin/cargo" install cargo-fuzz --locked --version 0.13.2
+          fi
+
+      - name: Fuzz every target (60 s each; 15 min each on the weekly run)
+        run: >-
+          cmake -DFUZZ_DIR="$PWD/rust/fuzz" -DSCRATCH="$RUNNER_TEMP/fuzz"
+          -DSECONDS=${{ github.event_name == 'schedule' && 900 || 60 }} -P rust/run_fuzz.cmake
