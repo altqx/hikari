@@ -8,9 +8,10 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <absl/container/flat_hash_map.h>
+
 #include <algorithm>
 #include <functional>
-#include <unordered_map>
 
 namespace hikari::ui {
 
@@ -357,7 +358,7 @@ void ExplorerModel::load(Node &folder)
     const auto entries =
         dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::NoSort);
     std::vector<std::unique_ptr<Node>> kept;
-    std::unordered_map<QString, std::unique_ptr<Node>> old;
+    absl::flat_hash_map<QString, std::unique_ptr<Node>> old;
     old.reserve(folder.children.size());
     for (auto &child : folder.children)
         if (child)

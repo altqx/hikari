@@ -6134,7 +6134,7 @@ ApplicationWindow {
                 built.active = true
             return bodyItem
         }
-        readonly property bool opened: dock !== null && dock.isOpen
+        readonly property bool opened: visible || (dock !== null && dock.isOpen)
         onOpenedChanged: if (opened) ensureBody()
         property Item keyTarget: null
         readonly property size minimumSize: Qt.size(Math.ceil(minimumBodySize.width) + 2 * body.anchors.margins,
@@ -6169,7 +6169,7 @@ ApplicationWindow {
                 id: built
                 anchors.fill: parent
                 active: false
-                focus: true
+                focus: panel.body !== null
                 sourceComponent: panel.body
             }
         }
