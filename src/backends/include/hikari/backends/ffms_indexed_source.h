@@ -39,6 +39,11 @@ public:
     // How many FrameBatch decoders the helper has open now.
     void openBatchDecoders(std::function<void(std::expected<int, application::SourceError>)> done);
     void setBatchIdle(std::chrono::milliseconds idle) { m_batchIdle = idle; }
+    // FFMS2 decoder threads for seeks and steps, and for each FrameBatch source. Applies from the next open.
+    struct DecodeThreads {
+        int seek = 1, batch = 1;
+    };
+    void setDecodeThreads(DecodeThreads threads) { m_decodeThreads = threads; }
     void openAudio(int track, AudioOpened done) override;
     void audio(std::int64_t start, std::int64_t count, AudioReady done) override;
     void cancelReads() override;
@@ -90,6 +95,7 @@ private:
     QString m_handoff;
     bool m_lost = false;
     std::chrono::milliseconds m_batchIdle{10000};
+    DecodeThreads m_decodeThreads;
     int m_pcmChannels = 0;
     double m_startupMs = 0;
     struct Pending {

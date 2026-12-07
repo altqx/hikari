@@ -14,6 +14,7 @@
 #include <functional>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <optional>
 #include <random>
 #include <string>
@@ -42,28 +43,22 @@ bool waitFor(const std::function<bool()> &done, int ms = 60'000)
     return done();
 }
 
-}
-
-int main(int argc, char **argv)
+perf::BenchmarkResult measure(const std::string &fixture, int decoderThreads)
 {
-    QCoreApplication app(argc, argv);
-    if (argc != 4) {
-        std::cerr << "usage: hikari_seek_perf <report.json> <reference-hosts.json> <1080p-fixture.mkv>\n";
-        return 2;
-    }
     backends::FfmsIndexedSource source{QStringLiteral(HIKARI_MEDIA_HELPER)};
+    source.setDecodeThreads({decoderThreads, decoderThreads});
     backends::LibassRenderer renderer;
     VideoSession video{source, renderer};
     Presenter presenter;
     video.setPresenter(&presenter);
-    video.setFrameWorker([&app](std::function<void()> task) {
-        QMetaObject::invokeMethod(&app, std::move(task), Qt::QueuedConnection);
+    video.setFrameWorker([](std::function<void()> task) {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), std::move(task), Qt::QueuedConnection);
     });
     video.setFonts({{"Titillium Web", perf::testFont()}});
     video.setSubtitles(perf::heavyScript());
-    video.open(argv[3]);
+    video.open(fixture);
     if (!waitFor([&] { return video.state() == VideoSession::State::Ready && presenter.shown == 0; }))
-        return 1;
+        std::abort();
 
     QElapsedTimer clock;
     clock.start();
@@ -91,13 +86,14 @@ int main(int argc, char **argv)
             std::abort();
         worstGapsMs.push_back(static_cast<double>(worstGapNs) / 1e6);
     };
-    std::vector<perf::BenchmarkResult> results;
-    results.push_back(perf::run({"application.video.paused_seek_1080p", 5, 200, perf::kWarmWarmup, seek}));
+    const std::string name = "application.video.paused_seek_1080p";
+    const std::string named = decoderThreads == 1 ? name : name + ".threads_" + std::to_string(decoderThreads);
+    auto result = perf::run({named, 5, 200, perf::kWarmWarmup, seek});
     worstGapsMs.erase(worstGapsMs.begin(), worstGapsMs.end() - 5 * 200);
     std::ranges::sort(worstGapsMs);
-    results.back().observations["guiBusyMsP95"] = perf::nearestRank(worstGapsMs, 95);
-    results.back().observations["guiBusyMsP99"] = perf::nearestRank(worstGapsMs, 99);
-    results.back().observations["guiBusyMsMax"] = worstGapsMs.back();
+    result.observations["guiBusyMsP95"] = perf::nearestRank(worstGapsMs, 95);
+    result.observations["guiBusyMsP99"] = perf::nearestRank(worstGapsMs, 99);
+    result.observations["guiBusyMsMax"] = worstGapsMs.back();
 
     std::vector<double> batchMs;
     for (int i = 0; i < 4; ++i) {
@@ -111,7 +107,26 @@ int main(int argc, char **argv)
             batchMs.push_back(static_cast<double>(t.nsecsElapsed()) / 1e6);
     }
     std::ranges::sort(batchMs);
-    results.back().observations["batchEvery10thMsMedian"] = batchMs[batchMs.size() / 2];
+    result.observations["batchEvery10thMsMedian"] = batchMs[batchMs.size() / 2];
+    return result;
+}
+
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc != 4 && argc != 5) {
+        std::cerr << "usage: hikari_seek_perf <report.json> <reference-hosts.json> <1080p-fixture.mkv> [threads,...]\n";
+        return 2;
+    }
+    std::vector<int> threads;
+    std::istringstream list(argc == 5 ? argv[4] : "1");
+    for (std::string item; std::getline(list, item, ',');)
+        threads.push_back(std::stoi(item));
+    std::vector<perf::BenchmarkResult> results;
+    for (const int n : threads)
+        results.push_back(measure(argv[3], n));
 
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, argv[2]);
