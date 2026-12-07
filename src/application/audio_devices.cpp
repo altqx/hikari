@@ -1,6 +1,7 @@
 #include "hikari/application/audio_devices.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace hikari::application {
 
@@ -16,11 +17,62 @@ OutputRoute resolveOutputRoute(const std::vector<SystemOutputDevice> &devices, s
     return {};
 }
 
-AudioOutputRouting::AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved)
-    : m_devices(devices), m_chosen(std::move(chosen)), m_moved(std::move(moved))
+FirstListingInBackground::FirstListingInBackground(std::unique_ptr<AudioDevicesPort> inner, List firstList,
+                                                   Run background, Run post)
+    : m_state(std::make_shared<State>(State{std::move(inner)})), m_gate(std::make_shared<Gate>()),
+      m_firstList(std::move(firstList)), m_background(std::move(background)), m_post(std::move(post))
+{
+}
+
+FirstListingInBackground::~FirstListingInBackground()
+{
+    if (!m_gate)
+        return;
+    const std::lock_guard lock(m_gate->mutex);
+    m_gate->open = false;
+}
+
+std::vector<SystemOutputDevice> FirstListingInBackground::outputs() const
+{
+    if (m_state->listed)
+        return m_state->inner->outputs();
+    if (!std::exchange(m_started, true))
+        m_background([list = m_firstList, gate = m_gate, post = m_post, state = std::weak_ptr<State>(m_state)] {
+            list();
+            const std::lock_guard lock(gate->mutex);
+            if (!gate->open)
+                return;
+            post([state] {
+                const auto s = state.lock();
+                if (!s)
+                    return;
+                s->listed = true;
+                s->inner->setChangedCallback([weak = std::weak_ptr<State>(s)] {
+                    if (const auto t = weak.lock(); t && t->changed)
+                        t->changed();
+                });
+                if (s->changed)
+                    s->changed();
+            });
+        });
+    return {};
+}
+
+void FirstListingInBackground::setChangedCallback(std::function<void()> changed)
+{
+    m_state->changed = std::move(changed);
+}
+
+AudioOutputRouting::AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved,
+                                       std::function<void()> listChanged)
+    : m_devices(devices), m_chosen(std::move(chosen)), m_moved(std::move(moved)), m_listChanged(std::move(listChanged))
 {
     m_route = resolveOutputRoute(m_devices.outputs(), m_chosen());
-    m_devices.setChangedCallback([this] { refresh(); });
+    m_devices.setChangedCallback([this] {
+        refresh();
+        if (m_listChanged)
+            m_listChanged();
+    });
 }
 
 AudioOutputRouting::~AudioOutputRouting()
