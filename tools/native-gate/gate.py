@@ -569,6 +569,7 @@ def dismiss_notices():
 SHADOW = 8
 HEADER = 35
 ACCENT = "#9CDBC9"
+DROP_FILL = "#3E524F"
 WAYLAND = sys.argv[1] in ("sway", "sway-activate", "kwin", "mutter", "hyprland")
 
 
@@ -626,11 +627,11 @@ def drag(sx, sy, ex, ey, steps=30, release=True):
     B.pointer(*cmds)
 
 
-def accent_pixels(png, box=None):
+def accent_pixels(png, box=None, colour=ACCENT):
     args = ["magick", os.path.join(EVID, png), "-alpha", "off"]
     if box:
         args += ["-crop", f"{box[2]}x{box[3]}+{box[0]}+{box[1]}", "+repage"]
-    args += ["-fuzz", "4%", "-fill", "black", "+opaque", ACCENT, "-fill", "white", "-opaque", ACCENT,
+    args += ["-fuzz", "4%", "-fill", "black", "+opaque", colour, "-fill", "white", "-opaque", colour,
              "-colorspace", "gray", "-format", "%[fx:round(mean*w*h)] %@", "info:"]
     out = sh(args).split()
     try:
@@ -936,6 +937,25 @@ def side_point(p, side):
             "top": (x + w // 2, y + h // 6), "bottom": (x + w // 2, y + h - h // 6)}[side]
 
 
+def under_float_bottom_point(t, r, x0, y0, scale):
+    x = max(round((t["x"] + t["w"] // 6) * scale), r[0] + 12 - x0)
+    y = round((t["y"] + t["h"] - 8) * scale)
+    inside = x <= round((t["x"] + t["w"] - t["w"] // 6) * scale)
+    covered = r[0] <= x0 + x < r[0] + r[2] and r[1] <= y0 + y < r[1] + r[3]
+    return (x, y) if inside and covered else None
+
+
+def bottom_highlight_edge(png, rect):
+    iw, ih, raw = raw_pixels(os.path.join(EVID, png))
+    accent = tuple(int(ACCENT[i:i + 2], 16) for i in (1, 3, 5))
+    x, y, w, h = rect
+
+    def lit(px, py):
+        i = (py * iw + px) * 3
+        return all(abs(raw[i + k] - accent[k]) <= 12 for k in range(3))
+    return [py for py in range(y + h // 2, min(ih, y + h)) if all(lit(px, py) for px in range(x + 8, x + w - 8))]
+
+
 def landed_beside(a, t, side):
     across = a["y"] < t["y"] + t["h"] and a["y"] + a["h"] > t["y"]
     along = a["x"] < t["x"] + t["w"] and a["x"] + a["w"] > t["x"]
@@ -971,13 +991,31 @@ def step_sides(env=None, suffix="", scale=1.0, floating=False, cases=ALL_SIDES, 
                 continue
             sx, sy = header_point(r)
         px, py = (round(v * scale) for v in side_point(t, side))
-        if covered and floating:
-            px = max(px, min(r[0] + 40 - x0, round((t["x"] + t["w"]) * scale) - 10))
-        if covered and not (floating and r[0] <= x0 + px < r[0] + r[2] and r[1] <= y0 + py < r[1] + r[3]):
-            verdict(item, "not-observable", f"{B.name}: the floating Audio window {r} does not cover {x0 + px},{y0 + py}")
-            continue
+        if covered:
+            assert floating and side == "bottom", "covered drops aim at the Bottom zone under a floating window"
+            point = under_float_bottom_point(t, r, x0, y0, scale)
+            if point is None:
+                verdict(item, "not-observable",
+                        f"{B.name}: the floating Audio window {r} covers no point of {target}'s Bottom zone")
+                continue
+            px, py = point
+            base, _ = B.snap(f"sides{suffix}-{target.lower()}-{side}-before")
         drag(sx, sy, x0 + px, y0 + py, release=False)
         ev, _ = B.snap(f"sides{suffix}-{target.lower()}-{side}-over")
+        if covered:
+            name = f"sides{suffix}-{target.lower()}-{side}"
+            box = (x0, y0, main[2], main[3])
+            shown = accent_pixels(f"{name}-over.png", box, DROP_FILL)[0] \
+                - accent_pixels(f"{name}-before.png", box, DROP_FILL)[0]
+            rect = tuple(round(v * scale) for v in (t["x"], t["y"], t["w"], t["h"]))
+            edge = bottom_highlight_edge(f"{name}-over.png", (x0 + rect[0], y0 + rect[1], rect[2], rect[3]))
+            log(f"{name}: aim {x0 + px},{y0 + py}, highlight pixels {shown}, Bottom edge rows {edge[:3]}")
+            if shown > 20000 and not edge:
+                B.pointer("up", "wait 1500")
+                verdict(item, "error", f"aim: over {x0 + px},{y0 + py} the drop highlight ({shown} pixels) is not "
+                        f"{target}'s Bottom zone", base + ev)
+                continue
+            ev = base + ev
         B.pointer("up", "wait 1500")
         st = wait_for(lambda s: "Audio" not in frames(s))
         ev1, st = B.snap(f"sides{suffix}-{target.lower()}-{side}-dropped")
