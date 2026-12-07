@@ -168,6 +168,7 @@ public:
     bool modalOpen() const { return m_modalOpen; }
     bool hasBackup() const;
     FileWriteQueue &fileWrites() { return m_writes; }
+    std::uint64_t serialisations() const { return m_serialisations; }
 
     static QByteArray envelope(const QByteArray &payload, const QString &preset = QStringLiteral("Editing"),
                                const QString &layout = {}, bool locked = false);
@@ -298,6 +299,7 @@ private:
     QTimer m_screenCheck;
     std::optional<QByteArray> m_beforeNodeEffects;
     FileWriteQueue m_writes;
+    mutable std::uint64_t m_serialisations = 0;
 };
 
 }

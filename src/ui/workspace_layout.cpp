@@ -1062,6 +1062,7 @@ std::optional<QByteArray> WorkspaceLayoutController::payloadOf(const QByteArray 
 
 QByteArray WorkspaceLayoutController::serialiseWindow() const
 {
+    ++m_serialisations;
     KDDockWidgets::LayoutSaver saver;
     saver.setAffinityNames({m_names.affinity()});
     return m_names.toStored(saver.serializeLayout());
