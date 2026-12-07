@@ -1160,6 +1160,7 @@ QVariantMap AutomationShell::macroCheck(const QString &script, int ordinal) cons
         return {{QStringLiteral("note"), QCoreApplication::translate("HikariSub.Automation", "Checking…")}};
     if (const auto size = it->second.refusedSize)
         return {{QStringLiteral("reason"),
+                 //: Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.
                  QCoreApplication::translate("HikariSub.Automation",
                                              "Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB")
                      .arg(megabytes(*size), macroLimitMegabytes())}};
