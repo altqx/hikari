@@ -1,0 +1,323 @@
+== load 18717
+document format=ass encoding=utf8-bom source-bytes=5158
+section kind=script-info header="[Script Info]" header-span=3+13+1
+  opaque span=17+42+1
+  opaque span=60+49+1
+  property key="ScriptType" value="v4.00+" span=110+18+1 edited=0 inserted=0
+  property key="WrapStyle" value="0" span=129+12+1 edited=0 inserted=0
+  property key="ScaledBorderAndShadow" value="yes" span=142+26+1 edited=0 inserted=0
+  property key="PlayResX" value="1280" span=169+14+1 edited=0 inserted=0
+  property key="PlayResY" value="720" span=184+13+1 edited=0 inserted=0
+  opaque span=198+0+1
+section kind=styles header="[V4+ Styles]" header-span=199+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=212+237+1
+  style name="YTPlain" fields=[" YTPlain","Roboto","38","&H01FEFEFE","&HFF000000","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","0","0","2","25","25","15","1"] span=450+107+1 inserted=0 edited=0
+  style name="YTPlainBox" fields=[" YTPlainBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","0","2","25","25","15","1"] span=558+113+1 inserted=0 edited=0
+  style name="YTGlow" fields=[" YTGlow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","2","0","2","25","25","15","1"] span=672+106+1 inserted=0 edited=0
+  style name="YTGlowBox" fields=[" YTGlowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=779+112+1 inserted=0 edited=0
+  style name="YTSoftShadow" fields=[" YTSoftShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=892+112+1 inserted=0 edited=0
+  style name="YTSoftShadowBox" fields=[" YTSoftShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1005+118+1 inserted=0 edited=0
+  style name="YTHardShadow" fields=[" YTHardShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1124+112+1 inserted=0 edited=0
+  style name="YTHardShadowBox" fields=[" YTHardShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1237+118+1 inserted=0 edited=0
+  style name="YTBevel" fields=[" YTBevel","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1356+107+1 inserted=0 edited=0
+  style name="YTBevelBox" fields=[" YTBevelBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1464+113+1 inserted=0 edited=0
+  opaque span=1578+0+1
+section kind=events header="[Events]" header-span=1579+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=1588+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can7\x5cpos(25.599998,14.4)\x5cb1\x5c3a&H3C&}Top 7\x5cN{\x5cb0}Bottom 7" span=1668+110+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can8\x5cpos(640,14.4)\x5ci1\x5c3a&H3C&}Top 8\x5cN{\x5ci0}Bottom 8" span=1779+104+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can9\x5cpos(1254.4,14.4)\x5cu1\x5c3a&H3C&}Top 9\x5cN{\x5cu0}Bottom 9" span=1884+107+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can4\x5cpos(25.599998,360)\x5cc&H0000F6&\x5c3a&H3C&}Top 4\x5cN{\x5cc&HFEFEFE&}Bottom 4" span=1992+125+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can5\x5cpos(640,360)\x5c3c&H0000F6&\x5c3a&H3C&}Top 5\x5cN{\x5c3c&H000000&}Bottom 5" span=2118+121+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can6\x5cpos(1254.4,360)\x5cfs30.4\x5c3a&H3C&}Top 6{\x5cfs45.600002}\x5cNTop 6{\x5cfs38}\x5cNBottom 6" span=2240+133+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can1\x5cpos(25.599998,705.60004)\x5c3a&H3C&\x5cytsub}Top 1\x5cN{\x5cytsur}Bottom 1" span=2374+121+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTSoftShadowBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&\x5c4c&H828282&}Top 2\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Bottom 2" span=2496+136+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can3\x5cpos(1254.4,705.60004)\x5cfnCourier New\x5c3a&H3C&}Top 3\x5cN{\x5cfnRoboto}Bottom 3" span=2633+129+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:04.98" start-us=4980000 end="0:00:05.99" end-us=5990000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=2763+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.99" start-us=5990000 end="0:00:08.69" end-us=8690000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom" span=2852+93+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:10.02" start-us=10020000 end="0:00:13.06" end-us=13060000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom" span=2946+93+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:13.06" start-us=13060000 end="0:00:14.06" end-us=14060000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=3040+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.99" start-us=14990000 end="0:00:16.00" end-us=16000000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=3129+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=15 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:16.00" start-us=16000000 end="0:00:19.03" end-us=19030000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom" span=3218+93+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=16 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:19.03" start-us=19030000 end="0:00:20.03" end-us=20030000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=3312+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=17 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:20.70" start-us=20700000 end="0:00:21.30" end-us=21300000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 1" span=3401+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=18 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.30" start-us=21300000 end="0:00:22.10" end-us=22100000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 2\x5cNLine 1" span=3490+96+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=19 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.10" start-us=22100000 end="0:00:23.07" end-us=23070000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 3\x5cNLine 2\x5cNLine 1" span=3587+104+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=20 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:23.07" start-us=23070000 end="0:00:24.40" end-us=24400000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 2\x5cNLine 1" span=3692+96+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=21 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:24.40" start-us=24400000 end="0:00:25.07" end-us=25070000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 1" span=3789+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=22 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:26.71" start-us=26710000 end="0:00:28.44" end-us=28440000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top 1\x5cNBottom" span=3878+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=23 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:28.44" start-us=28440000 end="0:00:30.41" end-us=30410000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top 2\x5cNBottom" span=3974+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=24 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:31.71" start-us=31710000 end="0:00:33.11" end-us=33110000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom 1" span=4070+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=25 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:33.11" start-us=33110000 end="0:00:35.45" end-us=35450000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom 2" span=4166+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=26 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:36.42" start-us=36420000 end="0:00:36.95" end-us=36950000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word2 Word3\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Word1 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word2 Word3" span=4262+200+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=27 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:36.95" start-us=36950000 end="0:00:37.92" end-us=37920000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Word1 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word2 Word3" span=4463+200+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=28 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:37.92" start-us=37920000 end="0:00:38.35" end-us=38350000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Word1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3" span=4664+200+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=29 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:38.35" start-us=38350000 end="0:00:39.39" end-us=39390000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="no_android_dark_text_hack" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 Word3\x5cNWord1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3" span=4865+173+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=30 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:39.39" start-us=39390000 end="0:00:40.65" end-us=40650000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 Word3\x5cNWord1 Word2 Word3" span=5039+118+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 5120
+﻿[Script Info]
+; Script generated by Golden
+; https://example.invalid
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: YTPlain,Roboto,38,&H01FEFEFE,&HFF000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,25,25,15,1
+Style: YTPlainBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,0,2,25,25,15,1
+Style: YTGlow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,2,0,2,25,25,15,1
+Style: YTGlowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTSoftShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTSoftShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTHardShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTHardShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTBevel,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTBevelBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an7\pos(25.599998,14.4)\b1\3a&H3C&}Top 7\N{\b0}Bottom 7
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an8\pos(640,14.4)\i1\3a&H3C&}Top 8\N{\i0}Bottom 8
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an9\pos(1254.4,14.4)\u1\3a&H3C&}Top 9\N{\u0}Bottom 9
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an4\pos(25.599998,360)\c&H0000F6&\3a&H3C&}Top 4\N{\c&HFEFEFE&}Bottom 4
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an5\pos(640,360)\3c&H0000F6&\3a&H3C&}Top 5\N{\3c&H000000&}Bottom 5
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an6\pos(1254.4,360)\fs30.4\3a&H3C&}Top 6{\fs45.600002}\NTop 6{\fs38}\NBottom 6
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an1\pos(25.599998,705.60004)\3a&H3C&\ytsub}Top 1\N{\ytsur}Bottom 1
+Dialogue: 0,0:00:00.00,0:00:04.02,YTSoftShadowBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&\4c&H828282&}Top 2\N{\rYTPlainBox\3a&H3C&}Bottom 2
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an3\pos(1254.4,705.60004)\fnCourier New\3a&H3C&}Top 3\N{\fnRoboto}Bottom 3
+Dialogue: 0,0:00:04.98,0:00:05.99,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:05.99,0:00:08.69,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom
+Dialogue: 0,0:00:10.02,0:00:13.06,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom
+Dialogue: 0,0:00:13.06,0:00:14.06,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:14.99,0:00:16.00,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:16.00,0:00:19.03,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom
+Dialogue: 0,0:00:19.03,0:00:20.03,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:20.70,0:00:21.30,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 1
+Dialogue: 0,0:00:21.30,0:00:22.10,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 2\NLine 1
+Dialogue: 0,0:00:22.10,0:00:23.07,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 3\NLine 2\NLine 1
+Dialogue: 0,0:00:23.07,0:00:24.40,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 2\NLine 1
+Dialogue: 0,0:00:24.40,0:00:25.07,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 1
+Dialogue: 0,0:00:26.71,0:00:28.44,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top 1\NBottom
+Dialogue: 0,0:00:28.44,0:00:30.41,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top 2\NBottom
+Dialogue: 0,0:00:31.71,0:00:33.11,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom 1
+Dialogue: 0,0:00:33.11,0:00:35.45,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom 2
+Dialogue: 0,0:00:36.42,0:00:36.95,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3\N{\rYTPlainBox\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3
+Dialogue: 0,0:00:36.95,0:00:37.92,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3\N{\rYTPlainBox\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3
+Dialogue: 0,0:00:37.92,0:00:38.35,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3\N{\rYTPlainBox\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3
+Dialogue: 0,0:00:38.35,0:00:39.39,YTPlainBox,,0,0,0,no_android_dark_text_hack,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 Word3\NWord1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3
+Dialogue: 0,0:00:39.39,0:00:40.65,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 Word3\NWord1 Word2 Word3
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 1
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 17953
+document format=ass encoding=utf8-bom source-bytes=5158
+section kind=script-info header="[Script Info]" header-span=3+13+1
+  opaque span=17+42+1
+  opaque span=60+49+1
+  property key="ScriptType" value="v4.00+" span=110+18+1 edited=0 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=198+0+1
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=199+12+1
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding"] span=212+237+1
+  style name="YTBevelBox" fields=[" YTBevelBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1464+113+1 inserted=0 edited=0
+  style name="YTBevel" fields=[" YTBevel","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1356+107+1 inserted=0 edited=0
+  style name="YTHardShadowBox" fields=[" YTHardShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1237+118+1 inserted=0 edited=0
+  style name="YTHardShadow" fields=[" YTHardShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=1124+112+1 inserted=0 edited=0
+  style name="YTSoftShadowBox" fields=[" YTSoftShadowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=1005+118+1 inserted=0 edited=0
+  style name="YTSoftShadow" fields=[" YTSoftShadow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","0","4","2","25","25","15","1"] span=892+112+1 inserted=0 edited=0
+  style name="YTGlowBox" fields=[" YTGlowBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","3","0.01","4","2","25","25","15","1"] span=779+112+1 inserted=0 edited=0
+  style name="YTGlow" fields=[" YTGlow","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H01000000","0","0","0","0","100","100","0","0","1","2","0","2","25","25","15","1"] span=672+106+1 inserted=0 edited=0
+  style name="YTPlainBox" fields=[" YTPlainBox","Roboto","38","&H01FEFEFE","&HFF000000","&H01000000","&H00000000","0","0","0","0","100","100","0","0","3","0.01","0","2","25","25","15","1"] span=558+113+1 inserted=0 edited=0
+  style name=" YTPlain" fields=[" YTPlain","Roboto","77","&H01FEFEFE","&HFF000000","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","0","0","2","25","25","15","1"] span=450+107+1 inserted=0 edited=1
+  opaque span=1578+0+1
+section kind=events header="[Events]" header-span=1579+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=1588+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}{\x5cb1}" span=1668+110+1 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=30 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:39.39" start-us=39390000 end="0:00:40.65" end-us=40650000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 Word3\x5cNWord1 Word2 Word3" span=5039+118+1 edited=0 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=32 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before" span=5039+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=28 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:37.92" start-us=37920000 end="0:00:38.35" end-us=38350000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Word1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3" span=4664+200+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=27 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:36.95" start-us=36950000 end="0:00:37.92" end-us=37920000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 Word2 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word3\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Word1 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word2 Word3{\x5cb1}" span=4463+200+1 edited=1 inserted=0 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=26 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:36.42" start-us=36420000 end="0:00:36.95" end-us=36950000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Word1 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word2 Word3\x5cN{\x5crYTPlainBox\x5c3a&H3C&}Word1 {\x5crYTPlain\x5cc&H000000&\x5c1a&HFF&}Word2 Word3" span=4262+200+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=25 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:33.11" start-us=33110000 end="0:00:35.45" end-us=35450000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom 2" span=4166+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=24 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:31.71" start-us=31710000 end="0:00:33.11" end-us=33110000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom 1" span=4070+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=23 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:28.44" start-us=28440000 end="0:00:30.41" end-us=30410000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top 2\x5cNBottom" span=3974+95+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=21 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:24.40" start-us=24400000 end="0:00:25.07" end-us=25070000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 1" span=3789+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=20 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:23.07" start-us=23070000 end="0:00:24.40" end-us=24400000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 2\x5cNLine 1" span=3692+96+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=19 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:22.10" start-us=22100000 end="0:00:23.07" end-us=23070000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 3\x5cNLine 2\x5cNLine 1" span=3587+104+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=18 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:21.30" start-us=21300000 end="0:00:22.10" end-us=22100000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 2\x5cNLine 1" span=3490+96+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=33 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=3587+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=17 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:20.70" start-us=20700000 end="0:00:21.30" end-us=21300000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Line 1{\x5cb1}" span=3401+88+1 edited=1 inserted=0 translation="" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  line id=16 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:19.03" start-us=19030000 end="0:00:20.03" end-us=20030000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=3312+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.99" start-us=14990000 end="0:00:16.00" end-us=16000000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=3129+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:13.06" start-us=13060000 end="0:00:14.06" end-us=14060000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=3040+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:10.02" start-us=10020000 end="0:00:13.06" end-us=13060000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom{\x5cb1}" span=2946+93+1 edited=1 inserted=0 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.99" start-us=5990000 end="0:00:08.69" end-us=8690000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Top\x5cNBottom" span=2852+93+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:04.98" start-us=4980000 end="0:00:05.99" end-us=5990000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cpos(640,705.60004)\x5c3a&H3C&}Bottom" span=2763+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can3\x5cpos(1254.4,705.60004)\x5cfnCourier New\x5c3a&H3C&}Top 3\x5cN{\x5cfnRoboto}Bottom 3" span=2633+129+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can1\x5cpos(25.599998,705.60004)\x5c3a&H3C&\x5cytsub}Top 1\x5cN{\x5cytsur}Bottom 1{\x5cb1}" span=2374+121+1 edited=1 inserted=0 translation="" unconfirmed=0 change=8 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can6\x5cpos(1254.4,360)\x5cfs30.4\x5c3a&H3C&}Top 6{\x5cfs45.600002}\x5cNTop 6{\x5cfs38}\x5cNBottom 6" span=2240+133+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can5\x5cpos(640,360)\x5c3c&H0000F6&\x5c3a&H3C&}Top 5\x5cN{\x5c3c&H000000&}Bottom 5" span=2118+121+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:00.00" start-us=61230000 end="0:00:04.02" end-us=4020000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="{\x5can8\x5cpos(640,14.4)\x5ci1\x5c3a&H3C&}Top 8\x5cN{\x5ci0}Bottom 8" span=1779+104+1 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=9 generated-from=0 extradata-ids=[] extra=[]
+  line id=31 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=1779+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=10 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:04.02" end-us=4020000 style="YTPlainBox" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5can4\x5cpos(25.599998,360)\x5cc&H0000F6&\x5c3a&H3C&}Top 4\x5cN{\x5cc&HFEFEFE&}Bottom 4{\x5cb1}" span=1992+125+1 edited=1 inserted=0 translation="" unconfirmed=0 change=11 generated-from=0 extradata-ids=[] extra=[]
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 5068
+﻿[Script Info]
+; Script generated by YTSubConverter 1.0.0
+; https://github.com/arcusmaximus/YTSubConverter/
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: YTBevelBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTBevel,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTHardShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTHardShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTSoftShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTSoftShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTGlowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTGlow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,2,0,2,25,25,15,1
+Style: YTPlainBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,0,2,25,25,15,1
+Style:  YTPlain,Roboto,77,&H01FEFEFE,&HFF000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,25,25,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,Golden édit {\i1}one{\i0}{\b1}
+Dialogue: 0,0:00:39.39,0:00:40.65,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 Word3\NWord1 Word2 Word3
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:37.92,0:00:38.35,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3\N{\rYTPlainBox\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3
+Dialogue: 0,0:00:36.95,0:00:37.92,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3\N{\rYTPlainBox\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3{\b1}
+Dialogue: 0,0:00:36.42,0:00:36.95,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3\N{\rYTPlainBox\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3
+Dialogue: 0,0:00:33.11,0:00:35.45,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom 2
+Dialogue: 0,0:00:31.71,0:00:33.11,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom 1
+Dialogue: 0,0:00:28.44,0:00:30.41,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top 2\NBottom
+Dialogue: 0,0:00:24.40,0:00:25.07,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 1
+Dialogue: 0,0:00:23.07,0:00:24.40,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 2\NLine 1
+Dialogue: 0,0:00:22.10,0:00:23.07,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 3\NLine 2\NLine 1
+Dialogue: 0,0:00:21.30,0:00:22.10,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 2\NLine 1
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:20.70,0:00:21.30,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 1{\b1}
+Dialogue: 0,0:00:19.03,0:00:20.03,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:14.99,0:00:16.00,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:13.06,0:00:14.06,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:10.02,0:00:13.06,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom{\b1}
+Dialogue: 0,0:00:05.99,0:00:08.69,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom
+Dialogue: 0,0:00:04.98,0:00:05.99,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an3\pos(1254.4,705.60004)\fnCourier New\3a&H3C&}Top 3\N{\fnRoboto}Bottom 3
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an1\pos(25.599998,705.60004)\3a&H3C&\ytsub}Top 1\N{\ytsur}Bottom 1{\b1}
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an6\pos(1254.4,360)\fs30.4\3a&H3C&}Top 6{\fs45.600002}\NTop 6{\fs38}\NBottom 6
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an5\pos(640,360)\3c&H0000F6&\3a&H3C&}Top 5\N{\3c&H000000&}Bottom 5
+Comment: 3,0:01:01.23,0:00:04.02,Golden,Gate kept,12,0,0,Banner;10,{\an8\pos(640,14.4)\i1\3a&H3C&}Top 8\N{\i0}Bottom 8
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an4\pos(25.599998,360)\c&H0000F6&\3a&H3C&}Top 4\N{\c&HFEFEFE&}Bottom 4{\b1}
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 4746
+﻿[Script Info]
+; Script generated by YTSubConverter 1.0.0
+; https://github.com/arcusmaximus/YTSubConverter/
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: YTBevelBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTBevel,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTHardShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTHardShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTSoftShadowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTSoftShadow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,0,4,2,25,25,15,1
+Style: YTGlowBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,3,0.01,4,2,25,25,15,1
+Style: YTGlow,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H01000000,0,0,0,0,100,100,0,0,1,2,0,2,25,25,15,1
+Style: YTPlainBox,Roboto,38,&H01FEFEFE,&HFF000000,&H01000000,&H00000000,0,0,0,0,100,100,0,0,3,0.01,0,2,25,25,15,1
+Style:  YTPlain,Roboto,77,&H01FEFEFE,&HFF000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,25,25,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,Golden édit {\i1}one{\i0}{\b1}
+Dialogue: 0,0:00:39.39,0:00:40.65,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 Word3\NWord1 Word2 Word3
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:37.92,0:00:38.35,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3\N{\rYTPlainBox\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3
+Dialogue: 0,0:00:36.95,0:00:37.92,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 Word2 {\rYTPlain\c&H000000&\1a&HFF&}Word3\N{\rYTPlainBox\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3{\b1}
+Dialogue: 0,0:00:36.42,0:00:36.95,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3\N{\rYTPlainBox\3a&H3C&}Word1 {\rYTPlain\c&H000000&\1a&HFF&}Word2 Word3
+Dialogue: 0,0:00:33.11,0:00:35.45,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom 2
+Dialogue: 0,0:00:31.71,0:00:33.11,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom 1
+Dialogue: 0,0:00:28.44,0:00:30.41,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top 2\NBottom
+Dialogue: 0,0:00:24.40,0:00:25.07,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 1
+Dialogue: 0,0:00:23.07,0:00:24.40,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 2\NLine 1
+Dialogue: 0,0:00:22.10,0:00:23.07,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 3\NLine 2\NLine 1
+Dialogue: 0,0:00:21.30,0:00:22.10,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 2\NLine 1
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:20.70,0:00:21.30,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Line 1{\b1}
+Dialogue: 0,0:00:19.03,0:00:20.03,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:14.99,0:00:16.00,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:13.06,0:00:14.06,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:10.02,0:00:13.06,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom{\b1}
+Dialogue: 0,0:00:05.99,0:00:08.69,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Top\NBottom
+Dialogue: 0,0:00:04.98,0:00:05.99,YTPlainBox,,0,0,0,,{\pos(640,705.60004)\3a&H3C&}Bottom
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an3\pos(1254.4,705.60004)\fnCourier New\3a&H3C&}Top 3\N{\fnRoboto}Bottom 3
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an1\pos(25.599998,705.60004)\3a&H3C&\ytsub}Top 1\N{\ytsur}Bottom 1{\b1}
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an6\pos(1254.4,360)\fs30.4\3a&H3C&}Top 6{\fs45.600002}\NTop 6{\fs38}\NBottom 6
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an5\pos(640,360)\3c&H0000F6&\3a&H3C&}Top 5\N{\3c&H000000&}Bottom 5
+Comment: 3,0:01:01.23,0:00:04.02,Golden,Gate kept,12,0,0,Banner;10,{\an8\pos(640,14.4)\i1\3a&H3C&}Top 8\N{\i0}Bottom 8
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:00.00,0:00:04.02,YTPlainBox,,0,0,0,,{\an4\pos(25.599998,360)\c&H0000F6&\3a&H3C&}Top 4\N{\c&HFEFEFE&}Bottom 4{\b1}
+

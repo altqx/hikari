@@ -2,7 +2,9 @@
 
 #include "hikari/application/edit_session.h"
 #include "hikari/backends/process_metrics.h"
+#include "hikari/core/ass_attachments.h"
 #include "hikari/core/ass_load.h"
+#include "hikari/core/ass_save.h"
 #include "hikari/core/frame_timeline.h"
 
 #include <cstdio>
@@ -19,34 +21,121 @@ namespace {
 
 constexpr std::size_t kCommitsBeforeNewHistory = 50;
 
-std::vector<std::byte> generateScript(int lines)
+struct ScriptShape {
+    bool tlMode = false;
+    std::size_t fontBytes = 0;
+};
+
+std::vector<std::byte> generateScript(int lines, ScriptShape shape = {})
 {
-    std::string s = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
-                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    std::string s = "[Script Info]\nScriptType: v4.00+\n";
+    if (shape.tlMode)
+        s += "TLMode: Yes\nTLMode Style: TLMode Original\n";
+    s += "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
     char buf[256];
     for (int i = 0; i < lines; ++i) {
         const int ms = i * 1000;
+        const int start[] = {ms / 3600000, ms / 60000 % 60, ms / 1000 % 60};
+        const int end[] = {(ms + 900) / 3600000, (ms + 900) / 60000 % 60, (ms + 900) / 1000 % 60};
+        if (shape.tlMode) {
+            std::snprintf(buf, sizeof buf,
+                          "Comment: 0,%d:%02d:%02d.00,%d:%02d:%02d.90,TLMode Original,,0,0,0,,Original %d\n", start[0],
+                          start[1], start[2], end[0], end[1], end[2], i);
+            s += buf;
+        }
         std::snprintf(buf, sizeof buf,
-                      "Dialogue: 0,%d:%02d:%02d.%02d,%d:%02d:%02d.%02d,Default,,0,0,0,,{\\i1}Line %d{\\i0} with some "
+                      "Dialogue: 0,%d:%02d:%02d.00,%d:%02d:%02d.90,Default,,0,0,0,,{\\i1}Line %d{\\i0} with some "
                       "text\n",
-                      ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, 0, (ms + 900) / 3600000, (ms + 900) / 60000 % 60,
-                      (ms + 900) / 1000 % 60, 90, i);
+                      start[0], start[1], start[2], end[0], end[1], end[2], i);
         s += buf;
+    }
+    if (shape.fontBytes > 0) {
+        std::vector<std::byte> font(shape.fontBytes);
+        for (std::size_t i = 0; i < font.size(); ++i)
+            font[i] = static_cast<std::byte>(i * 2654435761u >> 24);
+        s += "\n[Fonts]\nfontname: generated_0.ttf\n";
+        for (const std::u8string &line : core::encodeAssAttachment(font))
+            (s += std::string(line.begin(), line.end())) += '\n';
     }
     std::vector<std::byte> out(s.size());
     std::memcpy(out.data(), s.data(), s.size());
     return out;
 }
 
+class Commits {
+public:
+    explicit Commits(const core::Document &document) : m_document(document)
+    {
+        for (const auto *line : document.lines())
+            m_spread.push_back(line->id);
+    }
+
+    void commitOne(application::EditSession &session)
+    {
+        const core::LineId line = m_spread[m_edits * 7'919 % m_spread.size()];
+        const std::string number = std::to_string(m_edits++);
+        const std::u8string text = u8"Edit " + std::u8string(number.begin(), number.end());
+        if (!session.editDraftText(line, text) || !session.commitDraft())
+            std::abort();
+    }
+
+    perf::BenchmarkResult timeCommits(std::string name, std::size_t commitsPerSession)
+    {
+        std::optional<application::EditSession> session;
+        std::size_t sinceReset = commitsPerSession;
+        return perf::run({std::move(name), 5, 200, perf::kWarmWarmup,
+                          [&] {
+                              commitOne(*session);
+                              ++sinceReset;
+                          },
+                          [&] {
+                              if (sinceReset >= commitsPerSession) {
+                                  session.emplace(m_document);
+                                  sinceReset = 0;
+                              }
+                          }});
+    }
+
+    perf::BenchmarkResult residentHistory(std::string name, std::size_t commits)
+    {
+        const auto residentMiB = [] {
+            return static_cast<double>(backends::processMemory(backends::currentProcessId()).residentBytes) / 1048576.0;
+        };
+        perf::BenchmarkResult history{std::move(name), std::chrono::milliseconds(0), {}, 0, {}};
+        const double before = residentMiB();
+        std::optional<application::EditSession> session(std::in_place, m_document);
+        for (std::size_t step = 1; step <= commits; ++step) {
+            commitOne(*session);
+            if (step == 20 || step == 100 || step == commits)
+                history.observations["residentMiBAfter" + std::to_string(step) + "Commits"] = residentMiB() - before;
+        }
+        return history;
+    }
+
+private:
+    const core::Document &m_document;
+    std::vector<core::LineId> m_spread;
+    std::size_t m_edits = 0;
+};
+
 }
 
 int main(int argc, char **argv)
 {
     std::size_t historyCommits = 100;
-    if (argc == 5 && std::string_view(argv[3]) == "--history-commits")
-        historyCommits = std::stoul(argv[4]);
-    else if (argc != 3) {
-        std::cerr << "usage: hikari_core_perf <report.json> <reference-hosts.json> [--history-commits N]\n";
+    std::size_t fontHistoryCommits = 20;
+    bool usable = argc >= 3 && argc % 2 == 1;
+    for (int i = 3; usable && i + 1 < argc; i += 2) {
+        if (std::string_view(argv[i]) == "--history-commits")
+            historyCommits = std::stoul(argv[i + 1]);
+        else if (std::string_view(argv[i]) == "--font-history-commits")
+            fontHistoryCommits = std::stoul(argv[i + 1]);
+        else
+            usable = false;
+    }
+    if (!usable) {
+        std::cerr << "usage: hikari_core_perf <report.json> <reference-hosts.json> [--history-commits N]"
+                     " [--font-history-commits N]\n";
         return 2;
     }
     const auto script = generateScript(50'000);
@@ -59,31 +148,19 @@ int main(int argc, char **argv)
     }}));
 
     const core::Document document = core::loadAss(script).document;
-    std::vector<core::LineId> spread;
-    for (const auto *line : document.lines())
-        spread.push_back(line->id);
-    std::size_t edits = 0;
-    const auto commitOne = [&](application::EditSession &session) {
-        const core::LineId line = spread[edits * 7'919 % spread.size()];
-        const std::string number = std::to_string(edits++);
-        const std::u8string text = u8"Edit " + std::u8string(number.begin(), number.end());
-        if (!session.editDraftText(line, text) || !session.commitDraft())
+    Commits commits(document);
+    results.push_back(commits.timeCommits("core.edit_session.commit.50k", kCommitsBeforeNewHistory));
+
+    results.push_back(perf::run({"core.ass_save.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
+        if (core::encodeAss(document).size() != script.size())
             std::abort();
-    };
+    }}));
     {
-        std::optional<application::EditSession> session;
-        std::size_t sinceReset = kCommitsBeforeNewHistory;
-        results.push_back(perf::run({"core.edit_session.commit.50k", 5, 200, perf::kWarmWarmup,
-                                     [&] {
-                                         commitOne(*session);
-                                         ++sinceReset;
-                                     },
-                                     [&] {
-                                         if (sinceReset >= kCommitsBeforeNewHistory) {
-                                             session.emplace(document);
-                                             sinceReset = 0;
-                                         }
-                                     }}));
+        const core::Document tlMode = core::loadAss(generateScript(50'000, {.tlMode = true})).document;
+        results.push_back(perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
+            if (core::encodeAss(tlMode, {.renderer = true}).empty())
+                std::abort();
+        }}));
     }
 
     const auto timeline = core::FrameTimeline::constantRate(*core::FrameRate::make(24000, 1001), core::DocumentTime(0));
@@ -97,20 +174,13 @@ int main(int argc, char **argv)
         }
     }}));
 
+    results.push_back(commits.residentHistory("core.edit_session.history.50k", historyCommits));
     {
-        const auto residentMiB = [] {
-            return static_cast<double>(backends::processMemory(backends::currentProcessId()).residentBytes) / 1048576.0;
-        };
-        perf::BenchmarkResult history{"core.edit_session.history.50k", std::chrono::milliseconds(0), {}, 0, {}};
-        const double before = residentMiB();
-        std::optional<application::EditSession> session(std::in_place, document);
-        for (std::size_t step = 1; step <= historyCommits; ++step) {
-            commitOne(*session);
-            if (step == 100 || step == historyCommits)
-                history.observations["residentMiBAfter" + std::to_string(step) + "Commits"] = residentMiB() - before;
-        }
-        session.reset();
-        results.push_back(std::move(history));
+        const core::Document withFonts =
+            core::loadAss(generateScript(50'000, {.fontBytes = 5 * 1024 * 1024})).document;
+        Commits fontCommits(withFonts);
+        results.push_back(fontCommits.timeCommits("core.edit_session.commit.50k_fonts", 10));
+        results.push_back(fontCommits.residentHistory("core.edit_session.history.50k_fonts", fontHistoryCommits));
     }
 
     const auto host = perf::currentHost();

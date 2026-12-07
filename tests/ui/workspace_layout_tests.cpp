@@ -57,6 +57,7 @@ class WorkspaceLayoutTest : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         QVERIFY(QTest::qWaitForWindowExposed(window));
         // On a real platform's render thread the first frame comes after the window is exposed.
@@ -387,6 +388,7 @@ private slots:
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         QVERIFY(!engine->rootObjects().first()->property("arrangementSettled").toBool());
         QVERIFY(!application->workspaceLayout().save());
         QVERIFY(f.open(QIODevice::ReadOnly));

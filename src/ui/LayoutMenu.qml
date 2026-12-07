@@ -16,11 +16,13 @@ ShellMenu {
     signal saveRequested()
     signal resetRequested()
     signal manageRequested()
-    function indexOf(item) {
-        for (let i = 0; i < count; ++i)
-            if (itemAt(i) === item)
-                return i
-        return -1
+    function placeLayoutRow(row) {
+        let at = 0
+        while (at < count && itemAt(at) !== actionsSeparator)
+            ++at
+        while (at > 0 && itemAt(at - 1).layoutOrder > row.layoutOrder)
+            --at
+        insertItem(at, row)
     }
 
     readonly property var presetTexts: [QT_TRANSLATE_NOOP("HikariSub.Workspace", "Editing"),
@@ -31,6 +33,8 @@ ShellMenu {
         delegate: MenuRadioItem {
             id: presetItem
             required property string modelData
+            required property int index
+            readonly property int layoutOrder: index
             objectName: layoutMenu.prefix + "Preset" + modelData
             text: qsTranslate("HikariSub.Workspace", modelData)
             checked: layoutMenu.layouts.layout.length === 0 && layoutMenu.layouts.preset === modelData
@@ -40,20 +44,15 @@ ShellMenu {
                 layoutMenu.presetChosen(modelData)
             }
         }
-        onObjectAdded: (index, object) => layoutMenu.insertItem(index, object)
+        onObjectAdded: (index, object) => layoutMenu.placeLayoutRow(object)
         onObjectRemoved: (index, object) => layoutMenu.removeItem(object)
-    }
-    MenuSeparator {
-        id: savedSeparator
-        objectName: layoutMenu.prefix + "SavedSeparator"
-        visible: layoutMenu.layouts.savedLayouts.length > 0
-        height: visible ? implicitHeight : 0
     }
     Instantiator {
         model: layoutMenu.layouts.savedLayouts
         delegate: MenuRadioItem {
             required property var modelData
             required property int index
+            readonly property int layoutOrder: layoutMenu.presets.length + index
             readonly property bool fromPlugin: modelData.tier === "plugin"
             objectName: layoutMenu.prefix + "Saved" + index
             text: modelData.name
@@ -67,10 +66,13 @@ ShellMenu {
                 layoutMenu.savedLayoutChosen(modelData.name)
             }
         }
-        onObjectAdded: (index, object) => layoutMenu.insertItem(layoutMenu.indexOf(savedSeparator) + 1 + index, object)
+        onObjectAdded: (index, object) => layoutMenu.placeLayoutRow(object)
         onObjectRemoved: (index, object) => layoutMenu.removeItem(object)
     }
-    MenuSeparator {}
+    MenuSeparator {
+        id: actionsSeparator
+        objectName: layoutMenu.prefix + "ActionsSeparator"
+    }
     ShellMenuItem {
         objectName: layoutMenu.prefix + "SaveAs"
         iconRole: "layout-save"
