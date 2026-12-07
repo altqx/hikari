@@ -391,13 +391,17 @@ private slots:
     {
         start();
         QTRY_VERIFY(window->property("arrangementSettled").toBool());
-        const auto body = [&](const char *panel) {
-            auto *item = window->findChild<QQuickItem *>(QLatin1StringView(panel));
-            return item ? item->property("bodyItem").value<QQuickItem *>() : nullptr;
+        const QJSValue panels = window->property("panels").value<QJSValue>();
+        const auto panel = [&](const char *name) -> QObject * {
+            for (quint32 i = 0, n = panels.property(QStringLiteral("length")).toUInt(); i < n; ++i)
+                if (QObject *found = panels.property(i).toQObject(); found && found->objectName() == QLatin1StringView(name))
+                    return found;
+            return nullptr;
         };
+        const auto body = [&](const char *name) { return panel(name)->property("bodyItem").value<QQuickItem *>(); };
         for (const char *closed : {"historyPanel", "searchPanel", "automationPanel", "spellPanel", "qcNotesPanel", "logPanel",
-                                   "nodeGraphPanel", "templatePanel", "timingPanel", "postprocessorPanel"})
-            QVERIFY2(!body(closed), closed);
+                                   "nodeGraphPanelHost", "templatePanel", "timingPanel", "postprocessorPanel"})
+            QVERIFY2(panel(closed) && !body(closed), closed);
         QVERIFY(!window->findChild<QObject *>(QStringLiteral("historyTool")));
 
         QVERIFY(QMetaObject::invokeMethod(window, "showPanel", Q_ARG(QVariant, QVariant::fromValue(window->findChild<QObject *>(QStringLiteral("historyDock"))))));

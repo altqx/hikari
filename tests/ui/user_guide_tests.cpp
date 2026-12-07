@@ -245,7 +245,7 @@ private slots:
     void f1InTheGrammarModeOpensItsPage()
     {
         run(QStringLiteral("showPanel(spellDock); focusPanel(spellPanel, Qt.OtherFocusReason)"));
-        auto *tool = qvariant_cast<QObject *>(run(QStringLiteral("spellTool")));
+        auto *tool = qvariant_cast<QObject *>(run(QStringLiteral("spellPanel.bodyItem")));
         QVERIFY(tool);
         QVERIFY(QMetaObject::invokeMethod(tool, "setMode", Q_ARG(QVariant, QStringLiteral("grammar"))));
         auto *panel = qvariant_cast<QQuickItem *>(run(QStringLiteral("spellPanel")));
