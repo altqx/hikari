@@ -22903,9 +22903,13 @@ private slots:
         QVERIFY(dialog->property("visible").toBool());
         QVERIFY(!settings.contains("grid.loadSortedSubs"));
         QVERIFY(!settings.contains("autosave.maxFiles"));
-        QCOMPARE(settings.text("program.language"), QStringLiteral("en"));
-        QCOMPARE(settings.integer("program.tabTextMaxChars"), 40);
-        QCOMPARE(settings.integer("video.zoomPercent"), 200);
+        QVERIFY(!settings.contains("program.language"));
+        QVERIFY(!settings.contains("program.tabTextMaxChars"));
+        QVERIFY(!settings.contains("video.zoomPercent"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "put", Q_ARG(QVariant, QStringLiteral("program.fontSize")),
+                                          Q_ARG(QVariant, 13)));
+        QCOMPARE(settings.integer("program.fontSize"), 13);
+        QVERIFY(!settings.contains("program.font"));
         QVERIFY(QMetaObject::invokeMethod(dialog, "put", Q_ARG(QVariant, QStringLiteral("autosave.maxFiles")),
                                           Q_ARG(QVariant, 1)));
         QVERIFY(QMetaObject::invokeMethod(dialog, "put", Q_ARG(QVariant, QStringLiteral("fonts.externalDirectory")),
