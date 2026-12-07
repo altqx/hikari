@@ -61,6 +61,58 @@ private slots:
         QCOMPARE(store().text("appearance.aiSideBar"), QStringLiteral("start"));
     }
 
+    void checkSpellingFollowsARowResetResetAllAndAnOutsideWrite()
+    {
+        const QString file = home->filePath(QStringLiteral("brace.ass"));
+        QFile ass(file);
+        QVERIFY(ass.open(QIODevice::WriteOnly));
+        ass.write("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                  "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi {there\n");
+        ass.close();
+        QVERIFY(application->openFile(file));
+        QTRY_VERIFY(!application->editorSpellingMarks(0).isEmpty());
+        application->setSpellingOn(false);
+        QVERIFY(application->editorSpellingMarks(0).isEmpty());
+        store().reset(QStringLiteral("editor.spellchecker"));
+        QVERIFY(!application->editorSpellingMarks(0).isEmpty());
+        store().set("editor.spellchecker", false);
+        QVERIFY(application->editorSpellingMarks(0).isEmpty());
+        application->applySettings({}, true);
+        QVERIFY(!application->editorSpellingMarks(0).isEmpty());
+    }
+
+    void spellingSideEffectsFollowEveryWritePath()
+    {
+        QSignalSpy spelling(application.get(), &app::Application::spellingChanged);
+        QSignalSpy restarted(application.get(), &app::Application::spellCheckerRestarted);
+        store().set("editor.suggestionsOnDoubleClick", true);
+        QCOMPARE(spelling.count(), 1);
+        store().reset(QStringLiteral("editor.suggestionsOnDoubleClick"));
+        QCOMPARE(spelling.count(), 2);
+        store().set("editor.dictionaryLanguage", QStringLiteral("pl_PL"));
+        QCOMPARE(restarted.count(), 1);
+        QVERIFY(spelling.count() > 2);
+        store().reset(QStringLiteral("editor.dictionaryLanguage"));
+        QCOMPARE(restarted.count(), 2);
+    }
+
+    void aFontChangeRebuildsOpenDialogsOnEveryWritePath()
+    {
+        QSignalSpy destroyed(application.get(), &app::Application::selectLinesDestroyed);
+        application->openSelectLines();
+        store().set("program.fontSize", 14);
+        QCOMPARE(destroyed.count(), 1);
+        application->openSelectLines();
+        store().reset(QStringLiteral("program.fontSize"));
+        QCOMPARE(destroyed.count(), 2);
+        application->openSelectLines();
+        application->applySettings({{QStringLiteral("program.font"), QStringLiteral("Noto Serif")},
+                                    {QStringLiteral("program.fontSize"), 15}});
+        QCOMPARE(store().integer("program.fontSize"), 15);
+        QCOMPARE(destroyed.count(), 3);
+    }
+
     void recentTimecodesAreKeptForTheNextStart()
     {
         const QString timecodes = home->filePath(QStringLiteral("times.txt"));
