@@ -35,7 +35,7 @@ Frame bgraFrame(int width, int height)
 // What the host does with one frame: encode on the helper side, then pipe-sized reads into the decoder.
 void transfer(const Frame &frame)
 {
-    const auto bytes = backends::helper::encode(frame);
+    const auto bytes = *backends::helper::encode(frame);
     Decoder decoder;
     std::size_t taken = 0;
     for (std::size_t done = 0; done < bytes.size(); done += kRead) {
@@ -51,7 +51,7 @@ void transfer(const Frame &frame)
 perf::BenchmarkResult batchBuffer()
 {
     constexpr int kFrames = 500;
-    const auto one = backends::helper::encode(bgraFrame(128, 128));
+    const auto one = *backends::helper::encode(bgraFrame(128, 128));
     std::vector<std::byte> stream;
     for (int i = 0; i < kFrames; ++i)
         stream.insert(stream.end(), one.begin(), one.end());

@@ -308,7 +308,7 @@ TEST_F(HelperHostTest, DiagnosticsKeepOnlyTheNewestBytes)
 
 TEST(HelperProtocol, DecoderHandlesSplitAndMalformedInput)
 {
-    const auto bytes = encode(Frame{Kind::Reply, 7, 1, 2, 3, bytesOf("payload")});
+    const auto bytes = *encode(Frame{Kind::Reply, 7, 1, 2, 3, bytesOf("payload")});
     Decoder d;
     d.feed(bytes.data(), 5);
     EXPECT_FALSE(d.next());
