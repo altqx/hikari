@@ -41,7 +41,7 @@ fn time_text(time: DocumentTime) -> String {
 
 /// One event line without its terminator, from `v` (the Line's fields, possibly swapped). `text_prefix` goes before
 /// the text, such as an extradata block.
-pub fn ass_line_text<L: LineFields>(
+pub fn ass_line_text<L: LineFields + Clone>(
     line: &L,
     v: &LineView<'_>,
     text_prefix: &[u8],
@@ -86,22 +86,14 @@ pub fn ass_line_text<L: LineFields>(
     out.extend_from_slice(v.text);
 }
 
-fn record_span<L: LineFields>(record: &Record<L>) -> SourceSpan {
+fn record_span<L: LineFields + Clone>(record: &Record<L>) -> SourceSpan {
     match record {
-        Record::Line(line) => line.view().span,
+        Record::Line(line) => line.span(),
         Record::Style(r) => r.span,
         Record::Property(r) => r.span,
         Record::Format(r) => r.span,
         Record::Opaque(r) => r.span,
     }
-}
-
-/// A section with an unknown, bracketed header of printable non-lowercase characters continues the attachment data
-/// before it, as libass reads uuencoded lines that start with '['.
-pub fn continues_attachment<L>(section: &Section<L>) -> bool {
-    section.kind == SectionKind::Unknown
-        && section.header.first() == Some(&b'[')
-        && section.header.iter().all(|&c| (33..=96).contains(&c))
 }
 
 fn source_newline(source: &[u8]) -> &'static [u8] {
@@ -137,7 +129,7 @@ impl Newlines {
     }
 }
 
-struct Writer<'a, L> {
+struct Writer<'a, L: Clone> {
     document: &'a DocumentParts<L>,
     options: SaveOptions,
     out: Vec<u8>,
@@ -146,7 +138,7 @@ struct Writer<'a, L> {
     newlines: Newlines,
 }
 
-impl<L: LineFields> Writer<'_, L> {
+impl<L: LineFields + Clone> Writer<'_, L> {
     fn sink(&mut self) -> &mut Vec<u8> {
         if self.to_held {
             &mut self.held
@@ -223,7 +215,10 @@ impl Tl<'_> {
 
 /// Every record whose source span is still valid is copied byte for byte, terminator included. An edited Line is
 /// regenerated and keeps its terminator. An unchanged Document encodes to exactly its input.
-pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptions) -> Vec<u8> {
+pub fn encode_ass<L: LineFields + Clone>(
+    document: &DocumentParts<L>,
+    options: SaveOptions,
+) -> Vec<u8> {
     let tl = Tl {
         mode: document.script_info(b"TLMode").unwrap_or_default(),
         style: document.script_info(b"TLMode Style").unwrap_or_default(),
@@ -266,15 +261,17 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
         sections[i]
             .records
             .iter()
-            .rposition(|r| record_span(r).length > 0)
-            .map(|r| (i, r))
+            .enumerate()
+            .filter(|(_, r)| record_span(r).length > 0)
+            .last()
+            .map(|(r, _)| (i, r))
     });
     let before_embedded = sections
         .iter()
         .rposition(|s| {
             s.kind != SectionKind::Fonts
                 && s.kind != SectionKind::Graphics
-                && !continues_attachment(s)
+                && !s.continues_attachment()
         })
         .map_or(Some(0), |i| Some(i + 1))
         .filter(|i| *i < sections.len());
@@ -304,7 +301,7 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
         if Some(section_index) == before_embedded {
             write_new_extradata_section(&mut w);
         }
-        fonts = section.kind == SectionKind::Fonts || (fonts && continues_attachment(section));
+        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
         if options.renderer && fonts {
             continue;
         }
@@ -385,7 +382,7 @@ pub fn encode_ass<L: LineFields>(document: &DocumentParts<L>, options: SaveOptio
     w.out
 }
 
-fn write_header<L: LineFields>(w: &mut Writer<'_, L>, section: &Section<L>, added: bool) {
+fn write_header<L: LineFields + Clone>(w: &mut Writer<'_, L>, section: &Section<L>, added: bool) {
     if let Some(header_span) = &section.header_span {
         w.copy(
             header_span.offset,
@@ -432,7 +429,7 @@ enum Finish {
     Full,
 }
 
-fn write_record<L: LineFields>(
+fn write_record<L: LineFields + Clone>(
     w: &mut Writer<'_, L>,
     tl: &Tl<'_>,
     section: &Section<L>,
@@ -441,6 +438,11 @@ fn write_record<L: LineFields>(
 ) -> Finish {
     let options = w.options;
     let span = record_span(record);
+    if matches!(record, Record::Line(line) if line.is_plain()) {
+        w.newlines.see(&span);
+        w.copy(span.offset, span.length + span.terminator_length);
+        return Finish::Full;
+    }
     let generated: Option<Vec<u8>> = match record {
         Record::Property(p) if p.inserted || p.edited => {
             let separator: &[u8] = if section.kind == SectionKind::Hikari {

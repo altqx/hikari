@@ -105,6 +105,8 @@ pub struct LineView<'a> {
     pub translation: &'a [u8],
     pub unconfirmed: bool,
     pub extradata_ids: &'a [u32],
+    pub start_frame: Option<i64>,
+    pub end_frame: Option<i64>,
 }
 
 /// Read access to a Line payload, so one writer serves the Rust [`Line`] and the C++ `LineRecord`.
@@ -114,6 +116,27 @@ pub trait LineFields {
     fn outer_groups(&self) -> impl Iterator<Item = GroupMarker>;
     /// The `[Aegisub Extradata]` values the Line carries, as (key, value), in order.
     fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])>;
+
+    fn id(&self) -> LineId {
+        self.view().id
+    }
+
+    fn span(&self) -> SourceSpan {
+        self.view().span
+    }
+
+    /// Neither edited nor inserted, with no TLMode original, translation or Unconfirmed mark and no extradata: every
+    /// save copies its source bytes as they are.
+    fn is_plain(&self) -> bool {
+        let v = self.view();
+        !v.edited
+            && !v.inserted
+            && v.original_span.is_none()
+            && v.translation.is_empty()
+            && !v.unconfirmed
+            && v.extradata_ids.is_empty()
+            && self.extra().next().is_none()
+    }
 }
 
 impl LineFields for Line {
@@ -141,6 +164,8 @@ impl LineFields for Line {
             translation: &self.translation,
             unconfirmed: self.unconfirmed,
             extradata_ids: &self.extradata_ids,
+            start_frame: self.start_frame,
+            end_frame: self.end_frame,
         }
     }
 
@@ -153,4 +178,29 @@ impl LineFields for Line {
             .iter()
             .map(|e| (e.key.as_slice(), e.value.as_slice()))
     }
+}
+
+/// The fields a user edits and the editor's markers are equal: what makes an undo step count a Line as changed.
+pub fn same_line<L: LineFields>(a: &L, b: &L) -> bool {
+    let (x, y) = (a.view(), b.view());
+    x.text == y.text
+        && x.translation == y.translation
+        && x.start == y.start
+        && x.end == y.end
+        && x.margin_left == y.margin_left
+        && x.margin_right == y.margin_right
+        && x.margin_vertical == y.margin_vertical
+        && x.comment == y.comment
+        && x.layer == y.layer
+        && x.style == y.style
+        && x.actor == y.actor
+        && x.effect == y.effect
+        && x.start_frame == y.start_frame
+        && x.end_frame == y.end_frame
+        && a.extra().eq(b.extra())
+        && x.bookmark == y.bookmark
+        && x.visibility == y.visibility
+        && x.group == y.group
+        && a.outer_groups().eq(b.outer_groups())
+        && x.unconfirmed == y.unconfirmed
 }

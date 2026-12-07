@@ -72,7 +72,7 @@ TEST(AssLoad, EveryFixtureByteIsCoveredExactlyOnce)
                              "tlmode-pairs.ass"}) {
         const auto input = fixtureBytes(name);
         const auto result = loadAss(input);
-        EXPECT_EQ(result.document.source().bytes, input) << name;
+        EXPECT_TRUE(std::ranges::equal(result.document.source().bytes, input)) << name;
         EXPECT_EQ(reassemble(result.document), input) << name;
     }
 }
