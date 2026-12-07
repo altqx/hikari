@@ -162,7 +162,7 @@ Each step is one PR, fail-first where it fixes behaviour, with the three helper 
   - C libraries sit behind a C seam, and Rust never reads a foreign struct field.
   - A Rust program is a C++ `main` plus `hikari_app_rs`, never a cargo-built binary.
 
-  Once this note is accepted, RF suggests adding both to ADR 0038's Rust rules, beside the one-staticlib rule. The media specifics stay in this proposal. Whether they also become ADR 0039 is the coordinator's call.
+  Once this note is accepted, these two rules become an amendment to ADR 0038's Rust rules, beside the one-staticlib rule. The media helper's own decisions become ADR 0039: the crate split, the `MediaBackend` seam, the C layer in the bridge folder, the C++ as oracle and the step plan (coordinator, 2026-12-08).
 
 ## Open points
 
