@@ -172,9 +172,8 @@ int QcNotesController::lineStart() const
     const auto active = session ? session->selection().active : std::nullopt;
     if (!active)
         return -1;
-    for (const auto *line : session->document().lines())
-        if (line->id == *active)
-            return int(line->start.value.microseconds() / 1000);
+    if (const auto *line = session->document().line(*active))
+        return int(line->start.value.microseconds() / 1000);
     return -1;
 }
 

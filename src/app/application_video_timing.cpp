@@ -11,9 +11,8 @@ namespace {
 
 std::optional<core::LineRecord> committedLine(const application::EditSession &session, core::LineId id)
 {
-    for (const auto *line : session.document().lines())
-        if (line->id == id)
-            return *line;
+    if (const auto *line = session.document().line(id))
+        return *line;
     return std::nullopt;
 }
 

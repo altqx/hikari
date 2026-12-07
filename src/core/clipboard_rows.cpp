@@ -703,10 +703,7 @@ absl::flat_hash_map<std::uint64_t, std::size_t> rowsOf(const Document &document)
 
 const LineRecord *find(const Document &document, LineId id)
 {
-    for (const auto *line : document.lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
+    return document.line(id);
 }
 
 }
