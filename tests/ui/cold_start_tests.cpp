@@ -400,7 +400,8 @@ private slots:
         };
         const auto body = [&](const char *name) { return panel(name)->property("bodyItem").value<QQuickItem *>(); };
         for (const char *closed : {"historyPanel", "searchPanel", "automationPanel", "spellPanel", "qcNotesPanel", "logPanel",
-                                   "nodeGraphPanelHost", "templatePanel", "timingPanel", "postprocessorPanel"})
+                                   "nodeGraphPanelHost", "templatePanel", "timingPanel", "postprocessorPanel", "stylesPanel",
+                                   "explorerPanel", "referencePanel"})
             QVERIFY2(panel(closed) && !body(closed), closed);
         QVERIFY(!window->findChild<QObject *>(QStringLiteral("historyTool")));
 
