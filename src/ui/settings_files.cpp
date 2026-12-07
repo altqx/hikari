@@ -52,7 +52,7 @@ bool rememberedByTheApp(std::string_view id)
         "qcNotes.lastSection",    "tracking.motionOptions",  "tracking.extendOptions", "lyrics.importOptions",
         "textImport.options",     "typesetting.layerOptions",
         "tags.removeOptions",     "grid.splitEvery"};
-    return id.starts_with("recent.") || ids.contains(id);
+    return id.starts_with("recent.") || id.starts_with("starPrompt.") || ids.contains(id);
 }
 
 bool chosenWorkspaceSetting(std::string_view id)
@@ -801,6 +801,16 @@ void SettingsFiles::load()
         }
         eraseToml(m_settings, application::kRetiredHideTagsSetting);
         changed(Settings);
+    }
+    if (const auto *starPrompt = m_settings["starPrompt"].as_table()) {
+        for (const auto &[key, node] : *starPrompt) {
+            const std::string id = "starPrompt." + std::string(key.str());
+            if (auto value = fromToml(node); value && jsonNode(m_state, id).isUndefined())
+                putJson(m_state, id, toJson(*value));
+        }
+        m_settings.erase("starPrompt");
+        changed(Settings);
+        changed(State);
     }
     // MUST KILL: settings.toml is written at a first start only so that its existence marks later starts
     if (!QFileInfo::exists(path(Settings)) &&
