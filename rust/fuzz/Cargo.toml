@@ -21,3 +21,10 @@ path = "fuzz_targets/ass_reader.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ass_roundtrip"
+path = "fuzz_targets/ass_roundtrip.rs"
+test = false
+doc = false
+bench = false
