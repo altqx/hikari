@@ -13,6 +13,7 @@
 #include "desktop_guard.h"
 #include "hikari/core/ass_save.h"
 #include "hikari/core/extradata.h"
+#include "hikari/application/audio_box.h"
 #include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/application/typesetting_graphs.h"
@@ -17044,7 +17045,6 @@ private slots:
         };
         const auto before = snapshot();
         application->setReplaceBackupFolder(backup.path());
-        application->setFindProcessorCount(64);
         QStringList questions;
         application->setFindQuestionHandler([&](int, const QString &text) {
             questions << text;
@@ -24035,6 +24035,86 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
+    void settingsContentsRowsKeepTheirPlaceOnHoverAndSelection()
+    {
+        QStyleHints *hints = QGuiApplication::styleHints();
+        const bool hoverHint = hints->useHoverEffects();
+        auto restoreHover = qScopeGuard([&] { hints->setUseHoverEffects(hoverHint); });
+        hints->setUseHoverEffects(true);
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *dialog = openSettings();
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        auto *window = qobject_cast<QQuickWindow *>(dialog);
+        QVERIFY(window);
+        showSettingsPage("general");
+        QVERIFY(QMetaObject::invokeMethod(dialog, "unfold", Q_ARG(QVariant, QStringLiteral("ai"))));
+        auto *tree = dialogItem("settingsDialog", "settingsPages");
+        QVERIFY(tree);
+        const auto rows = [&] {
+            QList<QQuickItem *> out;
+            auto *content = tree->property("contentItem").value<QQuickItem *>();
+            for (QQuickItem *row : content->childItems()) {
+                const QString name = row->objectName();
+                if (row->isVisible() && (name.startsWith(QLatin1String("settingsPage_")) || name.startsWith(QLatin1String("settingsSection_"))))
+                    out << row;
+            }
+            std::ranges::sort(out, {}, [](QQuickItem *r) { return r->y(); });
+            return out;
+        };
+        const auto geometry = [&] {
+            auto *content = tree->property("contentItem").value<QQuickItem *>();
+            const auto inContent = [&](QQuickItem *item) { return item->mapRectToItem(content, QRectF(0, 0, item->width(), item->height())); };
+            QList<QRectF> out;
+            for (QQuickItem *row : rows()) {
+                out << inContent(row) << inContent(row->property("background").value<QQuickItem *>())
+                    << inContent(findItem(row, QStringLiteral("settingsNodeLabel")));
+            }
+            return out;
+        };
+        const auto labelX = [&](const char *name) {
+            auto *row = dialogItem("settingsDialog", name);
+            return row ? findItem(row, QStringLiteral("settingsNodeLabel"))->mapToScene(QPointF(0, 0)).x() : -1.0;
+        };
+        QTRY_VERIFY(dialogItem("settingsDialog", "settingsSection_ai.aiFeatures"));
+        auto *sidebar = tree->parentItem();
+        const qreal sidebarLeft = sidebar->mapToScene(QPointF(0, 0)).x();
+        const qreal sidebarRight = sidebarLeft + sidebar->width();
+        QVERIFY(labelX("settingsSection_ai.aiFeatures") >= labelX("settingsPage_ai") + 12 - 0.5);
+        for (QQuickItem *row : rows()) {
+            auto *background = row->property("background").value<QQuickItem *>();
+            QCOMPARE(background->size(), row->size());
+            const QRectF at = row->mapRectToScene(QRectF(0, 0, row->width(), row->height()));
+            QVERIFY2(at.left() >= sidebarLeft + 8 - 0.5 && at.right() <= sidebarRight - 8 + 0.5, qPrintable(row->objectName()));
+            QVERIFY2(row->property("leftPadding").toReal() >= 8, qPrintable(row->objectName()));
+        }
+        for (const char *code : {"light", "dark", "highContrastBlack", "highContrastWhite"}) {
+            settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
+            QTest::mouseMove(window, QPoint(window->width() - 4, window->height() - 4));
+            QTest::qWait(50);
+            const QList<QRectF> before = geometry();
+            QVERIFY(!before.isEmpty());
+            const QRectF viewport = tree->mapRectToScene(QRectF(0, 0, tree->width(), tree->height()));
+            for (QQuickItem *row : rows()) {
+                const QString name = row->objectName();
+                if (!viewport.contains(row->mapRectToScene(QRectF(0, 0, row->width(), row->height()))))
+                    continue;
+                QTest::mouseMove(window, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+                QTRY_VERIFY2(row->property("hovered").toBool(), qPrintable(name));
+                QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + name));
+            }
+            for (const char *node : {"ai.aiFeatures", "ai", "general"}) {
+                QVERIFY(QMetaObject::invokeMethod(dialog, "showNode", Q_ARG(QVariant, QString::fromLatin1(node))));
+                QTRY_COMPARE(dialog->property("currentNode").toString(), QString::fromLatin1(node));
+                QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + QLatin1String(node)));
+            }
+        }
+        QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
     void settingsAskAgainBringsBackHiddenQuestions()
     {
         auto &settings = *application->settingsStore();
@@ -26057,10 +26137,10 @@ private slots:
         a.settingsStore()->set("editor.dictionaryLanguage", QStringLiteral("pl_PL"));
         const std::filesystem::path folder(own.filePath(QStringLiteral("Dictionary")).toStdU16String());
         const std::map<std::u16string, QString> language{
-            {u"en_US", QStringLiteral("English")},
-            {u"pl_PL", QStringLiteral("Polski")},
-            {u"ko_KR", QString::fromUtf8("\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4")},
-            {u"ta_IN", QString::fromUtf8("\xE0\xAE\xA4\xE0\xAE\xAE\xE0\xAE\xBF\xE0\xAE\xB4\xE0\xAF\x8D")}};
+            {u"en_US", QStringLiteral("English (US)")},
+            {u"pl_PL", QStringLiteral("Polski (PL)")},
+            {u"ko_KR", QString::fromUtf8("\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 (KR)")},
+            {u"ta_IN", QString::fromUtf8("\xE0\xAE\xA4\xE0\xAE\xAE\xE0\xAE\xBF\xE0\xAE\xB4\xE0\xAF\x8D (IN)")}};
         const auto expected = [&] {
             QStringList names;
             for (const auto &symbol : application::availableDictionaries(folder))
@@ -26076,9 +26156,9 @@ private slots:
         const auto again = a.openSettingsDialog();
         const QStringList shown = again.value(QStringLiteral("dictionaries")).toStringList();
         QCOMPARE(shown, expected());
-        if (shown.contains(QStringLiteral("Polski")))
-            QCOMPARE(again.value(QStringLiteral("values")).toMap().value(QStringLiteral("editor.dictionaryLanguage")).toInt(),
-                     shown.indexOf(QStringLiteral("Polski")));
+        QVERIFY(shown.contains(QStringLiteral("Polski (PL)")));
+        QCOMPARE(again.value(QStringLiteral("values")).toMap().value(QStringLiteral("editor.dictionaryLanguage")).toInt(),
+                 shown.indexOf(QStringLiteral("Polski (PL)")));
 #ifndef _WIN32
         std::vector<std::u16string> readdirDic, readdirAff;
         if (DIR *d = ::opendir(folder.c_str())) {
@@ -26373,7 +26453,7 @@ private slots:
             }
         }
         const auto cacheFile = audio.box().cacheFile();
-        QCOMPARE(QString::fromStdString(cacheFile.filename().string()), QStringLiteral("audioonly_track0_2ch_0.w64"));
+        QCOMPARE(cacheFile.filename().string(), application::audioCacheName(HIKARI_MEDIA_FIXTURES "/audioonly.mkv", 0, 2, 0));
         const auto scene = audio.scene([](application::AudioShape::Font, std::string_view) { return 30; });
         bool startMark = false;
         for (const auto &shape : scene)
@@ -27832,12 +27912,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);
         QVERIFY(video.session().newIndex());
         QCOMPARE(video.session().audioTrack(), 1);
-        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("Indices/clip_1.ffindex"))));
+        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("Indices/") +
+                                                   QString::fromStdString(application::indexName(clip.toStdString(), 1)))));
         QVERIFY(audio.box().fromVideo());
         QVERIFY(!audio.box().cacheReused());
         video.openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(!audio.hasAudio(), 20000);
-        const QString cache = folder.filePath(QStringLiteral("AudioCache/clip_track1_2ch_0.w64"));
+        const QString cache = folder.filePath(QStringLiteral("AudioCache/") +
+                                             QString::fromStdString(application::audioCacheName(clip.toStdString(), 1, 2, 0)));
         QVERIFY(QFileInfo::exists(cache));
         video.openVideo(clip);
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);

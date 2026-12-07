@@ -71,18 +71,19 @@ case $family in
     deb) baseline=(libgl1 libegl1 libopengl0 libglx0 libx11-6 libx11-xcb1 libxcb1 libxcb-randr0 libxcb-shm0
                    libxcb-sync1 libxcb-xfixes0 libxcb-render0 libxcb-shape0 libfontconfig1 libfreetype6
                    libwayland-client0 libwayland-cursor0 libwayland-egl1 libasound2t64 libpulse0 libdbus-1-3
-                   libsm6 libice6 libglib2.0-0t64)
+                   libsm6 libice6 libglib2.0-0t64 libva2 libva-drm2)
         # Jammy and bookworm name the time_t libraries without t64.
         if ! apt-cache show libasound2t64 > /dev/null 2>&1; then
             baseline=("${baseline[@]/libasound2t64/libasound2}")
             baseline=("${baseline[@]/libglib2.0-0t64/libglib2.0-0}")
         fi ;;
     dnf) baseline=(libglvnd-opengl libglvnd-egl libglvnd-glx libX11 libX11-xcb libxcb fontconfig freetype libwayland-client
-                   libwayland-cursor libwayland-egl alsa-lib pulseaudio-libs dbus-libs libSM libICE glib2) ;;
+                   libwayland-cursor libwayland-egl alsa-lib pulseaudio-libs dbus-libs libSM libICE glib2 libva) ;;
     zypper) baseline=(libglvnd libX11-6 libX11-xcb1 libxcb1 libxcb-randr0 libxcb-shm0 libxcb-sync1
                       libxcb-xfixes0 libxcb-render0 libxcb-shape0 libfontconfig1 libfreetype6 libwayland-client0
-                      libwayland-cursor0 libwayland-egl1 libasound2 libpulse0 libdbus-1-3 libSM6 libICE6 libglib-2_0-0) ;;
-    arch) baseline=(libglvnd libx11 libxcb fontconfig freetype2 wayland alsa-lib libpulse dbus libsm libice glib2) ;;
+                      libwayland-cursor0 libwayland-egl1 libasound2 libpulse0 libdbus-1-3 libSM6 libICE6 libglib-2_0-0 libva2
+                      libva-drm2) ;;
+    arch) baseline=(libglvnd libx11 libxcb fontconfig freetype2 wayland alsa-lib libpulse dbus libsm libice glib2 libva) ;;
 esac
 
 # Minimal Fedora and openSUSE images lack runuser and useradd.

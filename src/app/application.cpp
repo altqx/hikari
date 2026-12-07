@@ -104,9 +104,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
-#include <thread>
-#include <unistd.h>
 #endif
 
 namespace hikari::app {
@@ -581,21 +578,6 @@ public:
         };
         emit m_app.findOpenReview(rows);
         emit m_app.findBusyChanged();
-    }
-    int processorCount() override
-    {
-        if (m_app.m_findProcessors > 0)
-            return m_app.m_findProcessors;
-#ifdef _WIN32
-        SYSTEM_INFO info{};
-        ::GetSystemInfo(&info);
-        return info.dwNumberOfProcessors > 0 ? static_cast<int>(info.dwNumberOfProcessors) : 4;
-#else
-        long processors = ::sysconf(_SC_NPROCESSORS_ONLN);
-        if (processors < 1)
-            processors = static_cast<long>(std::thread::hardware_concurrency());
-        return static_cast<int>(std::max<long>(1, processors));
-#endif
     }
 
 private:
@@ -1435,6 +1417,7 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
         hooks.projectRoot = [this] { return m_projects ? m_projects->root(m_workspace.activeWindow()) : QString(); };
         m_fontCatalogs = std::make_unique<FontCatalogsController>(*m_settings, std::filesystem::path(dir.toStdU16String()),
                                                                   std::move(hooks));
+        connect(m_fontCatalogs.get(), &FontCatalogsController::fontsChanged, this, &Application::glyphFontsChanged);
         setVideoFonts(std::nullopt);
     }
     applySubtitlesAt();
@@ -2747,7 +2730,8 @@ QString Application::indexFile(const QString &path, int track) const
 {
     if (m_indexDir.isEmpty())
         return {};
-    return QDir(m_indexDir).filePath(QString::fromStdString(application::legacyIndexName(path.toStdString(), track)));
+    return QString::fromStdU16String(
+        application::indexFile(m_indexDir.toStdU16String(), path.toStdString(), track).u16string());
 }
 
 bool Application::openReference(const QString &path)
@@ -3018,9 +3002,16 @@ std::vector<application::FontLease> Application::attachedFontLeases(std::optiona
     return entry.leases;
 }
 
+void Application::glyphFontsChanged()
+{
+    if (m_glyphOutlines)
+        m_glyphOutlines->fontsChanged();
+}
+
 void Application::subtitleFontsChanged()
 {
     application::reloadSubtitleFonts();
+    glyphFontsChanged();
     if (!m_fontCatalogs)
         return;
     setVideoFonts(activeMedia().videoDocument);

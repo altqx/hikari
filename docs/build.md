@@ -128,7 +128,7 @@ A failure in any of them reopens the build decision rather than substituting ano
 - **SDK state:** `out/sdk` holds the Qt mirror, the Qt installation (stamped with the lock digest), the metadata cache and the vcpkg checkout. It is shared by presets, ignored, and reconstructible. A Qt installation from a different lock stops the configure instead of being reused.
 - **Authentication:** with `QT_INSTALLER_JWT_TOKEN` set, the installer runs under a private HOME (on Windows also a private `APPDATA` and `LOCALAPPDATA`, where it keeps its account file) that is deleted afterwards. Without it, the installer uses the developer's existing Qt Account login. The owner authorized local and CI installs under the locked license set on 2026-09-29.
 - **Isolation in CI:** `cmake --workflow --preset provision` is the only step given the secret. The credential-free `*-verify` workflow then reuses the stamped installation.
-- **Linux host tools** (checked up front): git, ninja, a C/C++ compiler, LLD (`ld.lld`, the linker for our own targets; `-DCMAKE_LINKER_TYPE=BFD` switches back to GNU ld), make, pkg-config, autoconf, autoconf-archive, automake, libtool, nasm, python3, curl, tar, zip and unzip, plus the ALSA development files (PortAudio's host API links the system ALSA library) and the PulseAudio client library `libpulse.so.0`, which the official Qt Multimedia build links. At run time its FFmpeg plugin also loads X11, Xrandr, Xext, libdrm, bzip2 and zlib; both Linux workflows install them.
+- **Linux host tools** (checked up front): git, ninja, a C/C++ compiler, LLD (`ld.lld`, the linker for our own targets; `-DCMAKE_LINKER_TYPE=BFD` switches back to GNU ld), make, pkg-config, autoconf, autoconf-archive, automake, libtool, nasm, python3, curl, tar, zip and unzip, plus the ALSA development files (PortAudio's host API links the system ALSA library) and the PulseAudio client library `libpulse.so.0` and, since Qt 6.12.1, VA-API's `libva.so.2` and `libva-drm.so.2`, which the official Qt Multimedia build links. At run time its FFmpeg plugin also loads X11, Xrandr, Xext, libdrm, bzip2 and zlib; both Linux workflows install them.
 
 Failure behavior exercised locally: a corrupted or stray Qt mirror object and a vcpkg checkout at another commit each stop the configure with the path named; a tampered vcpkg tool is replaced by the verified download. The wx Linux root build moved to `cmake/linux-compat/LegacyWxLinux.CMakeLists.txt` as reference.
 
@@ -286,6 +286,11 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 - `rust.deny`: licences, bans and sources, offline after configure's fetch;
 - `rust.unsafe-only-in-bridges`: every crate root outside `rust/bridges/` forbids unsafe code;
 - `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic.
+
+**Fuzzing (Q782).** Every parser that moves to Rust gets a cargo-fuzz target in `rust/fuzz/fuzz_targets/`. `rust/fuzz` is a workspace of its own, with its own `Cargo.lock`, on the nightly that `rust/fuzz/rust-toolchain.toml` pins. The main workspace excludes it.
+- ctest has one `rust.fuzz.<target>` test per target, labelled `fuzz` and not `rust`. Each runs for `HIKARI_FUZZ_SECONDS` (30 by default) through `rust/run_fuzz.cmake`. Run them with `ctest -L fuzz`.
+- A test is reported as skipped on Windows, or when the nightly or cargo-fuzz is missing. To fuzz locally, run `rustup toolchain install <nightly> --profile minimal --component llvm-tools` and `cargo install cargo-fuzz --locked --version 0.13.2`.
+- `rust.yml`'s fuzz job is the merge bar. It installs both, then runs every target for 60 s on pull requests and on main, and for 15 min each on the weekly run. A crashing input is kept under the scratch folder's `artifacts/<target>/`.
 
 cargo-nextest 0.9.152 and cargo-deny 0.22.2 are upstream's release builds, pinned by SHA-256 in `cmake/HikariRust.cmake` (archive and binary). Configure fetches them into `<build>/rust-tool-downloads` (the cache path `HIKARI_RUST_TOOL_DOWNLOADS` names another, and a folder that holds them works offline). `cmake -DDOWNLOADS=<dir> -P cmake/HikariRust.cmake` fetches them on their own.
 
