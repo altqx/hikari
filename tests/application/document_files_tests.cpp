@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <map>
+#include <span>
 
 using namespace hikari;
 using namespace hikari::application;
@@ -18,7 +19,7 @@ std::vector<std::byte> bytesOf(std::string_view s)
     return out;
 }
 
-std::string text(const std::vector<std::byte> &b)
+std::string text(std::span<const std::byte> b)
 {
     return std::string(reinterpret_cast<const char *>(b.data()), b.size());
 }
