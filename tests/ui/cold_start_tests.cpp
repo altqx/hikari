@@ -387,6 +387,12 @@ private slots:
         QVERIFY(choice->isEnabled());
         QCOMPARE(dialog->property("values").toMap().value(QStringLiteral("audio.outputDevice")).toInt(), 0);
         QCOMPARE(application->audioRoute(), (application::OutputRoute{"dev-speakers", "Speakers", true}));
+
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openDialog", Q_ARG(QVariant, QStringLiteral("audio")),
+                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant())));
+        QTRY_COMPARE(dialog->property("outputDevices").toStringList(),
+                     (QStringList{QStringLiteral("System default"), QStringLiteral("Speakers"), QStringLiteral("Headset")}));
     }
 
     void gettingStartedOpensAfterTheFirstFrame()

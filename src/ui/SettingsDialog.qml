@@ -110,9 +110,11 @@ DialogWindow {
         styles = r.styles
         renderers = r.renderers
         rendererLabels = r.rendererLabels
-        outputDevices = r.outputDevices
-        outputDevicesLooking = false
         values = r.values
+        outputDevices = []
+        outputDevicesLooking = false
+        if (outputDeviceChoice.visible)
+            loadOutputDevices()
         hasProject = app.projectRoot(shellWindow).length > 0
         projectTab = hasProject && projectPage !== undefined
         refreshChanged()
@@ -2046,6 +2048,7 @@ DialogWindow {
                             host: dialog
                             setting: "audio.outputDevice"
                             SettingChoice {
+                                id: outputDeviceChoice
                                 setting: "audio.outputDevice"
                                 model: dialog.outputDevices
                                 enabled: !dialog.outputDevicesLooking
