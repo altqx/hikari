@@ -151,13 +151,13 @@ int main(int argc, char **argv)
     Commits commits(document);
     results.push_back(commits.timeCommits("core.edit_session.commit.50k", kCommitsBeforeNewHistory));
 
-    results.push_back(perf::run({"core.ass_save.50k_lines", 5, 20, perf::kWarmWarmup, [&] {
+    results.push_back(perf::run({"core.ass_save.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
         if (core::encodeAss(document).size() != script.size())
             std::abort();
     }}));
     {
         const core::Document tlMode = core::loadAss(generateScript(50'000, {.tlMode = true})).document;
-        results.push_back(perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 20, perf::kWarmWarmup, [&] {
+        results.push_back(perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
             if (core::encodeAss(tlMode, {.renderer = true}).empty())
                 std::abort();
         }}));
