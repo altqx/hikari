@@ -337,6 +337,12 @@ DialogWindow {
                 out[key] = after[key]
         return out
     }
+    function applyChangedSince(before, stylesReloaded) {
+        const changed = changedSince(before, values)
+        if (stylesReloaded)
+            changed["convert.style"] = values["convert.style"]
+        app.applySettings(changed, false)
+    }
     function projectPut(setting, value) {
         const v = Object.assign({}, projectValues)
         v[setting] = value
@@ -453,7 +459,7 @@ DialogWindow {
         }
         const before = values
         values = app.resetSettingsPage(values, page)
-        app.applySettings(changedSince(before, values), false)
+        applyChangedSince(before, page === "conversion")
         if (page === "lineEditor") {
             tagButtonList = []
             commitTagButtons()
@@ -554,9 +560,7 @@ DialogWindow {
         put("convert.styleCatalog", values["convert.styleCatalog"])
         const before = values
         values = Object.assign({}, values, r.values)
-        const changed = changedSince(before, values)
-        changed["convert.style"] = values["convert.style"]
-        app.applySettings(changed, false)
+        applyChangedSince(before, true)
         reloaded()
     }
 
