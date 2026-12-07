@@ -5818,7 +5818,12 @@ void Application::setSpellingOn(bool on)
 
 void Application::setDictionaryLanguage(const QString &symbol)
 {
-    m_settings->set("editor.dictionaryLanguage", symbol);
+    if (symbol != m_settings->text("editor.dictionaryLanguage")) {
+        m_settings->set("editor.dictionaryLanguage", symbol);
+        return;
+    }
+    restartSpellChecker();
+    spellingRefresh();
 }
 
 void Application::setSuggestionsOnDoubleClick(bool on)
