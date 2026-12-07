@@ -1706,7 +1706,8 @@ ApplicationWindow {
         id: panelOptionsMenu
         objectName: "panelOptionsMenu"
         property var dock: null
-        readonly property var ownItems: dock ? root.panelOwnItems(dock) : []
+        property var toolbarItems: []
+        readonly property var ownItems: dock ? toolbarItems.concat(root.panelOwnItems(dock)) : []
         readonly property var ownMenus: dock ? root.panelOwnMenus(dock) : []
         readonly property var ownTail: dock ? root.panelOwnTail(dock) : []
         readonly property bool closable: dock !== null
@@ -1732,6 +1733,13 @@ ApplicationWindow {
             for (let i = count - 1; i >= 0; --i)
                 if (hostedMenus.includes(menuAt(i)))
                     takeMenu(i)
+            const listed = root.panelOwnItems(target).map(item => item.name)
+            toolbarItems = Docking.hiddenToolbarButtons(target.uniqueName)
+                .filter(({button}) => !listed.includes(button.objectName))
+                .map(({button, choice}, index) => ({
+                    name: "toolbar_" + (button.objectName || index), text: button.text, iconRole: button.iconRole ?? "",
+                    checkable: button.checkable || choice, checked: () => button.checked, enabled: () => button.enabled,
+                    run: () => button.click() }))
             dock = target
             if (target === gridDock)
                 hostedMenus.forEach((menu, i) => insertMenu(i, menu))

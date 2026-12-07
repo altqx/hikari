@@ -37,6 +37,29 @@ DialogWindow {
     property var renderers: []
     property var rendererLabels: []
     property var outputDevices: []
+    property bool outputDevicesLooking: false
+    function loadOutputDevices() {
+        const r = app.audioOutputChoices()
+        outputDevicesLooking = r.looking
+        if (r.looking) {
+            //: Settings > Audio > Device, while the system's output devices are first listed
+            outputDevices = [qsTr("Looking for devices…")]
+            return
+        }
+        outputDevices = r.labels
+        if (values["audio.outputDevice"] !== r.index) {
+            const v = Object.assign({}, values)
+            v["audio.outputDevice"] = r.index
+            values = v
+        }
+    }
+    Connections {
+        target: dialog.app
+        function onAudioOutputsChanged() {
+            if (dialog.outputDevices.length > 0)
+                dialog.loadOutputDevices()
+        }
+    }
     property ToastStack notices: null
     property var tagButtonList: []
     property int shellWindow: 0
@@ -87,8 +110,11 @@ DialogWindow {
         styles = r.styles
         renderers = r.renderers
         rendererLabels = r.rendererLabels
-        outputDevices = r.outputDevices
         values = r.values
+        outputDevices = []
+        outputDevicesLooking = false
+        if (outputDeviceChoice.visible)
+            loadOutputDevices()
         hasProject = app.projectRoot(shellWindow).length > 0
         projectTab = hasProject && projectPage !== undefined
         refreshChanged()
@@ -1029,9 +1055,17 @@ DialogWindow {
                 ListView {
                     id: tree
                     objectName: "settingsPages"
+                    readonly property int rowPadding: 8
+                    readonly property int markSize: 16
+                    readonly property int markGap: 6
+                    readonly property int pageLabelX: rowPadding + 2 * (markSize + markGap)
+                    readonly property int childIndent: 12
                     anchors.fill: parent
-                    anchors.rightMargin: 1
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 9
                     topMargin: 8
+                    bottomMargin: 8
+                    spacing: 2
                     clip: true
                     model: dialog.treeRows
                     activeFocusOnTab: true
@@ -1064,11 +1098,13 @@ DialogWindow {
                         required property int index
                         objectName: modelData.depth === 0 ? "settingsPage_" + modelData.id : "settingsSection_" + modelData.id
                         width: ListView.view.width
-                        height: 24
+                        height: 28
                         highlighted: ListView.isCurrentItem
                         text: modelData.name
-                        leftPadding: 8 + 12 * modelData.depth
-                        rightPadding: 8
+                        leftPadding: modelData.depth === 0 ? tree.rowPadding : tree.pageLabelX + tree.childIndent * modelData.depth
+                        rightPadding: tree.rowPadding
+                        topPadding: 0
+                        bottomPadding: 0
                         focusPolicy: Qt.NoFocus
                         onClicked: dialog.showNode(modelData.id)
                         Accessible.role: Accessible.TreeItem
@@ -1082,22 +1118,26 @@ DialogWindow {
                             onTapped: { pageMenu.page = node.modelData.id; pageMenu.popup() }
                         }
                         background: Rectangle {
-                            color: node.highlighted ? Theme.select : node.hovered ? Theme.raised : "transparent"
+                            radius: Theme.radius
+                            color: node.highlighted ? Theme.select : node.hovered ? Theme.hover : "transparent"
                         }
                         contentItem: RowLayout {
-                            spacing: 6
+                            spacing: tree.markGap
                             Icon {
                                 visible: node.modelData.foldable
+                                size: tree.markSize
                                 iconRole: node.modelData.folded ? "chevron-right" : "chevron-down"
                                 TapHandler { onTapped: dialog.toggleFold(node.modelData.id) }
                             }
-                            Item { visible: !node.modelData.foldable && node.modelData.depth === 0; implicitWidth: 16 }
+                            Item { visible: !node.modelData.foldable && node.modelData.depth === 0; implicitWidth: tree.markSize }
                             Icon {
                                 objectName: "settingsPageIcon"
                                 visible: node.modelData.depth === 0
+                                size: tree.markSize
                                 iconRole: node.modelData.icon
                             }
                             Label {
+                                objectName: "settingsNodeLabel"
                                 text: node.text
                                 color: Theme.text
                                 elide: Text.ElideRight
@@ -1871,16 +1911,6 @@ DialogWindow {
                         key: "video.decoding"
                         SettingsRow {
                             host: dialog
-                            setting: "video.ffms2Seeking"
-                            SettingChoice {
-                                setting: "video.ffms2Seeking"
-                                model: [qsTr("Linear"), qsTr("Normal"), qsTr("Unsafe (always fast)"), qsTr("Aggressive (fast in rewind)")]
-                                Accessible.name: qsTr("Seeking method")
-                            }
-                        }
-                        SettingCheck { setting: "video.gpuConversion" }
-                        SettingsRow {
-                            host: dialog
                             setting: "video.acceptedAudioStream"
                             SettingText { setting: "video.acceptedAudioStream"; Accessible.name: qsTr("Preferred audio") }
                         }
@@ -2008,9 +2038,13 @@ DialogWindow {
                             host: dialog
                             setting: "audio.outputDevice"
                             SettingChoice {
+                                id: outputDeviceChoice
                                 setting: "audio.outputDevice"
                                 model: dialog.outputDevices
+                                enabled: !dialog.outputDevicesLooking
+                                displayText: dialog.outputDevicesLooking ? dialog.outputDevices[0] : currentText
                                 Accessible.name: qsTr("Device")
+                                onVisibleChanged: if (visible && dialog.outputDevices.length === 0) dialog.loadOutputDevices()
                             }
                         }
                         Loader {

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 
 using namespace hikari::application;
@@ -717,12 +718,12 @@ TEST(AudioBox, OpensIndexesAndCachesOnDiskInBlocks)
     f.source.probedOneTrack();
     EXPECT_EQ(f.source.openedPath, "/media/episode.mkv");
     EXPECT_EQ(f.source.openedTrack, 1);
-    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / "episode_1.ffindex");
+    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / indexName("/media/episode.mkv", 1));
     f.source.progress(40, 100);
     EXPECT_EQ(f.box.indexing(), (std::pair<std::int64_t, std::int64_t>{40, 100}));
     f.source.opened(2, 400000);
     EXPECT_EQ(f.box.state(), AudioBox::State::Loading);
-    const auto file = f.settings.cacheDir / "episode_track1_2ch_0.w64";
+    const auto file = f.settings.cacheDir / audioCacheName("/media/episode.mkv", 1, 2, 0);
     EXPECT_EQ(f.box.cacheFile(), file);
     auto part = file;
     part += ".part";
@@ -801,7 +802,7 @@ TEST(AudioBox, DelayShiftsTheAudioAsLegacyCachesIt)
         f.source.probedOneTrack();
         f.source.opened(1, 10'000);
         EXPECT_EQ(f.box.delayFrames(), 4800);
-        EXPECT_EQ(f.box.cacheFile().filename(), "a_track1_1ch_4800.w64");
+        EXPECT_EQ(f.box.cacheFile().filename(), audioCacheName("/media/a.mkv", 1, 1, 4800));
         EXPECT_EQ(f.box.audio()->sampleCount(), 10'000);
         EXPECT_EQ(std::get<0>(f.source.reads.front()), 0);
         EXPECT_EQ(std::get<1>(f.source.reads.front()), 10'000);
@@ -818,7 +819,7 @@ TEST(AudioBox, DelayShiftsTheAudioAsLegacyCachesIt)
         f.box.open("/media/a.mkv");
         f.source.probedOneTrack();
         f.source.opened(1, 10'000);
-        EXPECT_EQ(f.box.cacheFile().filename(), "a_track1_1ch_-4800.w64");
+        EXPECT_EQ(f.box.cacheFile().filename(), audioCacheName("/media/a.mkv", 1, 1, -4800));
         EXPECT_EQ(f.box.audio()->sampleCount(), 5200);
         EXPECT_EQ(std::get<0>(f.source.reads.front()), 4800);
         EXPECT_EQ(std::get<1>(f.source.reads.front()), 5200);
@@ -1118,9 +1119,44 @@ TEST(AudioTracks, LegacyChoiceAndChooserRows)
     EXPECT_EQ(legacyAudioTrackChoice({tracks[2]}, {"eng"}).track, 3);
     EXPECT_FALSE(legacyAudioTrackChoice({}, {}).track);
     EXPECT_EQ(legacyAcceptedStreams("eng;;pol;"), (std::vector<std::string>{"eng", "pol"}));
-    EXPECT_EQ(legacyAudioCacheName("C:\\media\\ep.01.mkv", 2, 2, -4800), "ep.01_track2_2ch_-4800.w64");
     EXPECT_EQ(legacyIndexName("C:\\media\\ep.01.mkv", 2), "ep.01_2.ffindex");
     EXPECT_EQ(legacyIndexName("/media/clip.mp4", -1), "clip_-1.ffindex");
+}
+
+TEST(AudioBox, SameNamedVideosInOtherFoldersGetTheirOwnIndexAndCache)
+{
+    EXPECT_NE(indexName("/raws/Show - 01.mkv", 1), indexName("/encode/Show - 01.mkv", 1));
+    EXPECT_NE(audioCacheName("/raws/Show - 01.mkv", 1, 2, 0), audioCacheName("/encode/Show - 01.mkv", 1, 2, 0));
+    EXPECT_EQ(indexName("/raws/Show - 01.mkv", 1), indexName("/raws/Show - 01.mp4", 1));
+    EXPECT_EQ(indexName("C:\\raws\\ep.01.mkv", 2), indexName("C:/raws/ep.01.mkv", 2));
+    EXPECT_TRUE(indexName("/raws/ep.01.mkv", 2).starts_with("ep.01_"));
+    EXPECT_TRUE(indexName("/raws/ep.01.mkv", 2).ends_with("_2.ffindex"));
+    EXPECT_TRUE(audioCacheName("/raws/ep.01.mkv", 2, 2, -4800).ends_with("_track2_2ch_-4800.w64"));
+}
+
+TEST(AudioBox, AnIndexFileUnderItsLegacyNameIsCopiedToItsOwnName)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "hikari-legacy-index";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto legacy = dir / legacyIndexName("/raws/ep.mkv", 1);
+    std::ofstream(legacy, std::ios::binary) << "index bytes";
+    const auto written = std::filesystem::last_write_time(legacy) - std::chrono::hours(1);
+    std::filesystem::last_write_time(legacy, written);
+
+    const auto file = indexFile(dir, "/raws/ep.mkv", 1);
+    EXPECT_EQ(file, dir / indexName("/raws/ep.mkv", 1));
+    ASSERT_TRUE(std::filesystem::exists(file));
+    EXPECT_EQ(std::filesystem::file_size(file), std::filesystem::file_size(legacy));
+    EXPECT_EQ(std::filesystem::last_write_time(file), written);
+    EXPECT_TRUE(std::filesystem::exists(legacy)) << "the other same-named video may still own it";
+
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "newer";
+    EXPECT_EQ(indexFile(dir, "/raws/ep.mkv", 1), file);
+    EXPECT_EQ(std::filesystem::file_size(file), 5u);
+    const auto absent = indexFile(dir, "/raws/other.mkv", 1);
+    EXPECT_FALSE(std::filesystem::exists(absent));
+    std::filesystem::remove_all(dir);
 }
 
 TEST(AudioBox, TheChooserPicksTheTrack)
@@ -1222,13 +1258,13 @@ TEST(AudioBox, TheVideosAudioOpensTheVideosTrackFromItsIndexFile)
     EXPECT_TRUE(f.source.probedPath.empty());
     EXPECT_FALSE(asked);
     EXPECT_EQ(f.source.openedTrack, 3);
-    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / "v_3.ffindex");
+    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / indexName("/media/v.mkv", 3));
     f.source.opened(2, 1000, false);
     ASSERT_EQ(f.source.reads.size(), 1u);
     f.source.answer(4, 2);
     ASSERT_EQ(f.box.state(), AudioBox::State::Ready);
     const auto file = f.box.cacheFile();
-    EXPECT_EQ(file.filename(), "v_track3_2ch_0.w64");
+    EXPECT_EQ(file.filename(), audioCacheName("/media/v.mkv", 3, 2, 0));
     f.box.close();
     EXPECT_EQ(f.source.cancels, 0);
 
@@ -1255,9 +1291,9 @@ TEST(AudioBox, TheVideosHandedOverIndexStandsInForItsIndexFile)
     ASSERT_EQ(f.source.reads.size(), 1u);
     f.box.open("/media/v.mkv");
     f.source.probedOneTrack();
-    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / "v_1.ffindex");
+    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / indexName("/media/v.mkv", 1));
     f.box.openFromVideo("/media/v.mkv", 3, false);
-    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / "v_3.ffindex");
+    EXPECT_EQ(std::filesystem::path(f.source.openedIndexFile), f.settings.indexDir / indexName("/media/v.mkv", 3));
 }
 
 TEST(AudioBox, ClosingDropsLateAnswersAndAFailedOpenLeavesNoAudio)
