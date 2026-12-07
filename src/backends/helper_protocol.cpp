@@ -36,10 +36,11 @@ template <typename T> T get(const std::byte *p)
 
 }
 
-std::vector<std::byte> encode(const Frame &f)
+std::optional<std::vector<std::byte>> encode(const Frame &f)
 {
     std::array<std::uint8_t, kHeader> header{};
-    bridge::encode_header(headerOf(f), f.payload.size(), {header.data(), header.size()});
+    if (!bridge::encode_header(headerOf(f), f.payload.size(), {header.data(), header.size()}))
+        return std::nullopt;
     std::vector<std::byte> out;
     out.reserve(kHeader + f.payload.size());
     const auto *h = reinterpret_cast<const std::byte *>(header.data());

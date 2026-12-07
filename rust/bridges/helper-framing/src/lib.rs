@@ -31,9 +31,13 @@ mod ffi {
         /// Bad magic or a payload over 64 MiB: the decoder takes and yields nothing more.
         fn failed(self: &FrameDecoder) -> bool;
 
-        /// Writes the header of a frame carrying `payload_length` bytes into `out`, which holds 36 bytes.
-        fn encode_header(header: &FrameHeader, payload_length: usize, out: &mut [u8])
-        -> Result<()>;
+        /// Writes the header of a frame carrying `payload_length` bytes into `out`, which holds 36 bytes. False,
+        /// with `out` untouched, when the payload is over 64 MiB.
+        fn encode_header(
+            header: &FrameHeader,
+            payload_length: usize,
+            out: &mut [u8],
+        ) -> Result<bool>;
     }
 }
 
@@ -89,7 +93,7 @@ fn encode_header(
     header: &ffi::FrameHeader,
     payload_length: usize,
     out: &mut [u8],
-) -> Result<(), Panicked> {
+) -> Result<bool, Panicked> {
     guard(|| {
         let header = framing::Header {
             kind: header.kind,
@@ -98,7 +102,11 @@ fn encode_header(
             run: header.run,
             request: header.request,
         };
-        out.copy_from_slice(&framing::encode_header(&header, payload_length));
+        let Some(bytes) = framing::encode_header(&header, payload_length) else {
+            return false;
+        };
+        out.copy_from_slice(&bytes);
+        true
     })
 }
 
@@ -118,7 +126,7 @@ mod tests {
 
     fn frame(request: u64, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![0; framing::HEADER_LEN];
-        encode_header(&header(request), payload.len(), &mut out).unwrap();
+        assert!(encode_header(&header(request), payload.len(), &mut out).unwrap());
         out.extend_from_slice(payload);
         out
     }
@@ -136,6 +144,13 @@ mod tests {
         assert_eq!((taken.request, decoder.payload()), (2, &b"two"[..]));
         assert!(!decoder.take_frame(&mut taken).unwrap());
         assert!(decoder.payload().is_empty());
+    }
+
+    #[test]
+    fn a_payload_over_64_mib_gets_no_header() {
+        let mut out = [0xee; framing::HEADER_LEN];
+        assert!(!encode_header(&header(1), framing::MAX_PAYLOAD + 1, &mut out).unwrap());
+        assert_eq!(out, [0xee; framing::HEADER_LEN]);
     }
 
     #[test]

@@ -46,7 +46,8 @@ struct Frame {
     std::vector<std::byte> payload;
 };
 
-std::vector<std::byte> encode(const Frame &frame);
+// Nothing when the payload is over kMaxPayload.
+std::optional<std::vector<std::byte>> encode(const Frame &frame);
 
 // Incremental decoder: feed bytes, take complete frames. A malformed stream
 // (bad magic, oversized payload) sets failed() and yields nothing more.

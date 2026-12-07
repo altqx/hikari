@@ -9,6 +9,8 @@ pub const MAGIC: [u8; 4] = *b"HKRI";
 pub const HEADER_LEN: usize = 36;
 /// A frame with a longer payload is a protocol violation.
 pub const MAX_PAYLOAD: usize = 64 << 20;
+/// Consumed bytes `feed` leaves in front of a partial frame before moving it to the start of the buffer.
+const COMPACT_AFTER: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Header {
@@ -19,8 +21,11 @@ pub struct Header {
     pub request: u64,
 }
 
-/// The header bytes of a frame carrying `payload_length` bytes. The length field keeps its low 32 bits.
-pub fn encode_header(header: &Header, payload_length: usize) -> [u8; HEADER_LEN] {
+/// The header bytes of a frame carrying `payload_length` bytes, or `None` over `MAX_PAYLOAD`.
+pub fn encode_header(header: &Header, payload_length: usize) -> Option<[u8; HEADER_LEN]> {
+    if payload_length > MAX_PAYLOAD {
+        return None;
+    }
     let mut out = [0; HEADER_LEN];
     out[0..4].copy_from_slice(&MAGIC);
     out[4..8].copy_from_slice(&(payload_length as u32).to_le_bytes());
@@ -29,14 +34,15 @@ pub fn encode_header(header: &Header, payload_length: usize) -> [u8; HEADER_LEN]
     out[12..20].copy_from_slice(&header.session.to_le_bytes());
     out[20..28].copy_from_slice(&header.run.to_le_bytes());
     out[28..36].copy_from_slice(&header.request.to_le_bytes());
-    out
+    Some(out)
 }
 
-pub fn encode(header: &Header, payload: &[u8]) -> Vec<u8> {
+/// A whole frame, or `None` when the payload is over `MAX_PAYLOAD`.
+pub fn encode(header: &Header, payload: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
-    out.extend_from_slice(&encode_header(header, payload.len()));
+    out.extend_from_slice(&encode_header(header, payload.len())?);
     out.extend_from_slice(payload);
-    out
+    Some(out)
 }
 
 /// A complete frame taken from a `Decoder`. Its payload is `Decoder::payload` until the next `feed`.
@@ -64,8 +70,8 @@ impl Decoder {
         if self.failed {
             return;
         }
-        if self.offset > 0 && self.offset == self.buffer.len() {
-            self.buffer.clear();
+        if self.offset == self.buffer.len() || self.offset >= COMPACT_AFTER {
+            self.buffer.drain(..self.offset);
             self.offset = 0;
         }
         self.buffer.extend_from_slice(data);
@@ -168,7 +174,7 @@ mod tests {
             };
             let payload = from_hex(fields[5]);
             let bytes = from_hex(fields[6]);
-            assert_eq!(encode(&header, &payload), bytes, "{line}");
+            assert_eq!(encode(&header, &payload), Some(bytes.clone()), "{line}");
             let mut decoder = Decoder::new();
             decoder.feed(&bytes);
             assert_eq!(decode_all(&mut decoder), vec![(header, payload)], "{line}");
@@ -178,9 +184,36 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_whose_reads_all_end_mid_frame_keeps_the_buffer_small() {
+        let frame = encode(&header(1), &[7; 64 * 1024]).unwrap();
+        let stream = frame.repeat(500);
+        let mut decoder = Decoder::new();
+        let mut taken = 0;
+        let mut largest = 0;
+        let mut done = 0;
+        let mut read = frame.len() / 2;
+        while done < stream.len() {
+            let end = (done + read).min(stream.len());
+            decoder.feed(&stream[done..end]);
+            largest = largest.max(decoder.buffer.capacity());
+            while decoder.take_frame().is_some() {
+                taken += 1;
+            }
+            done = end;
+            read = frame.len();
+        }
+        assert_eq!(taken, 500);
+        assert!(
+            largest <= 4 << 20,
+            "the buffer grew to {largest} bytes over a {} byte stream",
+            stream.len()
+        );
+    }
+
+    #[test]
     fn a_frame_round_trips() {
         let mut decoder = Decoder::new();
-        decoder.feed(&encode(&header(1), b"payload"));
+        decoder.feed(&encode(&header(1), b"payload").unwrap());
         assert_eq!(
             decode_all(&mut decoder),
             vec![(header(1), b"payload".to_vec())]
@@ -190,9 +223,9 @@ mod tests {
 
     #[test]
     fn frames_split_across_reads_come_out_whole() {
-        let mut stream = encode(&header(1), b"first");
-        stream.extend(encode(&header(2), b""));
-        stream.extend(encode(&header(3), &[0xab; 1000]));
+        let mut stream = encode(&header(1), b"first").unwrap();
+        stream.extend(encode(&header(2), b"").unwrap());
+        stream.extend(encode(&header(3), &[0xab; 1000]).unwrap());
         let mut decoder = Decoder::new();
         let mut frames = Vec::new();
         for byte in &stream {
@@ -211,20 +244,28 @@ mod tests {
 
     #[test]
     fn a_bad_magic_fails_the_stream_for_good() {
-        let mut stream = encode(&header(1), b"x");
+        let mut stream = encode(&header(1), b"x").unwrap();
         stream[0] = b'X';
         let mut decoder = Decoder::new();
         decoder.feed(&stream);
         assert!(decoder.take_frame().is_none());
         assert!(decoder.failed());
-        decoder.feed(&encode(&header(2), b"y"));
+        decoder.feed(&encode(&header(2), b"y").unwrap());
         assert!(decoder.take_frame().is_none());
     }
 
     #[test]
+    fn a_payload_over_the_limit_is_not_encoded() {
+        assert_eq!(encode_header(&header(1), MAX_PAYLOAD + 1), None);
+        assert_eq!(encode(&header(1), &vec![0; MAX_PAYLOAD + 1]), None);
+    }
+
+    #[test]
     fn a_payload_over_the_limit_fails_the_stream_from_its_header() {
+        let mut bytes = encode_header(&header(1), 0).unwrap();
+        bytes[4..8].copy_from_slice(&(MAX_PAYLOAD as u32 + 1).to_le_bytes());
         let mut decoder = Decoder::new();
-        decoder.feed(&encode_header(&header(1), MAX_PAYLOAD + 1));
+        decoder.feed(&bytes);
         assert!(decoder.take_frame().is_none());
         assert!(decoder.failed());
     }
@@ -233,16 +274,16 @@ mod tests {
     fn a_payload_at_the_limit_is_a_frame() {
         let payload = vec![1; MAX_PAYLOAD];
         let mut decoder = Decoder::new();
-        decoder.feed(&encode(&header(1), &payload));
+        decoder.feed(&encode(&header(1), &payload).unwrap());
         let frame = decoder.take_frame().expect("a frame at the limit");
         assert_eq!(decoder.payload(&frame).len(), MAX_PAYLOAD);
     }
 
     #[test]
     fn the_header_is_little_endian() {
-        let bytes = encode_header(&header(0x0102_0304_0506_0708), 0x0a0b_0c0d);
+        let bytes = encode_header(&header(0x0102_0304_0506_0708), 0x030b_0c0d).unwrap();
         assert_eq!(&bytes[0..4], b"HKRI");
-        assert_eq!(&bytes[4..8], &[0x0d, 0x0c, 0x0b, 0x0a]);
+        assert_eq!(&bytes[4..8], &[0x0d, 0x0c, 0x0b, 0x03]);
         assert_eq!(&bytes[28..36], &[8, 7, 6, 5, 4, 3, 2, 1]);
     }
 }

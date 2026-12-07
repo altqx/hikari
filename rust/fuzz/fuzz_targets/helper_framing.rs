@@ -13,7 +13,7 @@ fuzz_target!(|input: &[u8]| {
     let reencoded: Vec<u8> = whole
         .0
         .iter()
-        .flat_map(|(header, payload)| encode(header, payload))
+        .flat_map(|(header, payload)| encode(header, payload).expect("a decoded frame fits"))
         .collect();
     assert!(stream.starts_with(&reencoded));
 });
