@@ -17044,7 +17044,6 @@ private slots:
         };
         const auto before = snapshot();
         application->setReplaceBackupFolder(backup.path());
-        application->setFindProcessorCount(64);
         QStringList questions;
         application->setFindQuestionHandler([&](int, const QString &text) {
             questions << text;
@@ -24030,6 +24029,86 @@ private slots:
         auto *size = dialogItem("settingsDialog", "setting_program.fontSize");
         QTRY_VERIFY(size->mapToItem(flick, QPointF(size->width(), 0)).x() <= flick->width() + 0.5);
         flick->setProperty("contentX", 0);
+        QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
+    void settingsContentsRowsKeepTheirPlaceOnHoverAndSelection()
+    {
+        QStyleHints *hints = QGuiApplication::styleHints();
+        const bool hoverHint = hints->useHoverEffects();
+        auto restoreHover = qScopeGuard([&] { hints->setUseHoverEffects(hoverHint); });
+        hints->setUseHoverEffects(true);
+        auto &settings = *application->settingsStore();
+        auto restore = qScopeGuard([&] { settings.setValue(QStringLiteral("appearance.theme"), QStringLiteral("light")); });
+        settings.setValue(QStringLiteral("appearance.followSystem"), false);
+        auto *dialog = openSettings();
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        auto *window = qobject_cast<QQuickWindow *>(dialog);
+        QVERIFY(window);
+        showSettingsPage("general");
+        QVERIFY(QMetaObject::invokeMethod(dialog, "unfold", Q_ARG(QVariant, QStringLiteral("ai"))));
+        auto *tree = dialogItem("settingsDialog", "settingsPages");
+        QVERIFY(tree);
+        const auto rows = [&] {
+            QList<QQuickItem *> out;
+            auto *content = tree->property("contentItem").value<QQuickItem *>();
+            for (QQuickItem *row : content->childItems()) {
+                const QString name = row->objectName();
+                if (row->isVisible() && (name.startsWith(QLatin1String("settingsPage_")) || name.startsWith(QLatin1String("settingsSection_"))))
+                    out << row;
+            }
+            std::ranges::sort(out, {}, [](QQuickItem *r) { return r->y(); });
+            return out;
+        };
+        const auto geometry = [&] {
+            auto *content = tree->property("contentItem").value<QQuickItem *>();
+            const auto inContent = [&](QQuickItem *item) { return item->mapRectToItem(content, QRectF(0, 0, item->width(), item->height())); };
+            QList<QRectF> out;
+            for (QQuickItem *row : rows()) {
+                out << inContent(row) << inContent(row->property("background").value<QQuickItem *>())
+                    << inContent(findItem(row, QStringLiteral("settingsNodeLabel")));
+            }
+            return out;
+        };
+        const auto labelX = [&](const char *name) {
+            auto *row = dialogItem("settingsDialog", name);
+            return row ? findItem(row, QStringLiteral("settingsNodeLabel"))->mapToScene(QPointF(0, 0)).x() : -1.0;
+        };
+        QTRY_VERIFY(dialogItem("settingsDialog", "settingsSection_ai.aiFeatures"));
+        auto *sidebar = tree->parentItem();
+        const qreal sidebarLeft = sidebar->mapToScene(QPointF(0, 0)).x();
+        const qreal sidebarRight = sidebarLeft + sidebar->width();
+        QVERIFY(labelX("settingsSection_ai.aiFeatures") >= labelX("settingsPage_ai") + 12 - 0.5);
+        for (QQuickItem *row : rows()) {
+            auto *background = row->property("background").value<QQuickItem *>();
+            QCOMPARE(background->size(), row->size());
+            const QRectF at = row->mapRectToScene(QRectF(0, 0, row->width(), row->height()));
+            QVERIFY2(at.left() >= sidebarLeft + 8 - 0.5 && at.right() <= sidebarRight - 8 + 0.5, qPrintable(row->objectName()));
+            QVERIFY2(row->property("leftPadding").toReal() >= 8, qPrintable(row->objectName()));
+        }
+        for (const char *code : {"light", "dark", "highContrastBlack", "highContrastWhite"}) {
+            settings.setValue(QStringLiteral("appearance.theme"), QString::fromLatin1(code));
+            QTest::mouseMove(window, QPoint(window->width() - 4, window->height() - 4));
+            QTest::qWait(50);
+            const QList<QRectF> before = geometry();
+            QVERIFY(!before.isEmpty());
+            const QRectF viewport = tree->mapRectToScene(QRectF(0, 0, tree->width(), tree->height()));
+            for (QQuickItem *row : rows()) {
+                const QString name = row->objectName();
+                if (!viewport.contains(row->mapRectToScene(QRectF(0, 0, row->width(), row->height()))))
+                    continue;
+                QTest::mouseMove(window, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+                QTRY_VERIFY2(row->property("hovered").toBool(), qPrintable(name));
+                QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + name));
+            }
+            for (const char *node : {"ai.aiFeatures", "ai", "general"}) {
+                QVERIFY(QMetaObject::invokeMethod(dialog, "showNode", Q_ARG(QVariant, QString::fromLatin1(node))));
+                QTRY_COMPARE(dialog->property("currentNode").toString(), QString::fromLatin1(node));
+                QVERIFY2(geometry() == before, qPrintable(QString::fromLatin1(code) + QLatin1Char(' ') + QLatin1String(node)));
+            }
+        }
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }

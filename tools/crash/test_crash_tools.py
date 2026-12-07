@@ -319,6 +319,36 @@ class Symbolize(unittest.TestCase):
         stacks, _ = symbolize.parse(json.dumps(event))
         self.assertEqual(stacks, {symbolize.MAIN: [("Qt6Core.dll", 0x8263E)], symbolize.RENDER: [("d3d11.dll", 0x20)]})
 
+    def test_a_rust_panic_record_reads_like_a_crash(self):
+        record = ("hikari-crash 1\nversion 0.1.0\ntype RUST_PANIC\nmechanism panic\n"
+                  "frame hikarisub 0x1316e0 0x400000 1251dbf9-ff35-761a-90ff-786534e30872\n")
+        stacks, version = symbolize.parse(record)
+        self.assertEqual(stacks, {symbolize.MAIN: [("hikarisub", 0x1316E0)]})
+        self.assertEqual(version, "0.1.0")
+
+    @unittest.skipUnless(shutil.which("rustc") and shutil.which("nm") and
+                         (shutil.which("llvm-symbolizer") or shutil.which("addr2line")),
+                         "needs rustc, nm and llvm-symbolizer or addr2line")
+    def test_a_rust_frame_symbolizes_to_its_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "main.rs").write_text(
+                "mod parser {\n    #[inline(never)]\n    pub fn read_frame(bytes: &[u8]) -> usize {\n"
+                "        bytes.iter().filter(|b| **b == b'H').count()\n    }\n}\n"
+                "fn main() {\n    println!(\"{}\", parser::read_frame(std::env::args().next().unwrap().as_bytes()));\n}\n")
+            subprocess.run(["rustc", "--edition=2024", "-Copt-level=2", "-Cdebuginfo=2", "-o", "program", "main.rs"],
+                           cwd=root, check=True)
+            names = subprocess.run(["nm", "-C", str(root / "program")], capture_output=True, text=True,
+                                   check=True).stdout
+            address = next(int(line.split()[0], 16) for line in names.splitlines()
+                           if "parser::read_frame" in line)
+            out = io.StringIO()
+            resolved = symbolize.symbolize([("program", address - symbolize.first_load_vaddr(root / "program"))],
+                                           root, out)
+        self.assertEqual(resolved, 1, out.getvalue())
+        self.assertIn("parser::read_frame", out.getvalue())
+        self.assertIn("main.rs:", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

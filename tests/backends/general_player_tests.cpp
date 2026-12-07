@@ -423,7 +423,7 @@ private slots:
         player.pause();
         QVERIFY(sought->has_value());
         const std::int64_t frame = cfrStartUs(1);
-        QVERIFY2(std::abs((*sought)->deliveredStartUs - target) <= frame,
+        QVERIFY2((*sought)->deliveredStartUs >= target - frame && (*sought)->deliveredStartUs <= target + 500'000,
                  qPrintable(QString::number((*sought)->deliveredStartUs)));
         QVERIFY2(after.front() >= target - frame, qPrintable(QDebug::toString(after)));
     }

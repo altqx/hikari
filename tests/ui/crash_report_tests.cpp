@@ -212,6 +212,7 @@ private slots:
         QTest::addColumn<QString>("how");
         QTest::newRow("access violation") << QStringLiteral("segv");
         QTest::newRow("abort") << QStringLiteral("abort");
+        QTest::newRow("rust panic") << QStringLiteral("rust-panic");
     }
     void crashLeadsToReportAtNextStart()
     {
@@ -223,6 +224,10 @@ private slots:
         const auto record = crash::read(path("crash-record.txt"));
         QVERIFY2(record, QFile::exists(path("crash-record.txt")) ? "unreadable" : "no record");
         QCOMPARE(record->version, QStringLiteral("0.1.0-test.1"));
+        if (how == QLatin1String("rust-panic")) {
+            QCOMPARE(record->type, QStringLiteral("RUST_PANIC"));
+            QCOMPARE(record->mechanism, QStringLiteral("panic"));
+        } else {
 #ifdef _WIN32
         QCOMPARE(record->type, how == QLatin1String("segv") ? QStringLiteral("EXCEPTION_ACCESS_VIOLATION") : QStringLiteral("SIGABRT"));
         QCOMPARE(record->mechanism, how == QLatin1String("segv") ? QStringLiteral("seh") : QStringLiteral("signal"));
@@ -230,6 +235,7 @@ private slots:
         QCOMPARE(record->type, how == QLatin1String("segv") ? QStringLiteral("SIGSEGV") : QStringLiteral("SIGABRT"));
         QCOMPARE(record->mechanism, QStringLiteral("signal"));
 #endif
+        }
         QVERIFY2(modulesOf(*record).contains(kProbeModule), qPrintable(modulesOf(*record).join(u',')));
         verifyProbeHasDebugId(*record);
         writeRecord("log-tail.txt", "14:28:03 Info    Opened file1.ass\n14:32:07 Info    Visual tool: Perspective\n");
@@ -1181,6 +1187,10 @@ private slots:
         QVERIFY(check("hikari-crash 1\nversion 0.1.0\ntype APP_SLOW_START\nmechanism watchdog\nseconds 24\nphase startup\n"));
         QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype APP_SLOW_START\nmechanism watchdog\nseconds 24\n"));
         QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype APP_SLOW_START\nmechanism signal\n"));
+        QVERIFY(check("hikari-crash 1\nversion 0.1.0\ntype RUST_PANIC\nmechanism panic\nframe hikarisub 0x1\n"));
+        QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype RUST_PANIC\nmechanism signal\n"));
+        QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype SIGSEGV\nmechanism panic\n"));
+        QVERIFY(!check("hikari-crash 1\nversion 0.1.0\ntype RUST_PANIC\nmechanism panic\nseconds 3\n"));
         const crash::Record freeze{QStringLiteral("APP_HANG"), QStringLiteral("watchdog"), QStringLiteral("0.1.0"),
                                    {{QStringLiteral("hikarisub"), 0x31c0a8}, {QStringLiteral("other"), 0}}, 40};
         QVERIFY(crash::write(path("hang-record.txt"), freeze));
@@ -1194,6 +1204,16 @@ private slots:
         QVERIFY(crash::read(path("hang-record.txt"))->startup);
         QCOMPARE(back->frames.size(), 2);
         QCOMPARE(back->frames.first().offset, quint64(0x31c0a8));
+
+        const crash::Record panicked{QStringLiteral("RUST_PANIC"), QStringLiteral("panic"), QStringLiteral("0.1.0"),
+                                     {{QStringLiteral("hikarisub"), 0x2a10}}};
+        QVERIFY(crash::write(path("crash-record.txt"), panicked));
+        const auto panicBack = crash::read(path("crash-record.txt"));
+        QVERIFY(panicBack);
+        QCOMPARE(panicBack->type, QStringLiteral("RUST_PANIC"));
+        QCOMPARE(panicBack->mechanism, QStringLiteral("panic"));
+        QCOMPARE(panicBack->frames.size(), 1);
+        QVERIFY(!panicBack->freeze());
 
         const QByteArray head = "hikari-crash 1\nversion 0.1.0\ntype SIGSEGV\nmechanism signal\n";
         QVERIFY(check(head + "frame hikarisub 0x1a2b 0x400000 3a4bd4d0-ff5b-4b31-3a40-e1b9d72f2ec8\n"));

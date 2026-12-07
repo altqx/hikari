@@ -11,6 +11,7 @@
 #include <QAccessible>
 #include <QDir>
 #include <QGuiApplication>
+#include <QJSEngine>
 #include <QPalette>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -590,6 +591,19 @@ private slots:
         QVERIFY(remove);
         QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, remove->mapToScene(QPointF(remove->width() / 2, remove->height() / 2)).toPoint());
         QTRY_COMPARE(formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList().size(), 0);
+    }
+
+    void severalTagsTakesRowsFromAJavaScriptArray()
+    {
+        const QString many = controller().addNode(QStringLiteral("tags.tags"), 0, 0);
+        controller().setSelection({many});
+        QJSEngine js;
+        const QJSValue rows = js.evaluate(QStringLiteral("[{ tag: 'frz', value: 30, input: false }]"));
+        QVERIFY(rows.isArray());
+        QVERIFY(controller().setSelectedField(QStringLiteral("tags"), QVariant::fromValue(rows)));
+        const QVariantList shown = formField(controller(), QStringLiteral("tags")).value(QStringLiteral("rows")).toList();
+        QCOMPARE(shown.size(), 1);
+        QCOMPARE(shown.front().toMap().value(QStringLiteral("tag")).toString(), QStringLiteral("frz"));
     }
 
     void movePiecesShowsPathFieldsRefusesBadPathAndShowsLuaErrorAboveTrustLine()

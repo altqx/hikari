@@ -1,4 +1,5 @@
 #include "hikari/app/crash_record.h"
+#include "hikari/rust/panic_hook.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -291,17 +292,27 @@ LONG WINAPI onException(EXCEPTION_POINTERS *info)
     return g_previousFilter ? g_previousFilter(info) : EXCEPTION_EXECUTE_HANDLER;
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void writeStack(const char *type, const char *mechanism, ULONG skip)
+{
+    if (g_writing.exchange(true))
+        return;
+    Writer w;
+    w.begin(type, mechanism);
+    void *stack[kMaxFrames];
+    const USHORT n = RtlCaptureStackBackTrace(skip, kMaxFrames, stack, nullptr);
+    for (USHORT i = 0; i < n; ++i)
+        addFrame(w, reinterpret_cast<quint64>(stack[i]));
+    writeOut(w);
+}
+
 void onAbort(int)
 {
-    if (!g_writing.exchange(true)) {
-        Writer w;
-        w.begin("SIGABRT", "signal");
-        void *stack[kMaxFrames];
-        const USHORT n = RtlCaptureStackBackTrace(1, kMaxFrames, stack, nullptr);
-        for (USHORT i = 0; i < n; ++i)
-            addFrame(w, reinterpret_cast<quint64>(stack[i]));
-        writeOut(w);
-    }
+    writeStack("SIGABRT", "signal", 2);
     signal(SIGABRT, SIG_DFL);
     raise(SIGABRT);
 }
@@ -406,25 +417,35 @@ void locate(quint64 address, Located &out)
     dl_iterate_phdr(putBuildId, &search);
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void writeStack(const char *type, const char *mechanism, int skip)
+{
+    if (g_writing.exchange(true))
+        return;
+    Writer w;
+    w.begin(type, mechanism);
+    void *stack[kMaxFrames + 3];
+    const int n = backtrace(stack, kMaxFrames + 3);
+    for (int i = skip; i < n && i < skip + kMaxFrames; ++i) {
+        Located located;
+        locate(reinterpret_cast<quint64>(stack[i]), located);
+        w.frame(located);
+    }
+    const int fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        [[maybe_unused]] const ssize_t written = ::write(fd, g_record, w.at);
+        close(fd);
+    }
+}
+
 void onSignal(int signal, siginfo_t *, void *)
 {
-    if (!g_writing.exchange(true)) {
-        Writer w;
-        w.begin(signalName(signal), "signal");
-        void *stack[kMaxFrames + 2];
-        const int n = backtrace(stack, kMaxFrames + 2);
-        // The first two are this handler and the signal trampoline.
-        for (int i = 2; i < n; ++i) {
-            Located located;
-            locate(reinterpret_cast<quint64>(stack[i]), located);
-            w.frame(located);
-        }
-        const int fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-        if (fd >= 0) {
-            [[maybe_unused]] const ssize_t written = ::write(fd, g_record, w.at);
-            close(fd);
-        }
-    }
+    // Skips writeStack, this handler and the signal trampoline.
+    writeStack(signalName(signal), "signal", 3);
     // Re-raised with the default action, for the core dump and exit status.
     struct sigaction plain {};
     plain.sa_handler = SIG_DFL;
@@ -441,6 +462,8 @@ void install(const QString &recordPath, const QString &programFolder, const QStr
 {
     if (g_installed.exchange(true))
         return;
+    static const bool panicHook = (hikari_rust_install_panic_hook(&recordPanic), true);
+    (void)panicHook;
     const QByteArray v = version.toLatin1();
     copyInto(g_version, kTextRoom, v.constData(), std::size_t(v.size()));
 #ifdef _WIN32
@@ -498,6 +521,19 @@ bool installed()
     return g_installed;
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void recordPanic()
+{
+    if (!g_installed)
+        return;
+    // Skips writeStack and recordPanic, so the first frame is the panic hook's caller.
+    writeStack(kRustPanicType, "panic", 2);
+}
+
 std::optional<Record> read(const QString &path)
 {
     QFile file(path);
@@ -523,7 +559,8 @@ std::optional<Record> read(const QString &path)
         else if (key == QLatin1String("type") && type.match(value).hasMatch())
             record.type = value;
         else if (key == QLatin1String("mechanism") &&
-                 (value == QLatin1String("signal") || value == QLatin1String("seh") || value == QLatin1String("watchdog")))
+                 (value == QLatin1String("signal") || value == QLatin1String("seh") || value == QLatin1String("watchdog") ||
+                  value == QLatin1String("panic")))
             record.mechanism = value;
         else if (key == QLatin1String("seconds") && seconds.match(value).hasMatch())
             record.seconds = value.toInt();
@@ -562,7 +599,9 @@ std::optional<Record> read(const QString &path)
         return std::nullopt;
     const bool strain = record.cpuMs || record.load || record.memoryStallMs || record.memoryLoad || !record.diagnosis.isEmpty();
     const bool watchdogType = record.type == QLatin1String(kFreezeType) || record.slowStart();
-    if (record.freeze() != watchdogType || (record.slowStart() && !record.startup) ||
+    const bool panic = record.mechanism == QLatin1String("panic");
+    if (record.freeze() != watchdogType || panic != (record.type == QLatin1String(kRustPanicType)) ||
+        (record.slowStart() && !record.startup) ||
         (!record.freeze() && (record.seconds || !record.renderFrames.isEmpty() || record.startup || strain)))
         return std::nullopt;
     return record;

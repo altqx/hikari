@@ -169,7 +169,7 @@
       "name": "windows-x64-release",
       "configurePreset": "windows-x64-release",
       "environment": {
-        "PATH": "${sourceDir}/out/sdk/qt-6.12.0-windows/6.12.0/msvc2022_64/bin;$penv{PATH}"
+        "PATH": "${sourceDir}/out/sdk/qt-6.12.1-windows/6.12.1/msvc2022_64/bin;$penv{PATH}"
       },
       "inherits": "functional"
     },
@@ -177,7 +177,7 @@
       "name": "windows-x64-vsfiltermod",
       "configurePreset": "windows-x64-vsfiltermod",
       "environment": {
-        "PATH": "${sourceDir}/out/sdk/qt-6.12.0-windows/6.12.0/msvc2022_64/bin;$penv{PATH}"
+        "PATH": "${sourceDir}/out/sdk/qt-6.12.1-windows/6.12.1/msvc2022_64/bin;$penv{PATH}"
       },
       "inherits": "functional"
     },
@@ -220,7 +220,7 @@
         "verbosity": "verbose"
       },
       "environment": {
-        "PATH": "${sourceDir}/out/sdk/qt-6.12.0-windows/6.12.0/msvc2022_64/bin;$penv{PATH}"
+        "PATH": "${sourceDir}/out/sdk/qt-6.12.1-windows/6.12.1/msvc2022_64/bin;$penv{PATH}"
       }
     }
   ],
