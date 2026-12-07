@@ -47,8 +47,7 @@ bool waitFor(const std::function<bool()> &done, int ms = 60'000)
 // The whole picture's on-screen size, and the part of it the view shows.
 void setView(VideoSession &video, int width, int height, application::PixelRect visible)
 {
-    (void)visible;
-    video.setScreenSize(std::pair(width, height));
+    video.setScreenSize(application::ScreenView{width, height, visible});
 }
 
 void viewAtZoom(VideoSession &video, double zoom)

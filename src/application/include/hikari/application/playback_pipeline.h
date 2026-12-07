@@ -50,6 +50,7 @@ public:
         std::int64_t startUs = 0;
         std::optional<std::int64_t> endUs;
         Make make;
+        std::shared_ptr<const IndexedFrame> made; // instead of make
         // A paused frame: its overlay is rendered at subtitleUs (none: no overlay), with no pacing and
         // nothing rendered ahead.
         bool still = false;
@@ -89,9 +90,9 @@ public:
     void submit(Input input); // any thread
     // Call after each prepare (serial > 0); the owner re-renders results for an older serial.
     void setSubtitles(std::uint64_t serial, bool on);
-    // Overlays at the picture's on-screen size in device pixels (nullopt: the
-    // frame's size). Any thread.
-    void setScreenSize(std::optional<std::pair<int, int>> size);
+    // Overlays at the picture's on-screen size in device pixels, drawn around the visible part
+    // (nullopt: the frame's size). Any thread.
+    void setScreenSize(std::optional<ScreenView> size);
     // The subtitle time each frame start renders at; empty: the frame start itself. Any thread.
     using TimeMap = std::function<std::int64_t(std::int64_t)>;
     void setTimeMap(TimeMap map);

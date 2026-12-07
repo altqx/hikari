@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 namespace hikari::application {
@@ -39,15 +40,26 @@ void compositeOverlay(const OverlayFrame &overlay, std::uint8_t *bgra, int width
     }
 }
 
-OverlaySize overlaySizeFor(int videoWidth, int videoHeight, std::optional<std::pair<int, int>> screen)
+OverlaySize overlaySizeFor(int videoWidth, int videoHeight, std::optional<ScreenView> screen)
 {
     OverlaySize size{videoWidth, videoHeight, videoWidth, videoHeight};
-    if (!screen || screen->first <= 0 || screen->second <= 0 || videoWidth <= 0 || videoHeight <= 0)
+    if (!screen || screen->width <= 0 || screen->height <= 0 || videoWidth <= 0 || videoHeight <= 0)
         return size;
     constexpr double kMaxWidth = 7680, kMaxHeight = 4320;
-    const double fit = std::min({1.0, kMaxWidth / screen->first, kMaxHeight / screen->second});
-    size.width = std::max(1, static_cast<int>(screen->first * fit + 0.5));
-    size.height = std::max(1, static_cast<int>(screen->second * fit + 0.5));
+    const double fit = std::min({1.0, kMaxWidth / screen->width, kMaxHeight / screen->height});
+    size.width = std::max(1, static_cast<int>(screen->width * fit + 0.5));
+    size.height = std::max(1, static_cast<int>(screen->height * fit + 0.5));
+    const PixelRect &v = screen->visible;
+    if (v.width <= 0 || v.height <= 0)
+        return size;
+    constexpr int kPanMargin = 128;
+    const int x0 = std::max(0, static_cast<int>(std::floor(v.x * fit)) - kPanMargin);
+    const int y0 = std::max(0, static_cast<int>(std::floor(v.y * fit)) - kPanMargin);
+    const int x1 = std::min(size.width, static_cast<int>(std::ceil((v.x + v.width) * fit)) + kPanMargin);
+    const int y1 = std::min(size.height, static_cast<int>(std::ceil((v.y + v.height) * fit)) + kPanMargin);
+    if (x1 <= x0 || y1 <= y0 || (x0 == 0 && y0 == 0 && x1 == size.width && y1 == size.height))
+        return size;
+    size.window = {x0, y0, x1 - x0, y1 - y0};
     return size;
 }
 

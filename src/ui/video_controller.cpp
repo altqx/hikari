@@ -308,9 +308,11 @@ void VideoController::setSubtitlesAtScreenSize(bool on)
 void VideoController::followScreenSize()
 {
     const QSize size = m_presenter ? m_presenter->screenSize() : QSize();
-    if (m_screenSizeSubtitles && !size.isEmpty())
-        m_session.setScreenSize(std::pair(size.width(), size.height()));
-    else
+    if (m_screenSizeSubtitles && !size.isEmpty()) {
+        const QRect v = m_presenter->visibleScreenRect();
+        m_session.setScreenSize(
+            application::ScreenView{size.width(), size.height(), {v.x(), v.y(), v.width(), v.height()}});
+    } else
         m_session.setScreenSize(std::nullopt);
 }
 

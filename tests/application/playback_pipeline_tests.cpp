@@ -273,7 +273,7 @@ TEST(PlaybackPipeline, OverlaysAreDrawnAtTheScreenSize)
     std::vector<PlaybackPipeline::Output> got;
     PlaybackPipeline pipeline(renderer, queue.post(), [&](PlaybackPipeline::Output o) { got.push_back(std::move(o)); });
     pipeline.setSubtitles(1, true);
-    pipeline.setScreenSize(std::pair{8, 4});
+    pipeline.setScreenSize(ScreenView{8, 4});
     pipeline.submit(input(0, 40'000));
     ASSERT_TRUE(eventually([&] { return renderer.times().size() == 2; }));
     EXPECT_EQ(renderer.sizesDrawn(), (std::vector<OverlaySize>{{8, 4, 4, 2}, {8, 4, 4, 2}}));
@@ -283,7 +283,7 @@ TEST(PlaybackPipeline, OverlaysAreDrawnAtTheScreenSize)
     ASSERT_TRUE(got.back().overlay);
     EXPECT_EQ(got.back().overlay->width, 8);
     ASSERT_TRUE(eventually([&] { return renderer.times().size() == 3; }));
-    pipeline.setScreenSize(std::pair{12, 6});
+    pipeline.setScreenSize(ScreenView{12, 6});
     pipeline.submit(input(80'000, 120'000));
     ASSERT_TRUE(eventually([&] { return queue.size() == 1; }));
     queue.drain();
@@ -417,12 +417,22 @@ TEST(OverlaySize, FollowsTheScreenUpToEightK)
 {
     EXPECT_EQ(overlaySizeFor(1920, 1080, std::nullopt), (OverlaySize{1920, 1080, 1920, 1080}));
     EXPECT_FALSE(overlaySizeFor(1920, 1080, std::nullopt).scaled());
-    EXPECT_EQ(overlaySizeFor(1920, 1080, std::pair{3840, 2160}), (OverlaySize{3840, 2160, 1920, 1080}));
-    EXPECT_TRUE(overlaySizeFor(1920, 1080, std::pair{3840, 2160}).scaled());
-    EXPECT_FALSE(overlaySizeFor(1920, 1080, std::pair{1920, 1080}).scaled());
-    EXPECT_EQ(overlaySizeFor(1920, 1080, std::pair{15360, 8640}), (OverlaySize{7680, 4320, 1920, 1080}));
-    EXPECT_EQ(overlaySizeFor(640, 480, std::pair{10000, 1000}), (OverlaySize{7680, 768, 640, 480}));
-    EXPECT_EQ(overlaySizeFor(640, 480, std::pair{0, 0}), (OverlaySize{640, 480, 640, 480}));
+    EXPECT_EQ(overlaySizeFor(1920, 1080, ScreenView{3840, 2160}), (OverlaySize{3840, 2160, 1920, 1080}));
+    EXPECT_TRUE(overlaySizeFor(1920, 1080, ScreenView{3840, 2160}).scaled());
+    EXPECT_FALSE(overlaySizeFor(1920, 1080, ScreenView{1920, 1080}).scaled());
+    EXPECT_EQ(overlaySizeFor(1920, 1080, ScreenView{15360, 8640}), (OverlaySize{7680, 4320, 1920, 1080}));
+    EXPECT_EQ(overlaySizeFor(640, 480, ScreenView{10000, 1000}), (OverlaySize{7680, 768, 640, 480}));
+    EXPECT_EQ(overlaySizeFor(640, 480, ScreenView{0, 0}), (OverlaySize{640, 480, 640, 480}));
+}
+
+TEST(OverlaySize, DrawsTheVisiblePartAndAPanMargin)
+{
+    const auto zoomed = overlaySizeFor(1920, 1080, ScreenView{15360, 8640, {7000, 4001, 1000, 562}});
+    EXPECT_EQ(zoomed, (OverlaySize{7680, 4320, 1920, 1080, {3500 - 128, 2000 - 128, 500 + 256, 282 + 256}}));
+    EXPECT_EQ(overlaySizeFor(1920, 1080, ScreenView{3840, 2160, {0, 0, 1000, 562}}).window,
+              (PixelRect{0, 0, 1000 + 128, 562 + 128}));
+    EXPECT_EQ(overlaySizeFor(1920, 1080, ScreenView{1000, 562, {0, 0, 1000, 562}}).window, PixelRect{});
+    EXPECT_EQ(overlaySizeFor(1920, 1080, ScreenView{1200, 675, {100, 50, 1000, 562}}).window, PixelRect{});
 }
 
 TEST(OverlayBounds, CoverTheVisiblePixels)

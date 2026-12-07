@@ -61,9 +61,10 @@ public:
     void setLog(std::function<void(const std::string &)> log) { m_log = std::move(log); }
     // setSubtitles shows them again.
     void closeSubtitles();
-    // Overlays at the picture's on-screen size in device pixels (nullopt: the
-    // video's size). requestFrame frames stay at the video's size.
-    void setScreenSize(std::optional<std::pair<int, int>> size);
+    // Overlays at the picture's on-screen size in device pixels, drawn around the visible part
+    // (nullopt: the video's size). While paused the shown frame is drawn again on the frame
+    // worker. requestFrame frames stay at the video's size.
+    void setScreenSize(std::optional<ScreenView> size);
     bool hasSubtitles() const { return m_hasSubtitles; }
     void seekTo(core::DocumentTime start);
     bool step(int frames); // false at either end, without video or while playing
@@ -213,6 +214,8 @@ public:
     std::optional<int> lastFrameBefore(core::DocumentTime end) const;
     std::shared_ptr<const IndexedFrame> lastFrame() const { return m_shown; }
     std::shared_ptr<const OverlayFrame> lastOverlay() const { return m_overlay; }
+    // lastOverlay() over the whole picture: drawn again when only the visible part was.
+    std::shared_ptr<const OverlayFrame> wholeOverlay();
     std::optional<PresentResult> lastPresent() const { return m_lastPresent; }
 
 private:
@@ -227,6 +230,7 @@ private:
     void showGeneral(PlaybackPipeline::Output out);
     void showStill(PlaybackPipeline::Output out);
     void presentRendered(PlaybackPipeline::Output &out);
+    void submitStill(std::shared_ptr<const IndexedFrame> frame, std::optional<std::int64_t> subtitleUs);
 
     IndexedSourcePort &m_source;
     SubtitleRendererPort &m_renderer;
@@ -252,9 +256,12 @@ private:
     std::optional<int> m_requested;
     std::optional<core::DocumentTime> m_pendingSeek;
     std::uint64_t m_request = 0; // the newest frame request; older answers are dropped
+    std::uint64_t m_still = 0;   // the newest still submitted; older results are dropped
+    std::shared_ptr<const IndexedFrame> m_stillFrame; // submitted, not yet shown
+    std::optional<std::int64_t> m_stillUs;
     std::shared_ptr<const IndexedFrame> m_shown;
     std::shared_ptr<const OverlayFrame> m_overlay;
-    std::optional<std::pair<int, int>> m_screen;
+    std::optional<ScreenView> m_screen;
     bool m_hasSubtitles = false;
     std::uint64_t m_subtitleUpdates = 0;
     float m_legacyFps = 0.f;

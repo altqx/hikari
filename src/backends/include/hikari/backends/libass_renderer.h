@@ -20,6 +20,9 @@ public:
                                                                              int height) override;
     std::expected<application::OverlayFrame, application::RenderError>
     renderScaled(core::DocumentTime time, int width, int height, int videoWidth, int videoHeight) override;
+    std::expected<application::OverlayFrame, application::RenderError>
+    renderWindow(core::DocumentTime time, int width, int height, int videoWidth, int videoHeight,
+                 application::PixelRect window) override;
 
     // render() then counts each frame's shown events and libass images into its cost.
     void countCost(bool on) { m_countCost = on; }
@@ -30,8 +33,9 @@ public:
 
 private:
     struct Engine;
-    std::expected<application::OverlayFrame, application::RenderError> draw(core::DocumentTime time, int width,
-                                                                           int height, int videoWidth, int videoHeight);
+    std::expected<application::OverlayFrame, application::RenderError>
+    draw(core::DocumentTime time, int width, int height, int videoWidth, int videoHeight,
+         application::PixelRect window);
 
     std::mutex m_prepare;
     mutable std::mutex m_mutex;
@@ -41,6 +45,7 @@ private:
     std::atomic<bool> m_countCost = false;
     OverlayBuffers m_buffers;
     application::PixelRect m_bounds;
+    application::PixelRect m_window;
 };
 
 }
