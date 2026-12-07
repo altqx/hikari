@@ -69,10 +69,10 @@ if(UNIX AND NOT APPLE AND CMAKE_NM AND CMAKE_READELF)
     set_tests_properties(modules.binary-math PROPERTIES LABELS "modules;packaging")
     add_test(NAME modules.binary-math-violation-rejected
         COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} -DREADELF=${CMAKE_READELF}
-            "-DBINARIES=$<TARGET_FILE:hikari_plugin_helper>" "-DRUST_FREE=$<TARGET_FILE:hikari_lua_helper>"
+            "-DBINARIES=$<TARGET_FILE:hikari_plugin_helper>" "-DRUST_FREE=$<TARGET_FILE:hikarisub>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_binary_math.cmake")
     set_tests_properties(modules.binary-math-violation-rejected PROPERTIES
-        PASS_REGULAR_EXPRESSION "hikari-lua-helper carries the Rust standard library" LABELS "modules;control")
+        PASS_REGULAR_EXPRESSION "hikarisub carries the Rust standard library" LABELS "modules;control")
 endif()
 
 if(UNIX AND NOT APPLE)
