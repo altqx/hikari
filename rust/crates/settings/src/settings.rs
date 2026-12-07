@@ -29,6 +29,22 @@ impl Defaults {
         setting.default.to_value()
     }
 
+    /// A value of the setting's type, other than its default, that reads back as written.
+    pub fn next_value(&self, setting: &SettingDefinition) -> SettingValue {
+        match self.value(setting) {
+            SettingValue::Bool(b) => SettingValue::Bool(!b),
+            SettingValue::Int(i) => SettingValue::Int(i.wrapping_add(1)),
+            SettingValue::Text(mut text) => {
+                text.push('+');
+                SettingValue::Text(text)
+            }
+            SettingValue::List(mut list) => {
+                list.push(String::from("+"));
+                SettingValue::List(list)
+            }
+        }
+    }
+
     /// A stored value equal to a default HikariSub replaced was never chosen and reads as the new
     /// default.
     pub fn stored_value(&self, setting: &SettingDefinition, value: SettingValue) -> SettingValue {
