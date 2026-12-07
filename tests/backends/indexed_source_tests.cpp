@@ -1,4 +1,5 @@
 #include "hikari/backends/ffms_indexed_source.h"
+#include "hikari/application/audio_box.h"
 #include "hikari/application/video_matrix.h"
 #include "hikari/core/frame_shrink.h"
 #include "open_files.h"
@@ -1125,6 +1126,56 @@ TEST_F(DisplayAudioFixture, AStaleOrForeignIndexFileIsIndexedAgain)
     EXPECT_TRUE(plain->newIndex);
     EXPECT_TRUE(openAudio(1));
     EXPECT_TRUE(openAudio(2));
+}
+
+TEST_F(DisplayAudioFixture, SameNamedVideosInTwoFoldersKeepTheirOwnIndexes)
+{
+    IndexFolder folder("same-name", source);
+    std::filesystem::create_directories(folder.dir / "raws");
+    std::filesystem::create_directories(folder.dir / "encode");
+    const std::string raws = (folder.dir / "raws" / "Show - 01.mkv").string();
+    const std::string encode = (folder.dir / "encode" / "Show - 01.mkv").string();
+    std::filesystem::copy_file(fixture("tracks"), raws);
+    std::filesystem::copy_file(fixture("audio"), encode);
+    const std::filesystem::path indices = folder.dir / "Indices";
+    const auto openOne = [&](const std::string &path) {
+        return openIndexed(path, 1, hikari::application::indexFile(indices, path, 1).string());
+    };
+    for (const auto *path : {&raws, &encode}) {
+        const auto first = openOne(*path);
+        ASSERT_TRUE(first);
+        EXPECT_TRUE(first->newIndex);
+    }
+    for (int round = 0; round < 2; ++round)
+        for (const auto *path : {&raws, &encode}) {
+            std::vector<std::int64_t> progress;
+            const auto again = openIndexed(*path, 1, hikari::application::indexFile(indices, *path, 1).string(), &progress);
+            ASSERT_TRUE(again);
+            EXPECT_FALSE(again->newIndex) << *path << " was indexed again on switch " << round;
+            EXPECT_TRUE(progress.empty());
+        }
+}
+
+TEST_F(DisplayAudioFixture, AnIndexUnderItsLegacyNameIsStillRead)
+{
+    IndexFolder folder("legacy-name", source);
+    const auto path = folder.copy("tracks");
+    const std::filesystem::path indices = folder.dir / "Indices";
+    ASSERT_TRUE(openIndexed(path, 1, (indices / hikari::application::legacyIndexName(path, 1)).string()));
+    const auto again = openIndexed(path, 1, hikari::application::indexFile(indices, path, 1).string());
+    ASSERT_TRUE(again);
+    EXPECT_FALSE(again->newIndex);
+
+    const auto other = (folder.dir / "other");
+    std::filesystem::create_directories(other);
+    const std::string sameName = (other / "tracks.mkv").string();
+    std::filesystem::copy_file(fixture("audio"), sameName);
+    const auto foreign = openIndexed(sameName, 1, hikari::application::indexFile(indices, sameName, 1).string());
+    ASSERT_TRUE(foreign);
+    EXPECT_TRUE(foreign->newIndex) << "the legacy file belongs to the other video";
+    const auto mine = openIndexed(path, 1, hikari::application::indexFile(indices, path, 1).string());
+    ASSERT_TRUE(mine);
+    EXPECT_FALSE(mine->newIndex);
 }
 
 TEST_F(DisplayAudioFixture, BlocksAreReadIntoTheBlockBufferAsLegacyReadThem)

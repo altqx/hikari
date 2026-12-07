@@ -1602,6 +1602,11 @@ Output device: %2</source>
         <translation>“%1” 실행 취소됨</translation>
     </message>
     <message>
+        <source>Looking for devices…</source>
+        <extracomment>In the audio panel&apos;s output menu while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 is not connected. No output device is available.</source>
         <extracomment>The output device chosen on the audio panel or in Settings &gt; Audio was unplugged and no other is connected; %1 is its name</extracomment>
         <translation>%1의 연결이 끊어졌습니다. 사용할 수 있는 출력 장치가 없습니다.</translation>
@@ -2533,6 +2538,11 @@ Output device: %2</source>
     <message>
         <source>Checking…</source>
         <translation>확인 중…</translation>
+    </message>
+    <message>
+        <source>Can’t run on this document: it needs %1 MB, and a macro can use at most %2 MB</source>
+        <extracomment>Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Can’t run on this selection</source>
@@ -7341,6 +7351,11 @@ Failed to copy %2 fonts.</source>
     <message>
         <source>Editing</source>
         <translation>편집</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Getting started &gt; Video and audio &gt; Sound plays on, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Welcome</source>
@@ -16788,15 +16803,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Normal</source>
-        <translation>기본</translation>
+        <translation type="vanished">기본</translation>
     </message>
     <message>
         <source>Unsafe (always fast)</source>
-        <translation>안전하지 않음 (항상 빠름)</translation>
+        <translation type="vanished">안전하지 않음 (항상 빠름)</translation>
     </message>
     <message>
         <source>Aggressive (fast in rewind)</source>
-        <translation>공격적 (되감기 시 빠름)</translation>
+        <translation type="vanished">공격적 (되감기 시 빠름)</translation>
     </message>
     <message>
         <source>Subtitle display filter</source>
@@ -17426,15 +17441,15 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Seeking method</source>
-        <translation>탐색 방식</translation>
+        <translation type="vanished">탐색 방식</translation>
     </message>
     <message>
         <source>Applies when the video opens again.</source>
-        <translation>영상을 다시 열 때 적용됩니다.</translation>
+        <translation type="vanished">영상을 다시 열 때 적용됩니다.</translation>
     </message>
     <message>
         <source>Convert video colours on the GPU</source>
-        <translation>GPU에서 영상 색상 변환</translation>
+        <translation type="vanished">GPU에서 영상 색상 변환</translation>
     </message>
     <message>
         <source>Preferred audio</source>
@@ -17459,6 +17474,11 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     <message>
         <source>Built-in Default</source>
         <translation>기본 제공 Default</translation>
+    </message>
+    <message>
+        <source>Looking for devices…</source>
+        <extracomment>Settings &gt; Audio &gt; Device, while the system&apos;s output devices are first listed</extracomment>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>A project can’t set “%1”, so it opens on the Yours tab.</source>

@@ -57,6 +57,11 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   `FileCache` (marked `HikariSub (#500)`) names entries by the full SHA-1 of
   their key instead of a 7-hex prefix and returns an index only when the key
   stored in it matches, so one feed URL can't pose as another's cache entry.
+- ASSFoundation's `LineContents.getDefaultTags` (marked `HikariSub (#1709)`)
+  caches only the tags a style decides. The default position, `\move`,
+  `\org` and clip are worked out for each Line from its own alignment,
+  margins and the Document's PlayRes; upstream hands the first Line's to
+  every later Line with the same style, across runs and Documents.
 - `automation/include/moonscript.lua` is MoonScript 0.7.0, from
   `TypesettingTools/Aegisub` `43af875ea01e` (what Aegisub 3.5 ships). The
   released package's 0.3.0 cannot compile DependencyControl 0.9's Toolbox.
