@@ -96,14 +96,6 @@ fn record_span<L: LineFields + Clone>(record: &Record<L>) -> SourceSpan {
     }
 }
 
-/// A section with an unknown, bracketed header of printable non-lowercase characters continues the attachment data
-/// before it, as libass reads uuencoded lines that start with '['.
-pub fn continues_attachment<L: Clone>(section: &Section<L>) -> bool {
-    section.kind == SectionKind::Unknown
-        && section.header.first() == Some(&b'[')
-        && section.header.iter().all(|&c| (33..=96).contains(&c))
-}
-
 fn source_newline(source: &[u8]) -> &'static [u8] {
     match source.iter().position(|&c| c == b'\n') {
         Some(i) if i > 0 && source[i - 1] == b'\r' => b"\r\n",
@@ -279,7 +271,7 @@ pub fn encode_ass<L: LineFields + Clone>(
         .rposition(|s| {
             s.kind != SectionKind::Fonts
                 && s.kind != SectionKind::Graphics
-                && !continues_attachment(s)
+                && !s.continues_attachment()
         })
         .map_or(Some(0), |i| Some(i + 1))
         .filter(|i| *i < sections.len());
@@ -309,7 +301,7 @@ pub fn encode_ass<L: LineFields + Clone>(
         if Some(section_index) == before_embedded {
             write_new_extradata_section(&mut w);
         }
-        fonts = section.kind == SectionKind::Fonts || (fonts && continues_attachment(section));
+        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
         if options.renderer && fonts {
             continue;
         }
