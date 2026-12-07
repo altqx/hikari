@@ -63,11 +63,16 @@ void FirstListingInBackground::setChangedCallback(std::function<void()> changed)
     m_state->changed = std::move(changed);
 }
 
-AudioOutputRouting::AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved)
-    : m_devices(devices), m_chosen(std::move(chosen)), m_moved(std::move(moved))
+AudioOutputRouting::AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved,
+                                       std::function<void()> listChanged)
+    : m_devices(devices), m_chosen(std::move(chosen)), m_moved(std::move(moved)), m_listChanged(std::move(listChanged))
 {
     m_route = resolveOutputRoute(m_devices.outputs(), m_chosen());
-    m_devices.setChangedCallback([this] { refresh(); });
+    m_devices.setChangedCallback([this] {
+        refresh();
+        if (m_listChanged)
+            m_listChanged();
+    });
 }
 
 AudioOutputRouting::~AudioOutputRouting()

@@ -145,6 +145,17 @@ TEST_F(Routing, ChoosingAnotherDeviceMovesTheOutputs)
     EXPECT_EQ(moves.size(), 2u);
 }
 
+TEST_F(Routing, EveryListChangeIsReported)
+{
+    int changes = 0;
+    const AudioOutputRouting routing(devices, [this] { return chosen; }, [this](const OutputRoute &r) { moves.push_back(r); },
+                                     [&] { ++changes; });
+    devices.add(spdif);
+    devices.makeDefault(headset.id);
+    EXPECT_EQ(changes, 2);
+    EXPECT_EQ(moves.size(), 1u);
+}
+
 TEST_F(Routing, NoCallbackAfterTheRoutingGoes)
 {
     {

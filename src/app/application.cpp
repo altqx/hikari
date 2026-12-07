@@ -1872,11 +1872,8 @@ void Application::ensureAudioRoute()
         return;
     m_audioRouting = std::make_unique<application::AudioOutputRouting>(
         *m_audioDevices, [this] { return m_settings->settings().text("audio.outputDevice"); },
-        [this](const application::OutputRoute &route) { routeAudio(route, true); });
-    m_audioDevices->setChangedCallback([this] {
-        m_audioRouting->refresh();
-        emit audioOutputsChanged();
-    });
+        [this](const application::OutputRoute &route) { routeAudio(route, true); },
+        [this] { emit audioOutputsChanged(); });
     routeAudio(m_audioRouting->route(), false);
 }
 

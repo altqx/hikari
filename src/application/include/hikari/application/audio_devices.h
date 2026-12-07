@@ -85,8 +85,9 @@ OutputRoute resolveOutputRoute(const std::vector<SystemOutputDevice> &devices, s
 class AudioOutputRouting {
 public:
     using Moved = std::function<void(const OutputRoute &)>;
-    // `chosen` is read each time the route is resolved.
-    AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved);
+    // `chosen` is read each time the route is resolved. `listChanged` runs after each change of the device list.
+    AudioOutputRouting(AudioDevicesPort &devices, std::function<std::string()> chosen, Moved moved,
+                       std::function<void()> listChanged = {});
     ~AudioOutputRouting();
     AudioOutputRouting(const AudioOutputRouting &) = delete;
     AudioOutputRouting &operator=(const AudioOutputRouting &) = delete;
@@ -100,6 +101,7 @@ private:
     AudioDevicesPort &m_devices;
     std::function<std::string()> m_chosen;
     Moved m_moved;
+    std::function<void()> m_listChanged;
     OutputRoute m_route;
 };
 
