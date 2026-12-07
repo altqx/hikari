@@ -86,13 +86,20 @@ Rust never reads an FFMS2 or FFmpeg struct field. Every value crosses as a plain
 The workspace uses the default `panic = "unwind"`, so `catch_unwind` works.
 
 - **Every Rust callback that C calls** runs its body inside `catch_unwind`. That covers indexing progress and the packet callback, and any callback added later. A panic in a callback stops the C operation: progress returns non-zero, so FFMS2 cancels the indexing, and the packet loop stops. The request then ends `Failed`. Nothing unwinds into FFMS2 or FFmpeg.
-- **A panic inside a request** is caught by the endpoint. The request ends with a `Failed` terminal frame, the foundation panic hook reports it, and the helper takes the next request.
+- **A panic inside a request** is caught by the endpoint. The request ends with a `Failed` terminal frame, the foundation panic hook reports it, and then the helper aborts. It doesn't take the next request: the panic may have left `Source`, `FrameBatch` or the PCM session half-updated, or poisoned a mutex. Dropping that state and answering "not open" isn't enough, because the host never reopens on "not open": `errorOf` maps it to `SourceError::NotOpen`, and only `FfmsIndexedSource::restart()` after `HelperLost` reopens the last path. Aborting is today's crash behaviour, and the host already handles it: it reports `HelperLost` and restarts the helper.
 - **A panic outside a request** (the reader thread, start-up) goes through the foundation hook and aborts. The host sees the helper die, the same as a crash today, and restarts it as it does now.
 - `media_helper_main` runs through `hikari_bridge_guard::guard`, as every bridge entry does.
 
-## stdout
+## stdout and stdin
 
-Rust owns fd 1 alone. The endpoint duplicates fd 1 for the protocol and points fd 1 at stderr, as `helper_endpoint.cpp` does today. Frames are written to that duplicate through a locked, unbuffered handle with an explicit flush per frame, never through Rust's line-buffered `Stdout`. The C layer never writes to stdout: `av_log` stays quiet or goes to stderr, as it does today.
+Rust owns the protocol channel alone, but the file-descriptor plumbing stays in C++. Safe Rust has no `dup2`, and this plan adds no libc crate.
+
+- `main.cpp` does what `helper_endpoint.cpp:57-64` does today. It duplicates fd 1 for the protocol and points fd 1 at stderr. On Windows it does the same with `_dup` and `_dup2`, and sets binary mode.
+- It then passes the protocol fd (a `HANDLE` on Windows) and stdin to `media_helper_main`.
+- The bridge wraps them with `from_raw_fd` or `from_raw_handle`, under a `// SAFETY:` comment.
+- `hikari-helper-endpoint` takes a generic `Read` and `Write`. The conformance script and the nextest suite drive it over in-memory pipes.
+- Frames go out through that writer with an explicit flush per frame, never through Rust's line-buffered `Stdout`.
+- The C layer never writes to stdout: `av_log` stays quiet or goes to stderr, as it does today.
 
 ## A Rust binary, or a C++ `main` that calls Rust
 
