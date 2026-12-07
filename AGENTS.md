@@ -37,7 +37,7 @@ New and reworked code is Rust; C++ stays only where it is necessary ([ADR 0038](
 - **`unsafe` only in bridge crates** (`rust/bridges/`), with a one-line `// SAFETY:` comment on every `unsafe` block. Every other crate root has `#![forbid(unsafe_code)]`. This is the one comment the Comments rules above add for Rust.
 - **Panics never reach C++:** every bridge function runs its body through `hikari_bridge_guard::guard` and returns `Result`.
 - **No user-facing text in Rust.** Return typed results; the text lives in QML (`qsTr`) or the thin cxx-qt layer (`QCoreApplication::translate` with a translator comment).
-- **One Rust static library per binary** (`rust/staticlibs/`). C++ libraries that call Rust link `hikari_rust_headers`, never a static library.
+- **One Rust static library per final binary, and one in the repo:** `rust/staticlibs/app` (`hikari_app_rs`). A new bridge is re-exported from it, never given a second static library (`ctest -R rust.one-staticlib`). A C++ library whose code calls Rust links `PUBLIC hikari_app_rs` and `PRIVATE hikari_rust_headers`. Executables get it through those libraries.
 - **New crates:** the coordinator signs off in the PR, and `cargo-deny` must pass (GPL-3.0-compatible licences, one version per crate, crates.io only). Vendor them as build.md says.
 - **Ports:** record the goldens from the C++ first, keep a test that runs both versions side by side while both exist, and add a `cargo fuzz` target for every parser. The C++ goes after one beta with zero differences.
 - **Stays C++:** the thin C layers (FFMS2, libass, LuaJIT, PCRE2, libsodium, Hunspell, PortAudio), cxx-qt's generated code, scene-graph Qt Quick items, and QML. The AI sidecar stays TypeScript.
