@@ -196,6 +196,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-settings"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
 
