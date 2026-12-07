@@ -302,13 +302,19 @@ int main(int argc, char **argv)
         kWidth = 1280;
         kHeight = 720;
     }
+    const bool huge = kind == "8k";
+    if (huge) {
+        kWidth = 7680;
+        kHeight = 4320;
+    }
     const bool longVideo = kind == "long";
     const bool longAudio = kind == "longaudio";
     if (longVideo || longAudio) {
         kWidth = 64;
         kHeight = 48;
     }
-    const int frames = longVideo ? 24000 : longAudio ? 480 : kind == "longgop" ? 300 : slowSeek ? 600 : color ? 12 : 48;
+    const int frames = huge ? 3 : longVideo ? 24000 : longAudio ? 480 : kind == "longgop" ? 300
+                     : slowSeek ? 600 : color ? 12 : 48;
 
     AVFormatContext *fmt = nullptr;
     if (avformat_alloc_output_context2(&fmt, nullptr, container, out.c_str()) < 0)

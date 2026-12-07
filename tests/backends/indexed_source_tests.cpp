@@ -149,6 +149,19 @@ TEST_F(Fixture, ConstantRateFramesAreExact)
     expectExactFrames(48);
 }
 
+TEST_F(Fixture, FramesOver64MiBArriveWholeAndTheHelperKeepsWorking)
+{
+    const auto t = open("8k");
+    ASSERT_TRUE(t);
+    ASSERT_EQ(t->width, 7680);
+    ASSERT_EQ(t->height, 4320);
+    expectExactFrames(3);
+    const auto f = frame(1);
+    ASSERT_TRUE(f);
+    EXPECT_EQ(f->stride, 7680 * 4);
+    EXPECT_EQ(f->bgra.size(), std::size_t{7680} * 4 * 4320);
+}
+
 struct WebmSample {
     const char *file;
     std::vector<int> keyframes;
