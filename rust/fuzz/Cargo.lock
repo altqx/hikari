@@ -55,8 +55,13 @@ name = "hikari-fuzz"
 version = "0.0.0"
 dependencies = [
  "hikari-ass",
+ "hikari-settings",
  "libfuzzer-sys",
 ]
+
+[[package]]
+name = "hikari-settings"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-subtitle"
