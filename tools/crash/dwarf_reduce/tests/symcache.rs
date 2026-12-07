@@ -30,23 +30,14 @@ fn section_size(path: &Path, name: &str) -> u64 {
     file.section_by_name(name).map_or(0, |s| s.size())
 }
 
-#[test]
-fn reduced_debug_info_gives_the_same_symcache() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("symcache");
-    std::fs::create_dir_all(&dir).unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture.cpp");
-    let program = dir.join("program");
+fn reduced_symcache_matches(dir: &Path, program: &Path, at_most_percent: u64) {
     let full = dir.join("full.debug");
     let reduced = dir.join("reduced.debug");
     let (info, abbrev) = (dir.join("info.bin"), dir.join("abbrev.bin"));
-    run(Command::new("g++")
-        .args(["-std=c++17", "-O2", "-g", "-Wl,--build-id", "-o"])
-        .arg(&program)
-        .arg(&source));
     run(Command::new("objcopy")
         .arg("--only-keep-debug")
         .arg("--decompress-debug-sections")
-        .arg(&program)
+        .arg(program)
         .arg(&full));
     run(Command::new(env!("CARGO_BIN_EXE_dwarf-reduce"))
         .arg(&full)
@@ -65,11 +56,52 @@ fn reduced_debug_info_gives_the_same_symcache() {
         .arg(&full)
         .arg(&reduced));
 
-    assert!(section_size(&reduced, ".debug_info") * 2 < section_size(&full, ".debug_info"));
+    assert!(
+        section_size(&reduced, ".debug_info") * 100
+            <= section_size(&full, ".debug_info") * at_most_percent
+    );
     let expected = symcache(&full);
     assert!(expected.len() > 1000);
     assert!(
         expected == symcache(&reduced),
         "the reduced file's symcache differs from the full file's"
     );
+}
+
+fn fixture_dir(name: &str) -> std::path::PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn reduced_debug_info_gives_the_same_symcache() {
+    let dir = fixture_dir("symcache");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture.cpp");
+    let program = dir.join("program");
+    run(Command::new("g++")
+        .args(["-std=c++17", "-O2", "-g", "-Wl,--build-id", "-o"])
+        .arg(&program)
+        .arg(&source));
+    reduced_symcache_matches(&dir, &program, 50);
+}
+
+#[test]
+fn reduced_rust_debug_info_gives_the_same_symcache() {
+    let dir = fixture_dir("symcache-rust");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture.rs");
+    let program = dir.join("program");
+    run(
+        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args([
+                "--edition=2024",
+                "-Copt-level=2",
+                "-Cdebuginfo=2",
+                "-Clink-arg=-Wl,--build-id",
+                "-o",
+            ])
+            .arg(&program)
+            .arg(&source),
+    );
+    reduced_symcache_matches(&dir, &program, 90);
 }

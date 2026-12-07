@@ -1,5 +1,7 @@
 #include "node_field_values.h"
 
+#include <QJSValue>
+
 #include <cmath>
 #include <cstdint>
 
@@ -36,6 +38,11 @@ QVariant variantOf(const Json &j)
 
 Json jsonOf(const QVariant &v)
 {
+    // A JavaScript array or object from QML arrives as a QJSValue.
+    if (v.metaType() == QMetaType::fromType<QJSValue>()) {
+        const QVariant converted = v.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects);
+        return converted.metaType() == QMetaType::fromType<QJSValue>() ? Json() : jsonOf(converted);
+    }
     switch (v.typeId()) {
     case QMetaType::Bool:
         return Json(v.toBool());

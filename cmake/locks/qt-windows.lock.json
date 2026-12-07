@@ -1,16 +1,16 @@
 {
  "schema": 1,
  "platform": "windows",
- "qt_version": "6.12.0",
+ "qt_version": "6.12.1",
  "base": "https://download.qt.io/online/qtsdkrepository/",
  "requested": [
-  "qt.qt6.6120.win64_msvc2022_64",
-  "qt.qt6.6120.addons.qtmultimedia",
-  "qt.qt6.6120.addons.qtshadertools",
-  "qt.qt6.6120.addons.qtcanvaspainter",
-  "qt.qt6.6120.addons.qthttpserver",
-  "qt.qt6.6120.addons.qtwebsockets",
-  "qt.qt6.6120.addons.qtnetworkauth"
+  "qt.qt6.6121.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qtmultimedia",
+  "qt.qt6.6121.addons.qtshadertools",
+  "qt.qt6.6121.addons.qtcanvaspainter",
+  "qt.qt6.6121.addons.qthttpserver",
+  "qt.qt6.6121.addons.qtwebsockets",
+  "qt.qt6.6121.addons.qtnetworkauth"
  ],
  "complete": true,
  "problems": [],
@@ -23,34 +23,34 @@
  },
  "roots": [
   {
-   "suffix": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/",
+   "suffix": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/",
    "updates_xml": {
-    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/Updates.xml",
-    "length": 120913,
-    "sha256": "ba09f355a6e42e1373b939d26d7742df7348f298a465420083b3cfd28ed2914b",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/windows_x86__desktop__qt6_6120__qt6_6120_msvc2022_64__Updates.xml"
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/Updates.xml",
+    "length": 114200,
+    "sha256": "353db09fbe4221d818ccb82a105d3a44d7c32dc4e175380d747548786aa1947a",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/windows_x86__desktop__qt6_6121__qt6_6121_msvc2022_64__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/2026-09-28-0528_meta.7z",
-    "name": "2026-09-28-0528_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/2026-11-18-0613_meta.7z",
+    "name": "2026-11-18-0613_meta.7z"
    },
    "checksum": "true",
-   "package_count": 138
+   "package_count": 130
   },
   {
-   "suffix": "all_os/qt/qt6_6120_windows_line_endings_src/",
+   "suffix": "all_os/qt/qt6_6121_windows_line_endings_src/",
    "updates_xml": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/Updates.xml",
-    "length": 72697,
-    "sha256": "ae0a21dc6f7b3d4637799109f7a21f29338afbecee19a563fbbd8f00f3d783c4",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__qt__qt6_6120_windows_line_endings_src__Updates.xml"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/Updates.xml",
+    "length": 69357,
+    "sha256": "3c2390a900363127a8fed7b75138dd93ba6d66d56ebc531a2264fe67b35a625b",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__qt__qt6_6121_windows_line_endings_src__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/2026-09-28-0356_meta.7z",
-    "name": "2026-09-28-0356_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/2026-11-18-0437_meta.7z",
+    "name": "2026-11-18-0437_meta.7z"
    },
    "checksum": "true",
-   "package_count": 72
+   "package_count": 68
   },
   {
    "suffix": "windows_x86/desktop/tools_generic/",
@@ -58,7 +58,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/tools_generic/Updates.xml",
     "length": 1469,
     "sha256": "9b6b2e32d2d2821bfc7a1a2d5448ef807435a5666f6b9a2b7553f4ecd4440a6a",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/windows_x86__desktop__tools_generic__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/windows_x86__desktop__tools_generic__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/tools_generic/2026-09-03-1112_meta.7z",
@@ -72,12 +72,12 @@
    "updates_xml": {
     "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/Updates.xml",
     "length": 973,
-    "sha256": "16ff0f52490ccc22eec6fcbe96b72c9ff3925012efee552316a3f3a0e807ed74",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/windows_x86__desktop__sdktool__Updates.xml"
+    "sha256": "2a34e226ecdb30d1bc7c0dab7f032e0f1e625540f4d0848f4108ed86295ef301",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/windows_x86__desktop__sdktool__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/2026-09-22-1200_meta.7z",
-    "name": "2026-09-22-1200_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/2026-11-23-0248_meta.7z",
+    "name": "2026-11-23-0248_meta.7z"
    },
    "checksum": "true",
    "package_count": 1
@@ -88,7 +88,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/license_agreements/licenses/Updates.xml",
     "length": 3482,
     "sha256": "21af9b0e5417a0bfe20a5896dc3b4131c6c79dd48cc719328390d551cc03d365",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__license_agreements__licenses__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__license_agreements__licenses__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/license_agreements/licenses/2024-04-15-0915_meta.7z",
@@ -98,16 +98,16 @@
    "package_count": 6
   },
   {
-   "suffix": "all_os/qt_patchers/6120/",
+   "suffix": "all_os/qt_patchers/6121/",
    "updates_xml": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6120/Updates.xml",
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6121/Updates.xml",
     "length": 972,
-    "sha256": "56d2519812acf9961bd79acc5f39cae2065d8d5fa43fc8bb6f40a4c9d57032ae",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__qt_patchers__6120__Updates.xml"
+    "sha256": "91ddfa89f7e3e246f10f2914ca8c2b3752bf58f4a04bde9a8464ee98c9c55c02",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__qt_patchers__6121__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6120/2026-09-28-0346_meta.7z",
-    "name": "2026-09-28-0346_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6121/2026-11-18-0427_meta.7z",
+    "name": "2026-11-18-0427_meta.7z"
    },
    "checksum": "true",
    "package_count": 1
@@ -118,7 +118,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/unified_patching/Updates.xml",
     "length": 700,
     "sha256": "d2f0666669a8b71f674a5f93363edd97fa8293b405e3a1d8e917817d688f0df9",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__unified_patching__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__unified_patching__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/unified_patching/2023-11-21-1039_meta.7z",
@@ -133,7 +133,7 @@
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/dependencycheck/Updates.xml",
     "length": 775,
     "sha256": "bd4e281c18fa64f213a8506e8b25a94f0f369b75e92c1e28aa5378239a906c5a",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__dependencycheck__Updates.xml"
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__dependencycheck__Updates.xml"
    },
    "metadata": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/dependencycheck/2026-08-26-0909_meta.7z",
@@ -147,12 +147,12 @@
    "updates_xml": {
     "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/Updates.xml",
     "length": 875,
-    "sha256": "31470838256dd39efee39935742f4759990aa8f15ad302f05720c4445a03af44",
-    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__default_install__Updates.xml"
+    "sha256": "54408aaf32017feb1910ad23c76ef17bbc85576cc4631d8c17c5b677abbadd99",
+    "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__default_install__Updates.xml"
    },
    "metadata": {
-    "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-09-28-1022_meta.7z",
-    "name": "2026-09-28-1022_meta.7z"
+    "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-11-23-0623_meta.7z",
+    "name": "2026-11-23-0623_meta.7z"
    },
    "checksum": "true",
    "package_count": 1
@@ -162,32 +162,32 @@
   "qt.license.acceptance",
   "qt.license.lgpl",
   "qt.license.thirdparty",
-  "qt.qt6.6120.addons.qtcanvaspainter",
-  "qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64",
-  "qt.qt6.6120.addons.qthttpserver",
-  "qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64",
-  "qt.qt6.6120.addons.qtmultimedia",
-  "qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64",
-  "qt.qt6.6120.addons.qtnetworkauth",
-  "qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64",
-  "qt.qt6.6120.addons.qtshadertools",
-  "qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64",
-  "qt.qt6.6120.addons.qtwebsockets",
-  "qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64",
-  "qt.qt6.6120.doc",
-  "qt.qt6.6120.doc.qtcanvaspainter",
-  "qt.qt6.6120.doc.qthttpserver",
-  "qt.qt6.6120.doc.qtmultimedia",
-  "qt.qt6.6120.doc.qtnetworkauth",
-  "qt.qt6.6120.doc.qtshadertools",
-  "qt.qt6.6120.doc.qtwebsockets",
-  "qt.qt6.6120.examples",
-  "qt.qt6.6120.examples.qtcanvaspainter",
-  "qt.qt6.6120.examples.qthttpserver",
-  "qt.qt6.6120.examples.qtmultimedia",
-  "qt.qt6.6120.examples.qtnetworkauth",
-  "qt.qt6.6120.examples.qtwebsockets",
-  "qt.qt6.6120.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qtcanvaspainter",
+  "qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qthttpserver",
+  "qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qtmultimedia",
+  "qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qtnetworkauth",
+  "qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qtshadertools",
+  "qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64",
+  "qt.qt6.6121.addons.qtwebsockets",
+  "qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64",
+  "qt.qt6.6121.doc",
+  "qt.qt6.6121.doc.qtcanvaspainter",
+  "qt.qt6.6121.doc.qthttpserver",
+  "qt.qt6.6121.doc.qtmultimedia",
+  "qt.qt6.6121.doc.qtnetworkauth",
+  "qt.qt6.6121.doc.qtshadertools",
+  "qt.qt6.6121.doc.qtwebsockets",
+  "qt.qt6.6121.examples",
+  "qt.qt6.6121.examples.qtcanvaspainter",
+  "qt.qt6.6121.examples.qthttpserver",
+  "qt.qt6.6121.examples.qtmultimedia",
+  "qt.qt6.6121.examples.qtnetworkauth",
+  "qt.qt6.6121.examples.qtwebsockets",
+  "qt.qt6.6121.win64_msvc2022_64",
   "qt.tools",
   "qt.tools.qtcreator"
  ],
@@ -195,68 +195,68 @@
   "qt.license.acceptance": "dependency/auto",
   "qt.license.lgpl": "dependency/auto",
   "qt.license.thirdparty": "dependency/auto",
-  "qt.qt6.6120.addons.qtcanvaspainter": "requested",
-  "qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64": "dependency/auto",
-  "qt.qt6.6120.addons.qthttpserver": "requested",
-  "qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtmultimedia": "requested",
-  "qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtnetworkauth": "requested",
-  "qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtshadertools": "requested",
-  "qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64": "dependency/auto",
-  "qt.qt6.6120.addons.qtwebsockets": "requested",
-  "qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64": "dependency/auto",
-  "qt.qt6.6120.doc": "dependency/auto",
-  "qt.qt6.6120.doc.qtcanvaspainter": "dependency/auto",
-  "qt.qt6.6120.doc.qthttpserver": "dependency/auto",
-  "qt.qt6.6120.doc.qtmultimedia": "dependency/auto",
-  "qt.qt6.6120.doc.qtnetworkauth": "dependency/auto",
-  "qt.qt6.6120.doc.qtshadertools": "dependency/auto",
-  "qt.qt6.6120.doc.qtwebsockets": "dependency/auto",
-  "qt.qt6.6120.examples": "dependency/auto",
-  "qt.qt6.6120.examples.qtcanvaspainter": "dependency/auto",
-  "qt.qt6.6120.examples.qthttpserver": "dependency/auto",
-  "qt.qt6.6120.examples.qtmultimedia": "dependency/auto",
-  "qt.qt6.6120.examples.qtnetworkauth": "dependency/auto",
-  "qt.qt6.6120.examples.qtwebsockets": "dependency/auto",
-  "qt.qt6.6120.win64_msvc2022_64": "requested",
+  "qt.qt6.6121.addons.qtcanvaspainter": "requested",
+  "qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64": "dependency/auto",
+  "qt.qt6.6121.addons.qthttpserver": "requested",
+  "qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtmultimedia": "requested",
+  "qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtnetworkauth": "requested",
+  "qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtshadertools": "requested",
+  "qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64": "dependency/auto",
+  "qt.qt6.6121.addons.qtwebsockets": "requested",
+  "qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64": "dependency/auto",
+  "qt.qt6.6121.doc": "dependency/auto",
+  "qt.qt6.6121.doc.qtcanvaspainter": "dependency/auto",
+  "qt.qt6.6121.doc.qthttpserver": "dependency/auto",
+  "qt.qt6.6121.doc.qtmultimedia": "dependency/auto",
+  "qt.qt6.6121.doc.qtnetworkauth": "dependency/auto",
+  "qt.qt6.6121.doc.qtshadertools": "dependency/auto",
+  "qt.qt6.6121.doc.qtwebsockets": "dependency/auto",
+  "qt.qt6.6121.examples": "dependency/auto",
+  "qt.qt6.6121.examples.qtcanvaspainter": "dependency/auto",
+  "qt.qt6.6121.examples.qthttpserver": "dependency/auto",
+  "qt.qt6.6121.examples.qtmultimedia": "dependency/auto",
+  "qt.qt6.6121.examples.qtnetworkauth": "dependency/auto",
+  "qt.qt6.6121.examples.qtwebsockets": "dependency/auto",
+  "qt.qt6.6121.win64_msvc2022_64": "requested",
   "qt.tools": "dependency/auto",
   "qt.tools.qtcreator": "dependency/auto"
  },
  "conditional": [
   "qt",
-  "qt.qt6.6120",
-  "qt.qt6.6120.addons"
+  "qt.qt6.6121",
+  "qt.qt6.6121.addons"
  ],
  "duplicate_grouping_nodes": [
   {
-   "package": "qt.qt6.6120.addons",
+   "package": "qt.qt6.6121.addons",
    "roots": [
-    "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/",
-    "all_os/qt/qt6_6120_windows_line_endings_src/"
+    "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/",
+    "all_os/qt/qt6_6121_windows_line_endings_src/"
    ],
-   "kept": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/"
+   "kept": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/"
   }
  ],
  "absent_optional_script_dependencies": [
-  "qt.qt6.6120.win64_msvc2022_64 -> mocwrapper"
+  "qt.qt6.6121.win64_msvc2022_64 -> mocwrapper"
  ],
  "script_dependencies": {
-  "qt.qt6.6120.addons.qtgraphs": [
-   "qt.qt6.6120.addons.qtquick3d",
-   "qt.qt6.6120.qtquick3d"
+  "qt.qt6.6121.addons.qtgraphs": [
+   "qt.qt6.6121.addons.qtquick3d",
+   "qt.qt6.6121.qtquick3d"
   ],
-  "qt.qt6.6120.addons.qtlottie": [
-   "qt.qt6.6120.examples.qtlottie"
+  "qt.qt6.6121.addons.qtlottie": [
+   "qt.qt6.6121.examples.qtlottie"
   ],
-  "qt.qt6.6120.addons.qtquick3dphysics": [
-   "qt.qt6.6120.addons.qtquick3d",
-   "qt.qt6.6120.addons.qtshadertools",
-   "qt.qt6.6120.qtquick3d",
-   "qt.qt6.6120.qtshadertools"
+  "qt.qt6.6121.addons.qtquick3dphysics": [
+   "qt.qt6.6121.addons.qtquick3d",
+   "qt.qt6.6121.addons.qtshadertools",
+   "qt.qt6.6121.qtquick3d",
+   "qt.qt6.6121.qtshadertools"
   ],
-  "qt.qt6.6120.win64_msvc2022_64": [
+  "qt.qt6.6121.win64_msvc2022_64": [
    "mocwrapper"
   ],
   "qt.tools": [
@@ -267,25 +267,25 @@
  "objects": [
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/2026-09-28-0528_meta.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/2026-09-28-0528_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/2026-11-18-0613_meta.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/2026-11-18-0613_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 4469,
-   "sha1": "c00fd17bee021ef1300147eb0e1984a80a82f59e",
-   "sha256": "790e653d89415ce69a1ce8ad60c43768ca256c0478368fb6c7f738b9a8f84b03",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/windows_x86__desktop__qt6_6120__qt6_6120_msvc2022_64__2026-09-28-0528_meta.7z"
+   "length": 4301,
+   "sha1": "3025cd91ff50fb787ba70d1b7b8913736b2622f6",
+   "sha256": "212e4722a2a6e754a873fedeeec0342e058bf59dd98ccb4a32ee861e7cc9e7e5",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/windows_x86__desktop__qt6_6121__qt6_6121_msvc2022_64__2026-11-18-0613_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/2026-09-28-0356_meta.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/2026-09-28-0356_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/2026-11-18-0437_meta.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/2026-11-18-0437_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 2016,
-   "sha1": "519d61e710077a26c7b8324a8998cf2c80cc3417",
-   "sha256": "83a9928c6177fc4e6629e01664baf71a07775bc698ec1975bacce469dce28d18",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__qt__qt6_6120_windows_line_endings_src__2026-09-28-0356_meta.7z"
+   "length": 2006,
+   "sha1": "edd2dde97640fd9a8577c55f1564837cbe02da76",
+   "sha256": "27c1545435ff60395c05e6038d2410c798f3603d26f63917784e14724b61cbfb",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__qt__qt6_6121_windows_line_endings_src__2026-11-18-0437_meta.7z"
   },
   {
    "kind": "metadata",
@@ -296,18 +296,18 @@
    "length": 3336,
    "sha1": "771819196d57d9187f4035063162b671950ef0f5",
    "sha256": "28b4eb373124722f78e08f65126d4763fb7095819858bdec2ac5ada20ab6c953",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/windows_x86__desktop__tools_generic__2026-09-03-1112_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/windows_x86__desktop__tools_generic__2026-09-03-1112_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/2026-09-22-1200_meta.7z",
-   "path": "windows_x86/desktop/sdktool/2026-09-22-1200_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/2026-11-23-0248_meta.7z",
+   "path": "windows_x86/desktop/sdktool/2026-11-23-0248_meta.7z",
    "package": null,
    "conditional": false,
    "length": 3405,
-   "sha1": "87673e58281dc7195a921c835a840e0634c2e2d0",
-   "sha256": "4f5c91e5982dd2f6c81e30f98989b550ca3d520f9c75236bc8a9e22198604909",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/windows_x86__desktop__sdktool__2026-09-22-1200_meta.7z"
+   "sha1": "a94dea859d3572853e883f89780ebef04336f254",
+   "sha256": "95e1e8fb0d16f6a46ce01c8f36a88e0804e28c9911f208159e97717e48467a57",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/windows_x86__desktop__sdktool__2026-11-23-0248_meta.7z"
   },
   {
    "kind": "metadata",
@@ -318,18 +318,18 @@
    "length": 27560,
    "sha1": "418f26b45a2193fb1c58b1542e6dfc23f91903f5",
    "sha256": "783101d120e2f259110d87ad73ba4f285d7eac5e653352914e80697f7cc70b5e",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__license_agreements__licenses__2024-04-15-0915_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__license_agreements__licenses__2024-04-15-0915_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6120/2026-09-28-0346_meta.7z",
-   "path": "all_os/qt_patchers/6120/2026-09-28-0346_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt_patchers/6121/2026-11-18-0427_meta.7z",
+   "path": "all_os/qt_patchers/6121/2026-11-18-0427_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 5476,
-   "sha1": "9b7bf24860c3f2ff39c821c6f457cc3a96ca26c7",
-   "sha256": "480901bd8270c5708a5db8ec9267a456a735fd2d258bebed94d61c1976b3ba43",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__qt_patchers__6120__2026-09-28-0346_meta.7z"
+   "length": 5586,
+   "sha1": "3cdf0a9e86666d93278f6595688d4171cd47ccf6",
+   "sha256": "6b12c7395c63e6e2dbb9a33cd329d8a60c0913e76b50c1204259947b14e65b7e",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__qt_patchers__6121__2026-11-18-0427_meta.7z"
   },
   {
    "kind": "metadata",
@@ -340,7 +340,7 @@
    "length": 4139,
    "sha1": "67e241c2b4f23d935862cd68b9367562063e9dcf",
    "sha256": "d0e7809c51156ed1da18bc2d2d3c1687c51eb38f008e49548abb24019b17a9a8",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__unified_patching__2023-11-21-1039_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__unified_patching__2023-11-21-1039_meta.7z"
   },
   {
    "kind": "metadata",
@@ -351,18 +351,18 @@
    "length": 6548,
    "sha1": "c45dfd10f0bd4ce824fe7c4b98cc9ea88b30c40c",
    "sha256": "9dac2ae601651eeaccbbe9b1440d7f522820725b2639b6a4154d53aba8e5f4d6",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__dependencycheck__2026-08-26-0909_meta.7z"
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__dependencycheck__2026-08-26-0909_meta.7z"
   },
   {
    "kind": "metadata",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-09-28-1022_meta.7z",
-   "path": "all_os/default_install/2026-09-28-1022_meta.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/default_install/2026-11-23-0623_meta.7z",
+   "path": "all_os/default_install/2026-11-23-0623_meta.7z",
    "package": null,
    "conditional": false,
-   "length": 10602,
-   "sha1": "f97d8e0f2549f525c16c4b85dfaecc9fe1b06f6d",
-   "sha256": "b24863265bc05c89d74e5c8b5d8121ae29c486389b09a3fda5cca0bde95e39fc",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/all_os__default_install__2026-09-28-1022_meta.7z"
+   "length": 10607,
+   "sha1": "85bdc76e0a4c1bb5af50f63fe0b36a4c46062b14",
+   "sha256": "4a817e1efa51343fd703c05293fdd1731b8cef9c0aea5811214c1f756713f312",
+   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/all_os__default_install__2026-11-23-0623_meta.7z"
   },
   {
    "kind": "payload",
@@ -386,1391 +386,1369 @@
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z",
-   "package": "qt.qt6.6120",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z",
+   "package": "qt.qt6.6121",
    "conditional": true,
    "length": 1598,
-   "sha1": "a9194ca93f26b431d914abb75cfc1a3d8c5b59a2",
-   "sha256": "e51ffc76029045580dfbd64228946b0c5fbef668485525def660d15c17925cf0"
+   "sha1": "ce1f32038dbb38b7574bd811947e9c9d1d605820",
+   "sha256": "cf1a8a8fe56395d7f615fe3b92e9fea9dcef36fe67ad7ec8e11690268898c499"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120/6.12.0-0-202609280346sha1s.txt.7z.sha1",
-   "package": "qt.qt6.6120",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121/6.12.1-0-202611180426sha1s.txt.7z.sha1",
+   "package": "qt.qt6.6121",
    "conditional": true,
    "length": 40,
-   "sha1": "7f3be1fe2e84bb51c8440fc0cbffcc92d39f4fb4",
-   "sha256": "90fdc44772e1d8883fb4ca3350fad16f1b80ff6d7d5d819a59520f1cdbb479fa"
+   "sha1": "28bd18c678958b93eba965a701a00a06cfb17802",
+   "sha256": "73fc3f38c2a2ab76b95e07603e1b77131695c2f38d7d6d416ae55db29212d83b"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64/6.12.0-0-202609280346qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64/6.12.0-0-202609280346qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64/6.12.1-0-202611180427qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64/6.12.1-0-202611180427qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64",
    "conditional": false,
-   "length": 1065551,
-   "sha1": "31d85f638650ab56442ebfed6da0ce256e72d71b",
-   "sha256": "0f8b726acf292be074535193efac396a145e11e964100851b28f9bed6d290424"
+   "length": 1056497,
+   "sha1": "8331e1142f2201cb436874f54112590b3a4d226c",
+   "sha256": "38cd27be1c1504169bae1cc5ff04a93a9f7f0ae6d64f64015b73ee1a9c6b0c90"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64/6.12.0-0-202609280346qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64/6.12.0-0-202609280346qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtcanvaspainter.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64/6.12.1-0-202611180427qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64/6.12.1-0-202611180427qtcanvaspainter-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtcanvaspainter.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "45e3a3eba008573613026f3029eba1ade629940d",
-   "sha256": "0e44a69bbd5ee9d47519f0fbabb0ec16cf7da7bd383979ddfd0ac64dfc7f1de5"
+   "sha1": "36079bd951de5ea38c9824de1b8d8c0770e200d6",
+   "sha256": "daf7891186ec7f10e85e27ef1d8e9f9cf2a61320d663be0dda2465fce0b7eecb"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64/6.12.0-0-202609280346qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64/6.12.0-0-202609280346qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64/6.12.1-0-202611180427qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64/6.12.1-0-202611180427qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64",
    "conditional": false,
-   "length": 259820,
-   "sha1": "00421ae364e01d7eaa07154880a495d6be5b5791",
-   "sha256": "15bc533435418feab6a2d42d59ed2f482f50a2c088bccf7d06df715009df5fd1"
+   "length": 260995,
+   "sha1": "941c193d70b60be0b8cb63d5716cf4e7533b2ebc",
+   "sha256": "090420d61a4d3cf6fb935372e85c52accb58ce98e02549c1f5dc4a49bb107078"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64/6.12.0-0-202609280346qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64/6.12.0-0-202609280346qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qthttpserver.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64/6.12.1-0-202611180427qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64/6.12.1-0-202611180427qthttpserver-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qthttpserver.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "6aa47a4687da146e2c6ff9bf3cd341cd462debfb",
-   "sha256": "9b1ea92e9d12da9b01f69922c77bcd217163d9623b66e5b56e0ad6c9be5ac028"
+   "sha1": "ad5440f463badaad7dd368a0fca0607cb993a1e4",
+   "sha256": "037a6c1dd66da5c5ac860decbbf019306719573d5e83c7a0334220509345657c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64/6.12.0-0-202609280346qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64/6.12.0-0-202609280346qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64/6.12.1-0-202611180427qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64/6.12.1-0-202611180427qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64",
    "conditional": false,
-   "length": 45622373,
-   "sha1": "ed520d129b77ac3ef56b88d09cb4c74f559e05e3",
-   "sha256": "2592acd8fc6c86f91106ef4e7262ad3c0954248be4fd4b74bbd1c2b1a1ba70b9"
+   "length": 48343449,
+   "sha1": "2f0486ef37d832711bdc06d2f6a2b11d586b81da",
+   "sha256": "f70caa38a0d3eb7203e361965eb52dba287710f653c18bb71e7f767cf9705b05"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64/6.12.0-0-202609280346qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64/6.12.0-0-202609280346qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtmultimedia.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64/6.12.1-0-202611180427qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64/6.12.1-0-202611180427qtmultimedia-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtmultimedia.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "e08b33726775fe51ec0d6f91643b2a5fef446888",
-   "sha256": "cf01c1b5a9ccd65b7cdce15af248f167510a9d2848eb9baa8638b4d1dc5a27a1"
+   "sha1": "d3c0c41c2a4fdf3f412c8f7e09083563a5f9bd0b",
+   "sha256": "ac11d3258a2bd9768fb8d952e08f1a2a23961cb8e7ab1fa6df2e5bd277b1f58b"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64/6.12.0-0-202609280346qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64/6.12.0-0-202609280346qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64/6.12.1-0-202611180427qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64/6.12.1-0-202611180427qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64",
    "conditional": false,
-   "length": 289561,
-   "sha1": "3d343755ac8c34f6b09dc3a4e905ee7832a10280",
-   "sha256": "6374d780c795f1a5cb3655edaaaf7f9c9eb65bf8033643e615b94071003d2694"
+   "length": 288252,
+   "sha1": "0f4da27cf58146f57c442bfb013407b58842ca32",
+   "sha256": "c0a14ecec43680575d9d483b085df688bd9eb41b473702779a43d0429b76e414"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64/6.12.0-0-202609280346qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64/6.12.0-0-202609280346qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtnetworkauth.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64/6.12.1-0-202611180427qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64/6.12.1-0-202611180427qtnetworkauth-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtnetworkauth.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "407522939f7936c5257bf835699dd37a40a3863f",
-   "sha256": "bd1cc9e8340ba6a2bfe2cf3e58c1723a0f69329004a6d71279a9337dcb5a7a4d"
+   "sha1": "7cf6c4a1e2533f39ad36f9bab544c31683490d0b",
+   "sha256": "d2b4dbca090a496e9e327a4690a39df32ee7f008975155c40e4b651afddc183a"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64/6.12.0-0-202609280346qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64/6.12.0-0-202609280346qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64/6.12.1-0-202611180427qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64/6.12.1-0-202611180427qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64",
    "conditional": false,
-   "length": 3357406,
-   "sha1": "800e54628c986596e60e46d526dc191c226b4c1b",
-   "sha256": "dfceb86842d60a81ff75c1c2c98d49d186efc5c6cc49f0225b3b2ed699beca4b"
+   "length": 3361475,
+   "sha1": "d0836af8d223ab30d7476c14b4edda3bbb05c4e1",
+   "sha256": "3786e83a79860aa5974384466d6245e4a14651b0f2bf8ceeef95f48f92e8df27"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64/6.12.0-0-202609280346qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64/6.12.0-0-202609280346qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtshadertools.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64/6.12.1-0-202611180427qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64/6.12.1-0-202611180427qtshadertools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "a8bc510739caf98a7efe1778d40b806cd376190a",
-   "sha256": "51feb30c0ebc5bb6eacd44b844919af4423caf38ffeb4142138dbf8bb79fac13"
+   "sha1": "ce2805c293254c92d95b12fbb139df2e5531ff2f",
+   "sha256": "19455933c338e51b768507ffe5d5b771016b340d23a842ec2f29b7b681813a1c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64/6.12.0-0-202609280346qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64/6.12.0-0-202609280346qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64/6.12.1-0-202611180427qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64/6.12.1-0-202611180427qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64",
    "conditional": false,
-   "length": 320590,
-   "sha1": "0c0d50ce7000289e96013cbf261ed567367044b9",
-   "sha256": "836eb7eafa8cb1d85e0ca6faf062269acafae68579add29551450a7064a8ffcf"
+   "length": 324551,
+   "sha1": "ba3f0e061d7a71a3c49a59ab876addb51e275ee7",
+   "sha256": "aaac3376a4d010325be4ad3a7462cdf462dc9c650ce3ab4e5aa61fe829091fb0"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64/6.12.0-0-202609280346qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64/6.12.0-0-202609280346qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.addons.qtwebsockets.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64/6.12.1-0-202611180427qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64/6.12.1-0-202611180427qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.addons.qtwebsockets.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "5412ea4a20ad010f921920895b0d1c298a286a3e",
-   "sha256": "61056d127428f22e5ed4640c00d43cbba53cf72bb44c8e19f65e26224cd6433f"
+   "sha1": "eb66ff59972392ec2706bd235111bfd83274cf2f",
+   "sha256": "3eec6c4d8df9b603c15fa2d2812efdf04a68a54a40556ac13ba21c1d9b8969ee"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 281899,
-   "sha1": "8b1fde08c451e61848755b003634c858677d7c66",
-   "sha256": "43c6588f9ecced72d110fe36467c833c428bf7de4046037327461f7f6e12ba7a"
+   "length": 298998,
+   "sha1": "c53470888ee9dade57cbca5b7465d467e935e384",
+   "sha256": "3e5dbb774af3a1870f495ca55d757e726d24881a99352ff734ec698b61457117"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qt5-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qt5-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "5338653e4db3cd8bccd474df716d860ad4ae606f",
-   "sha256": "694677439246192fe08359469c6d2fe18ddfeecd3ecd5ae88abe32408d5e854b"
+   "sha1": "da7026b224af23b73757f109eca922a2481b06fc",
+   "sha256": "ff687aaab5cfa00703220ed85b4195a0a667944e90d04c43443ab80c8fea524f"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 430005,
-   "sha1": "39d414860d58ca05753e9e590b9beb4eefb8d47e",
-   "sha256": "f14f399e099d1f58fcffe3c27ef9e6603e3cd2682bab429cba300316e1ae75af"
+   "length": 431814,
+   "sha1": "fef079e7436a394ce006c643373935f2c53393cd",
+   "sha256": "f835bd8b7d667975d8d2c16fe167a7209d634429f294d0c375606aa9456dbbbf"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qdoc-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qdoc-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "dd571fe7cff4c68641be68fe3201f59ae7465d0a",
-   "sha256": "57bcb6f1870ce76f5fcd6e3c9ad349d92b06538019f8924b140d3a61dc742c9c"
+   "sha1": "013f4b11f521528237f8d411f13ce48cea6b74c7",
+   "sha256": "f562cee75ea189119bbc72638b5bce47dda2ab35d7af567667e2b1ec982b70f8"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 406272,
-   "sha1": "74375192f2be9acf35f7481e5f24c10f264bed93",
-   "sha256": "8b1ab5cbd3b3f96a3345edf87273a2536bc240cfbbeb5d8286e4ce4e7c32a3ae"
+   "length": 406777,
+   "sha1": "6c70d3379c9b0ebd4b81d1ee6cfc36ed323dd70c",
+   "sha256": "3f7ac03835fb8241124d9f03217f2e6575e9e595e2cde789b50b4e27c5794a95"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qmake-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qmake-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "69a777c14652ed1d1554397607eae446187b6340",
-   "sha256": "3b05d80feea01b0ffd85a52723c861b9ecf922a7b19ef725d9ed88f2ef81dc74"
+   "sha1": "8ef9f84f83e750c47db7744899d34ef84585884c",
+   "sha256": "bf7697b927aa685db29661228d32ca9a731722420ed1c5b2021b307c63d40f99"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 931758,
-   "sha1": "e8451fe2f2599f97a32cefd5ee9bbd0c55141510",
-   "sha256": "b50992cdfc714e409724695c1bafc09fcdcece4c0201b2ad251a57bad6dff8ae"
+   "length": 933390,
+   "sha1": "fdb29b3761076593deec9061b3b1a6431405e66b",
+   "sha256": "e8cb63c513f71728cf821951212705b35b3e018a7b85de8a0f9726c2897a6536"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtassistant-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtassistant-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "76c82cc9b3ca8f7ee94585ffdc564c4cc44971be",
-   "sha256": "9c42d4f546aaf339845d61f70b011c119a1dbae99ee803b29da96b5f962865d6"
+   "sha1": "41ea9d0ed55cd3e0393fb94951d5919d4ed6975e",
+   "sha256": "4c27a5824fc9292f46f8a402c7efcede000bc5a0603bfa13924f0d739e616cdd"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 266205,
-   "sha1": "b2c876b9b4bc0bc8d453a7d22dbeb7245878c6dd",
-   "sha256": "cd7d56b0e955060349f181860908ce3cc7536a829ebc564416ec4addc095a131"
+   "length": 267400,
+   "sha1": "d1d0f5990d708d32cd7ee690d8f21d8d47e499c7",
+   "sha256": "1b958783bda2587fd46d83d93e33cac9ddada3d3441aabf4ed8570bd1f553d6b"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtconcurrent-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtconcurrent-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "56e1b58d2f9adb3164808a2d0b290f5965cb8579",
-   "sha256": "55240e13ff5606ad732516f46025727ce2d59c69c1343e52aaf980a67e13854e"
+   "sha1": "8a5ee7d301589040d2dd355336115dbb7725a1fb",
+   "sha256": "cf60342c6fb2536f508ffc95095b6f7963f634d3f4a239e6ff28dc389bf6b745"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 145824,
-   "sha1": "09d06178b8a19b03768a6ce4f78a72c9377284b1",
-   "sha256": "3c7a694e683d1005ec54dbb577f0760f21d4c1418132a13314fa66adf9997b8e"
+   "length": 154829,
+   "sha1": "e04bfb591551992b13ff37789806678df9b57405",
+   "sha256": "9a92a6fcd000aba076ad8da7a0bf439cda7f407e107a59f3bb84368322dad369"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcmake-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcmake-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "bd4df826e1cdf03b9656d51772d014d34bfa874d",
-   "sha256": "d79cfadda7322622c90ef274adc0dad32ecae3d7d461753a19eb5a543137106e"
+   "sha1": "79ac95a49ec44b6f8101b8b75dc8586489492fdf",
+   "sha256": "335bf8dbfdc328aa3345241277b2b6b1ae29c3fc016b3445bba267edb85a555d"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 10432140,
-   "sha1": "a0f080c68ff0c74c357a70ac87c51843dfed922f",
-   "sha256": "b04dfad471689ba109f4ada31168bfa3e05be44d69f9c1a28820765f018f5800"
+   "length": 10517057,
+   "sha1": "6cef4de0bde49b74705f9ba4370772fb297a90b9",
+   "sha256": "185c9978e6eac3c3a13107a14588e218365b83a2dde2e5a5d9ada22678c4a0f9"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtcore-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtcore-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "8a75be978c3860a6a98e21019f8f31217efd1563",
-   "sha256": "97da4779ce27ed6a039edcb9a9ec99076d1a5e9560c7f8e416041c93bff9d43e"
+   "sha1": "1f247755c4977f29e9e8c59f1bf0d794cd38327b",
+   "sha256": "96d3fa550d0005b98a4e9f2432c97eaa53be4221d31ee43aad1692a0ce75d77c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 514575,
-   "sha1": "ccd1c906b55aa0d695085780d2b50cec781d3a0a",
-   "sha256": "46cb40f23f0398704aa636cc395f55bbbef73f642cb38f6ab1dda90e0824a60b"
+   "length": 519576,
+   "sha1": "42851074a80a645f981c8be67d8a2400728d7aad",
+   "sha256": "23c302ecb62bf08180959c0c54278377007811b2c6c0e7df615772042f0393ca"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdbus-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdbus-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "65744407d21560ad461f488ba1e1cf0295b4b47d",
-   "sha256": "9ecaa0d1e1e8833616e6b097332370418f405c1a4ecf15d08f0fc041e7913fb7"
+   "sha1": "0046a4f2babe285eb713c326bf32cea4c4f90c13",
+   "sha256": "4310e11ea1b8afc9338ba5e27fbcf36b96974ef73f11156e5cca471e86e4c0be"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 3997226,
-   "sha1": "a8ffbb20c75c6b2c12f29bc9266c886c41af5717",
-   "sha256": "d8d94859d8323ca8213493831de8abc7e24c55cb8d52b0ff3f97271b67be1540"
+   "length": 3997580,
+   "sha1": "0b6fa0550cf31c5ab21ef67124175bee82bd95c3",
+   "sha256": "b2bf0ea1a08dd7cb5e77b7002b36c15151f6cb69a0cb82cb63efc13753bff127"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdesigner-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdesigner-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "7a757c227ecfe47653d03874cd309c9e59f2101f",
-   "sha256": "d8585f04db52d58618e0a90bcfbedaa2dd72e9b64a7d68edbe47c73d475ecdea"
+   "sha1": "2d03ebd968907907c0d180ca911c2c0a1787f08b",
+   "sha256": "9917d3ba0d244d72e08945f6987e1ba6b3a595dc7a54bcf1d86fb12ad0d370e2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 164570,
-   "sha1": "81d0fdc4dc9c9874a4148d0d9f07184eb2436ee8",
-   "sha256": "c872803edbf121ab364490b938153f8f7058a7fec5dcde62fe32ca25534d46ad"
+   "length": 164564,
+   "sha1": "e7df92c22fc10133f52f363ac097faef5b6e5dd9",
+   "sha256": "5297a1b75dbd4cae29a07145a1fdac3ccec6c3050742af8c7ace197749646a96"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdistancefieldgenerator-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdistancefieldgenerator-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "8491c4d592fe4071762f03512976a0b43c70d454",
-   "sha256": "ea6cd0749a33cb7dd47794072904d86e7e53456d133a2ea7c30ff47d8782565d"
+   "sha1": "a86131ee9446e6dd8d453fc961387e2362a4a307",
+   "sha256": "c975b04fd1c5b3cbb22dac523720fe40993897b0b52ee30fecdbb7d075a744c0"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 21978779,
-   "sha1": "c42e3019f840d090ddbfa229ca1c7d234f1643d0",
-   "sha256": "047c5a2917c19fc0ec25a976e267667df2198b3593446dece31bdbedfca79b76"
+   "length": 21988232,
+   "sha1": "c2fa2d900d5228367fd758b617619ce2462963e3",
+   "sha256": "d4f3ed9a8afebe1e8b6296312909ee078f7c506c4d2ccf3331afdf8d8ff445dd"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtdoc-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtdoc-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "cdbb3669619c237c980f7fc940e51aa4eff632e6",
-   "sha256": "3924c0262f98b34504584fe2712194dac9b2bb956c3a5beaf6765e412452bbd0"
+   "sha1": "a8508a5796a9ee3ee2b6e190eb0c5b40d6783bd1",
+   "sha256": "5782835d564e110354a552b3309d4714d445e0fda192478b4832d2190df5e4fe"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 8823120,
-   "sha1": "ec505aa35681f44d1f0e70d00b8b0a63b01a674f",
-   "sha256": "3821ed28fda7afd2971fece85aa49cb4fea6f52b8ecbd5cd6203efac8de464d4"
+   "length": 8857850,
+   "sha1": "6000018a225beb9af42c8c5562efba3826853286",
+   "sha256": "ae14830184ad20e3776ef6c1948874c33834f35cca0215aceb0b0d81ae46c87e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtgui-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtgui-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "c563ea705e797ee134a41bcc4016afbdf42f3c88",
-   "sha256": "7e93b89cc25d5c78f7519d4a8c9264e3d192154427b0f1871a16eb503c045bdc"
+   "sha1": "0347c91112e8033942498d00b31a76344fe1d1d0",
+   "sha256": "972b47d14c5949510c303f3e34b76a8d30f828767322f4cbffbe4adeb790b9fc"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 435086,
-   "sha1": "67f0f54e76ad3c9ea3fed4d206fb724fe3883e86",
-   "sha256": "1b7d8e0a8a55953357a03e4b185cfe12c82933d1f52f4c96fb896879f0babb7e"
+   "length": 440154,
+   "sha1": "f7b9ef607feafa00c6fe6bcc7aa3e8622fb4c987",
+   "sha256": "bf53e7d5d7674ebed150e2aad91bd305c772b9e6a5dcaac792fcbdf14ec1f69f"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qthelp-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qthelp-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "707e2d6f31dad4d55773822447b7a881153c8069",
-   "sha256": "7907908ab293e58f9c580249872365e21773cc1841f988d990e5b9750fae865f"
+   "sha1": "af86c8dc9f98c2aa44713c901601088c1a00c76d",
+   "sha256": "f3579c5f5f0fcf9c3e1aa14d8f81c576d97e35e756512677a867c6d11f3c33c6"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 104726,
-   "sha1": "06a3be4237301b4f3e32733410665670f764d932",
-   "sha256": "8d6eddffa3b7c852410f5cb2d46ccef3f4c840a0f361a603edd67180baf84b3d"
+   "length": 104702,
+   "sha1": "17b9ff5557cd6416a357ef2ada27bc1601eb11bd",
+   "sha256": "a2df7b51246a90cb103f441ee2e744fa883c11ffdb61e14bb74e29472db4ed47"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtjenny-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtjenny-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "c38cb481728a3b3622b7c3a7c610d7cf28b81554",
-   "sha256": "bb6f7a535e1c994f3763992304f9ff5f2d4592d66461f95d6776269eec5904c9"
+   "sha1": "ecb376a1009c017b81ebb4520cc0cfb53fb0bf2f",
+   "sha256": "9b245127ded70dccd0b0f0558eb2fdb9080c45dc6c5411ac5bb337c33d4073fe"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 715809,
-   "sha1": "9d78c41b0183c3fd9f867089c77efd923d45f83c",
-   "sha256": "f79d62fbb2357f1920df1c637c017bd19b0b061d7cd4a952433fc65b3673e515"
+   "length": 715844,
+   "sha1": "f3e8051b4885f341ffef565e3fe9ccd95294c4f1",
+   "sha256": "3e863a460f5276ee921924a41b0671b408fc424ecd00cc53ffc49ba71736c2d9"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsplatform-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsplatform-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "7b3a57b644148f95376e3511a2ee67549c22d2e0",
-   "sha256": "1409d9516a7ae52ed589f69f742bcba5d886426ab54f8bce037f45b2ef9031f8"
+   "sha1": "b6e6d457a2ba5cc71c4c6cada2be67586402db5c",
+   "sha256": "ada967e787e51c3a3f2314bb5dbf476fc5e5139e2574d3094e77e305eb06f311"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 703398,
-   "sha1": "8853fb4098efa466e26f3220070a1e3e1afd0eb4",
-   "sha256": "5849a2a881a4e442565666f01a40d1eba7fd58d180aac0be57b0b0ce5023deba"
+   "length": 705184,
+   "sha1": "d9afb434604dfb338bc65a5f05d86e8d750b7297",
+   "sha256": "fdd5f36e65cce8a46948664651fc15ce1ed24a966b544800e728f631848cc115"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlabsstylekit-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlabsstylekit-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "2a50303c668c24b0d3f03ad068c0f254a22ab57d",
-   "sha256": "033a450323ecffd997b16274f3a54b83b740ee738117ddd08c5ba7aca20a0bf7"
+   "sha1": "1eb2350a1b82ecb9cb5e7923e439f8d14fee9e68",
+   "sha256": "5844c307da1c7caf21d2237be5f283ff8166f2cb156476a8376166b756b12197"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 1083938,
-   "sha1": "55742e2e5d5faedb7d3c644c6a59063c9538cb7f",
-   "sha256": "ad2f6044dcdd011f6c3adab3b2b66b39ea73bbfc6eacef6977217cb534217ba6"
+   "length": 1084167,
+   "sha1": "d97fc6f10b92b6920246b88e7262c8ffe2f8af5e",
+   "sha256": "90ad5030c3171d108c175021eb2fef5645f50f805fc4a6eae36b358550ff0ce8"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtlinguist-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtlinguist-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "bc5b6d939735433b46fe4a43aa3a871923fae47b",
-   "sha256": "31929e33b62675d741800031fe740754de4ca1b574faec5307f467b4de78e909"
+   "sha1": "4d66b514b488da916ed654d7f3501e65ce055f45",
+   "sha256": "b65490cc4588b33b2415ee798b72e754586958bdb459a59bc932413095f3c2ff"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 2097444,
-   "sha1": "772caf997053efef9dc04efeaa3e60afe74836f7",
-   "sha256": "4df2af9ee2df2dd2057520daf7d75b08365ec3dcee8ed7f3ce1ecb46400471fc"
+   "length": 2098007,
+   "sha1": "a11a058faa10415d2822d3caa39a177a219cbe93",
+   "sha256": "d21d7b98cd0939c0d9af9d6e05f3f98c939d93d98d0c0b6ecc6dab0d468fce79"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtnetwork-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtnetwork-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "39af0cbdcd8b82b578a6995d58f62035c969f724",
-   "sha256": "6fda66d19c77958029a17341ded6738da1e220d6ba80e4598b3d75629a3c8838"
+   "sha1": "7c825dc187934e559b8ed368ffa6b5a2e8ec9d22",
+   "sha256": "414888bc5aff74860978db616cab6af0870c20263c1e7763e606a777a0cab59e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 1326607,
-   "sha1": "cde22663a3f4d3b47c5e256bef5490cc819525e3",
-   "sha256": "375786c51d0de7332b95e3c992edab1405e9a5ef64a40807d176edc63ff92ea7"
+   "length": 1324360,
+   "sha1": "0b5959c54b6bfbbdf916f2958b46e2501a0c9726",
+   "sha256": "8351a6b13b760400f045e2880694595ca7bbb869a366fa0f107e476d37b23b28"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtopengl-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtopengl-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "248e5bbee3097162221da78e6ae1fc5c392cf7ed",
-   "sha256": "81579b098d99f5a63225992acde61e1564a764f822b393240865b0d759816f14"
+   "sha1": "5e013cc9a0c03318df325b46d8778e0933298a46",
+   "sha256": "f78e447607dc9f1ff45bd60e87d923e1ba34a9a58f0d57b180d4dab5d150eba8"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 69811,
-   "sha1": "3feb390ea24ba9df3c9813bd6789d9eeb50124a2",
-   "sha256": "671760be642296d8783a260042823b17b68a21679730b21a1577765ad05489a5"
+   "length": 70098,
+   "sha1": "455bf5ef9fbf69cd3bba26ff55e13263508bac53",
+   "sha256": "e5aa5b787ffef7f460b9db80dad22f0b07c2d74d9cfe45d86721c404e7b750f9"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtplatformintegration-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtplatformintegration-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "e70a91b738f705cb4ffda183398edf8d23399cd5",
-   "sha256": "6c26380d236896d1d03987b116177abe78fbc463c04d18cbc1ac337629a681a8"
+   "sha1": "27c6f1cbf09c4c1659f1431cd3f4fc3e329d1f3b",
+   "sha256": "522d526c0849a480b566cf99b52dd2b6ffed9b083950440d4880e35672f669f0"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 446035,
-   "sha1": "7f1dae606675b6aa1c096cbc5446b9f4eff3aeb1",
-   "sha256": "3da67b3b26cd95451707c7dcd653734cd592c05f6d06ad26b1d1046ee38c608e"
+   "length": 446028,
+   "sha1": "2fb8faa66954e16883651b813fc8adc175e8e0a7",
+   "sha256": "143463736c469f26d7d0334dbdb38f843ca7540542207570fd74bd1d28b64573"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtprintsupport-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtprintsupport-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "f0ce61b620c06c7e3ae6da40cecaf9ffa226ec55",
-   "sha256": "3f78c5b8e3edc316c850169775e3cbf1513643ef45eda56f0c5c5135056e91d6"
+   "sha1": "4aa03bbef791c40ced685b0fc03d54af4b1787f0",
+   "sha256": "866f38fb9b86fed6b1377566b90ca5d40f4349e8163b798f0ce44429aef2e474"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 2371985,
-   "sha1": "81d80acfe6f6f03aa88139372c58296e9d1acd92",
-   "sha256": "4012ba9b354b71e886cad230edb715b57c7f5364662d8ff09212cfc5e4361295"
+   "length": 2379259,
+   "sha1": "ce0f07edcde5f6f1204ad6a525878f56bd3728bc",
+   "sha256": "1d1b3b12d6606f2e463b2d963add1b3d82e3bf5be043a5197716b272406bc342"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqml-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqml-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "d282a202c7a2f4d9ce884c454ef947d56855886f",
-   "sha256": "f8a411b7795809bcd1a9d5e7308ec07e091e98698bcfa4e95cf19b05ce1e01e0"
+   "sha1": "80ca0f3891119ed82129b01e516e07118a6b3c1a",
+   "sha256": "fcffdb79861d39f952e0fa5a223acbb781a73280a903aebaa17b0b63eeac8c38"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 115696,
-   "sha1": "8b6e2cdf5d34f8aa716049e08cbbdff263f045ea",
-   "sha256": "4990970855aad7828e0a2c4c405eacfe7efdcbbbc87b0d54c8c8efa50c185dcf"
+   "length": 115482,
+   "sha1": "5d0709b4573474ac95206829ed21a559f1858b2a",
+   "sha256": "7797257a8f53138f53fa2984c31a7331e4592d722dcabd6c7978baa71ea11e47"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlcore-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlcore-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "d23129936201fdda719709527046c40587c63162",
-   "sha256": "3953932d3f07e52b464e0332f699681907a824a7f5d5be8b4582fab006909549"
+   "sha1": "c1874deb900f520d565770f57af0e291da5eaeb5",
+   "sha256": "370bebd80c1a0956a0227188568d05f5069dbdd61ad82abf463a5be881907e45"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 339446,
-   "sha1": "f1ef572e9336446011419c3b0c5adc88e9695526",
-   "sha256": "c152845ce6e55500b65468a9f87e4900be4fe5bc58195cc2e0534b05b6293e8e"
+   "length": 339371,
+   "sha1": "84d58a2123107bc53fff839aca574ffb45e872e6",
+   "sha256": "79ce906869daff22afb51e76802ace3d7453bd8685d486aacec018f154e8773b"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlmodels-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlmodels-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "bd091b0131e374c9b0ef23ed5474b73e5dcd5d3c",
-   "sha256": "ad103c6e3ac9297716d8d20bc0bdb8e72815a2c284992ce5c3cbcfe47c192665"
+   "sha1": "5abaf0a401059ad83947f68261eced1d7cd77551",
+   "sha256": "32ecbd76c3c8a4f2978082c7cca397798bcfbc6bc7dddd02ac7d84a98fbcf309"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 133658,
-   "sha1": "d1035ec7caf3251cef5cf4b70449e2417b654a7d",
-   "sha256": "f67c26ce8a31e324df82b9379a80b5883fde1658594566f96647b72f13b8b78f"
+   "length": 133677,
+   "sha1": "744f6eee2e2840d6bb85e433064f6bb8ecb40aa5",
+   "sha256": "591483b800cc09a5179413d7fba4262b24fcf1b9b6d9ae9f7f9201099ef6801d"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmltest-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmltest-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "d2320ee4d271996360ab8c056bfccb93a8d26f0d",
-   "sha256": "6d7a93611be42a62a73b5b1bad33ebe1a00df7dbdaa0d394a5fde92bb37b855b"
+   "sha1": "82cd299b5d0ae7d5429917a46a39a997323b371a",
+   "sha256": "c6f5eaa2bbfbcbaa119b5b66f37800b82d9d442e7c47c14910b4eb7541a4ebd6"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 50162,
-   "sha1": "46f6d2fb33f96884cc2278b96e7007c8627f8de6",
-   "sha256": "7a2463de525f8be5baab755169fc38d1073d5d0f0024a290d8d2cd01c0d8f83e"
+   "length": 50161,
+   "sha1": "c9475052f764e3101c815e2c2a423aaf8664c588",
+   "sha256": "1c86709d024789c8a887361b30f237657fc3c6fb4879ae3be1d7c5fa2aed5c99"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlworkerscript-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlworkerscript-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "4c1bf12694ab891c68b2ad5b31ed7a3300500fba",
-   "sha256": "f20195c27842edae02b0c8f30e9854b28e2b35c0045995dadb5c64242480072e"
+   "sha1": "6b79807edf98fbac4864e8965585bd86dc1991bf",
+   "sha256": "98102a2559bafb51d65fa00871da96d23977695cfadbf557749d2c58ef406bf0"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 59667,
-   "sha1": "f308369d20ba812419fc5e76b91584c91afb6721",
-   "sha256": "aca17bc01c919e81a17b17d2200340f1ed2295292894f2a2eeddd32fa22f035d"
+   "length": 59674,
+   "sha1": "d1013d36a489acffa59d376c7422c74645264a31",
+   "sha256": "dee4bc34cef0650b2772c7fec847bf04c9846a0f95bc81f212aa8029e75c2ef5"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtqmlxmllistmodel-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtqmlxmllistmodel-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "7b3958e31c6eec9075acbab315951108564f3e8f",
-   "sha256": "5b4ae540649ac664843f2608c65193f76bcebf3be6ded008c3108d7ca6e729c4"
+   "sha1": "e5b1cf880dae51c2701ffa745728e074cbdc125b",
+   "sha256": "c442f7ab8dcb666fe39045517bded3a45a2f3ab5b03f23bafe1f79f49fea689e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 27975715,
-   "sha1": "4752b862bf84ca316727032b14897ca6d09abb54",
-   "sha256": "b52ea9c53e0c67fbe2bf49d9bd5b0b9505662b133b77865458f9394db7db30b7"
+   "length": 27988598,
+   "sha1": "0d9ad76f4bf899d0b6659345e23ccb95bc7b25a4",
+   "sha256": "38248252f771b1a523582f52d99edd505f37f48a8bbb02f56ef73f9b8f650303"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquick-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquick-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "9fda4a4a8ed305f3e02bf5742eb42252f967fcbd",
-   "sha256": "b628e45f6068aceebdf4fd34f5a4f4b0c515c74db92cdd9c65106faa6027fc30"
+   "sha1": "5de3bf6cb1673366d53de10f67d4c4eb2a356d5f",
+   "sha256": "1711ba68bb16a53bdad3494bb89a660a8ab1d1c7b9e6bf4a0cad9d20688aec96"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 8815480,
-   "sha1": "2ec15a07819553a48caf901dba14c29bc50b0c77",
-   "sha256": "80f241805b8e728d092d312760717460830dd8f6cb3502ed7aed85ec7f4eff30"
+   "length": 8558507,
+   "sha1": "2ea5f16498a70d770713cc2bbb168369e59acf92",
+   "sha256": "b7290d9d09d04989e33925efda627c2b648c442d83627feea468249f44930e25"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickcontrols-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickcontrols-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "959954bb5a65035229df7ad1927bb54e097a62de",
-   "sha256": "7eeb5796c656132a1e9541a6b1d4045d91177b2503846e3d37e2c56a51513d3d"
+   "sha1": "4f5b2594634afe15df046a3306bacfda2c42b17d",
+   "sha256": "6f08b67997b80ae3be244e0a382d824a737562b5176da73c615bd31da6af9b0e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 359112,
-   "sha1": "1f14eef81f8a66bd3ce4c4dbcb76a7f5c80c4c3c",
-   "sha256": "c06527dafc360a1053b6dfe880daba6e9474cb8f89a6940f38cff5acd0e65661"
+   "length": 359096,
+   "sha1": "69a0ac2be5cd72235799b5b27aee773bc8af41a3",
+   "sha256": "e7367d62daabb1f6a6cf5a14640a2a2e4f36a10d2aa8cc1faa4df6ff751ef99f"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtquickdialogs-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtquickdialogs-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "8e7e968726255f712161f756ceb32a4c2011be1e",
-   "sha256": "c508ccf13896f6afe22102d0594094b9cbf5626f0eef1dd94bc41477de34010b"
+   "sha1": "a2130fc98da19e82544796e502ba8da052d240d4",
+   "sha256": "09c5e7bfdd19185cd9a0cfa7d48afc80e2d090a65a5a5d01802492585834e6db"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 1094386,
-   "sha1": "a78b62aa54e6e443c0465f231fa68741c472139c",
-   "sha256": "f1999d6be5e8a8e2ab82baa842e794fbc2aa5df958af0812b4f37a29611eccec"
+   "length": 1094867,
+   "sha1": "4ae47314c25074e6d9d0289310377d370957194a",
+   "sha256": "9701f5f2bf28cda76d5c67c748c49d058b9bd778914b24f2db1aed1a2cbd3d9e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsql-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsql-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "67b91d62e00310c74aba4da0351628b24d72bfc7",
-   "sha256": "79704571540f37a5410e0457787154f84e6119a7942c308a8695a468b85c17a9"
+   "sha1": "6452b7ae40ce4c4b7c9c8c098042542681b24c87",
+   "sha256": "99a9d74c38de2c9f75190772247c300c43cdf2f4761fb031395b627ef476101c"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 961655,
-   "sha1": "204f6a0052a81952ee0abff8eb36ae31d239446f",
-   "sha256": "e0e68c3d8066fa960d3067e360ec072ebb7d2e169ff14e8eb423ee29fe4819c1"
+   "length": 961691,
+   "sha1": "fae6deb7cdd6188fa834ec67a1db2fb180ce2e18",
+   "sha256": "d6fa2d1c7e945faf63734ada3e1f5151fca19e8e6bd3583f70fb3ed01300ed93"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtsvg-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtsvg-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "ae788926661f280b3b0558a573d607e8cd136d53",
-   "sha256": "6b3eff2d01918772d490b3607d759ffe5934fe39f2fc651f08634059c0b27926"
+   "sha1": "de5c8f06564f02aae4d3fb2079a3305d9029290d",
+   "sha256": "7c5b2b8432669951559481b93f49f530534b897b2d908c2003a75f4815b88010"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 369608,
-   "sha1": "ddec87818a7b0990f64e099ba2541bdc58284544",
-   "sha256": "91fb8fe2acf70d74e123f79e7ac2abb4d37d6a9ea595285c50c6e9e8df23010e"
+   "length": 368984,
+   "sha1": "dcb624c86c8ece36ce64f1f55249f3b0a88293ce",
+   "sha256": "7d0e269c95a36bb7a8dab4f2a2e4b5732250844ecccf26492b3afdedc0f7190d"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qttestlib-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qttestlib-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "78f0a3bc3f2de0f54926f47cdb0be216cf2c33bc",
-   "sha256": "c5b047afd9a0dfeef4478d5c5a1be6320c8648640c5f9b28eda40da565c21449"
+   "sha1": "ac6fb9ea658d6bc498396bf4494da65208ddadde",
+   "sha256": "b0c131d726eecfa71ee69241f5be39e23db1d81fd545aae5062983de0f4ff98d"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 242055,
-   "sha1": "ce2245c9b61521fcdace47b6ab081fb2156285de",
-   "sha256": "febd605dfcd5c434606075043f3c223c728f83055f6065f7973081cbfb4e88fd"
+   "length": 242030,
+   "sha1": "93417105538d15b2722b4a0d40e62bbd2a4a1cf9",
+   "sha256": "20178de274b087fb4c3fba766e7ae711c999426147cb03ddd4174fcb28ba03e8"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtuitools-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtuitools-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "5202ddb8356a4469fc4a6e35e3603c6867e5de79",
-   "sha256": "d4ee2ac841b85eed0026e88b80fd2bfe2840006b04e486afd2d44fe120ceac01"
+   "sha1": "925ca9065919ef2b742860a9c345495c135a18c2",
+   "sha256": "36474907b904b2b5d0b87c3d0edc578db89ede4ee1d883b37b832a500f4f2e2e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 22441668,
-   "sha1": "b32a84f940dc948faeb0f96c3cfe12d24a1d1355",
-   "sha256": "b2577ef5a85bbcdcc01f661322240d66148b02a39fc4f75b9240ff73c650c710"
+   "length": 22449381,
+   "sha1": "ecf020803300dffdfc69a7bc899592c98665e26f",
+   "sha256": "ab0d941fde1ea54401b93f6b4e9a644a43d582d04e831a3e9fc290b9cbe87fca"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtwidgets-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtwidgets-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "4d5eb5f43f466c34c6419b97e47ed8c1ebcf0a0d",
-   "sha256": "26d0bb75286e7bd70bb454195c6e54627d2fde35a179821d64f52b0c24594923"
+   "sha1": "a41248abaa482a48bf20409db8f5b06706128177",
+   "sha256": "09b9138cd3402479f933be547d72a228a50c55f35eea3187f9b7c454403e66d3"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.zip",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.zip",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
-   "length": 469479,
-   "sha1": "fc5318f186528cabe5eaa6a6df20bde11d3cf227",
-   "sha256": "ace6cb7b35b81b01ec231889fd1bf551685656cc20ad9fbaa24eeabaa118487a"
+   "length": 470595,
+   "sha1": "1b86abd199f64563c139849f559e4680b12e4c30",
+   "sha256": "1da19990df57e283ca144e27fb8bae4054141fbd700736589b4522d901b2524b"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc/6.12.0-0-202609280346qtxml-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc/6.12.1-0-202611180426qtxml-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc",
    "conditional": false,
    "length": 40,
-   "sha1": "4e59e810850f5bbf737ec305add41b07a50bb097",
-   "sha256": "6744285d332839d51ac5a6a0fd40df50fe7ba7e37038275941d2fa0b70add927"
+   "sha1": "5137583fb1526afb9db6120fd4e3058561f40436",
+   "sha256": "73b99170bfe603107347076508309ec7ca72e85ff8b720a859f8262aa18e8f80"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.zip",
-   "package": "qt.qt6.6120.doc.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.zip",
+   "package": "qt.qt6.6121.doc.qtcanvaspainter",
    "conditional": false,
-   "length": 1720214,
-   "sha1": "bad5896dfcffb5831595258ab8d4e66239ab84b1",
-   "sha256": "07160eb17d6b90ad6b7016014671d28fb6c4a95bab5764f031c5023f3a0d1869"
+   "length": 1721303,
+   "sha1": "a48757207b4bb480eb33573444b67b9d68a1e453",
+   "sha256": "9649fe8528a60d6531bf514296e5d7d9bd7879db4c75cae3e96a18ca52dc287c"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qtcanvaspainter",
    "conditional": false,
    "length": 40,
-   "sha1": "ec3239be2237e5af1293bccf221a5df09a4df45f",
-   "sha256": "f0f0b6e5b3a9f5d56ef2abfdb87385c013be857be7e9be44052a51f895963dad"
+   "sha1": "3d1768ed113cfe1e656d6bd85e934da583d812d1",
+   "sha256": "be1d5de5aae0f93d6ad60bc96e2d0785810983464b949ba67b0209ca0feed92e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.zip",
-   "package": "qt.qt6.6120.doc.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.zip",
+   "package": "qt.qt6.6121.doc.qthttpserver",
    "conditional": false,
-   "length": 424533,
-   "sha1": "89b54fdeff72ba7dbd9262115a34135e98ad7b4c",
-   "sha256": "dcbc0833680df5984885c106ace58a5cad127c86fd44de06e4a7e02f5800d951"
+   "length": 424531,
+   "sha1": "56f7ad86b9e88df8396e66827fbde3c74b828f98",
+   "sha256": "c195ea7b42e256f942679c516030392b40f0162125d03787976bb761bcde5ab7"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qthttpserver/6.12.0-0-202609280346qthttpserver-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qthttpserver/6.12.1-0-202611180426qthttpserver-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qthttpserver",
    "conditional": false,
    "length": 40,
-   "sha1": "d7898de25eb893e3c906573cbc96c2206f99f543",
-   "sha256": "5e126a09d8c7658d644668ced0ee73c9f51dd6ef04e84fb039e935fd86789ada"
+   "sha1": "9bcc84d64a1fff9afacabb07b233ae54c5a08d5d",
+   "sha256": "9213c33361e0dff0226bdb5940fe8eb1d3c00b6c7725da87f79485e7460d58da"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.zip",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.zip",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
-   "length": 6099620,
-   "sha1": "11d4ab333e7c8106715412530a59945db4437701",
-   "sha256": "60c2fd620a6ea8a427edba93f472a8f5ac586fa697b941ec23bfcef8c09e8f7e"
+   "length": 6100756,
+   "sha1": "dfe30ccd3700178694ca6f35541a1055c5699ecb",
+   "sha256": "3e471369a0a3bc19be49fd2fd559cf453b3a677ad35d4b5c9e54cc381336103d"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtmultimedia-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtmultimedia-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
    "length": 40,
-   "sha1": "307f2f283c0f2742e2f54376c80f1008938103db",
-   "sha256": "e97222afebc976c47052086ab4691a8a650d9482b04a2186135524fae162eba7"
+   "sha1": "54b39a8e64110c726bf9785109812ede31a29536",
+   "sha256": "8a83acacef9e20fe7fa9555c639483eb24f19fe63f76a9468037fdc35c8006b4"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.zip",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.zip",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
-   "length": 567524,
-   "sha1": "4064a69c4fa3ab1c990707f5cb81c09704fdb04a",
-   "sha256": "9069526a00d41dcb4d20a27e9ce1200ce0a22c9a8f21bb4897acb1b92bc78365"
+   "length": 559757,
+   "sha1": "52aca241a1a434159edb9a7be70927cf95ce8ef4",
+   "sha256": "d7b5a3af012be192dbae2db6cb894fecfbb4236f9bf9a621535a3af0554fa1c9"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtmultimedia/6.12.0-0-202609280346qtspatialaudio-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtmultimedia/6.12.1-0-202611180426qtspatialaudio-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qtmultimedia",
    "conditional": false,
    "length": 40,
-   "sha1": "e2a000f2069bb52a87b8480ae22abf4ad0ce0fa3",
-   "sha256": "8b5e1986b134af8ba81a834b1d6438916f4a4a192ebaf169d67ba45c2f68f9ed"
+   "sha1": "cc00e890ded137190eedfdf06fa3b4ee56b31a02",
+   "sha256": "bbb2ee1d29c53a3b8a32c37d56fde5846711565eda011bba692c59b3aeff9fcd"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.zip",
-   "package": "qt.qt6.6120.doc.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.zip",
+   "package": "qt.qt6.6121.doc.qtnetworkauth",
    "conditional": false,
-   "length": 887904,
-   "sha1": "2c30f86927e769eea7ee1fb31ed1bebdb44bd5fa",
-   "sha256": "233b0830d202eb064d8ce69d3bc4f935170d80b5e8565a8ad46dd62d8c3d0972"
+   "length": 888069,
+   "sha1": "2fe11ecca082c76cefc495922b140257451f7cf5",
+   "sha256": "bf905636572a8870904c5a949e9cf9f47dfa85d6f5d4989dbf0d2053f66fa779"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qtnetworkauth",
    "conditional": false,
    "length": 40,
-   "sha1": "749bc5d93a930b901b6a7b72e86e285ce0b5a0d5",
-   "sha256": "fd5be2bb3ae1eeb62e677cad24a6a384352ea5a9598005142f527e4bade2711a"
+   "sha1": "5e25b1be7d2f55e604df66cca228c4e0af5cb3f8",
+   "sha256": "b680be47ba3bf0e2ec2dff3fc0639415dccdff1ea8a3ef62aaad41e29b03656e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.zip",
-   "package": "qt.qt6.6120.doc.qtshadertools",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.zip",
+   "package": "qt.qt6.6121.doc.qtshadertools",
    "conditional": false,
-   "length": 243902,
-   "sha1": "1ff70012233d49b2c1f120574147cbee7d6a6c17",
-   "sha256": "99d59e8f0cc722042a54ac501298ee0271ec0fd1b0af66abfd46c111579501e8"
+   "length": 243928,
+   "sha1": "fdfd7103f2a15afb9372ec36722c636774179cc9",
+   "sha256": "20bb375a4aa62b894bfc894a4a4b4f39d07c7090739e37aae0117ead77f49820"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtshadertools/6.12.0-0-202609280346qtshadertools-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qtshadertools",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtshadertools/6.12.1-0-202611180426qtshadertools-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qtshadertools",
    "conditional": false,
    "length": 40,
-   "sha1": "3ed2d5d59bb23fff7ca27a6768c3797539ea8a26",
-   "sha256": "a4189753a72ea3c5a72b0b22d1f4e238cb81dcb090ae742d548c61809c3d44a1"
+   "sha1": "f087c55618355adcc3a80a1a1ea2d6def51f45fd",
+   "sha256": "1b1b1055783b9f24780b0abafbe64bfe22e8e4629dbe8c43bb09dc360ea793b3"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.zip",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.zip",
-   "package": "qt.qt6.6120.doc.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.zip",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.zip",
+   "package": "qt.qt6.6121.doc.qtwebsockets",
    "conditional": false,
-   "length": 731446,
-   "sha1": "47fa83a9bde7692619e56789d3b13321324f26bb",
-   "sha256": "fe8ed7b301c5176b118d64cce46341c3851cdbbdab3ce69cd7e346a33ea78988"
+   "length": 731476,
+   "sha1": "e34e0e6990df9e1917f5a094fec0e025cd793387",
+   "sha256": "979f53b4bf319984d50362563f30ffb12c5d8afc72d5db89dd4b3e5b1a962be5"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.zip.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.doc.qtwebsockets/6.12.0-0-202609280346qtwebsockets-documentation.zip.sha1",
-   "package": "qt.qt6.6120.doc.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.zip.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.doc.qtwebsockets/6.12.1-0-202611180426qtwebsockets-documentation.zip.sha1",
+   "package": "qt.qt6.6121.doc.qtwebsockets",
    "conditional": false,
    "length": 40,
-   "sha1": "5720d8b16564bf03015f0b72e297aedcae5dca04",
-   "sha256": "e09ff84a8b6870acef4cd41c18b1c3b13efe90d399ad347ca275d94107c5c3d3"
+   "sha1": "b57fd9c1bd85158f1b95c84839889338c32de0e7",
+   "sha256": "fdf77699748a2e7e49f7e0b549943590dd5b8c4d8d035fdfa6f95c60ab980449"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 4289568,
-   "sha1": "685c8411b895bbd9058f73d16f4c761baa33876b",
-   "sha256": "5e98c8986378d96dc8f12789fdbfb2abfa1268e9a66de2c2b6e6e450dde5c5cc"
+   "length": 4297568,
+   "sha1": "2182d0f87db74731f1951067dfba3aa79e630456",
+   "sha256": "9024f6891bc963c391923b8de3641ecf6c9dc0213c33c932e4a2dce14627cc25"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtbase-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtbase-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "754b1c3ccccc9102fa72166234b7e9f11c7e7c4c",
-   "sha256": "6fd4de297d7dca72bfc0315f54c0053466dca9e068879f5c812be3c1c6347354"
+   "sha1": "cfd4236b6bce021d24e38a6c14993c058e297c35",
+   "sha256": "a36df7cd929c7d77561cbebd448c991bda1a5bd9ac70a780db8eaf8d50a9b239"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 12625440,
-   "sha1": "2ba49aadc050c1468ede3278ef7de9e275144307",
-   "sha256": "a5c00b038868442525812ea41acb6de079c3ab8b26c19f46b85bc7e35e32ec60"
+   "length": 12625793,
+   "sha1": "d632c189d1e059232b48b0ba10c47e5b56ab8633",
+   "sha256": "72cd98e7f78bc57b6147fd3d93d8f3389811238520a88fb456e8912d5b68f15d"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdeclarative-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdeclarative-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "3d4385ee6a6c3cd64045889a3e4f85a4bc71cbd4",
-   "sha256": "97a7f7b743dad5a2e401d850215aa9b2f4cd198ad5ef1dec261f7bb37cb26303"
+   "sha1": "8e73950b86331414d3f79ba2391c47aa66f67f49",
+   "sha256": "87dab361a640c04680b45d3d1dbc3cf1606f57cc5da6aa5c8e51e3ab5b759fe5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 43215428,
-   "sha1": "476df025211f8d76f34bb9e6aa06979db2cdd692",
-   "sha256": "18e8d9a5010083f283928d7145c643c16b804481424771ac203a7cffad70605e"
+   "length": 43211941,
+   "sha1": "dbe2d8c22bc885f817155273431d41cd71020905",
+   "sha256": "4851601c5a513d71fb9491018634269d27a2f432db1104c5cb48a17da4de5460"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtdoc-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtdoc-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "c785d7f83d1d18ac311fbf73f08985034e9b6f29",
-   "sha256": "7742a899113e3ffb248b51319d0a4a810fc42ba4e8c65e6786d11199ba27cd42"
+   "sha1": "7a8775c79bfcf0fca556db1e3354f947fc9c23bd",
+   "sha256": "9b0643f2958dfa66bfa42bf2840b6458dffb76f5ad4f730751d1b6d5d5be0a53"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 719483,
-   "sha1": "a27a42f8605d6be698078bd4fcd7fb7185f02cd6",
-   "sha256": "8eb76299ba048ad99dfa138c88badb37324eb72744961a83974589b353655d17"
+   "length": 719457,
+   "sha1": "54bcd51b3c67ba1d1070517acc06b5220a699878",
+   "sha256": "dec2f13ceb47bea1333cc5f9e2e08c528c487e923720d1a5a64d080c09f2fbeb"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qttools-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qttools-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "8aed843045308a331138d66f53e7449ce0987165",
-   "sha256": "df7dc45aa88cb534cfbdc3c54b88d5c535abb59917f0235c88bff66369c89b48"
+   "sha1": "1e9ea69c2594279769baaceef08f65d1e8d74862",
+   "sha256": "a3bb8fb33d58c75339cbc3d741645d972fc7f4b883aed9ae8f0a107ab2806512"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
-   "length": 612703,
-   "sha1": "b8a79a2321bf7d15d72473bb7885e63b9741edda",
-   "sha256": "ddde7a8af44aafa91879e4da54f2747e1628c6b326abd681b8ff35ddd97cfbc6"
+   "length": 612598,
+   "sha1": "6a6f165a05d4a737b2291019a57ab9243bc6802a",
+   "sha256": "467d88a9fcf0229fe65036b49c6b8f215a8a38b9d3955a70c48b6607b99decb0"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples/6.12.0-0-202609280346qtsvg-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples/6.12.1-0-202611180426qtsvg-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples",
    "conditional": false,
    "length": 40,
-   "sha1": "2dde393ceadf66096a5e21c569cecd3f2bed4496",
-   "sha256": "eb7100da5277e5fba43ec18052e2d63ae1247f2dee5b730bcd67a795f2c4d6d0"
+   "sha1": "1729b78fe06d099d47abca088e21b85451d6cfbb",
+   "sha256": "d373ff643ea8a2ab2ee9274b4549ee1672ecd7cb7eb49d76cbd3d757adc2f68e"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtcanvaspainter",
    "conditional": false,
-   "length": 334044,
-   "sha1": "52a688d02af865d8ff1631bebe87f61d21a48b33",
-   "sha256": "3683d02754e5e66ea4a88f93eb1e6fca461afb1e634971996607654545f7a670"
+   "length": 334072,
+   "sha1": "6a9237abe5bf2a325b83c3eddd18c45cd55638ef",
+   "sha256": "3fc7f642e661a3881bc4a166cfb11ccd561c004431e2708415311796ca7b71f2"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtcanvaspainter/6.12.0-0-202609280346qtcanvaspainter-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtcanvaspainter",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtcanvaspainter/6.12.1-0-202611180426qtcanvaspainter-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtcanvaspainter",
    "conditional": false,
    "length": 40,
-   "sha1": "5566d5cbfc1f02cde23a739efe9d9aa58ff76f77",
-   "sha256": "64d5fad347e806d83103c71027a8349b693645be1c88c593e34d324ab4f69db9"
+   "sha1": "4cdff2f294dd3776fa8521f76fb84aea54d64c0e",
+   "sha256": "ef14469bbbbc0c351ba712d8a8a5fd956334e224ad22ed1adb3f0bff2d95181f"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qthttpserver",
    "conditional": false,
-   "length": 51807,
-   "sha1": "c26f291232f7f6eee870a75b0b2d58ed923f4bbd",
-   "sha256": "49ab8b75804b596db73c23914bd6faefd45b16e70ec2d3ffe5766a438afe3ed5"
+   "length": 51811,
+   "sha1": "ec3c7341d3384c8e7f68ce0b6ed277794a2f833f",
+   "sha256": "8f31abb90ea04b1eebf2d5e0a31b3378edd90d683c087f5e4cf6974acf7d8f33"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qthttpserver/6.12.0-0-202609280346qthttpserver-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qthttpserver",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qthttpserver/6.12.1-0-202611180426qthttpserver-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qthttpserver",
    "conditional": false,
    "length": 40,
-   "sha1": "2c0749cf29e2dd806bb1f4e1a443942b3b378549",
-   "sha256": "b28590634d7308eabbe61ff0d76b8f1e0e415e210b0815bec09f2aacf694542a"
+   "sha1": "d31bf09ba1533fbe3151a3caa71b70f7af2190ee",
+   "sha256": "05a5faf59316a006117bd6775aad629f248ed54b98f265eda2a9da0304714d83"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtmultimedia",
    "conditional": false,
-   "length": 1640882,
-   "sha1": "9b41c79365830f26b9d8c55741c74132e1f57b9e",
-   "sha256": "6aea2b9f48fa60351c8abc5c9c572bf616004297b3783b5aa3f6edf7dfa3b978"
+   "length": 1636488,
+   "sha1": "12c355b82cb8a11886a053fceccb0e2496aa8dbe",
+   "sha256": "d7fca950c153de824750fb6c7abc0bb786606460df7e42fde0ef5615cc6cfd5e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtmultimedia/6.12.0-0-202609280346qtmultimedia-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtmultimedia",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtmultimedia/6.12.1-0-202611180426qtmultimedia-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtmultimedia",
    "conditional": false,
    "length": 40,
-   "sha1": "ad7332a5a8dada7dd6981f2dea543d48e88b9120",
-   "sha256": "aaa7bee63acb02541213f80db80e6caf5c354a2ddb2f63bf98cd3a7d991058fa"
+   "sha1": "4e2a71b9eef54615285c629676b8886614e37469",
+   "sha256": "285f56413990be44e5abf708c3a9bf0fa90100bd218ad3e7452652d241d4f2d5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtnetworkauth",
    "conditional": false,
-   "length": 41322,
-   "sha1": "e8fb8660df6e56b01f9810d6f4d486a6561b2963",
-   "sha256": "d11f40b8485b2575d409b6fe9949a0a7fc784cd09f0e3f2896369398d71f2ab7"
+   "length": 41319,
+   "sha1": "764e8c29a0727f37ea782dbbf679f29067801ebe",
+   "sha256": "cc4912003858f3587383598aa9c9f8841b94cd5031a33f0ba49eb6ebcbc548d0"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtnetworkauth/6.12.0-0-202609280346qtnetworkauth-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtnetworkauth",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtnetworkauth/6.12.1-0-202611180426qtnetworkauth-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtnetworkauth",
    "conditional": false,
    "length": 40,
-   "sha1": "b7ab7058e0ad4432572f79e144ff61c6e49ae176",
-   "sha256": "aea75deb54b259050cbb37a01ad0ebd427f89b72845c9fb56f85e0af19bd8344"
+   "sha1": "7835c1b165d034acb27ad58589752c3631001995",
+   "sha256": "d8f8c0f4cef99003103f24346f12431fbb63381b823be7ec5a379675488c84f9"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z",
-   "package": "qt.qt6.6120.examples.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z",
+   "package": "qt.qt6.6121.examples.qtwebsockets",
    "conditional": false,
-   "length": 248957,
-   "sha1": "8422fa0412a95f4c19f19a932a96ba67b7f716b2",
-   "sha256": "f79e9b0f7aebdeb9745b532d40bcb88e2162d8ad09bdb4f0653a0222a898fb34"
+   "length": 248968,
+   "sha1": "6f6a4abb13a2a538fa0c6b6dfc9a760bfa9221ea",
+   "sha256": "931104d1fd8ef9901513897c9545be4c01ed5cf43caa944b7a237b120e207a01"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z.sha1",
-   "path": "all_os/qt/qt6_6120_windows_line_endings_src/qt.qt6.6120.examples.qtwebsockets/6.12.0-0-202609280346qtwebsockets-examples-6.12.0.7z.sha1",
-   "package": "qt.qt6.6120.examples.qtwebsockets",
+   "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z.sha1",
+   "path": "all_os/qt/qt6_6121_windows_line_endings_src/qt.qt6.6121.examples.qtwebsockets/6.12.1-0-202611180426qtwebsockets-examples-6.12.1.7z.sha1",
+   "package": "qt.qt6.6121.examples.qtwebsockets",
    "conditional": false,
    "length": 40,
-   "sha1": "81e40b9a7a1a9a34911866e9852de4fb352b3170",
-   "sha256": "faa565d317617d76f4f5a5fdb794264b74ba160c8f788ad877642d977db4444f"
+   "sha1": "0f1e3bd6aa9ecd8492056267d5a696fbcefa7153",
+   "sha256": "1e34004c40d77173b9a78d5f2de3088edc171b0c202669b9f697525ea4439608"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
-   "length": 40184745,
-   "sha1": "bf35f8916164c6f313af8347dd0e91efe18178f0",
-   "sha256": "219d1b86def3be418e31d704572bc4acc91b2ec373c65595c9fb12b42bf098dc"
+   "length": 40457937,
+   "sha1": "45309adb3dc34a62dba891b620e4076233bb7f0c",
+   "sha256": "7e96dac9569f350c4e328be9f4a53ed18175ebfeec3e997cdd16832582ceb71e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "0dffaa77f2066159c4f4bd976616e9d95493ae6f",
-   "sha256": "8fb25b5c1a0d6cfdcac050252ef8e9b8ac7e29aca8d357b17800af5af7b5a23a"
+   "sha1": "af9048af4fd64fcc5ee757bccde041affbd8471e",
+   "sha256": "b4d554102466a3021d03c420b16d2956287781d13370a6244dba99b69961860a"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
-   "length": 690561,
-   "sha1": "e1c5b24e2448539684ac59dfc1a1be4de01de1d1",
-   "sha256": "dfcad02224b71724e3314d0bc3ffc0b862dfa6e02bc4aadd39f1738f6c364c79"
+   "length": 690396,
+   "sha1": "20e1dfde74c5b4dd0e72052ede6df94ae640621d",
+   "sha256": "a45551f4e5876ad1b2cd8d969967f78f5040f3c31cf9991892a3da130b8ee739"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "7ad30f8b6a71162f47bf28e6bdc5ca886e360112",
-   "sha256": "b571e74c3bf9c4da58f1b85b78c4bec919a320e9af1bd0e29e0d086d38cdbbcf"
+   "sha1": "72f99d79a02b83e15b1e6ad1274f42d8c6355d34",
+   "sha256": "17a8d3f4ebda393696f3652d6f7f6c90669390e4dc3bc01cf57443031a270559"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
-   "length": 199517162,
-   "sha1": "bfe26cb07fd8d497fa1384a53d82434ad45a9756",
-   "sha256": "258146e9972fadbc1162cda31c7d7ed7e627f5022b2a848f2edb84d9c2ce27db"
+   "length": 199640564,
+   "sha1": "2d45d2b048c5d4d9d5786c9099a19c2e061a1e77",
+   "sha256": "00e0c3b59893fdb19379a50d695a795ba0264c5038c99b6f291f5b42752ebbe1"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdeclarative-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "643770006120d018d52de674b310de48321d23a1",
-   "sha256": "220cc212fa31872125aac6ab4fe11ad284c1dd9c3f4fc9cd416f1194365e297d"
+   "sha1": "679833344d595efba9e50e534430905583c6a88b",
+   "sha256": "852a7e036a447603abbd63ac753bc37a193bd4f3c26d2b924e4c90edce151cc2"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
-   "length": 1906405,
-   "sha1": "a156439d096117e9a456c98b672652c0e9a3c6a6",
-   "sha256": "ebe18226f9d1477177746d53d53094108f7747583ceb3b1c1d2c5d077dac80eb"
+   "length": 1895782,
+   "sha1": "559fa4e696f070a8c47d9059d40fe2b4fed1ba4c",
+   "sha256": "6191613a5ce443225be1a66df8298619202afc520d7b749be3e59bd3a62355e6"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qtdoc-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "7141ade2f8712c95a1ab0f0153c14a59f9924cb8",
-   "sha256": "7d2effce3a74293b2cf1bd2e35f3a70930e19baf98df6647ff8e2ad3b73103ab"
+   "sha1": "6e7511d1ce532f88cb7ea841c040a133239042c5",
+   "sha256": "06cfef59172d9d58af6d49601ed052600cef283dfa24bd3381668b565fe4d183"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
-   "length": 27373417,
-   "sha1": "879b647b61a1da35d50132e3a51ec5895b03fb95",
-   "sha256": "73328e361429378df518f391ebe4d82c51e833f4d5a951692768ab5a5a1d7da5"
+   "length": 27361239,
+   "sha1": "c33fda0a7005ffae3a6b725fac1cc19a13df2dd0",
+   "sha256": "38870d9905d612d6801d2b2e0d2a1e48dc84a641f0674ee7106df3a80f820215"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "6138e9fc96dab575e1c6e2847b9bb56f8a877552",
-   "sha256": "133ad982871688610d2fba317916128e51424641fe947f2cb5133d60e0e6853e"
+   "sha1": "f50f99d070ccd9de92a364a91738bd3f959791b5",
+   "sha256": "b0500f14c0b8c3dd80b29f247b7ae4cbdb50df7688ce6e936affbcd7775ca9cb"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
-   "length": 2014837,
-   "sha1": "65b03166eff4d8cdbc431a9089255e95c7a91e3d",
-   "sha256": "328321e8879a3dc119775b4404d6e32ec2a361696e73f760540a732921507917"
+   "length": 2033078,
+   "sha1": "037423c303198ac657bc7792eed60f9b857bfab9",
+   "sha256": "716a4c98a0a9db9f1ef043be44eac7a711e165f19e7b882625ba311617298a3e"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "9335148a203073f1e6fb32d77a5ba663134b3045",
-   "sha256": "f49a038260badbcc0dd9c47c69e706375bb1d3d913593a4b91576e600cec7e54"
+   "sha1": "ba0b80aeab15fdeeeaa9e19c68ee33119201e595",
+   "sha256": "866279f41c839886eed15f1c91f20b50cb03365f46d9aadb533eb3f35a7e6f23"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346d3dcompiler_47-x64.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346d3dcompiler_47-x64.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
-   "conditional": false,
-   "length": 1380117,
-   "sha1": "b273851c7b07204558a90432641c63b9bceb8aee",
-   "sha256": "067506b5424849133fb4291737da010ff336be91195fd6299f47096fbf413a50"
-  },
-  {
-   "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346d3dcompiler_47-x64.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346d3dcompiler_47-x64.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
-   "conditional": false,
-   "length": 40,
-   "sha1": "7dad9040039db5f32e6a805920dab5af7b13a74c",
-   "sha256": "896dd43f8758b262d4edddfbadd5695d10fb1d613ccff462bfa1e1d742a068c7"
-  },
-  {
-   "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346opengl32sw-64-mesa_11_2_2-signed_sha256.7z",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346opengl32sw-64-mesa_11_2_2-signed_sha256.7z",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427opengl32sw-64-mesa_11_2_2-signed_sha256.7z",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427opengl32sw-64-mesa_11_2_2-signed_sha256.7z",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 5474526,
-   "sha1": "8b42f0e97800d87bb449f5a2acdb7faaf7379d5d",
-   "sha256": "edc94ad93e8bb6a97b27932fe01a71c37dd435690eeeff2d0085880e1eda8be6"
+   "sha1": "a86cf04b34335fc5362b958fc86ebc2db499e734",
+   "sha256": "0a3913ba2b7472043a5eb7cbb5d081cf8753ae76fea92856545e9b54c8a8b9ea"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346opengl32sw-64-mesa_11_2_2-signed_sha256.7z.sha1",
-   "path": "windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346opengl32sw-64-mesa_11_2_2-signed_sha256.7z.sha1",
-   "package": "qt.qt6.6120.win64_msvc2022_64",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427opengl32sw-64-mesa_11_2_2-signed_sha256.7z.sha1",
+   "path": "windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64/6.12.1-0-202611180427opengl32sw-64-mesa_11_2_2-signed_sha256.7z.sha1",
+   "package": "qt.qt6.6121.win64_msvc2022_64",
    "conditional": false,
    "length": 40,
-   "sha1": "47d642704f81e934a7e32dba5cd2712827bc7491",
-   "sha256": "ab625edc645fc9f55b7d0c08e560927b90f931551e16a18e8e88908244bc1864"
+   "sha1": "561a450dd78c0977a44e2d32e6507fae06cabe6f",
+   "sha256": "0bd37c6057936d7f5cf6c995028aeb716996b87ddb738eca59a3d4fc594970e5"
   },
   {
    "kind": "payload",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z",
-   "path": "windows_x86/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z",
+   "path": "windows_x86/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z",
    "package": "qt.tools.qtcreator",
    "conditional": false,
-   "length": 1162855,
-   "sha1": "657c8c2b248bef912942f21467da0c0550be073f",
-   "sha256": "7789983ce3febdd74a63ff6a5dd1956d294695c5a774d108ecd217cf327ad977",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-payloads-windows-6.12.0-20261123/windows_x86__desktop__sdktool__qt.tools.qtcreator__20.0.2-0-202609221200qtcreator_sdktool.7z"
+   "length": 1162419,
+   "sha1": "f19d11db9d26ad5dee3cd82f20c3662ab331ba21",
+   "sha256": "53649af255b9b043d1c27a360d4111f936c898678a80e619dab79789f288ff07"
   },
   {
    "kind": "sidecar",
-   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z.sha1",
-   "path": "windows_x86/desktop/sdktool/qt.tools.qtcreator/20.0.2-0-202609221200qtcreator_sdktool.7z.sha1",
+   "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z.sha1",
+   "path": "windows_x86/desktop/sdktool/qt.tools.qtcreator/21.0.0-0-202611230248qtcreator_sdktool.7z.sha1",
    "package": "qt.tools.qtcreator",
    "conditional": false,
    "length": 40,
-   "sha1": "02cdf845b2093fac95db128b147f410cfab55bd9",
-   "sha256": "efc58bb1925c6e1c9b901b19a943e1f3115f5b90860af950afd05bb66d01a2b1",
-   "retained_url": "https://github.com/altqx/hikari/releases/download/qt-payloads-windows-6.12.0-20261123/windows_x86__desktop__sdktool__qt.tools.qtcreator__20.0.2-0-202609221200qtcreator_sdktool.7z.sha1"
+   "sha1": "052a42ca731166857f7af8d895c28157867226ad",
+   "sha256": "33e1753a8d1f8537a998c0caaf684d6f94805ce982b5645c147180f22accf9b1"
   }
  ],
  "declared_bytes": {
-  "objects": 526309520,
+  "objects": 527978694,
   "installer": 58051784,
-  "unconditional_payload": 526237571
+  "unconditional_payload": 527906848
  },
  "license_texts": [
   {
@@ -1790,6 +1768,6 @@
    "sha256": "55b63a0c2b6f353ed85ed2ec74e69f37cd419229936438b1796b645afd6eea5d"
   }
  ],
- "trust": "Publisher SHA-1 sidecars over HTTPS; SHA-256 computed on first verified acquisition. 10 object digests reused from the previous lock by URL and length.",
- "metadata_retention": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.0-20261030/"
+ "trust": "Publisher SHA-1 sidecars over HTTPS; SHA-256 computed on first verified acquisition. 6 object digests reused from the previous lock by URL and length.",
+ "metadata_retention": "https://github.com/altqx/hikari/releases/download/qt-metadata-windows-6.12.1-20261205/"
 }

@@ -117,6 +117,14 @@ describe("Codex through its app-server", () => {
         expect(h.spawned).toHaveLength(1);
     }, 30_000);
 
+    test("a character that Codex's output splits across two reads arrives whole", async () => {
+        const h = harness();
+        await h.session.prompt({ sessionId: "t1", prompt: h.script({ reply: "あいう", splitReply: true }) });
+        h.session.close();
+        const chunks = h.updates.filter((u) => u.sessionUpdate === "agent_message_chunk");
+        expect(chunks).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "あいう" } }]);
+    }, 30_000);
+
     test("an edit task runs on Hikari's tools over the session's channel", async () => {
         const h = harness({ "lines.find": { revision: 3, total: 1, lines: [{ id: 1, text: "Helo" }] },
             "document.apply": { revision: 4 } });

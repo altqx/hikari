@@ -7420,11 +7420,11 @@ Failed to copy %2 fonts.</source>
     </message>
     <message>
         <source>More themes…</source>
-        <translation>ธีมเพิ่มเติม…</translation>
+        <translation type="vanished">ธีมเพิ่มเติม…</translation>
     </message>
     <message>
         <source>Marketplace</source>
-        <translation>มาร์เก็ตเพลส</translation>
+        <translation type="vanished">มาร์เก็ตเพลส</translation>
     </message>
     <message>
         <source>Icons</source>

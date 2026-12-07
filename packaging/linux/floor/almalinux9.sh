@@ -26,11 +26,11 @@ pkgs="gcc-toolset-14-gcc gcc-toolset-14-gcc-c++ gcc-toolset-14-binutils
       perl perl-IPC-Cmd perl-FindBin perl-File-Compare perl-File-Copy perl-Time-Piece perl-lib
       patchelf binutils zsync desktop-file-utils hunspell-en-US"
 # The system libraries the official Qt binaries and the app link against
-# (Qt Multimedia needs libpulse; PortAudio needs ALSA).
+# (Qt Multimedia needs libpulse and libva; PortAudio needs ALSA).
 pkgs="$pkgs alsa-lib-devel pulseaudio-libs pulseaudio-libs-devel
       mesa-libGL-devel mesa-libEGL-devel libglvnd-devel libxkbcommon-devel libxkbcommon-x11
       wayland-devel fontconfig freetype dbus-libs libsecret-devel
-      libX11-devel libXext libXrandr libdrm
+      libX11-devel libXext libXrandr libdrm libva
       xcb-util-cursor xcb-util-wm xcb-util-keysyms xcb-util-renderutil xcb-util-image
       libxcb libSM libICE"
 # shellcheck disable=SC2086

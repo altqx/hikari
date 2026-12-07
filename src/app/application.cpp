@@ -30,6 +30,7 @@
 #include "hikari/application/script_properties.h"
 #include "hikari/application/shift_times.h"
 #include "hikari/application/select_lines.h"
+#include "hikari/application/side_bars.h"
 #include "hikari/application/matrix_conversion.h"
 #include "hikari/application/resample.h"
 #include "hikari/application/position_commands.h"
@@ -103,9 +104,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
-#include <thread>
-#include <unistd.h>
 #endif
 
 namespace hikari::app {
@@ -580,21 +578,6 @@ public:
         };
         emit m_app.findOpenReview(rows);
         emit m_app.findBusyChanged();
-    }
-    int processorCount() override
-    {
-        if (m_app.m_findProcessors > 0)
-            return m_app.m_findProcessors;
-#ifdef _WIN32
-        SYSTEM_INFO info{};
-        ::GetSystemInfo(&info);
-        return info.dwNumberOfProcessors > 0 ? static_cast<int>(info.dwNumberOfProcessors) : 4;
-#else
-        long processors = ::sysconf(_SC_NPROCESSORS_ONLN);
-        if (processors < 1)
-            processors = static_cast<long>(std::thread::hardware_concurrency());
-        return static_cast<int>(std::max<long>(1, processors));
-#endif
     }
 
 private:
@@ -8183,7 +8166,7 @@ QVariantMap Application::openSettingsDialog()
         for (const auto &symbol : application::availableDictionaries(folders)) {
             const QString name = qstr(symbol);
             lists.dictionarySymbols.push_back(name.toStdString());
-            lists.dictionaryNames.push_back(languageName(name).toStdString());
+            lists.dictionaryNames.push_back(dictionaryName(name).toStdString());
         }
         for (const auto &dictionary : m_pluginDictionaries) {
             const std::string symbol = qstr(dictionary.language).toStdString();
@@ -8255,7 +8238,7 @@ QVariantMap Application::currentSettings()
 {
     auto values = toVariant(application::openOptionsDialog(m_settings->settings(), m_optionsLists).state);
     addAppearance(values);
-    for (const char *id : {"notices.hiddenQuestions", "automation.dialogAnswers", "trust.folders"})
+    for (const char *id : {"notices.hiddenQuestions", "automation.dialogAnswers", "trust.folders", "privacy.discordActivities"})
         values.insert(QLatin1String(id), m_settings->list(id));
     values.insert(QLatin1String(AiFeatures::kCustomAgentsSetting), m_settings->list(AiFeatures::kCustomAgentsSetting));
     return values;
@@ -8319,6 +8302,10 @@ bool validAppearance(std::string_view id, const QVariant &value)
         return ui::theme::find(value.toString()) != nullptr;
     if (id == ui::theme::kFollowSystemSetting)
         return value.typeId() == QMetaType::Bool;
+    if (id == "appearance.aiSideBar") {
+        const std::string edge = value.toString().toStdString();
+        return application::aiSideBarEdgeName(application::aiSideBarEdge(edge)) == edge;
+    }
     for (std::size_t i = 0; i < ui::theme::kPairSettings.size(); ++i)
         if (id == ui::theme::kPairSettings[i])
             return ui::theme::find(value.toString()) && ui::theme::typeOf(value.toString()) == ui::theme::Type(i);
@@ -8387,8 +8374,6 @@ void Application::applySettings(const QVariantMap &values, bool resetAll)
         emit spellingChanged();
     if (wrote("program.font") || wrote("program.fontSize"))
         destroyDialogs();
-    if (std::ranges::any_of(written, [](const std::string &id) { return id.starts_with("updater."); }))
-        m_updates->reload();
     m_hotkeys->commitOptions();
 }
 
@@ -8761,7 +8746,6 @@ void Application::resetAllSettings()
     m_copyColumns = int(m_settings->integer("grid.copyColumns") | (m_settings->integer("grid.copyColumnTags") & core::column::Tags));
     m_pasteColumns = int(m_settings->integer("grid.pasteColumns") | (m_settings->integer("grid.pasteColumnTags") & core::column::Tags));
     m_gridFilter->settingsReset();
-    m_updates->reload();
     for (auto *views : allViews()) {
         views->shell->setAutoHideColumns(m_settings->boolean("grid.autoHideColumns"));
         views->shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));

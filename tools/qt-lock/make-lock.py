@@ -4,7 +4,7 @@ import argparse, hashlib, io, json, os, re, subprocess, sys, tempfile, urllib.re
 import xml.etree.ElementTree as ET
 
 BASE = "https://download.qt.io/online/qtsdkrepository/"
-QT_VERSION = "6.12.0"
+QT_VERSION = "6.12.1"
 QT = QT_VERSION.replace(".", "")
 ADDONS = ["qtmultimedia", "qtshadertools", "qtcanvaspainter", "qthttpserver", "qtwebsockets", "qtnetworkauth"]
 PLATFORMS = {

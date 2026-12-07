@@ -14,6 +14,8 @@ hikari_add_gtest(hikari_backends_text_encoding_tests SOURCES text_encoding_tests
     LIBRARIES hikari_backends LABELS backends)
 hikari_add_gtest(hikari_backends_lyrics_text_tests SOURCES lyrics_text_tests.cpp
     LIBRARIES hikari_backends LABELS backends)
+hikari_add_gtest(hikari_backends_seek_frames_tests SOURCES seek_frames_tests.cpp
+    LIBRARIES hikari_backends LABELS backends)
 target_compile_definitions(hikari_backends_lyrics_text_tests PRIVATE
     HIKARI_LYRICS_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/lyrics")
 hikari_add_gtest(hikari_backends_open_save_tests SOURCES open_save_reopen_tests.cpp
@@ -67,7 +69,7 @@ add_dependencies(hikari_backends_plugin_process_tests hikari_plugin_helper hikar
 # Generated at build time: discovered GoogleTest cases ignore a CTest setup fixture.
 set(HIKARI_MEDIA_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/media-fixtures")
 set(_hikari_media_fixtures "")
-foreach(kind cfr vfr bframes longgop long longaudio audio tracks unknown color601 color709 color709full colorhd colorhdr audiodelay audioonly sar mkvextract yuv10 keypoint fade)
+foreach(kind cfr vfr bframes longgop slowseek long longaudio audio tracks unknown color601 color709 color709full colorhd colorhdr audiodelay audioonly sar mkvextract yuv10 keypoint fade)
     set(out "${HIKARI_MEDIA_FIXTURE_DIR}/${kind}.mkv")
     add_custom_command(OUTPUT "${out}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${HIKARI_MEDIA_FIXTURE_DIR}"

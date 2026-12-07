@@ -92,6 +92,7 @@ public:
 
     bool hasActivePermit(const DestinationKey &destination) const;
     std::size_t ignoredReports() const { return m_ignoredReports; }
+    std::size_t permitCount() const { return m_permits.size(); }
 
 private:
     struct Permit {
@@ -101,7 +102,6 @@ private:
         std::optional<DestinationKey> associationAtGrant;
         bool revoked = false;
         bool started = false;
-        bool finished = false;
     };
 
     std::optional<DocumentId> ownerOf(const DestinationKey &destination) const;

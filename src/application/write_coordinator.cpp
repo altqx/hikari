@@ -36,7 +36,7 @@ std::optional<DocumentId> WriteCoordinator::ownerOf(const DestinationKey &destin
 bool WriteCoordinator::hasActivePermit(const DestinationKey &destination) const
 {
     for (const auto &[id, p] : m_permits)
-        if (p.destination == destination && !p.finished && !p.revoked)
+        if (p.destination == destination && !p.revoked)
             return true;
     return false;
 }
@@ -82,7 +82,7 @@ std::expected<void, WriteRefusal> WriteCoordinator::write(PermitId permit, std::
 void WriteCoordinator::cancel(PermitId permit)
 {
     const auto it = m_permits.find(permit);
-    if (it == m_permits.end() || it->second.finished)
+    if (it == m_permits.end())
         return;
     if (!it->second.started) {
         it->second.revoked = true;
@@ -103,12 +103,12 @@ void WriteCoordinator::abandon(PermitId permit)
 void WriteCoordinator::complete(PermitId permit, WriteOutcome outcome)
 {
     const auto it = m_permits.find(permit);
-    if (it == m_permits.end() || !it->second.started || it->second.finished) {
+    if (it == m_permits.end() || !it->second.started) {
         ++m_ignoredReports;
         return;
     }
-    Permit &p = it->second;
-    p.finished = true;
+    const Permit p = std::move(it->second);
+    m_permits.erase(it);
     if (m_onResult)
         m_onResult(WriteResult{permit, p.document, p.destination, p.revision, outcome});
 }
