@@ -10,6 +10,9 @@
 #include <kddockwidgets/core/DockWidget.h>
 #include <kddockwidgets/core/Platform.h>
 #include <kddockwidgets/qtquick/DockWidgetInstantiator.h>
+#include <kddockwidgets/qtquick/views/DockWidget.h>
+#include <kddockwidgets/qtquick/views/Group.h>
+#include <kddockwidgets/qtquick/views/View.h>
 #include <kddockwidgets/kddockwidgets_version.h>
 
 #include <QCoreApplication>
@@ -276,8 +279,15 @@ WorkspaceLayoutController::WorkspaceLayoutController(QString layoutFile, QString
     if (!m_file.isEmpty() && m_savedFile.isEmpty())
         m_savedFile = QFileInfo(m_file).absolutePath() + QStringLiteral("/layouts.json");
     readSavedLayouts();
+    m_settledSave.setSingleShot(true);
+    m_settledSave.setInterval(2000);
+    connect(&m_settledSave, &QTimer::timeout, this, [this] {
+        watchLayout();
+        save();
+    });
     if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         connect(app, &QGuiApplication::focusWindowChanged, this, &WorkspaceLayoutController::focusWindowChanged);
+        connect(app, &QGuiApplication::focusWindowChanged, this, &WorkspaceLayoutController::watchLayout);
         connect(app, &QGuiApplication::focusWindowChanged, this, &WorkspaceLayoutController::checkModal);
         connect(app, &QGuiApplication::focusObjectChanged, this, [this](QObject *focus) {
             if (const bool inMenu = isInMenu(focus); inMenu != m_menuHasFocus) {
@@ -1132,8 +1142,59 @@ bool WorkspaceLayoutController::restoreSaved()
     return restored;
 }
 
+void WorkspaceLayoutController::watchLayout()
+{
+    if (!KDDockWidgets::Core::Platform::instance())
+        return;
+    auto firstSight = [this](const QObject *object) {
+        if (!object || m_watched.contains(object))
+            return false;
+        m_watched.insert(object);
+        connect(object, &QObject::destroyed, this, [this, object] { m_watched.remove(object); });
+        return true;
+    };
+    auto settle = qOverload<>(&QTimer::start);
+    for (auto *dock : KDDockWidgets::DockRegistry::self()->dockwidgets()) {
+        if (!dock->affinities().contains(m_names.affinity()))
+            continue;
+        QQuickItem *item = KDDockWidgets::QtQuick::asQQuickItem(dock);
+        auto *view = qobject_cast<KDDockWidgets::QtQuick::DockWidget *>(item);
+        if (!view)
+            continue;
+        if (firstSight(view)) {
+            connect(view, &KDDockWidgets::QtQuick::DockWidget::isOpenChanged, &m_settledSave, settle);
+            connect(view, &KDDockWidgets::QtQuick::DockWidget::isFloatingChanged, &m_settledSave, settle);
+            connect(view, &KDDockWidgets::QtQuick::DockWidget::groupGeometryChanged, &m_settledSave, settle);
+        }
+        for (QQuickItem *parent = item->parentItem(); parent; parent = parent->parentItem()) {
+            if (auto *group = qobject_cast<KDDockWidgets::QtQuick::Group *>(parent)) {
+                if (firstSight(group))
+                    connect(group, &KDDockWidgets::QtQuick::Group::currentDockWidgetChanged, &m_settledSave, settle);
+                break;
+            }
+        }
+        if (QWindow *window = item->window(); firstSight(window))
+            window->installEventFilter(this);
+    }
+}
+
+bool WorkspaceLayoutController::eventFilter(QObject *watched, QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::Move:
+    case QEvent::Resize:
+    case QEvent::WindowStateChange:
+        m_settledSave.start();
+        break;
+    default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
+}
+
 void WorkspaceLayoutController::markArranged()
 {
+    watchLayout();
     if (std::exchange(m_arranged, true))
         return;
     emit arrangedChanged();
