@@ -403,6 +403,8 @@ ApplicationWindow {
     }
 
     function defaultLayout() {
+        for (const panel of root.panels)
+            panel.holdBody = true
         dockingArea.addDockWidget(gridDock, KDDW.KDDockWidgets.Location_OnBottom)
         dockingArea.addDockWidget(videoDock, KDDW.KDDockWidgets.Location_OnTop, gridDock, Qt.size(640, 520))
         dockingArea.addDockWidget(editorDock, KDDW.KDDockWidgets.Location_OnRight, videoDock,
@@ -423,6 +425,8 @@ ApplicationWindow {
         root.addExplorer()
         if (root.projectRoot.length === 0)
             explorerDock.close()
+        for (const panel of root.panels)
+            panel.holdBody = false
     }
 
     function nodeEffectsLayout() {
@@ -6136,12 +6140,14 @@ ApplicationWindow {
                 built.active = true
             return bodyItem
         }
+        property bool holdBody: false
         readonly property bool opened: dock !== null && dock.isOpen
         function buildIfOpen() {
             if (opened)
                 ensureBody()
         }
-        onOpenedChanged: if (opened) Qt.callLater(buildIfOpen)
+        onOpenedChanged: if (!holdBody) buildIfOpen()
+        onHoldBodyChanged: if (!holdBody) buildIfOpen()
         property Item keyTarget: null
         readonly property size minimumSize: Qt.size(Math.ceil(minimumBodySize.width) + 2 * body.anchors.margins,
                                                     Math.ceil(minimumBodySize.height) + 2 * body.anchors.margins)
@@ -6151,7 +6157,7 @@ ApplicationWindow {
         }
         onMinimumSizeChanged: reportMinimumSize()
         Component.onCompleted: {
-            Qt.callLater(buildIfOpen)
+            buildIfOpen()
             Qt.callLater(reportMinimumSize)
         }
         activeFocusOnTab: false
@@ -9731,8 +9737,6 @@ ApplicationWindow {
         Docking.guardClose(root, root.admitClose)
         Docking.followLayoutMinimum(dockingArea.uniqueName)
         root.loadSideBars()
-        for (const panel of root.panels)
-            panel.buildIfOpen()
         root.workspaceLayout.markArranged()
         root.afterFirstFrame(() => root.workspaceLayout.fitFloatingWindows())
     }
