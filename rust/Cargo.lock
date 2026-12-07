@@ -148,6 +148,7 @@ dependencies = [
  "hikari-document-bridge",
  "hikari-foundation-bridge",
  "hikari-helper-framing-bridge",
+ "hikari-keyframes-bridge",
 ]
 
 [[package]]
@@ -193,6 +194,20 @@ dependencies = [
  "cxx-build",
  "hikari-bridge-guard",
  "hikari-helper-framing",
+]
+
+[[package]]
+name = "hikari-keyframes"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-keyframes-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-bridge-guard",
+ "hikari-keyframes",
 ]
 
 [[package]]
