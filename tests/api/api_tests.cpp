@@ -2,6 +2,7 @@
 #include "script_client.h"
 
 #include "hikari/api/schema.h"
+#include "hikari/application/settings.h"
 #include "hikari/regex/regex.h"
 
 #include <gtest/gtest.h>
@@ -264,6 +265,38 @@ TEST_F(ApiScripts, AnAiCallerCannotReadPrivacyOrRecentSettingsAndAPluginCan)
         EXPECT_TRUE(client.call(pluginCaller(), "settings.get", get)) << id;
     }
     EXPECT_TRUE(client.call(ai, "settings.get", params(R"({"settings": ["fontCollector.directory"]})")));
+}
+
+TEST_F(ApiScripts, OnlyTheSettingsThatTheListOffersCanBeReadOrChanged)
+{
+    std::vector<std::string> unoffered{"no.such.setting", "GRID_FONT"};
+    namespace app = hikari::application;
+    for (const app::SettingDefinition &definition : app::settingDefinitions())
+        if (definition.disposition != app::SettingDisposition::Mapped)
+            unoffered.emplace_back(definition.id);
+    for (const std::string_view id : app::unreadSettings())
+        unoffered.emplace_back(id);
+    ASSERT_EQ(unoffered.size(), 2u + 10u + 26u);
+
+    for (const Caller &caller : {pluginCaller(), aiCaller()}) {
+        const Result listed = client.call(caller, "settings.list", Json::object());
+        ASSERT_TRUE(listed) << listed.error().message;
+        for (const Json &entry : listed->find("settings")->asArray())
+            EXPECT_EQ(std::ranges::find(unoffered, entry.find("setting")->asString()), unoffered.end())
+                << entry.find("setting")->asString();
+        for (const std::string &id : unoffered) {
+            const Result set = client.call(caller, "settings.set", Json::object({{"setting", Json(id)}, {"value", Json(true)}}));
+            ASSERT_FALSE(set) << id;
+            EXPECT_EQ(set.error().code, errors::kNotFound) << id;
+            EXPECT_EQ(*set.error().data.find("setting"), Json(id));
+            EXPECT_FALSE(host.settings.isSet(id)) << id;
+            const Result get = client.call(caller, "settings.get", Json::object({{"settings", Json::array({Json(id)})}}));
+            ASSERT_FALSE(get) << id;
+            EXPECT_EQ(get.error().code, errors::kNotFound) << id;
+        }
+    }
+    ASSERT_TRUE(client.call(pluginCaller(), "settings.set", params(R"({"setting": "grid.copyColumns", "value": 3})")));
+    EXPECT_TRUE(host.settings.isSet("grid.copyColumns"));
 }
 
 TEST_F(ApiScripts, SettingsOpenShowsTheSettingAndAnAiCallerCannotOpenAPrivateOne)

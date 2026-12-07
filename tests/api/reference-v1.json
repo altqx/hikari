@@ -1593,7 +1593,8 @@
             "items": {
               "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "Setting ids from settings.list; any other id answers not_found."
           }
         },
         "required": [
@@ -1839,7 +1840,8 @@
         "type": "object",
         "properties": {
           "setting": {
-            "type": "string"
+            "type": "string",
+            "description": "A setting id from settings.list; any other id answers not_found."
           },
           "value": {
             "$ref": "#/$defs/SettingValue"
@@ -7324,6 +7326,11 @@
             "type": "boolean",
             "description": "Leave out units with no duration or only spaces.",
             "default": true
+          },
+          "keep_tags": {
+            "type": "boolean",
+            "description": "Keep the source line's first override block and inline tags on each unit; the graph's tags win on conflicts.",
+            "default": false
           }
         },
         "additionalProperties": false
@@ -7555,6 +7562,14 @@
         {
           "name": "radius",
           "type": "Number"
+        },
+        {
+          "name": "rotation",
+          "type": "Number"
+        },
+        {
+          "name": "scale",
+          "type": "Number"
         }
       ],
       "outputs": [
@@ -7635,6 +7650,21 @@
             "type": "number",
             "description": "Circle: the first copy's angle, in degrees counter-clockwise from the right.",
             "default": 90
+          },
+          "relative": {
+            "type": "boolean",
+            "description": "Rotate and scale the copies' offsets around the unit's position.",
+            "default": false
+          },
+          "rotation": {
+            "type": "number",
+            "description": "Degrees counter-clockwise to rotate the offsets and add to angle.",
+            "default": 0
+          },
+          "scale": {
+            "type": "number",
+            "description": "Scale the offsets, in percent.",
+            "default": 100
           }
         },
         "additionalProperties": false
@@ -7989,6 +8019,84 @@
         {
           "name": "line_alignment",
           "type": "Number"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "units.source_tags",
+      "category": "units",
+      "summary": "The unit's values from the source line's override tags, falling back to its Style.",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "position",
+          "type": "Point"
+        },
+        {
+          "name": "origin",
+          "type": "Point"
+        },
+        {
+          "name": "primary",
+          "type": "Colour"
+        },
+        {
+          "name": "secondary",
+          "type": "Colour"
+        },
+        {
+          "name": "outline",
+          "type": "Colour"
+        },
+        {
+          "name": "back",
+          "type": "Colour"
+        },
+        {
+          "name": "primary_alpha",
+          "type": "Alpha"
+        },
+        {
+          "name": "secondary_alpha",
+          "type": "Alpha"
+        },
+        {
+          "name": "outline_alpha",
+          "type": "Alpha"
+        },
+        {
+          "name": "back_alpha",
+          "type": "Alpha"
+        },
+        {
+          "name": "size",
+          "type": "Number"
+        },
+        {
+          "name": "scale_x",
+          "type": "Number"
+        },
+        {
+          "name": "scale_y",
+          "type": "Number"
+        },
+        {
+          "name": "rotation",
+          "type": "Number"
+        },
+        {
+          "name": "alignment",
+          "type": "Number"
+        },
+        {
+          "name": "has_position",
+          "type": "Bool"
         }
       ],
       "params": {
@@ -8785,7 +8893,7 @@
     {
       "id": "tags.move",
       "category": "tags",
-      "summary": "\\move after `before`, with its times when timed.",
+      "summary": "\\move after `before`, with its times when timed; or move pieces through their shadow inside a Build.",
       "inputs": [
         {
           "name": "before",
@@ -8806,6 +8914,14 @@
         {
           "name": "t2",
           "type": "Time"
+        },
+        {
+          "name": "rotation",
+          "type": "Number"
+        },
+        {
+          "name": "scale",
+          "type": "Number"
         }
       ],
       "outputs": [
@@ -8857,6 +8973,47 @@
             "type": "number",
             "description": "When it ends.",
             "default": 0
+          },
+          "relative": {
+            "type": "boolean",
+            "description": "Read from and to as offsets from the unit's position, rotated and scaled.",
+            "default": false
+          },
+          "rotation": {
+            "type": "number",
+            "description": "Degrees counter-clockwise to rotate the offsets.",
+            "default": 0
+          },
+          "scale": {
+            "type": "number",
+            "description": "Scale the offsets, in percent.",
+            "default": 100
+          },
+          "mode": {
+            "enum": [
+              "line",
+              "pieces"
+            ],
+            "description": "Move the whole Line with \\move, or each piece inside a Build through its shadow.",
+            "default": "line"
+          },
+          "path": {
+            "type": "string",
+            "description": "Points along the path, as x1, y1, x2, y2…",
+            "default": ""
+          },
+          "path_expression": {
+            "type": "string",
+            "description": "Lua expression giving x, y from t (0 to 1), index, count and u.",
+            "default": ""
+          },
+          "timing": {
+            "enum": [
+              "by_length",
+              "even"
+            ],
+            "description": "How steps share the piece's time: by distance or evenly.",
+            "default": "by_length"
           }
         },
         "additionalProperties": false
@@ -9006,7 +9163,7 @@
     {
       "id": "audio.peaks",
       "category": "audio",
-      "summary": "The audio's level over the unit's span, or from start to end (absolute ms), read as the Hikari API's audio.peaks reads it. level is the loudest sample from 0 to 1; low and high are the lowest and highest from -1 to 1. Without audio it gives 0 and the graph shows a problem.",
+      "summary": "How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from 0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.",
       "inputs": [
         {
           "name": "start",
@@ -9047,6 +9204,22 @@
               "null"
             ],
             "description": "The span's end; null: the unit's end."
+          },
+          "smoothing": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The window, in ms, the level is averaged over; 0: no smoothing.",
+            "default": 0
+          },
+          "anchor": {
+            "enum": [
+              "span",
+              "start",
+              "middle",
+              "end"
+            ],
+            "description": "Whether to read the whole span or a moment in it.",
+            "default": "span"
           }
         },
         "additionalProperties": false
@@ -9187,6 +9360,73 @@
             ],
             "description": "The unit's text while no text is wired: without tags, with them, or none.",
             "default": "stripped"
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "output.build",
+      "category": "output",
+      "summary": "Gathers pieces into one Line, spanning from the earliest piece start to the latest piece end. Unwired piece text uses the Emit's unit text.",
+      "inputs": [
+        {
+          "name": "units",
+          "type": "Units"
+        },
+        {
+          "name": "tags",
+          "type": "Tags"
+        },
+        {
+          "name": "text",
+          "type": "Text"
+        },
+        {
+          "name": "drawing",
+          "type": "Drawing"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "units",
+          "type": "Units"
+        },
+        {
+          "name": "piece_start",
+          "type": "Time"
+        },
+        {
+          "name": "piece_end",
+          "type": "Time"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "per": {
+            "enum": [
+              "line",
+              "unit"
+            ],
+            "description": "What one built Line holds: every piece from the source Line, or one unit's pieces.",
+            "default": "line"
+          },
+          "scope": {
+            "enum": [
+              "graph",
+              "line",
+              "unit",
+              "element"
+            ],
+            "description": "What \"Each piece\" means for Random and Particles under this Build.",
+            "default": "element"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Added to the graph's seed for nodes under this Build.",
+            "default": 0
           }
         },
         "additionalProperties": false

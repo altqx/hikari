@@ -338,7 +338,7 @@ pub fn dump(document: &DocumentParts, diagnostics: &[Diagnostic]) -> Vec<u8> {
             d.span("header-span", span);
         }
         d.raw("\n");
-        for record in &section.records {
+        for record in section.records.iter() {
             d.record(record);
         }
     }

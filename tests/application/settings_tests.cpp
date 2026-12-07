@@ -368,6 +368,21 @@ TEST(SettingsRegistry, ThemesAreExcludedAndUnresolvedOnesKept)
     }
 }
 
+TEST(SettingsRegistry, UnreadSettingsAreMappedLegacySettingsTheStoreStillKeeps)
+{
+    MemorySettingsStorage storage;
+    Settings settings(storage);
+    EXPECT_EQ(unreadSettings().size(), 26u);
+    for (const std::string_view id : unreadSettings()) {
+        const auto *s = findSetting(id);
+        ASSERT_NE(s, nullptr) << id;
+        EXPECT_EQ(s->disposition, SettingDisposition::Mapped) << id;
+        EXPECT_FALSE(s->legacyKey.empty()) << id;
+        EXPECT_TRUE(settings.set(id, sampleFor(*s))) << id;
+        EXPECT_EQ(settings.value(id), sampleFor(*s)) << id;
+    }
+}
+
 TEST(SettingsRegistry, EverySettingRoundTripsAndResets)
 {
     MemorySettingsStorage storage;
