@@ -348,7 +348,7 @@ fn every_layering_matches_the_cxx() {
                         }
                         let mut layered = LayeredStorage::new(user_storage);
                         if has_project {
-                            layered.set_project(Some(Arc::new(project_storage)), trusted);
+                            layered.set_project(Arc::new(project_storage), trusted);
                         }
                         let settings = Settings::new(layered);
                         let layered = settings.storage();
