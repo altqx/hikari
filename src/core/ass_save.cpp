@@ -423,9 +423,8 @@ std::vector<std::byte> encodeAss(const Document &document, const AssSaveOptions 
 {
     const auto bytes = hikari::rust::document::encode(DocumentCoreAccess::core(document), options.renderer,
                                                       options.hideOriginalOnVideo);
-    std::vector<std::byte> out(bytes.size());
-    std::memcpy(out.data(), bytes.data(), bytes.size());
-    return out;
+    const auto *data = reinterpret_cast<const std::byte *>(bytes.data());
+    return {data, data + bytes.size()};
 }
 
 

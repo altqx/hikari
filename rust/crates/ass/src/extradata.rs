@@ -198,13 +198,14 @@ pub fn plan_extradata<L: LineFields + Clone>(document: &DocumentParts<L>) -> Ext
         .map(|entry| entry.id.wrapping_add(1))
         .max()
         .unwrap_or(0);
-    for line in document.lines() {
+    let carrying: Vec<&L> = document.lines().filter(|line| !line.is_plain()).collect();
+    for line in &carrying {
         for id in line.view().extradata_ids {
             next = next.max(id.wrapping_add(1));
         }
     }
     let mut plan = ExtradataPlan::default();
-    for line in document.lines() {
+    for line in carrying {
         let v = line.view();
         if line.extra().next().is_none() && v.extradata_ids.is_empty() {
             continue;

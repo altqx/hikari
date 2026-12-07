@@ -1,6 +1,21 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const MAX_CHUNK: usize = 256;
+
+/// The chunks a set of vectors hold, for [`Chunked::items_outside`].
+pub struct ChunkSet(HashSet<usize>);
+
+impl ChunkSet {
+    pub fn of<'a, T: 'a>(vectors: impl IntoIterator<Item = &'a Chunked<T>>) -> Self {
+        Self(
+            vectors
+                .into_iter()
+                .flat_map(|vector| vector.chunks.iter().map(|chunk| Arc::as_ptr(chunk).addr()))
+                .collect(),
+        )
+    }
+}
 
 /// A vector whose clones share their chunks. A change copies only the chunk it touches, so undo steps that differ by
 /// a few records share the rest.
@@ -94,15 +109,11 @@ impl<T> Chunked<T> {
             .count()
     }
 
-    /// Items in chunks that none of `others` holds.
-    pub fn items_not_shared_with(&self, others: &[&Self]) -> usize {
-        let shared: std::collections::HashSet<*const Vec<T>> = others
-            .iter()
-            .flat_map(|other| other.chunks.iter().map(Arc::as_ptr))
-            .collect();
+    /// Items in chunks that `shared` doesn't hold.
+    pub fn items_outside(&self, shared: &ChunkSet) -> usize {
         self.chunks
             .iter()
-            .filter(|chunk| !shared.contains(&Arc::as_ptr(chunk)))
+            .filter(|chunk| !shared.0.contains(&Arc::as_ptr(chunk).addr()))
             .map(|chunk| chunk.len())
             .sum()
     }

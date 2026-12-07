@@ -116,6 +116,27 @@ pub trait LineFields {
     fn outer_groups(&self) -> impl Iterator<Item = GroupMarker>;
     /// The `[Aegisub Extradata]` values the Line carries, as (key, value), in order.
     fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])>;
+
+    fn id(&self) -> LineId {
+        self.view().id
+    }
+
+    fn span(&self) -> SourceSpan {
+        self.view().span
+    }
+
+    /// Neither edited nor inserted, with no TLMode original, translation or Unconfirmed mark and no extradata: every
+    /// save copies its source bytes as they are.
+    fn is_plain(&self) -> bool {
+        let v = self.view();
+        !v.edited
+            && !v.inserted
+            && v.original_span.is_none()
+            && v.translation.is_empty()
+            && !v.unconfirmed
+            && v.extradata_ids.is_empty()
+            && self.extra().next().is_none()
+    }
 }
 
 impl LineFields for Line {

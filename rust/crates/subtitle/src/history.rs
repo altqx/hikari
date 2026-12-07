@@ -98,14 +98,14 @@ pub fn lines_touched<L: LinePayload>(before: &Document<L>, after: &Document<L>) 
     let old_row: HashMap<LineId, usize> = old
         .iter()
         .enumerate()
-        .map(|(row, line)| (line.view().id, row))
+        .map(|(row, line)| (line.id(), row))
         .collect();
     let mut touched = LinesTouched::default();
     let mut kept = vec![false; old.len()];
     let mut kept_order = Vec::new();
     let mut kept_rows = Vec::new();
     for (row, line) in after.lines().enumerate() {
-        let Some(&was) = old_row.get(&line.view().id) else {
+        let Some(&was) = old_row.get(&line.id()) else {
             touched.touch(row);
             continue;
         };

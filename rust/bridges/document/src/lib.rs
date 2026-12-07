@@ -358,13 +358,40 @@ mod ffi {
     }
 }
 
-/// A C++ `LineRecord`, shared and never changed in place.
+/// A C++ `LineRecord`, shared and never changed in place, with the fields a save reads for every Line kept on the
+/// Rust side.
 #[derive(Clone)]
-pub struct CxxLine(SharedPtr<ffi::LineRecord>);
+pub struct CxxLine {
+    record: SharedPtr<ffi::LineRecord>,
+    id: LineId,
+    span: SourceSpan,
+    plain: bool,
+}
 
 impl CxxLine {
+    fn new(record: SharedPtr<ffi::LineRecord>) -> Self {
+        let line = record
+            .as_ref()
+            .expect("the C++ side never hands in a null Line");
+        let v = view_of(line);
+        let (id, span) = (v.id, v.span);
+        let plain = !v.edited
+            && !v.inserted
+            && v.original_span.is_none()
+            && v.translation.is_empty()
+            && !v.unconfirmed
+            && v.extradata_ids.is_empty()
+            && ffi::line_extra_count(line) == 0;
+        Self {
+            record,
+            id,
+            span,
+            plain,
+        }
+    }
+
     fn record(&self) -> &ffi::LineRecord {
-        self.0
+        self.record
             .as_ref()
             .expect("the C++ side never hands in a null Line")
     }
@@ -424,35 +451,51 @@ fn marker_out(value: GroupMarker) -> u8 {
     }
 }
 
+fn view_of(record: &ffi::LineRecord) -> LineView<'_> {
+    let v = ffi::line_view(record);
+    LineView {
+        id: LineId(v.id),
+        comment: v.comment,
+        layer: v.layer,
+        start: DocumentTime::from_microseconds(v.start_us),
+        end: DocumentTime::from_microseconds(v.end_us),
+        style: v.style,
+        actor: v.actor,
+        bookmark: v.bookmark,
+        visibility: visibility_in(v.visibility),
+        group: marker_in(v.group),
+        margin_left: v.margin_left,
+        margin_right: v.margin_right,
+        margin_vertical: v.margin_vertical,
+        effect: v.effect,
+        text: v.text,
+        span: span_in(v.span),
+        edited: v.edited,
+        inserted: v.inserted,
+        original_span: v.has_original_span.then(|| span_in(v.original_span)),
+        translation: v.translation,
+        unconfirmed: v.unconfirmed,
+        extradata_ids: v.extradata_ids,
+        start_frame: v.has_start_frame.then_some(v.start_frame),
+        end_frame: v.has_end_frame.then_some(v.end_frame),
+    }
+}
+
 impl LineFields for CxxLine {
     fn view(&self) -> LineView<'_> {
-        let v = ffi::line_view(self.record());
-        LineView {
-            id: LineId(v.id),
-            comment: v.comment,
-            layer: v.layer,
-            start: DocumentTime::from_microseconds(v.start_us),
-            end: DocumentTime::from_microseconds(v.end_us),
-            style: v.style,
-            actor: v.actor,
-            bookmark: v.bookmark,
-            visibility: visibility_in(v.visibility),
-            group: marker_in(v.group),
-            margin_left: v.margin_left,
-            margin_right: v.margin_right,
-            margin_vertical: v.margin_vertical,
-            effect: v.effect,
-            text: v.text,
-            span: span_in(v.span),
-            edited: v.edited,
-            inserted: v.inserted,
-            original_span: v.has_original_span.then(|| span_in(v.original_span)),
-            translation: v.translation,
-            unconfirmed: v.unconfirmed,
-            extradata_ids: v.extradata_ids,
-            start_frame: v.has_start_frame.then_some(v.start_frame),
-            end_frame: v.has_end_frame.then_some(v.end_frame),
-        }
+        view_of(self.record())
+    }
+
+    fn id(&self) -> LineId {
+        self.id
+    }
+
+    fn span(&self) -> SourceSpan {
+        self.span
+    }
+
+    fn is_plain(&self) -> bool {
+        self.plain
     }
 
     fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
@@ -474,7 +517,7 @@ impl LineFields for CxxLine {
 
 impl LinePayload for CxxLine {
     fn inserted_as(&self, id: LineId, offset: usize) -> Self {
-        CxxLine(ffi::line_inserted_as(self.record(), id.0, offset))
+        CxxLine::new(ffi::line_inserted_as(self.record(), id.0, offset))
     }
 
     fn heap_bytes(&self) -> usize {
@@ -527,7 +570,7 @@ fn to_cxx(line: &Line) -> CxxLine {
             })
             .collect(),
     };
-    CxxLine(ffi::line_from_parts(&parts))
+    CxxLine::new(ffi::line_from_parts(&parts))
 }
 
 #[repr(transparent)]
@@ -689,7 +732,7 @@ fn push_record(document: &mut DocumentCore, record: ffi::RecordIn) -> Result<(),
                 .collect::<Vec<_>>()
         };
         let pushed = match record.kind {
-            0 => Record::Line(CxxLine(record.line.clone())),
+            0 => Record::Line(CxxLine::new(record.line.clone())),
             1 => Record::Style(StyleRecord {
                 name: record.name.clone(),
                 fields: fields(),
@@ -906,7 +949,7 @@ fn replace_line(
     document: &mut DocumentCore,
     line: SharedPtr<ffi::LineRecord>,
 ) -> Result<bool, Panicked> {
-    guard(|| document.0.replace_line(CxxLine(line)))
+    guard(|| document.0.replace_line(CxxLine::new(line)))
 }
 
 fn insert_line_after(
@@ -917,7 +960,7 @@ fn insert_line_after(
     guard(|| {
         document
             .0
-            .insert_line_after(LineId(after), &CxxLine(line))
+            .insert_line_after(LineId(after), &CxxLine::new(line))
             .map_or(0, |id| id.0)
     })
 }
@@ -930,7 +973,7 @@ fn insert_line_before(
     guard(|| {
         document
             .0
-            .insert_line_before(LineId(before), &CxxLine(line))
+            .insert_line_before(LineId(before), &CxxLine::new(line))
             .map_or(0, |id| id.0)
     })
 }
@@ -939,7 +982,12 @@ fn append_line(
     document: &mut DocumentCore,
     line: SharedPtr<ffi::LineRecord>,
 ) -> Result<u64, Panicked> {
-    guard(|| document.0.append_line(&CxxLine(line)).map_or(0, |id| id.0))
+    guard(|| {
+        document
+            .0
+            .append_line(&CxxLine::new(line))
+            .map_or(0, |id| id.0)
+    })
 }
 
 fn remove_line(document: &mut DocumentCore, id: u64) -> Result<bool, Panicked> {
@@ -951,7 +999,7 @@ fn remove_lines(document: &mut DocumentCore, ids: &[u64]) -> Result<usize, Panic
         let doomed: std::collections::HashSet<u64> = ids.iter().copied().collect();
         document
             .0
-            .remove_lines_if(|line| doomed.contains(&line.view().id.0))
+            .remove_lines_if(|line| doomed.contains(&line.id().0))
     })
 }
 
@@ -974,7 +1022,7 @@ fn arrange_lines(
                 if entry.line.is_null() {
                     Arranged::Keep(LineId(entry.id))
                 } else {
-                    Arranged::New(CxxLine(entry.line))
+                    Arranged::New(CxxLine::new(entry.line))
                 }
             })
             .collect();

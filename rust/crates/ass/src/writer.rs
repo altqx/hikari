@@ -88,7 +88,7 @@ pub fn ass_line_text<L: LineFields + Clone>(
 
 fn record_span<L: LineFields + Clone>(record: &Record<L>) -> SourceSpan {
     match record {
-        Record::Line(line) => line.view().span,
+        Record::Line(line) => line.span(),
         Record::Style(r) => r.span,
         Record::Property(r) => r.span,
         Record::Format(r) => r.span,
@@ -438,6 +438,11 @@ fn write_record<L: LineFields + Clone>(
 ) -> Finish {
     let options = w.options;
     let span = record_span(record);
+    if matches!(record, Record::Line(line) if line.is_plain()) {
+        w.newlines.see(&span);
+        w.copy(span.offset, span.length + span.terminator_length);
+        return Finish::Full;
+    }
     let generated: Option<Vec<u8>> = match record {
         Record::Property(p) if p.inserted || p.edited => {
             let separator: &[u8] = if section.kind == SectionKind::Hikari {

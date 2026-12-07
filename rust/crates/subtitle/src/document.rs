@@ -1,5 +1,5 @@
 use crate::attachments::{AttachmentKind, encode_ass_attachment};
-use crate::chunked::Chunked;
+use crate::chunked::{ChunkSet, Chunked};
 use crate::line::{Line, LineFields, LineId};
 use crate::parts::DocumentParts;
 use crate::records::{
@@ -130,7 +130,7 @@ fn header_end<L: Clone>(section: &Section<L>) -> usize {
 
 fn record_span<L: LineFields>(record: &Record<L>) -> SourceSpan {
     match record {
-        Record::Line(line) => line.view().span,
+        Record::Line(line) => line.span(),
         Record::Style(r) => r.span,
         Record::Property(r) => r.span,
         Record::Format(r) => r.span,
@@ -261,23 +261,32 @@ impl<L: LinePayload> Document<L> {
         self.parts.frame_rate = rate;
     }
 
-    /// Payload and record bytes `self` holds that `before` doesn't share, for the undo budget.
+    /// Payload, record and section-list bytes `self` holds that `before` doesn't share, for the undo budget.
     pub fn bytes_not_shared_with(&self, before: &Self, touched: &BTreeSet<LineId>) -> usize {
-        let shared: Vec<&Chunked<Record<L>>> =
-            before.parts.sections.iter().map(|s| &s.records).collect();
+        let shared = ChunkSet::of(before.parts.sections.iter().map(|s| &s.records));
         let records = self
             .parts
             .sections
             .iter()
-            .map(|section| section.records.items_not_shared_with(&shared))
+            .map(|section| section.records.items_outside(&shared))
             .sum::<usize>()
             * std::mem::size_of::<Record<L>>();
+        let sections = self
+            .parts
+            .sections
+            .iter()
+            .map(|section| {
+                std::mem::size_of::<Section<L>>()
+                    + section.header.capacity()
+                    + section.records.chunk_count() * std::mem::size_of::<usize>()
+            })
+            .sum::<usize>();
         let payloads = touched
             .iter()
             .filter_map(|id| self.line(*id))
             .map(LinePayload::heap_bytes)
             .sum::<usize>();
-        records + payloads
+        records + sections + payloads
     }
 
     /// The Lines added, removed, changed or moved since the last call, or since this copy was made.
@@ -297,7 +306,7 @@ impl<L: LinePayload> Document<L> {
                     if let Record::Line(line) = item {
                         let row = index.len();
                         index.insert(
-                            line.view().id,
+                            line.id(),
                             Place {
                                 section,
                                 record,
@@ -336,7 +345,7 @@ impl<L: LinePayload> Document<L> {
 
     /// Puts `line` in the place of the Line with its id; the caller has set its fields and change marks.
     pub fn replace_line(&mut self, line: L) -> bool {
-        let id = line.view().id;
+        let id = line.id();
         let Some((s, r)) = self.position(id) else {
             return false;
         };
@@ -352,7 +361,7 @@ impl<L: LinePayload> Document<L> {
         for section in &mut self.parts.sections {
             changed += section.records.update(|record| match record {
                 Record::Line(line) => change(line).map(|new| {
-                    touched.insert(new.view().id);
+                    touched.insert(new.id());
                     Record::Line(new)
                 }),
                 _ => None,
@@ -379,13 +388,13 @@ impl<L: LinePayload> Document<L> {
 
     pub fn insert_line_after(&mut self, after: LineId, line: &L) -> Option<LineId> {
         let (s, r) = self.position(after)?;
-        let offset = span_end(&self.line(after)?.view().span);
+        let offset = span_end(&self.line(after)?.span());
         Some(self.insert_at(s, r + 1, line, offset))
     }
 
     pub fn insert_line_before(&mut self, before: LineId, line: &L) -> Option<LineId> {
         let (s, r) = self.position(before)?;
-        let offset = self.line(before)?.view().span.offset;
+        let offset = self.line(before)?.span().offset;
         Some(self.insert_at(s, r, line, offset))
     }
 
@@ -420,7 +429,7 @@ impl<L: LinePayload> Document<L> {
         for section in &mut self.parts.sections {
             removed += section.records.retain(|record| match record {
                 Record::Line(line) if remove(line) => {
-                    touched.insert(line.view().id);
+                    touched.insert(line.id());
                     false
                 }
                 _ => true,
@@ -501,7 +510,7 @@ impl<L: LinePayload> Document<L> {
             for (r, record) in section.records.iter().enumerate() {
                 let line = matches!(record, Record::Line(_));
                 if let Record::Line(l) = record {
-                    node_of_line.entry(l.view().id).or_insert(nodes.len());
+                    node_of_line.entry(l.id()).or_insert(nodes.len());
                 }
                 push_linked(
                     &mut nodes,
@@ -580,7 +589,7 @@ impl<L: LinePayload> Document<L> {
         }
         let span_of = |nodes: &[Node<L>], n: usize| -> SourceSpan {
             match (&nodes[n].new_line, nodes[n].origin) {
-                (Some(line), _) => line.view().span,
+                (Some(line), _) => line.span(),
                 (None, Some((s, r))) => sections[s]
                     .records
                     .get(r)

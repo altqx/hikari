@@ -10,7 +10,7 @@ mod records;
 mod time;
 
 pub use attachments::{AttachmentKind, encode_ass_attachment};
-pub use chunked::Chunked;
+pub use chunked::{ChunkSet, Chunked};
 pub use document::{Arranged, Document, LinePayload, PropertySlot, StyleSlot, Touched};
 pub use history::{
     BYTE_BUDGET, History, Jump, LinesTouched, MIN_STEPS, STEP_CAPACITY, Step, StepSelection,
