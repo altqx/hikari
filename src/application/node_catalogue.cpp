@@ -602,8 +602,9 @@ void setPluginNodes(std::vector<PluginNode> nodes, std::map<std::string, std::st
     const std::lock_guard lock(r.mutex);
     r.byType.clear();
     for (PluginNode &node : nodes) {
-        const std::string type = node.spec.id;
-        r.byType[type] = &r.kept.emplace_back(std::move(node));
+        const auto same = std::ranges::find(r.kept, node);
+        const PluginNode &kept = same != r.kept.end() ? *same : r.kept.emplace_back(std::move(node));
+        r.byType[kept.spec.id] = &kept;
     }
     r.unavailable.clear();
     for (auto &[id, name] : unavailable)
