@@ -10,8 +10,26 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "=0.4.13"
+hikari-ass = { path = "../crates/ass" }
 hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-keyframes = { path = "../crates/keyframes" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "ass_reader"
+path = "fuzz_targets/ass_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ass_roundtrip"
+path = "fuzz_targets/ass_roundtrip.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "helper_framing"
@@ -26,5 +44,3 @@ path = "fuzz_targets/keyframes.rs"
 test = false
 doc = false
 bench = false
-
-[workspace]

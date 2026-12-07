@@ -272,7 +272,7 @@ private slots:
         QVERIFY(current.value(QStringLiteral("before")).toString().contains(QStringLiteral("<s ")));
         QCOMPARE(shell(QStringLiteral("statusStrip.reviewText")).toString(), QStringLiteral("1 AI change(s) to review"));
         QVERIFY(shell(QStringLiteral("root.showPanel(reviewDock), reviewDock.isOpen")).toBool());
-        QTRY_VERIFY(shell(QStringLiteral("reviewLoader.item !== null && reviewLoader.item.here.length === 1")).toBool());
+        QTRY_VERIFY(shell(QStringLiteral("reviewPanel.bodyItem !== null && reviewPanel.bodyItem.here.length === 1")).toBool());
         shoot(QStringLiteral("ai2-review"));
 
         const std::size_t steps = session().historySize();
@@ -602,7 +602,7 @@ private slots:
         QVERIFY(shell(QStringLiteral("root.showPanel(reviewDock), reviewDock.isOpen")).toBool());
         QTRY_COMPARE(visibleNamed(QStringLiteral("reviewFile")).size(), 1);
         QTRY_VERIFY(fileRows().value(0).toMap().value(QStringLiteral("changedOnDisk")).toBool());
-        QVERIFY(shell(QStringLiteral("reviewLoader.item.keepFile(%1, false), true")
+        QVERIFY(shell(QStringLiteral("reviewPanel.bodyItem.keepFile(%1, false), true")
                           .arg(fileRows().value(0).toMap().value(QStringLiteral("file")).toULongLong()))
                     .toBool());
         QTRY_COMPARE(visibleNamed(QStringLiteral("reviewConfirmFile")).size(), 1);

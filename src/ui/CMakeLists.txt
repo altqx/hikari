@@ -40,7 +40,8 @@ qt_add_shaders(hikari_ui "hikari_ui_shaders"
     BATCHABLE
     PREFIX "/hikari/ui"
     FILES shaders/ycbcr.vert shaders/ycbcr.frag)
-target_link_libraries(hikari_ui PRIVATE Qt6::GuiPrivate)
+find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS QuickPrivate)
+target_link_libraries(hikari_ui PRIVATE Qt6::GuiPrivate Qt6::QuickPrivate)
 # Some KDDW headers include their siblings relative to the kddockwidgets directory.
 get_target_property(hikari_kddw_include KDAB::kddockwidgets INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(hikari_ui PRIVATE "${hikari_kddw_include}/kddockwidgets")

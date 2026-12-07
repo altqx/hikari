@@ -743,7 +743,10 @@ class ShellTest : public QObject {
     bool buildMenus() const
     {
         QVariant built;
-        return QMetaObject::invokeMethod(window, "buildMenus", Q_RETURN_ARG(QVariant, built)) && built.toBool();
+        QVariant bodies;
+        const bool menus = QMetaObject::invokeMethod(window, "buildMenus", Q_RETURN_ARG(QVariant, built)) && built.toBool();
+        const bool panels = QMetaObject::invokeMethod(window, "buildPanelBodies", Q_RETURN_ARG(QVariant, bodies)) && bodies.toBool();
+        return menus || panels;
     }
     void closeTheOriginalTextPanel()
     {

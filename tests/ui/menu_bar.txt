@@ -228,7 +228,6 @@ View > Layout > Translation
 View > Layout > Typesetting
 View > Layout > Karaoke
 View > Layout > -
-View > Layout > -
 View > Layout > Save layout as…
 View > Layout > Reset this layout
 View > Layout > Restore the previous layout

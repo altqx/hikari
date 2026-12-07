@@ -151,6 +151,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-ass"
+version = "0.1.0"
+dependencies = [
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-bridge-guard"
 version = "0.1.0"
 
@@ -190,6 +197,10 @@ dependencies = [
  "hikari-bridge-guard",
  "hikari-keyframes",
 ]
+
+[[package]]
+name = "hikari-subtitle"
+version = "0.1.0"
 
 [[package]]
 name = "indexmap"

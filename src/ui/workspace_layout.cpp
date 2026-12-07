@@ -1131,6 +1131,18 @@ bool WorkspaceLayoutController::restoreSaved()
     return restored;
 }
 
+void WorkspaceLayoutController::markArranged()
+{
+    if (std::exchange(m_arranged, true))
+        return;
+    emit arrangedChanged();
+}
+
+int WorkspaceLayoutController::fitFloatingWindows()
+{
+    return hikari::ui::fitFloatingLayouts();
+}
+
 bool WorkspaceLayoutController::restoreSavedFile()
 {
     if (m_file.isEmpty())
