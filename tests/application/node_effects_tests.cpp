@@ -659,6 +659,26 @@ TEST(NodePlugins, ARunKeepsThePluginNodesItStartedWith)
     EXPECT_EQ(pluginNode("plugin:com.example.raise/by"), nullptr);
 }
 
+TEST(NodePlugins, SyncingUnchangedNodesKeepsOneCopyOfEach)
+{
+    constexpr std::string_view type = "plugin:com.example.raise/by";
+    const PluginNodesFor nodes({raiseNode("out = i + by")});
+    const PluginNode *first = pluginNode(type);
+    ASSERT_NE(first, nullptr);
+    for (int sync = 0; sync < 100; ++sync)
+        setPluginNodes({raiseNode("out = i + by")}, {});
+    EXPECT_EQ(pluginNode(type), first);
+
+    setPluginNodes({}, {{"com.example.raise", "Raise"}});
+    setPluginNodes({raiseNode("out = i + by")}, {});
+    EXPECT_EQ(pluginNode(type), first) << "turned off and on again";
+
+    setPluginNodes({raiseNode("out = i")}, {});
+    ASSERT_NE(pluginNode(type), first);
+    EXPECT_EQ(pluginNode(type)->code, "out = i");
+    EXPECT_EQ(first->code, "out = i + by") << "a run may still hold the old node";
+}
+
 TEST(NodePlugins, PluginNodesChangingUnderRunsNeverEndTheProgram)
 {
     const PluginNodesFor nodes({});

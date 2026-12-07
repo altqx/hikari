@@ -13,6 +13,7 @@
 #include "desktop_guard.h"
 #include "hikari/core/ass_save.h"
 #include "hikari/core/extradata.h"
+#include "hikari/application/audio_box.h"
 #include "hikari/application/node_graph.h"
 #include "hikari/application/node_graph_editing.h"
 #include "hikari/application/typesetting_graphs.h"
@@ -26452,7 +26453,7 @@ private slots:
             }
         }
         const auto cacheFile = audio.box().cacheFile();
-        QCOMPARE(QString::fromStdString(cacheFile.filename().string()), QStringLiteral("audioonly_track0_2ch_0.w64"));
+        QCOMPARE(cacheFile.filename().string(), application::audioCacheName(HIKARI_MEDIA_FIXTURES "/audioonly.mkv", 0, 2, 0));
         const auto scene = audio.scene([](application::AudioShape::Font, std::string_view) { return 30; });
         bool startMark = false;
         for (const auto &shape : scene)
@@ -27911,12 +27912,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);
         QVERIFY(video.session().newIndex());
         QCOMPARE(video.session().audioTrack(), 1);
-        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("Indices/clip_1.ffindex"))));
+        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("Indices/") +
+                                                   QString::fromStdString(application::indexName(clip.toStdString(), 1)))));
         QVERIFY(audio.box().fromVideo());
         QVERIFY(!audio.box().cacheReused());
         video.openVideo(QStringLiteral(HIKARI_MEDIA_FIXTURES "/cfr.mkv"));
         QTRY_VERIFY_WITH_TIMEOUT(!audio.hasAudio(), 20000);
-        const QString cache = folder.filePath(QStringLiteral("AudioCache/clip_track1_2ch_0.w64"));
+        const QString cache = folder.filePath(QStringLiteral("AudioCache/") +
+                                             QString::fromStdString(application::audioCacheName(clip.toStdString(), 1, 2, 0)));
         QVERIFY(QFileInfo::exists(cache));
         video.openVideo(clip);
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);
