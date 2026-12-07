@@ -21,6 +21,7 @@ bool portTypesConnect(PortType from, PortType to);
 struct PortSpec {
     std::string name;
     PortType type = PortType::Number;
+    bool operator==(const PortSpec &) const = default;
 };
 
 // A field holds a typed constant. An input port with a field of its name reads that field
@@ -30,6 +31,7 @@ enum class FieldKind { Number, Integer, Text, Bool, Colour, Alpha, Time, Point, 
 struct FieldCondition {
     std::string field;
     std::vector<json::Json> values;
+    bool operator==(const FieldCondition &) const = default;
 };
 
 struct FieldSpec {
@@ -43,6 +45,7 @@ struct FieldSpec {
     std::string unit;
     // The field (and any input port of its name) is shown only while `field` holds one of `values`.
     std::optional<FieldCondition> shownWhen;
+    bool operator==(const FieldSpec &) const = default;
 };
 
 struct NodeSpec {
@@ -55,6 +58,7 @@ struct NodeSpec {
     int since = 1;
     // The ports depend on the node's fields (Choose, Lua, groups).
     bool dynamicPorts = false;
+    bool operator==(const NodeSpec &) const = default;
 };
 
 const std::vector<NodeSpec> &nodeCatalogue();
@@ -69,6 +73,7 @@ struct PluginNode {
     std::string title;
     std::string code;
     NodeSpec spec;
+    bool operator==(const PluginNode &) const = default;
 };
 std::string pluginNodeType(std::string_view plugin, std::string_view node);
 // The plugin id of a plugin node type ("plugin:<id>/<node>"), or nothing for another type.
