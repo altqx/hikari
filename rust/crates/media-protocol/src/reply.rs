@@ -1,31 +1,8 @@
 //! The payload layouts of the helper's Reply, Progress and Terminal frames, as data, and a reader for them.
 
 use crate::Command;
+pub use hikari_helper_framing::Outcome;
 use hikari_helper_messages::Reader;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u16)]
-pub enum Outcome {
-    Ok = 0,
-    Failed = 1,
-    Cancelled = 2,
-    Unsupported = 3,
-    InvalidInput = 4,
-}
-
-impl Outcome {
-    pub fn from_u16(code: u16) -> Option<Outcome> {
-        [
-            Outcome::Ok,
-            Outcome::Failed,
-            Outcome::Cancelled,
-            Outcome::Unsupported,
-            Outcome::InvalidInput,
-        ]
-        .into_iter()
-        .find(|outcome| *outcome as u16 == code)
-    }
-}
 
 /// What the helper sends for a request: any number of Reply and Progress frames, then one Terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

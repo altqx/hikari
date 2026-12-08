@@ -194,6 +194,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-helper-endpoint"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-framing",
+]
+
+[[package]]
 name = "hikari-helper-framing"
 version = "0.1.0"
 
