@@ -195,6 +195,21 @@ private slots:
         for (const char *id : {"editor.hideTags", "editor.showAsItWas", "editor.timesToFramesSwitch", "grid.hideColumns"})
             QVERIFY2(!store().contains(id), id);
     }
+
+    void theTabNameLengthFollowsAWriteFromOutsideTheDialog()
+    {
+        QFile file(home->filePath(QStringLiteral("a-subtitle-file-with-a-rather-long-name-for-its-tab.ass")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[Script Info]\nScriptType: v4.00+\n");
+        file.close();
+        QVERIFY(application->openFile(file.fileName()));
+        const auto label = [this] { return application->windowTabs(0).first().toMap().value(QStringLiteral("label")).toString(); };
+        QCOMPARE(label().size(), 40);
+        QSignalSpy tabs(application.get(), &app::Application::tabsChanged);
+        store().setValue(QStringLiteral("program.tabTextMaxChars"), 25);
+        QCOMPARE(label().size(), 25);
+        QVERIFY(!tabs.isEmpty());
+    }
 };
 
 QTEST_MAIN(SettingsApplyTests)
