@@ -85,4 +85,4 @@ tools/perf/run-observations.sh --label run1 --diagnostics   # --only perf.core,p
 tools/perf/summarize-observations.py docs/perf/observations/<date> --host-inventory docs/perf/hosts/<hostname>.json
 ```
 
-Both scripts default to `out/build/ubuntu-x64-release`; pass `--build-dir` for another tree. Stop builds and other heavy work first, and keep the machine on AC power with the recorded power profile.
+Both scripts default to `out/build/ubuntu-x64-release`; pass `--build-dir` for another tree. Stop builds and other heavy work first, and keep the machine on AC power with the recorded power profile. `--wait-idle SECONDS` holds the run until load1 < 1.5 with no `fossilize_replay` running, and exits 3 if the host is still busy at the limit. The wait goes into `environment.txt` and the summary.
