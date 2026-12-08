@@ -45,6 +45,21 @@ double nearestRank(const std::vector<double> &sortedSamples, double p);
 // Throws std::invalid_argument when the spec is below the contract minimums.
 BenchmarkResult run(const BenchmarkSpec &spec);
 
+// The heap pass gives heaptrack a fixed operation count: one run, no warmup, kHeapPassOperations operations.
+inline constexpr std::size_t kHeapPassOperations = 20;
+
+struct PassOptions {
+    bool heapPass = false;
+    std::string only;
+    bool wants(std::string_view workload) const { return only.empty() || only == workload; }
+};
+
+// Removes `--heap-pass` and `--only NAME` from args; nullopt when `--only` has no name.
+std::optional<PassOptions> takePassOptions(std::vector<std::string> &args);
+
+// `spec` as the pass runs it: unchanged, or in the heap pass's fixed shape (exempt from the contract minimums).
+BenchmarkResult run(const BenchmarkSpec &spec, const PassOptions &pass);
+
 // One run's nearest-rank statistics, for runs whose samples are not timed operations (frame intervals).
 RunStats statsOf(std::vector<double> samplesUs);
 double p95SpreadPercent(const std::vector<RunStats> &runs);

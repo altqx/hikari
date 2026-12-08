@@ -59,6 +59,44 @@ BenchmarkResult run(const BenchmarkSpec &spec)
     return result;
 }
 
+std::optional<PassOptions> takePassOptions(std::vector<std::string> &args)
+{
+    PassOptions pass;
+    std::vector<std::string> rest;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--heap-pass") {
+            pass.heapPass = true;
+        } else if (args[i] == "--only") {
+            if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+                return std::nullopt;
+            pass.only = args[++i];
+        } else {
+            rest.push_back(args[i]);
+        }
+    }
+    args = std::move(rest);
+    return pass;
+}
+
+BenchmarkResult run(const BenchmarkSpec &spec, const PassOptions &pass)
+{
+    if (!pass.heapPass)
+        return run(spec);
+    using clock = std::chrono::steady_clock;
+    std::vector<double> samples;
+    samples.reserve(kHeapPassOperations);
+    for (std::size_t i = 0; i < kHeapPassOperations; ++i) {
+        if (spec.before)
+            spec.before();
+        const auto t0 = clock::now();
+        spec.operation();
+        samples.push_back(std::chrono::duration<double, std::micro>(clock::now() - t0).count());
+    }
+    BenchmarkResult result{spec.name, std::chrono::milliseconds(0), {}, 0, {}};
+    result.runs.push_back(statsOf(std::move(samples)));
+    return result;
+}
+
 RunStats statsOf(std::vector<double> samples)
 {
     std::ranges::sort(samples);
