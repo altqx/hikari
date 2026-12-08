@@ -176,6 +176,27 @@ TEST(OverlayBlend, BuffersAreReusedOnlyWhenNobodyHoldsThem)
     EXPECT_EQ(buffers.acquire().bytes->size(), 16u);
 }
 
+TEST(OverlayBlend, ANearbySizeReusesABufferClearedAndAFarSmallerOneDoesNot)
+{
+    OverlayBuffers buffers;
+    buffers.setSize(100, 50);
+    auto &first = buffers.acquire();
+    const std::uint8_t *firstBytes = first.bytes->data();
+    std::ranges::fill(*first.bytes, std::uint8_t{7});
+    first.drawn.add({0, 0, 100, 50});
+    EXPECT_TRUE(buffers.setSize(98, 51));
+    EXPECT_EQ(buffers.shown(), nullptr);
+    auto &second = buffers.acquire();
+    EXPECT_EQ(second.bytes->data(), firstBytes);
+    EXPECT_EQ(second.bytes->size(), 98u * 4u * 51u);
+    EXPECT_TRUE(std::ranges::all_of(*second.bytes, [](std::uint8_t b) { return b == 0; }));
+    EXPECT_EQ(buffers.fresh(), 1u);
+    EXPECT_TRUE(buffers.setSize(30, 20));
+    EXPECT_EQ(buffers.count(), 0u);
+    EXPECT_EQ(buffers.acquire().bytes->size(), 30u * 4u * 20u);
+    EXPECT_EQ(buffers.fresh(), 2u);
+}
+
 TEST(OverlayBlend, PixelsAreSharedAndCompareByContent)
 {
     const OverlayPixels a{1, 2, 3, 4};

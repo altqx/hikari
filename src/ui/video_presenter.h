@@ -36,6 +36,8 @@ public:
     QVariantMap renderCost() const { return m_renderCost; }
     QRectF frameRect() const;
     QSize screenSize() const { return m_screenSize; }
+    // The part of screenSize() the item shows, in the same pixels.
+    QRect visibleScreenRect() const { return m_visibleScreen; }
     QRectF videoRect() const { return m_videoRect; }
     void setVideoRect(const QRectF &rect);
     QRectF sourceRect() const { return m_sourceRect; }
@@ -95,6 +97,7 @@ private:
     QSize m_frameSize;
     double m_pixelAspect = 1;
     QSize m_screenSize;
+    QRect m_visibleScreen;
     struct Stats : UploadStats {
         std::mutex mutex;
         bool failed = false;

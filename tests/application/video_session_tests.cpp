@@ -221,6 +221,19 @@ struct FakeRenderer : SubtitleRendererPort {
         scaled.push_back({w, h, vw, vh});
         return render(t, w, h);
     }
+    std::expected<OverlayFrame, RenderError> renderWindow(core::DocumentTime t, int w, int h, int vw, int vh,
+                                                          PixelRect window) override
+    {
+        scaled.push_back({w, h, vw, vh, window});
+        auto o = render(t, window.width, window.height);
+        if (o) {
+            o->x = window.x;
+            o->y = window.y;
+            o->wholeWidth = w;
+            o->wholeHeight = h;
+        }
+        return o;
+    }
     std::expected<OverlayFrame, RenderError> render(core::DocumentTime t, int w, int h) override
     {
         gate.pass();
@@ -435,12 +448,12 @@ TEST_F(VideoTest, AScreenSizeDrawsTheShownFramesOverlayAgain)
     ASSERT_TRUE(presenter.shown.back().overlay);
     const int width = presenter.shown.back().frame->width, height = presenter.shown.back().frame->height;
     EXPECT_EQ(presenter.shown.back().overlay->width, width);
-    video.setScreenSize(std::pair{width * 3, height * 3});
+    video.setScreenSize(ScreenView{width * 3, height * 3});
     ASSERT_EQ(presenter.shown.size(), 2u);
     ASSERT_TRUE(presenter.shown.back().overlay);
     EXPECT_EQ(presenter.shown.back().overlay->width, width * 3);
     EXPECT_EQ(renderer.scaled, (std::vector<OverlaySize>{{width * 3, height * 3, width, height}}));
-    video.setScreenSize(std::pair{width * 3, height * 3});
+    video.setScreenSize(ScreenView{width * 3, height * 3});
     EXPECT_EQ(presenter.shown.size(), 2u);
     std::shared_ptr<const IndexedFrame> got;
     video.requestFrame(2, true, [&](std::shared_ptr<const IndexedFrame> f) { got = std::move(f); });
@@ -1389,6 +1402,68 @@ TEST_F(VideoTest, APausedFrameIsDrawnOnTheWorkerAndAnOlderSeekNeverLandsAfterANe
     EXPECT_TRUE(presenter.shown.back().overlay);
     EXPECT_TRUE(presenter.shown.back().overlayBoundsKnown);
     EXPECT_EQ(renderer.renderedAt.back(), 200'000);
+    video.setFrameWorker(nullptr);
+}
+
+TEST_F(VideoTest, APausedResizeIsDrawnOnTheWorkerAroundTheVisiblePart)
+{
+    video.setPresenter(&presenter);
+    video.setSubtitles({std::byte{'x'}});
+    video.open("/m/ep1.mkv");
+    source.finishOpen();
+    while (!source.frames.empty())
+        source.answer();
+    PostQueue queue;
+    video.setFrameWorker(queue.post());
+    const auto shown = presenter.shown.size();
+    const auto frame = presenter.shown.back().frame;
+    const ScreenView view{frame->width * 100, frame->height * 100, {frame->width * 50, frame->height * 50, 8, 8}};
+    const PixelRect window = overlaySizeFor(frame->width, frame->height, view).window;
+    ASSERT_GT(window.width, 0);
+    ASSERT_LT(window.width, view.width);
+    renderer.gate.close();
+    const std::unique_ptr<RenderGate, void (*)(RenderGate *)> reopen(&renderer.gate, [](RenderGate *g) { g->open(); });
+    video.setScreenSize(view);
+    ASSERT_TRUE(renderer.gate.held());
+    EXPECT_EQ(presenter.shown.size(), shown);
+    renderer.gate.open();
+    ASSERT_TRUE(queue.drainUntil([&] { return presenter.shown.size() > shown; }));
+    EXPECT_EQ(presenter.shown.back().frame, frame);
+    const auto overlay = presenter.shown.back().overlay;
+    ASSERT_TRUE(overlay);
+    EXPECT_EQ((PixelRect{overlay->x, overlay->y, overlay->width, overlay->height}), window);
+    EXPECT_EQ(overlay->wholeWidth, view.width);
+    EXPECT_EQ(renderer.scaled.back(), (OverlaySize{view.width, view.height, frame->width, frame->height, window}));
+    const auto whole = video.wholeOverlay();
+    ASSERT_TRUE(whole);
+    EXPECT_EQ(whole->width, view.width);
+    EXPECT_EQ(whole->wholeWidth, 0);
+    EXPECT_EQ(renderer.scaled.back(), (OverlaySize{view.width, view.height, frame->width, frame->height}));
+    video.setFrameWorker(nullptr);
+}
+
+TEST_F(VideoTest, AResizeStillOnTheWorkerNeverLandsAfterANewerSeek)
+{
+    video.setPresenter(&presenter);
+    video.setSubtitles({std::byte{'x'}});
+    video.open("/m/ep1.mkv");
+    source.finishOpen();
+    while (!source.frames.empty())
+        source.answer();
+    PostQueue queue;
+    video.setFrameWorker(queue.post());
+    const auto shown = presenter.shown.size();
+    renderer.gate.close();
+    const std::unique_ptr<RenderGate, void (*)(RenderGate *)> reopen(&renderer.gate, [](RenderGate *g) { g->open(); });
+    video.setScreenSize(ScreenView{400, 300});
+    ASSERT_TRUE(renderer.gate.held());
+    video.seekTo(core::DocumentTime(200'000));
+    source.answer();
+    renderer.gate.open();
+    ASSERT_TRUE(queue.drainUntil([&] { return video.shownFrame() == 5 && presenter.shown.size() > shown; }));
+    for (std::size_t i = shown; i < presenter.shown.size(); ++i)
+        EXPECT_EQ(presenter.shown[i].frame->index, 5);
+    EXPECT_EQ(presenter.shown.back().overlay->width, 400);
     video.setFrameWorker(nullptr);
 }
 

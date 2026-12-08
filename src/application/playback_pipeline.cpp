@@ -256,7 +256,7 @@ struct PlaybackPipeline::State {
     bool posted = false;          // a task to take it is on the owner's queue
     std::uint64_t serial = 0;
     bool on = false;
-    std::optional<std::pair<int, int>> screen; // nullopt: the video's size
+    std::optional<ScreenView> screen; // nullopt: the video's size
     std::shared_ptr<const TimeMap> timeMap;
     Counters counters;
     struct AheadRequest {
@@ -333,7 +333,7 @@ void PlaybackPipeline::setSubtitles(std::uint64_t serial, bool on)
     m_state->on = on;
 }
 
-void PlaybackPipeline::setScreenSize(std::optional<std::pair<int, int>> size)
+void PlaybackPipeline::setScreenSize(std::optional<ScreenView> size)
 {
     std::lock_guard lock(m_state->mutex);
     m_state->screen = size;
@@ -367,7 +367,7 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
     out.epoch = input.epoch;
     out.startUs = input.startUs;
     out.still = input.still;
-    out.frame = input.make ? input.make(*m_pool) : nullptr;
+    out.frame = input.made ? input.made : input.make ? input.make(*m_pool) : nullptr;
     auto ahead = std::exchange(m_state->ahead, {});
     const auto unused = [this, &ahead](bool taken) {
         const std::size_t n = ahead.size() - (taken ? 1 : 0);
@@ -382,7 +382,7 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
     }
     std::uint64_t serial = 0;
     bool on = false;
-    std::optional<std::pair<int, int>> screen;
+    std::optional<ScreenView> screen;
     std::shared_ptr<const TimeMap> timeMap;
     {
         std::lock_guard lock(m_state->mutex);

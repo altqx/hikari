@@ -596,12 +596,12 @@ private slots:
 
     void eachWindowsOverlayDrawsOnItsOwnPicture()
     {
-        const QString dummy = QStringLiteral("?dummy:25.000000:250:1280:720:47:163:254:");
-        for (const int window : {0, 1}) {
+        for (const auto &[window, size] : {std::pair{0, "640:360"}, std::pair{1, "1280:720"}}) {
             focus(window);
-            application->video().openVideo(dummy);
+            application->video().openVideo(QStringLiteral("?dummy:25.000000:250:%1:47:163:254:").arg(QLatin1String(size)));
             QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
             QVERIFY(application->video().showFrameAt(37));
+            QTRY_COMPARE_WITH_TIMEOUT(shownFrame(shellWindow(window)), 37, 20000);
         }
         for (QQuickWindow *window : {first(), second.data()})
             QVERIFY(QMetaObject::invokeMethod(controller(window, "visualTools"), "selectFamily", Q_ARG(int, 1)));
@@ -610,6 +610,26 @@ private slots:
             for (QQuickWindow *window : {first(), second.data()})
                 QTRY_VERIFY_WITH_TIMEOUT(!overlay(window).isEmpty(), 20000);
         }
+    }
+
+    void aResolutionQuestionWaitsForItsOwnWindowAndAsksOnce()
+    {
+        QSignalSpy asked(application.get(), &app::Application::resolutionMismatch);
+        QCOMPARE(application->workspace().activeWindow(), 1);
+        videoOf(first())->openVideo(QStringLiteral("?dummy:25.000000:250:1280:720:47:163:254:"));
+        QTRY_VERIFY_WITH_TIMEOUT(ready(first()), 20000);
+        QVERIFY(videoOf(first())->showFrameAt(37));
+        QTRY_COMPARE_WITH_TIMEOUT(shownFrame(first()), 37, 20000);
+        QCOMPARE(asked.count(), 0);
+        application->activateShellWindow(0);
+        QVERIFY(videoOf(first())->showFrameAt(38));
+        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 20000);
+        QCOMPARE(asked.first().first().toMap().value(QStringLiteral("subsWidth")).toInt(), 640);
+        application->activateShellWindow(1);
+        application->activateShellWindow(0);
+        QVERIFY(videoOf(first())->showFrameAt(39));
+        QTRY_COMPARE(shownFrame(first()), 39);
+        QCOMPARE(asked.count(), 1);
     }
 
     void anEditReachesAnotherWindowOnlyWhenItChangesThatWindowsTab()

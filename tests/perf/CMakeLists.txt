@@ -36,6 +36,17 @@ add_test(NAME perf.seek
             "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
 set_tests_properties(perf.seek PROPERTIES LABELS perf TIMEOUT 3600 RUN_SERIAL TRUE)
 
+add_executable(hikari_overlay_zoom_perf overlay_zoom_perf.cpp)
+target_link_libraries(hikari_overlay_zoom_perf PRIVATE hikari_perf_harness hikari_perf_heavy_script hikari_backends
+    hikari_application Qt6::Core)
+target_compile_definitions(hikari_overlay_zoom_perf PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
+add_dependencies(hikari_overlay_zoom_perf hikari_media_helper hikari_media_fixtures)
+add_test(NAME perf.overlay_zoom
+    COMMAND hikari_overlay_zoom_perf "${CMAKE_BINARY_DIR}/perf-report-overlay-zoom.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json"
+            "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
+set_tests_properties(perf.overlay_zoom PROPERTIES LABELS perf TIMEOUT 3600 RUN_SERIAL TRUE)
+
 add_executable(hikari_video_perf video_perf.cpp)
 target_link_libraries(hikari_video_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
 target_compile_definitions(hikari_video_perf PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
