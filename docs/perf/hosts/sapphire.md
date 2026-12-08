@@ -37,7 +37,7 @@ Calibration: **uncalibrated**. No measurement tooling calibration, presentation 
 
 | Item | Value |
 | --- | --- |
-| Git revision | `9cbfc03f74ad1ae152414639f9a6d06341c76d20` in `/home/altq/.t3/worktrees/hikari/w10-ph-1675-0dee642fe95144bc` (2 modified tracked files when recorded; HEAD committed 2026-12-08T10:06:49+07:00) |
+| Git revision | `9cbfc03f74ad1ae152414639f9a6d06341c76d20` in `<worktree>` (2 modified tracked files when recorded; HEAD committed 2026-12-08T10:06:49+07:00) |
 | Binaries built | hikarisub 2026-12-08T11:15:42+07:00; media helper 2026-12-08T11:00:00+07:00; hikari_core_perf 2026-12-08T11:16:10+07:00; hikari_ui_perf 2026-12-08T11:16:10+07:00 |
 | Commits newer than the oldest binary | none: the binaries are at or after the revision |
 | Build tree | `out/build/ph` (Release) |

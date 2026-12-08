@@ -148,4 +148,6 @@ if ((DIAGNOSTICS)); then
 fi
 
 echo "ended: $(date --iso-8601=seconds)" >>"$OUT/environment.txt"
+source "$ROOT/tools/perf/portable-paths.sh"
+portable_paths "$ROOT" "$(sed -n 's/^HIKARI_SDK_DIR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)" "$OUT/environment.txt" "$OUT"/raw/*
 echo "raw results in $OUT"

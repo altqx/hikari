@@ -42,6 +42,7 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 - Repetitions follow the contract: five runs, at least 1,000 timed operations, 10 s warmup for W, and nearest-rank p95/p99/max per run, never pooled. The harness enforces the minimums.
 - Every run records the load average and the other processes' CPU. It is **contaminated** when the 1-minute load average exceeds 1.5 at its start, or other processes use more than a median 25 % or a peak 100 % of a core while it runs. A contaminated run is still kept, and is labelled as contaminated.
 - A workload that measures only part of an endpoint can make the endpoint **inconclusive**, or **fail** when the part alone exceeds the bound on a clean run. It never makes the endpoint pass.
+- Recorded files name no user, checkout or font folder. `tools/perf/portable-paths.sh` rewrites the source tree to `<worktree>`, the SDK root to `<sdk>`, a font folder under `~/.local/share/fonts` to `<folder>` and the home directory to `~`.
 - Large raw traces stay out of git. Today's raw files are a few hundred kilobytes.
 
 ## Workloads

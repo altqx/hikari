@@ -220,6 +220,8 @@ jq -n --arg host "$HOST" --arg at "$(date --iso-8601=seconds)" \
       softwareBuild: $build, referenceClass: $class,
       calibration: {status: "uncalibrated",
                     note: "No measurement tooling calibration, presentation traces or A/V loopback capture are bound to this host; its harness results are observations."}}' >"$JSON"
+source "$ROOT/tools/perf/portable-paths.sh"
+portable_paths "$SRC_DIR" "$(cachev HIKARI_SDK_DIR)" "$JSON"
 
 MD="$OUT_DIR/$HOST.md"
 jq -r '

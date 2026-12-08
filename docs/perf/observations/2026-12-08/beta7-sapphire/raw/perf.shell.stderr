@@ -61,7 +61,7 @@ hikari.libass: fontselect: (, 400, 0) -> /usr/share/fonts/liberation/LiberationS
 hikari.libass: Glyph 0x5149 not found, selecting one more font for (, 400, 0)
 hikari.libass: fontselect: (, 400, 0) -> /usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc, 0, NotoSansCJKjp-Regular
 qrc:/qt/qml/Hikari/Ui/FontPicker.qml:400:9: QML QQuickImage: Invalid image provider: image://fontcatalogpreview/sample/1
-hikari.libass: fontselect: (Arial, 400, 0) -> <user font folder>/arial.ttf, 0, ArialMT
+hikari.libass: fontselect: (Arial, 400, 0) -> ~/.local/share/fonts/<folder>/arial.ttf, 0, ArialMT
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 qrc:/qt/qml/Hikari/Ui/ResolutionQuestion.qml:135:17: QML QQuickImage: Invalid image provider: image://resolutionpreview/asMade?subs=1920x1080&video=320x240&line=A line of dialogue&sign=Sign&width=160&key=1

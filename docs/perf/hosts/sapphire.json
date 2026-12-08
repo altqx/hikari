@@ -59,7 +59,7 @@
       }
     ],
     "repository": {
-      "path": "/home/altq/.t3/worktrees/hikari/w10-ph-1675-0dee642fe95144bc",
+      "path": "<worktree>",
       "source": "/dev/mapper/root",
       "filesystem": "btrfs",
       "disk": "nvme0n1 HS-SSD-FUTURE 1024G nvme"
@@ -163,7 +163,7 @@
   "softwareBuild": {
     "gitRevision": "9cbfc03f74ad1ae152414639f9a6d06341c76d20",
     "uncommittedFiles": 2,
-    "sourceTree": "/home/altq/.t3/worktrees/hikari/w10-ph-1675-0dee642fe95144bc",
+    "sourceTree": "<worktree>",
     "buildTree": "out/build/ph",
     "buildType": "Release",
     "binariesBuiltAt": {
@@ -181,7 +181,7 @@
     },
     "qt": {
       "version": "6.12.1",
-      "dir": "/home/altq/Work/hikari-sdk-6121/qt-6.12.1-linux/6.12.1/gcc_64/lib/cmake/Qt6",
+      "dir": "<sdk>/qt-6.12.1-linux/6.12.1/gcc_64/lib/cmake/Qt6",
       "multimediaFfmpegLibraries": "libavcodec.so.63.1.102,libavformat.so.63.1.102,libavutil.so.61.1.102"
     },
     "ffmpeg": null,
