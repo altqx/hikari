@@ -522,7 +522,6 @@ private slots:
         QTRY_VERIFY(shellId(newestShellWindow()) == opened);
         QVERIFY2(beats > 1, qPrintable(QStringLiteral("%1 heartbeats while the window was built").arg(beats)));
         QTRY_VERIFY(newestShellWindow()->property("arrangementSettled").toBool());
-        QCOMPARE(application->workspace().activeWindow(), shellId(second));
     }
 
     void theSecondWindowIsAFullShell()

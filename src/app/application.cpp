@@ -7598,6 +7598,8 @@ void Application::shellWindowBuilt(int shellWindow)
 {
     ShellWindow &shell = m_shellWindows.at(shellWindow);
     shell.window = shell.incubation->takeWindow();
+    if (!m_projects->root(shellWindow).isEmpty())
+        projectScriptsAndPluginsChanged();
     QMetaObject::invokeMethod(this, [this, shellWindow] { stopBuildingShellWindow(shellWindow); }, Qt::QueuedConnection);
 }
 
