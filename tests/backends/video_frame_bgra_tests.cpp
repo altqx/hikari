@@ -350,6 +350,61 @@ private slots:
         }
     }
 
+    void widePlanesNarrowAsTheScalarFormula_data()
+    {
+        QTest::addColumn<int>("format");
+        QTest::addColumn<QSize>("size");
+        const std::pair<const char *, QVideoFrameFormat::PixelFormat> formats[] = {
+            {"P010", QVideoFrameFormat::Format_P010},
+            {"P016", QVideoFrameFormat::Format_P016},
+            {"YUV420P10", QVideoFrameFormat::Format_YUV420P10}};
+        const QSize sizes[] = {{70, 5}, {33, 3}, {17, 2}, {16, 4}, {130, 6}};
+        for (const auto &[name, format] : formats)
+            for (const QSize &size : sizes)
+                QTest::addRow("%s %dx%d", name, size.width(), size.height()) << int(format) << size;
+    }
+    void widePlanesNarrowAsTheScalarFormula()
+    {
+        QFETCH(int, format);
+        QFETCH(QSize, size);
+        const auto pixelFormat = QVideoFrameFormat::PixelFormat(format);
+        QVideoFrame frame = noisy(pixelFormat, size.width(), size.height(), 11);
+        IndexedFrame planes;
+        QVERIFY(hikari::backends::videoFrameToYcbcr(frame, planes));
+        QVERIFY(planes.ycbcr);
+        const auto &p = *planes.ycbcr;
+        const bool high = pixelFormat != QVideoFrameFormat::Format_YUV420P10;
+        const auto narrowed = [high](std::uint16_t v) {
+            const unsigned n = high ? (v + 128u) >> 8 : (v + 2u) >> 2;
+            return static_cast<std::uint8_t>(std::min(n, 255u));
+        };
+        const auto *out = reinterpret_cast<const std::uint8_t *>(planes.bgra.data());
+        QVERIFY(frame.map(QVideoFrame::ReadOnly));
+        const auto sample = [&frame](int plane, int row, int i) {
+            return reinterpret_cast<const std::uint16_t *>(frame.bits(plane) + row * frame.bytesPerLine(plane))[i];
+        };
+        int bad = 0;
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < size.width(); ++x)
+                bad += out[p.offset[0] + std::size_t(y) * p.stride[0] + x] != narrowed(sample(0, y, x));
+        const bool interleaved = pixelFormat != QVideoFrameFormat::Format_YUV420P10;
+        const int rows = int(frame.mappedBytes(1) / frame.bytesPerLine(1));
+        for (int r = 0; r < p.chromaHeight; ++r) {
+            const int cy = std::min(r, rows - 1);
+            if (interleaved) {
+                for (int i = 0; i < 2 * p.chromaWidth; ++i)
+                    bad += out[p.offset[1] + std::size_t(r) * p.stride[1] + i] != narrowed(sample(1, cy, i));
+            } else {
+                for (int x = 0; x < p.chromaWidth; ++x) {
+                    bad += out[p.offset[1] + std::size_t(r) * p.stride[1] + x] != narrowed(sample(1, cy, x));
+                    bad += out[p.offset[2] + std::size_t(r) * p.stride[2] + x] != narrowed(sample(2, cy, x));
+                }
+            }
+        }
+        frame.unmap();
+        QCOMPARE(bad, 0);
+    }
+
     void planesTakeOneAndAHalfBytesAPixel()
     {
         for (const auto format : {QVideoFrameFormat::Format_NV12, QVideoFrameFormat::Format_YUV420P}) {
