@@ -1,0 +1,12 @@
+dictionaries: <worktree>/tests/fixtures/spelling
+spelling.load.en_TEST: p50/p95/max per run (ms): 1.7802/1.7802/1.7802
+spelling.load.ko_TEST: p50/p95/max per run (ms): 0.282975/0.282975/0.282975
+spelling.load.pl_TEST: p50/p95/max per run (ms): 5.27539/5.27539/5.27539
+spelling.load.ta_TEST: p50/p95/max per run (ms): 1.00034/1.00034/1.00034
+spelling.start: p50/p95/max per run (ms): 0.191104/0.191104/0.191104
+spelling.first_pass_5000: p50/p95/max per run (ms): 93.5482/93.5482/93.5482
+spelling.first_pass_waiting_5000: p50/p95/max per run (ms): 68.9359/68.9359/68.9359
+spelling.cached_pass_5000: p50/p95/max per run (ms): 65.1841/65.1841/65.1841
+spelling.cached_line: p50/p95/max per run (ms): 0.009761/0.038551/0.04244 0.00978/0.038571/0.042611 0.00978/0.038671/0.057062 0.00988/0.03874/0.072541 0.00983/0.038741/0.053781
+marked words, first pass: 50901, waiting: 51005, cached pass: 51005
+uncalibrated host: observations only
