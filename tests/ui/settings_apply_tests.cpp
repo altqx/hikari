@@ -18,12 +18,13 @@ class SettingsApplyTests : public QObject {
 
     ui::SettingsStore &store() const { return *application->settingsStore(); }
 
-    void start()
+    void start(bool spelling = false)
     {
         app::Application::Options o;
         o.settingsFile = home->filePath(QStringLiteral("settings.toml"));
         o.playbackAudio = false;
-        o.spellingBackend = {};
+        if (!spelling)
+            o.spellingBackend = {};
         o.legacyAutosaveDir = home->filePath(QStringLiteral("Subs"));
         application = std::make_unique<app::Application>(o);
     }
@@ -104,6 +105,18 @@ private slots:
         application->setDictionaryLanguage(store().text("editor.dictionaryLanguage"));
         QCOMPARE(restarted.count(), 1);
         QCOMPARE(spelling.count(), 1);
+    }
+
+    void checkSpellingTurnedOnRightAfterAFailedStartStaysOn()
+    {
+        application.reset();
+        start(true);
+        QCoreApplication::processEvents();
+        application->openSpellChecker({}, application->lastUsedWindow());
+        application->setSpellingOn(true);
+        QSignalSpy spelling(application.get(), &app::Application::spellingChanged);
+        QTRY_VERIFY(!spelling.isEmpty());
+        QVERIFY(application->spellingOn());
     }
 
     void aFontChangeRebuildsOpenDialogsOnEveryWritePath()
