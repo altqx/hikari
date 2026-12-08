@@ -18,11 +18,12 @@ HelperHost::HelperHost(QString program, QStringList arguments, std::uint32_t pro
     m_process.setReadChannel(QProcess::StandardOutput);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &HelperHost::readOutput);
     connect(&m_process, &QProcess::readyReadStandardError, this, &HelperHost::readDiagnostics);
-    connect(&m_process, &QProcess::finished, this, [this] { fail(); });
+    // QProcess signals these from inside its own notifiers; queued, lost's handlers may delete this host.
+    connect(&m_process, &QProcess::finished, this, [this] { fail(); }, Qt::QueuedConnection);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart || e == QProcess::Crashed)
             fail();
-    });
+    }, Qt::QueuedConnection);
 }
 
 HelperHost::~HelperHost()

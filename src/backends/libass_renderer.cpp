@@ -318,17 +318,24 @@ void count(application::RenderCost &cost, const ASS_Track &track, long long ms, 
 
 std::expected<OverlayFrame, RenderError> LibassRenderer::render(core::DocumentTime time, int width, int height)
 {
-    return draw(time, width, height, width, height);
+    return draw(time, width, height, width, height, {});
 }
 
 std::expected<OverlayFrame, RenderError> LibassRenderer::renderScaled(core::DocumentTime time, int width, int height,
                                                                       int videoWidth, int videoHeight)
 {
-    return draw(time, width, height, videoWidth, videoHeight);
+    return draw(time, width, height, videoWidth, videoHeight, {});
+}
+
+std::expected<OverlayFrame, RenderError> LibassRenderer::renderWindow(core::DocumentTime time, int width, int height,
+                                                                      int videoWidth, int videoHeight,
+                                                                      PixelRect window)
+{
+    return draw(time, width, height, videoWidth, videoHeight, window);
 }
 
 std::expected<OverlayFrame, RenderError> LibassRenderer::draw(core::DocumentTime time, int width, int height,
-                                                              int videoWidth, int videoHeight)
+                                                              int videoWidth, int videoHeight, PixelRect window)
 {
     std::lock_guard lock(m_mutex);
     if (!m_engine || !m_engine->current())
@@ -352,13 +359,28 @@ std::expected<OverlayFrame, RenderError> LibassRenderer::draw(core::DocumentTime
     const long long ms = time.microseconds() / 1000; // libass times are milliseconds
     ASS_Image *images = ass_render_frame(e.renderer, e.current(), ms, &change);
 
-    const bool resized = m_buffers.setSize(width, height);
-    if (resized)
+    const int wx0 = std::clamp(window.x, 0, width), wy0 = std::clamp(window.y, 0, height);
+    const int wx1 = std::clamp(window.x + window.width, wx0, width);
+    const int wy1 = std::clamp(window.y + window.height, wy0, height);
+    const bool part = wx1 > wx0 && wy1 > wy0 && (wx1 - wx0 < width || wy1 - wy0 < height);
+    const PixelRect drawn = part ? PixelRect{wx0, wy0, wx1 - wx0, wy1 - wy0} : PixelRect{0, 0, width, height};
+    const bool moved = drawn.x != m_window.x || drawn.y != m_window.y;
+    const bool resized = m_buffers.setSize(drawn.width, drawn.height) || moved;
+    m_window = drawn;
+    if (resized) {
         m_bounds = {};
+        m_redraw = true;
+    }
     OverlayFrame frame;
-    frame.width = width;
-    frame.height = height;
-    frame.stride = width * 4;
+    frame.width = drawn.width;
+    frame.height = drawn.height;
+    frame.stride = drawn.width * 4;
+    if (part) {
+        frame.x = drawn.x;
+        frame.y = drawn.y;
+        frame.wholeWidth = width;
+        frame.wholeHeight = height;
+    }
     frame.generation = m_generation;
     if (m_countCost) {
         const auto started = std::chrono::steady_clock::now();
@@ -381,14 +403,15 @@ std::expected<OverlayFrame, RenderError> LibassRenderer::draw(core::DocumentTime
     for (ASS_Image *img = images; img; img = img->next) {
         if ((img->color & 0xff) == 0xff)
             continue; // fully transparent
-        const int x0 = std::max(0, img->dst_x), y0 = std::max(0, img->dst_y);
-        const int x1 = std::min(width, img->dst_x + img->w), y1 = std::min(height, img->dst_y + img->h);
+        const int x0 = std::max(drawn.x, img->dst_x), y0 = std::max(drawn.y, img->dst_y);
+        const int x1 = std::min(drawn.x + drawn.width, img->dst_x + img->w);
+        const int y1 = std::min(drawn.y + drawn.height, img->dst_y + img->h);
         if (x0 >= x1 || y0 >= y1)
             continue;
-        blendAssBitmap(pixels + y0 * stride + x0 * 4, stride,
+        blendAssBitmap(pixels + (y0 - drawn.y) * stride + (x0 - drawn.x) * 4, stride,
                        img->bitmap + static_cast<std::ptrdiff_t>(y0 - img->dst_y) * img->stride + (x0 - img->dst_x),
                        img->stride, x1 - x0, y1 - y0, img->color);
-        const PixelRect box{x0, y0, x1 - x0, y1 - y0};
+        const PixelRect box{x0 - drawn.x, y0 - drawn.y, x1 - x0, y1 - y0};
         buffer.drawn.add(box);
         bounds = unite(bounds, box);
     }
@@ -397,7 +420,7 @@ std::expected<OverlayFrame, RenderError> LibassRenderer::draw(core::DocumentTime
     if (!frame.empty)
         frame.bounds = bounds;
     if (resized) {
-        frame.changed.push_back({0, 0, width, height});
+        frame.changed.push_back({0, 0, drawn.width, drawn.height});
     } else {
         if (!emptyRect(m_bounds))
             frame.changed.push_back(m_bounds);

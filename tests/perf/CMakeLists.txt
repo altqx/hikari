@@ -12,14 +12,40 @@ add_test(NAME perf.ui
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.ui PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(hikari_subtitle_perf subtitle_perf.cpp)
-target_link_libraries(hikari_subtitle_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
-target_compile_definitions(hikari_subtitle_perf PRIVATE
+add_library(hikari_perf_heavy_script STATIC heavy_script.cpp)
+target_link_libraries(hikari_perf_heavy_script PUBLIC Qt6::Core)
+target_compile_features(hikari_perf_heavy_script PUBLIC cxx_std_23)
+target_compile_definitions(hikari_perf_heavy_script PRIVATE
     HIKARI_TEST_FONT="${HIKARI_QT_PREFIX}/../../Examples/Qt-${HIKARI_QT_VERSION}/quickcontrols/wearable/WearableStyle/fonts/TitilliumWeb-Regular.ttf")
+
+add_executable(hikari_subtitle_perf subtitle_perf.cpp)
+target_link_libraries(hikari_subtitle_perf PRIVATE hikari_perf_harness hikari_perf_heavy_script hikari_backends Qt6::Core)
 add_test(NAME perf.subtitles
     COMMAND hikari_subtitle_perf "${CMAKE_BINARY_DIR}/perf-report-subtitles.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.subtitles PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_seek_perf seek_perf.cpp)
+target_link_libraries(hikari_seek_perf PRIVATE hikari_perf_harness hikari_perf_heavy_script hikari_backends
+    hikari_application Qt6::Core)
+target_compile_definitions(hikari_seek_perf PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
+add_dependencies(hikari_seek_perf hikari_media_helper hikari_media_fixtures)
+add_test(NAME perf.seek
+    COMMAND hikari_seek_perf "${CMAKE_BINARY_DIR}/perf-report-seek.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json"
+            "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
+set_tests_properties(perf.seek PROPERTIES LABELS perf TIMEOUT 3600 RUN_SERIAL TRUE)
+
+add_executable(hikari_overlay_zoom_perf overlay_zoom_perf.cpp)
+target_link_libraries(hikari_overlay_zoom_perf PRIVATE hikari_perf_harness hikari_perf_heavy_script hikari_backends
+    hikari_application Qt6::Core)
+target_compile_definitions(hikari_overlay_zoom_perf PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
+add_dependencies(hikari_overlay_zoom_perf hikari_media_helper hikari_media_fixtures)
+add_test(NAME perf.overlay_zoom
+    COMMAND hikari_overlay_zoom_perf "${CMAKE_BINARY_DIR}/perf-report-overlay-zoom.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json"
+            "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
+set_tests_properties(perf.overlay_zoom PROPERTIES LABELS perf TIMEOUT 3600 RUN_SERIAL TRUE)
 
 add_executable(hikari_video_perf video_perf.cpp)
 target_link_libraries(hikari_video_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)

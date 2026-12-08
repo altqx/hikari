@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <thread>
 
 #include "hikari/backends/media_protocol.h"
 
@@ -15,6 +16,11 @@ namespace hikari::backends {
 
 using application::SourceError;
 using namespace helper;
+
+int defaultDecodeThreads()
+{
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 2);
+}
 
 namespace {
 
@@ -166,7 +172,7 @@ std::uint64_t FfmsIndexedSource::openIndexed(const std::string &path, const appl
         }
         auto request = m_host->request(generation,
             Writer().u8(static_cast<std::uint8_t>(media::Command::Open)).str(path).i32(index.audioTrack)
-                .str(index.indexFile).str(handoffFile).take(),
+                .str(index.indexFile).str(handoffFile).i32(m_decodeThreads.seek).i32(m_decodeThreads.batch).take(),
             [this, generation, handoffFile, progress, done](std::expected<Event, HostError> e) {
                 const auto unused = [&] {
                     if (handoffFile.empty())

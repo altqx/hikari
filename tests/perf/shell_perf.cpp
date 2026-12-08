@@ -2,6 +2,7 @@
 #include "perf_harness.h"
 
 #include "docking.h"
+#include "freed_memory.h"
 #include "line_editor_controller.h"
 #include "line_grid.h"
 #include "theme.h"
@@ -18,10 +19,15 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QThreadPool>
 #include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 #include <qpa/qwindowsysteminterface.h>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +37,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <set>
 #include <stdexcept>
@@ -602,6 +609,30 @@ perf::BenchmarkResult memoryCycle(Shell &shell, const Options &options)
     constexpr int kPriming = 5;
     const QString script = writeScript(options, "mixed-50000", 50'000, perf::ScriptKind::Mixed);
     std::vector<double> pss;
+    std::vector<double> trimMs;
+    std::mutex trimMsLock;
+    ui::freed_memory::setReturn([&trimMs, &trimMsLock] {
+        QElapsedTimer took;
+        took.start();
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
+        const std::scoped_lock lock(trimMsLock);
+        trimMs.push_back(double(took.nsecsElapsed()) / 1e6);
+    });
+    QElapsedTimer clock;
+    clock.start();
+    qint64 lastTick = 0;
+    double worstGapMs = 0;
+    QTimer ticker;
+    ticker.setTimerType(Qt::PreciseTimer);
+    ticker.setInterval(1);
+    QObject::connect(&ticker, &QTimer::timeout, [&] {
+        const qint64 now = clock.nsecsElapsed();
+        worstGapMs = std::max(worstGapMs, double(now - lastTick) / 1e6);
+        lastTick = now;
+    });
+    std::vector<double> settleGapMs;
     for (int cycle = 0; cycle < kPriming + options.memoryCycles; ++cycle) {
         if (!shell.application->openFile(script))
             throw std::runtime_error("memory cycle: open failed");
@@ -618,12 +649,31 @@ perf::BenchmarkResult memoryCycle(Shell &shell, const Options &options)
         shell.application->editor().commit();
         shell.nextFrameNs();
         shell.application->closeEditingTarget();
+        lastTick = clock.nsecsElapsed();
+        worstGapMs = 0;
+        ticker.start();
         shell.settle(5'000);
+        ticker.stop();
+        settleGapMs.push_back(worstGapMs);
         const auto memory = backends::processMemory(backends::currentProcessId());
         if (cycle >= kPriming - 1)
             pss.push_back(double(memory.privateBytes) / 1048576.0);
     }
+    QThreadPool::globalInstance()->waitForDone();
+    ui::freed_memory::setReturn({});
     perf::BenchmarkResult result{"app.memory_cycle.G_V", std::chrono::milliseconds(0), {}, 0, {}};
+    result.observations["peakResidentMiB"] =
+        double(backends::processMemory(backends::currentProcessId()).peakResidentBytes) / 1048576.0;
+    result.observations["arenas"] = ui::freed_memory::arenas();
+    result.observations["trims"] = double(trimMs.size());
+    if (!trimMs.empty()) {
+        std::ranges::sort(trimMs);
+        result.observations["trimMsP50"] = perf::nearestRank(trimMs, 50);
+        result.observations["trimMsMax"] = trimMs.back();
+    }
+    std::ranges::sort(settleGapMs);
+    result.observations["settleGuiGapMsP50"] = perf::nearestRank(settleGapMs, 50);
+    result.observations["settleGuiGapMsMax"] = settleGapMs.back();
     result.observations["cycles"] = options.memoryCycles;
     result.observations["privateMiBAfterPriming"] = pss.front();
     result.observations["privateMiBFinal"] = pss.back();

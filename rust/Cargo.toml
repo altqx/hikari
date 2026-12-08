@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 cxx = "=1.0.205"
 cxx-build = "=1.0.205"
+memchr = "=2.8.4"
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-document-bridge = { path = "bridges/document" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
