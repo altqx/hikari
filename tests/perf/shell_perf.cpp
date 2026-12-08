@@ -392,8 +392,8 @@ std::int64_t pointKey(QPointF p)
     return (std::int64_t(std::llround(p.x() * 1024)) << 32) ^ std::int64_t(std::llround(p.y() * 1024));
 }
 
-// Press on the handle, a 150 px circle that starts and ends there for 2 s, release. Events come from another thread
-// through the asynchronous window-system queue, as a device's do, so they back up while the GUI thread is busy.
+// Press on the handle, one 150 px circle that starts and ends there over durationMs, release. Events come from another
+// thread through the asynchronous window-system queue, as a device's do, so they back up while the GUI thread is busy.
 DragRun injectDrag(Shell &shell, QPointF handle, int hz, int durationMs)
 {
     constexpr double kRadius = 150;

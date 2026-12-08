@@ -102,8 +102,8 @@ snapshot() {
           busiest: $top}'
 }
 
-sampler() { # <file>
-    while true; do snapshot >>"$1"; sleep 1; done
+sampler() { # <file> <stop file>
+    until [[ -e "$2" ]]; do snapshot >>"$1"; sleep 1; done
 }
 
 run_workload() { # <name> <binary> [env... --] [arguments...]
@@ -113,11 +113,12 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     [[ $# -gt 0 ]] && shift
     args=("$@")
     wanted "$name" || return 0
-    local samples="$OUT/raw/$name-samples.jsonl" pid spid started ended code
+    local samples="$OUT/raw/$name-samples.jsonl" stop="$OUT/raw/$name.sampler-stop" pid spid started ended code
     : >"$samples"
     echo "== $name ($(date +%T)), load $(cut -d' ' -f1-3 /proc/loadavg)"
     snapshot >"$OUT/raw/$name-before.json"
-    sampler "$samples" &
+    rm -f "$stop"
+    sampler "$samples" "$stop" &
     spid=$!
     started="$(date --iso-8601=ns)"
     env "${env[@]}" "$bin" "$OUT/raw/$name-report.json" "$REFERENCE_HOSTS" "${args[@]}" >"$OUT/raw/$name.stdout" 2>"$OUT/raw/$name.stderr" &
@@ -126,8 +127,9 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     wait "$pid"
     code=$?
     ended="$(date --iso-8601=ns)"
-    kill "$spid" 2>/dev/null
-    wait "$spid" 2>/dev/null
+    touch "$stop"
+    wait "$spid"
+    rm -f "$stop"
     snapshot >"$OUT/raw/$name-after.json"
     jq -n --arg name "$name" --arg bin "$bin" --arg sha "$(sha256sum "$bin" | cut -d' ' -f1)" \
         --arg built "$(date -r "$bin" --iso-8601=seconds)" --arg started "$started" --arg ended "$ended" \
