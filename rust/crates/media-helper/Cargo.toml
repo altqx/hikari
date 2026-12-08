@@ -1,0 +1,16 @@
+[package]
+name = "hikari-media-helper"
+description = "The media helper's commands over a MediaBackend: sources, FrameBatch, PCM sessions and index files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-helper-endpoint.workspace = true
+hikari-helper-framing.workspace = true
+hikari-media-protocol.workspace = true
+
+[lints]
+workspace = true

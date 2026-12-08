@@ -18,11 +18,13 @@ hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-document-bridge = { path = "bridges/document" }
 hikari-ffms2-bridge = { path = "bridges/ffms2" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
+hikari-helper-endpoint = { path = "crates/helper-endpoint" }
 hikari-helper-framing = { path = "crates/helper-framing" }
 hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
 hikari-helper-messages = { path = "crates/helper-messages" }
 hikari-helper-messages-bridge = { path = "bridges/helper-messages" }
 hikari-keyframes = { path = "crates/keyframes" }
+hikari-media-protocol = { path = "crates/media-protocol" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
 hikari-subtitle = { path = "crates/subtitle" }
 hikari-ass = { path = "crates/ass" }
