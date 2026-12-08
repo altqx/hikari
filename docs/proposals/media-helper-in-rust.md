@@ -145,12 +145,13 @@ Each step is one PR, fail-first where it fixes behaviour, with the three helper 
    - It touches the plugin and Lua helpers too, so `modules.helper-libraries` runs on all three.
 2. **Goldens and the recorder.** Record the C++ helper's goldens on main after #1756 and #1757. No Rust helper code yet. The recorder is a Rust test client on `hikari-media-protocol`, so the protocol crate lands here with its request fuzz target.
 3. **The C layer and the FFMS2 bridge.** `media_c.{c,h}` with their layout asserts, `hikari-ffms2-bridge` with its owner types, and `ffms2_bridge_tests` in CTest on the fixtures. The C++ helper doesn't change.
+   - Linux only. `hikari_app_rs` gets the bridge through its `ffms2-bridge` cargo feature, which CMake turns on only where it builds `hikari_media_c`. Windows builds don't contain the crate at all (coordinator, 2026-12-08).
 4. **The helper in Rust.**
    - `hikari-helper-endpoint`, with the conformance script running against both endpoints.
    - `hikari-media-helper`, with its nextest suite on the fake backend, and `shrink_frame` with its golden.
    - `MediaBackend` for FFMS2 in the bridge.
    - Built and tested against the goldens, not yet shipped.
-5. **The switch.** `hikari-media-helper` becomes `main.cpp` plus Rust; the C++ becomes `hikari-media-helper-legacy`; `media_helper_oracle_tests` runs both. Linux and Windows suites, sizes on both, and perf.seek and perf.video against step 4's numbers. This is the step that needs a VM window.
+5. **The switch.** `hikari-media-helper` becomes `main.cpp` plus Rust; the C++ becomes `hikari-media-helper-legacy`; `media_helper_oracle_tests` runs both. The `ffms2-bridge` feature and `hikari_media_c` come on for MSVC. Linux and Windows suites, sizes on both, and perf.seek and perf.video against step 4's numbers. This is the step that needs a VM window.
 6. **After one beta with zero differences,** delete the legacy helper and `legacy_helper_messages`. The goldens stay.
 
 #1691 and #1693 (Q1082) were fixed in the Rust framing by #1753, so no step carries them.
