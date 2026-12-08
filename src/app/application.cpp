@@ -78,6 +78,7 @@
 #include <cstring>
 #include <QCollator>
 #include <QGuiApplication>
+#include <QScopedValueRollback>
 #include <QScreen>
 #include <QLocale>
 #include <QCryptographicHash>
@@ -5710,7 +5711,10 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                 m_spellingWaitsForPlugins = true;
             } else if (status != application::SpellChecker::Status::Ready) {
                 slot->failed = true;
-                const bool switchOff = !views(shellWindow).settings->overridden("editor.dictionaryLanguage");
+                if (!views(shellWindow).settings->overridden("editor.dictionaryLanguage")) {
+                    const QScopedValueRollback failing(m_spellCheckerFailing, true);
+                    m_settings->set("editor.spellchecker", false);
+                }
                 const bool noDictionary = status == application::SpellChecker::Status::NoDictionary;
                 const QString message =
                     status == application::SpellChecker::Status::NoDictionary
@@ -5718,13 +5722,11 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                                                       "No dictionary files were found in the “%1” folder. Spell checking will be disabled.")
                               .arg(QDir::toNativeSeparators(QFileInfo(m_dictionaryDir).absoluteFilePath()))
                         : QCoreApplication::translate("HikariSub.Spelling", "Failed to initialise the spellchecker.");
-                QMetaObject::invokeMethod(this, [this, message, noDictionary, switchOff] {
-                    if (switchOff)
-                        m_settings->set("editor.spellchecker", false);
+                QMetaObject::invokeMethod(this, [this, message, noDictionary] {
                     m_log->log(QString(message).replace(QLatin1Char('\n'), QLatin1Char(' ')),
                                noDictionary ? ui::LogController::Warning : ui::LogController::Error,
                                QCoreApplication::translate("HikariSub.Spelling", "Spellchecker"));
-                    emit spellingChanged();
+                    spellingRefresh();
                 }, Qt::QueuedConnection);
             }
         }
@@ -7932,9 +7934,10 @@ void Application::settingChanged(const QString &id)
         applyGrammarSettings();
     if (id == QLatin1String("editor.dictionaryLanguage"))
         restartSpellChecker();
-    if (id == QLatin1String("editor.spellchecker") || id == QLatin1String("editor.dictionaryLanguage"))
-        spellingRefresh();
-    else if (id == QLatin1String("editor.suggestionsOnDoubleClick"))
+    if (id == QLatin1String("editor.spellchecker") || id == QLatin1String("editor.dictionaryLanguage")) {
+        if (!m_spellCheckerFailing)
+            spellingRefresh();
+    } else if (id == QLatin1String("editor.suggestionsOnDoubleClick"))
         emit spellingChanged();
     if (id == QLatin1String("trust.folders") && m_projects)
         for (const int window : sessionWindows())

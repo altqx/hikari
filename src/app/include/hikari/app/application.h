@@ -1568,6 +1568,8 @@ private:
     void settingChanged(const QString &id);
     QStringList m_dictionaryDirs;
     bool m_resettingSettings = false;
+    // MUST KILL: a failed spell checker start turns Check spelling off at once but refreshes the views only from its queued call
+    bool m_spellCheckerFailing = false;
     bool m_selectLinesOpened = false;
     application::OptionsLists m_optionsLists;
     std::unique_ptr<AutomationShell> m_automation;
