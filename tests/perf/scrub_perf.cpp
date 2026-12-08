@@ -72,7 +72,11 @@ void notice(ui::LogController &log, int i)
 
 double usedMiB()
 {
+#if defined(__GLIBC__)
     return static_cast<double>(mallinfo2().uordblks) / 1048576.0;
+#else
+    return -1;
+#endif
 }
 
 }
