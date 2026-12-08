@@ -1,0 +1,16 @@
+app.open.1k: 0 failed
+  openFile -> grid_painted: p50 77.0092 ms, p95 172.043 ms, max 1348.38 ms (20 samples)
+  openFile -> grid_frame_swapped: p50 78.2873 ms, p95 174.567 ms, max 1350.07 ms (20 samples)
+app.open.10k: 0 failed
+  openFile -> grid_painted: p50 186.23 ms, p95 212.903 ms, max 218.325 ms (20 samples)
+  openFile -> grid_frame_swapped: p50 187.382 ms, p95 214.086 ms, max 219.683 ms (20 samples)
+app.open.50k: 0 failed
+  openFile -> grid_painted: p50 454.366 ms, p95 571.882 ms, max 576.732 ms (20 samples)
+  openFile -> grid_frame_swapped: p50 455.663 ms, p95 573.132 ms, max 578.025 ms (20 samples)
+app.open.200k: 0 failed
+  openFile -> grid_painted: p50 1286.92 ms, p95 1789.17 ms, max 2218.36 ms (20 samples)
+  openFile -> grid_frame_swapped: p50 1288.22 ms, p95 1790.71 ms, max 2219.82 ms (20 samples)
+app.editor.keystroke.50k: p95 per run (us): 35789.8 34425.3 34661.5 34775.7 37466.9  spread 8.83521%
+app.live_edit.keystroke.20k: p95 per run (us): 86610.8 87960.8 87454.1 86360.5 87349.4  spread 1.85309%
+app.memory_cycle.G_V:  cycles 30  finalGrowthMiB 0.710938  fittedMiBPerCycleLast10 0.0309482  privateMiBAfterPriming 952.365  privateMiBFinal 953.076
+uncalibrated host: observations only

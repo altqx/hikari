@@ -25,6 +25,18 @@ The harness reports `calibrated: true` only for a fingerprint listed in `tests/p
 
 The binaries were copied from the shared build tree, with their hashes in `raw/*-run.json`. `hikari_core_perf` was built at 11:51 and `hikari_ui_perf` at 12:10. Their measured sources (`tests/perf`, `tests/support/perf`, ASS load, frame timeline, Grid model and paint) are identical at `c8db96c4`. A clean run needs the host idle, with no builds, no Winix VM and no other agents.
 
+## 2026-12-08 beta.7 baseline (sapphire)
+
+[Summary](observations/2026-12-08/summary.md). This is the beta.7 "before" for the PERF cards ([#1675](https://github.com/altqx/hikari/issues/1675)). It's one run, `beta7-sapphire`, taken in a quiet window with every pack's builds and tests held.
+
+- **Build:** main `a0950612e` (Qt 6.12.1 SDK, vcpkg tree `26c30d9d3`, GCC 16.2.1, Release). The perf harness adds two commits on top: the summary changes and `--quit-samples`. `hikarisub` is main's.
+- **Setup:** offscreen (`QT_QPA_PLATFORM=offscreen` under vx11), in a capped unit (4 GiB), with the governors at `performance` and no pinning.
+- **Contaminated:** every workload. The start gate passed at a 1-minute load average of 1.40, with no builds, VM or shader replay running. But the agents' own CPU kept the average at 1.7–2.5, and other processes peaked at 127–348 % of a core (opencode, claude, t3, Discord). The numbers are observations, not budget results.
+- **Startup is warm:** the host had been up for 22 hours, so the page cache was warm. `app.startup.cold` needs the page cache dropped (`--drop-caches`, root) and was not measured. Only `app.startup.warm` and `app.startup.new_user_folder` are here.
+- **`app.quit.unreachable_runtime`:** 0 of 3 starts hung. [#1758](https://github.com/altqx/hikari/pull/1758) fixed [#1717](https://github.com/altqx/hikari/issues/1717) before this build, while a 12-05 build hung in 20 of 20 starts ([evidence](https://github.com/altqx/hikari/issues/1717#issuecomment-7506840419)). The check stays as a regression guard; it is not a "before" number. Observation runs pass `--quit-samples 3`, because the check reports a count, not a distribution.
+- **Observation-only workloads:** `core.edit_session.history.*` and `app.memory_cycle.G_V` report only their readings (heap or resident MiB after N commits; growth and slope). The summary lists them under "One-shot readings", not as latency rows.
+- **Not run:** `perf.video` and `perf.keyframes`, which their pack measures in its own slice. The ruby (Windows) baseline gets its own lease.
+
 ## Rules the scripts apply
 
 - Repetitions follow the contract: five runs, at least 1,000 timed operations, 10 s warmup for W, and nearest-rank p95/p99/max per run, never pooled. The harness enforces the minimums.

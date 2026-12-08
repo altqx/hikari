@@ -134,6 +134,10 @@ def contention(run_dir, name, pid):
     }
 
 
+def mib(distribution):
+    return f"{distribution['p50']:.1f}" if distribution["samples"] else "—"
+
+
 def verdict(bench, spec, calibrated, contaminated):
     if spec.get("row") is None:
         return "diagnostic", "no budget row"
@@ -273,14 +277,15 @@ def main():
     w("")
     w("| Run | Workload | Per-run p95 (ms) | Per-run p99 (ms) | Per-run max (ms) | Spread | Load 1-min (start / max) | Other CPU (median / peak) | Contention | Verdict |")
     w("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    for r in runs:
+    timed = [r for r in runs if r["runs"]]
+    for r in timed:
         c = r["contention"]
         w(f"| {r['run']} | `{r['workload']}` | {' / '.join(f'{x['p95Ms']:.3f}' for x in r['runs'])} | "
           f"{' / '.join(f'{x['p99Ms']:.3f}' for x in r['runs'])} | {' / '.join(f'{x['maxMs']:.3f}' for x in r['runs'])} | "
           f"{r['p95SpreadPercent']}% | {c['load1Start']} / {c['load1Max']} | {c['otherCpuMedian']}% / {c['otherCpuPeak']}% | "
           f"{'**contaminated**' if c['contaminated'] else 'clean'} | {r['verdict']} ({r['label']}) |")
     w("")
-    for r in runs:
+    for r in timed:
         c = r["contention"]
         if c["contaminated"]:
             w(f"- {r['run']} `{r['workload']}`: contaminated by {'; '.join(c['reasons'])}. Busiest others: "
@@ -289,7 +294,7 @@ def main():
     if fresh:
         w("## Sampled workloads")
         w("")
-        w("Each workload takes 20 samples (contract C/W rule) and reports nearest-rank p50 / p95 / max over them. "
+        w("Each workload takes 20 samples (contract C/W rule; a check that only counts failures may take fewer) and reports nearest-rank p50 / p95 / max over them. "
           "`fresh` starts the app once per sample; `in-process` repeats the action inside one running app (W). "
           "Memory is read inside the app at the event named.")
         w("")
@@ -302,8 +307,8 @@ def main():
                 w(f"| {f['run'] if first else ''} | {'`' + f['workload'] + '`' if first else ''} | "
                   f"{f['process'] if first else ''} | "
                   f"{span['from']} → {span['to']} | {d['p50']:.1f} / {d['p95']:.1f} / {d['max']:.1f} | {d['samples']} | "
-                  f"{f['failures'] if first else ''} | {f'{f['peakResidentMiB']['p50']:.1f}' if first else ''} | "
-                  f"{f'{f['privateMiB']['p50']:.1f}' if first else ''} | "
+                  f"{f['failures'] if first else ''} | {mib(f['peakResidentMiB']) if first else ''} | "
+                  f"{mib(f['privateMiB']) if first else ''} | "
                   f"{('**contaminated**' if f['contention']['contaminated'] else 'clean') if first else ''} | "
                   f"{f['verdict'] if first else ''} |")
         w("")
@@ -316,7 +321,7 @@ def main():
         w("## One-shot readings")
         w("")
         for r in observed:
-            w(f"- `{r['workload']}` ({r['run']}): "
+            w(f"- `{r['workload']}` ({r['run']}{', contaminated' if r['contention']['contaminated'] else ''}): "
               + ", ".join(f"{k} {v:,.1f}" if isinstance(v, float) else f"{k} {v}" for k, v in r["observations"].items())
               + ".")
         w("")
