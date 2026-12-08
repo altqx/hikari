@@ -1,0 +1,1 @@
+{"at":"2026-12-08T12:07:44,579263777+07:00","load1":1.73,"load5":3.89,"load15":5.60,"cpuPressureSome10":0.00,"cpuTempC":51.0,"busiest":[{"pid":14411,"cpu":28.7,"command":"t3"},{"pid":572,"cpu":7.9,"command":"btrfs-transaction"},{"pid":14303,"cpu":5.0,"command":"t3code"}]}

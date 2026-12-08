@@ -13,8 +13,6 @@ namespace {
 
 namespace bridge = ::hikari::rust::framing;
 
-constexpr std::size_t kHeader = 4 + 4 + 2 + 2 + 8 + 8 + 8;
-
 bridge::FrameHeader headerOf(const Frame &f)
 {
     return {static_cast<std::uint16_t>(f.kind), f.code, f.session, f.run, f.request};
@@ -36,15 +34,23 @@ template <typename T> T get(const std::byte *p)
 
 }
 
+std::optional<std::array<std::byte, kHeaderSize>> encodeHeader(const Frame &f)
+{
+    std::array<std::byte, kHeaderSize> header{};
+    const ::rust::Slice<std::uint8_t> out{reinterpret_cast<std::uint8_t *>(header.data()), header.size()};
+    if (!bridge::encode_header(headerOf(f), f.payload.size(), out))
+        return std::nullopt;
+    return header;
+}
+
 std::optional<std::vector<std::byte>> encode(const Frame &f)
 {
-    std::array<std::uint8_t, kHeader> header{};
-    if (!bridge::encode_header(headerOf(f), f.payload.size(), {header.data(), header.size()}))
+    const auto header = encodeHeader(f);
+    if (!header)
         return std::nullopt;
     std::vector<std::byte> out;
-    out.reserve(kHeader + f.payload.size());
-    const auto *h = reinterpret_cast<const std::byte *>(header.data());
-    out.insert(out.end(), h, h + header.size());
+    out.reserve(kHeaderSize + f.payload.size());
+    out.insert(out.end(), header->begin(), header->end());
     out.insert(out.end(), f.payload.begin(), f.payload.end());
     return out;
 }
@@ -157,19 +163,24 @@ double Reader::f64()
 {
     return std::bit_cast<double>(i64());
 }
-std::vector<std::byte> Reader::bytes()
+std::span<const std::byte> Reader::view()
 {
     const auto n = static_cast<std::uint32_t>(i32());
     if (!need(n))
         return {};
-    std::vector<std::byte> out(m_in.begin() + static_cast<std::ptrdiff_t>(m_pos),
-                               m_in.begin() + static_cast<std::ptrdiff_t>(m_pos + n));
+    const std::span<const std::byte> out(m_in.data() + m_pos, n);
     m_pos += n;
     return out;
 }
+std::vector<std::byte> Reader::bytes()
+{
+    const auto v = view();
+    return {v.begin(), v.end()};
+}
 std::string Reader::str()
 {
-    return textOf(bytes());
+    const auto v = view();
+    return std::string(reinterpret_cast<const char *>(v.data()), v.size());
 }
 
 std::vector<std::byte> bytesOf(const std::string &text)
