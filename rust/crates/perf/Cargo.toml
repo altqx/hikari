@@ -7,11 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# MUST KILL: the root .gitignore ignores every bin/ folder, so the binary lives outside src/bin.
-[[bin]]
-name = "hikari-perf-app"
-path = "src/perf_app.rs"
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
