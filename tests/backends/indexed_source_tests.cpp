@@ -247,6 +247,20 @@ TEST_F(Fixture, LongGopSeeksAreExact)
         EXPECT_EQ(barcode(*frame(i)), i) << i;
 }
 
+struct ThreadedDecoders : Fixture, ::testing::WithParamInterface<const char *> {};
+
+TEST_P(ThreadedDecoders, KeepFramesAndBatchesExact)
+{
+    source.setDecodeThreads({4, 4});
+    const auto t = open(GetParam());
+    ASSERT_TRUE(t);
+    const int count = static_cast<int>(t->pts.size());
+    expectExactFrames(count);
+    expectShrunkLikeFrames(0, count - 1, 1, 24, false);
+}
+
+INSTANTIATE_TEST_SUITE_P(Fixtures, ThreadedDecoders, ::testing::Values("cfr", "vfr", "bframes", "longgop"));
+
 TEST_F(Fixture, EndOfStreamAndNotOpen)
 {
     EXPECT_EQ(frame(0).error(), SourceError::NotOpen);

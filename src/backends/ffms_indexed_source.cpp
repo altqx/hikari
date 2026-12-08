@@ -166,7 +166,7 @@ std::uint64_t FfmsIndexedSource::openIndexed(const std::string &path, const appl
         }
         auto request = m_host->request(generation,
             Writer().u8(static_cast<std::uint8_t>(media::Command::Open)).str(path).i32(index.audioTrack)
-                .str(index.indexFile).str(handoffFile).take(),
+                .str(index.indexFile).str(handoffFile).i32(m_decodeThreads.seek).i32(m_decodeThreads.batch).take(),
             [this, generation, handoffFile, progress, done](std::expected<Event, HostError> e) {
                 const auto unused = [&] {
                     if (handoffFile.empty())
