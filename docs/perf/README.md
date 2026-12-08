@@ -56,6 +56,8 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 | `perf.shell` | `hikari_perf_shell` | the app's Application and Main.qml in one process, timed by existing signals (`LineGrid::painted`, `frameSwapped`): `app.open.{1k,10k,50k,200k}` (generated mixed scripts; open → Grid painted → frame swapped, 20 samples each), `app.editor.keystroke.50k` (one key into the edit box → the queued refresh → the next frame) and `app.live_edit.keystroke.20k` (karaoke with the `cfr.mkv` fixture; one character through `LineEditorController::textEdited`, as the edit box sends it, because the karaoke layout shows another editor), `app.memory_cycle.G_V` (5 priming + 30 cycles of open, video, 10 keys, commit, close, 5 s rest; PSS or private bytes per cycle, growth and the fitted slope of the last ten) |
 | `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`), `app.quit.unreachable_runtime` (Linux: an empty `XDG_RUNTIME_DIR`; its Failed column counts the starts that did not quit within 20 s, [#1717](https://github.com/altqx/hikari/issues/1717), and does not fail the test; `--quit-samples N` sets its count, 20 by default and 3 in `run-observations.sh`, because it reports a count, not a distribution) |
 
+`perf.app.rs` runs the same three workloads through the Rust runner, `hikari-perf-app` (`rust/crates/perf`, built with the tests). Both run side by side until a baseline shows the same numbers; then the C++ runner goes (Q1078).
+
 `perf.app` starts the real `hikarisub` 20 times per workload, the contract's C/W rule, through `perf::runFresh` (`tests/support/perf/fresh_run.h`). Each start gets its own user and cache folders, and a private `XDG_RUNTIME_DIR` that links everything in the real one except HikariSub's single-instance files, so a running HikariSub never takes the launch while Wayland, PipeWire and the session bus stay reachable. It runs offscreen unless `QT_QPA_PLATFORM` says otherwise; run it inside `vx11` for xcb.
 
 ### Trace probes
@@ -64,8 +66,9 @@ With `HIKARISUB_PERF_TRACE=<file>` set, the app appends one line per event, `<ev
 
 | Event | Where |
 | --- | --- |
-| `spawn` | written by the runner right before it starts the process |
-| `process_start` | first line of `main` |
+| `spawn` | written by the C++ runner right before it starts the process |
+| `spawn.wall` | written by the Rust runner right before it starts the process, in wall-clock ns; with `process_start`'s `wall=` it becomes `spawn` on the app's steady clock, which a Rust process can't read without `unsafe` |
+| `process_start` | first line of `main`, with `wall=<system-clock ns>` |
 | `qguiapp_ready` | the `QGuiApplication` exists |
 | `window_complete` | the main window finished incubating |
 | `first_frame` | the main window's first `frameSwapped` |
@@ -82,4 +85,4 @@ tools/perf/run-observations.sh --label run1 --diagnostics   # --only perf.core,p
 tools/perf/summarize-observations.py docs/perf/observations/<date> --host-inventory docs/perf/hosts/<hostname>.json
 ```
 
-Both scripts default to `out/build/ubuntu-x64-release`; pass `--build-dir` for another tree. Stop builds and other heavy work first, and keep the machine on AC power with the recorded power profile.
+Both scripts default to `out/build/ubuntu-x64-release`; pass `--build-dir` for another tree. Stop builds and other heavy work first, and keep the machine on AC power with the recorded power profile. `--wait-idle SECONDS` holds the run until load1 < 1.5 with no `fossilize_replay` running, and exits 3 if the host is still busy at the limit. The wait goes into `environment.txt` and the summary.

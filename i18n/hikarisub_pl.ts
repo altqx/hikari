@@ -17562,6 +17562,18 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
         <translation>Zabarwia linijki widoczne na bieżącej klatce wideo.</translation>
     </message>
     <message>
+        <source>Separated by semicolons. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>0 keeps them all. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>Style nowych plików</translation>
     </message>
@@ -17779,7 +17791,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Separated by semicolons.</source>
-        <translation>Rozdzielone średnikami.</translation>
+        <translation type="vanished">Rozdzielone średnikami.</translation>
     </message>
     <message>
         <source>View</source>
@@ -18136,7 +18148,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>0 keeps them all.</source>
-        <translation>0 zachowuje wszystkie.</translation>
+        <translation type="vanished">0 zachowuje wszystkie.</translation>
     </message>
     <message>
         <source>files</source>

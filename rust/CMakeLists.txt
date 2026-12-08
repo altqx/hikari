@@ -31,6 +31,8 @@ if(NOT BUILD_TESTING)
     return()
 endif()
 
+corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-perf FROZEN)
+
 set(HIKARI_RUST_TOOL_DOWNLOADS "${CMAKE_BINARY_DIR}/rust-tool-downloads" CACHE PATH
     "Folder the pinned cargo-nextest and cargo-deny are fetched into (seed it to configure offline)")
 hikari_fetch_rust_tools("${HIKARI_RUST_TOOL_DOWNLOADS}")

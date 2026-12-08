@@ -17401,6 +17401,18 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
         <translation>தற்போதைய வீடியோ சட்டகத்தில் தெரியும் வரிகளுக்கு வண்ணம் தீட்டுகிறது.</translation>
     </message>
     <message>
+        <source>Separated by semicolons. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>0 keeps them all. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>புதிய கோப்புகளுக்கான பாணிகள்</translation>
     </message>
@@ -17618,7 +17630,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Separated by semicolons.</source>
-        <translation>அரைப்புள்ளிகளால் பிரிக்கப்பட்டது.</translation>
+        <translation type="vanished">அரைப்புள்ளிகளால் பிரிக்கப்பட்டது.</translation>
     </message>
     <message>
         <source>View</source>
@@ -17974,7 +17986,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>0 keeps them all.</source>
-        <translation>0 என்றால் அனைத்தும் வைக்கப்படும்.</translation>
+        <translation type="vanished">0 என்றால் அனைத்தும் வைக்கப்படும்.</translation>
     </message>
     <message>
         <source>files</source>
