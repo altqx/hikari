@@ -35,6 +35,16 @@ add_test(NAME perf.keyframes
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.keyframes PROPERTIES LABELS perf TIMEOUT 900 RUN_SERIAL TRUE)
 
+add_executable(hikari_scrub_perf scrub_perf.cpp)
+target_link_libraries(hikari_scrub_perf PRIVATE hikari_perf_harness hikari_composition)
+foreach(mode keyed unkeyed)
+    add_test(NAME perf.scrub.${mode}
+        COMMAND hikari_scrub_perf "${CMAKE_BINARY_DIR}/perf-report-scrub-${mode}.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" ${mode})
+    set_tests_properties(perf.scrub.${mode} PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
+
 hikari_add_gtest(hikari_perf_harness_tests SOURCES harness_tests.cpp
     LIBRARIES hikari_perf_fresh LABELS control)
 
