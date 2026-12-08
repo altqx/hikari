@@ -17236,6 +17236,18 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
         <translation>แต้มสีบรรทัดที่แสดงในเฟรมวิดีโอปัจจุบัน</translation>
     </message>
     <message>
+        <source>Separated by semicolons. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>0 keeps them all. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>สไตล์สำหรับไฟล์ใหม่</translation>
     </message>
@@ -17453,7 +17465,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Separated by semicolons.</source>
-        <translation>คั่นด้วยเครื่องหมายอัฒภาค</translation>
+        <translation type="vanished">คั่นด้วยเครื่องหมายอัฒภาค</translation>
     </message>
     <message>
         <source>View</source>
@@ -17808,7 +17820,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>0 keeps them all.</source>
-        <translation>0 จะเก็บไว้ทั้งหมด</translation>
+        <translation type="vanished">0 จะเก็บไว้ทั้งหมด</translation>
     </message>
     <message>
         <source>files</source>
