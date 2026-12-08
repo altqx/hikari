@@ -884,6 +884,22 @@ private slots:
         QVERIFY2(!tail.contains(QStringLiteral("meet again")), qPrintable(tail));
     }
 
+    void anUnkeyedScrubberHoldsNoTextOnceTheNoticeIsWritten()
+    {
+        hikari::ui::SettingsStore settings;
+        Analytics analytics(settings, analyticsConfig(QUrl(QStringLiteral("http://127.0.0.1:9/batch/"))));
+        hikari::ui::LogController log;
+        CrashReports reports(settings, analytics, log, config());
+        const QString line = QString::fromUtf8("We'll meet again at the station");
+        QVERIFY(line.isDetached());
+        reports.setKnown([] { return QStringList{}; }, [&line] { return QStringList{line}; });
+        log.notice(hikari::ui::LogController::Info, QStringLiteral("We'll meet again at the station"),
+                   QStringLiteral("said: We'll meet again at the station"), QString());
+        QVERIFY(line.isDetached());
+        const QString tail = reports.logTail().join(u'\n');
+        QVERIFY2(!tail.contains(QStringLiteral("meet again")), qPrintable(tail));
+    }
+
     void aKeyedScrubberWritesWhatAnUnkeyedOneWrites()
     {
         hikari::ui::SettingsStore settings;
