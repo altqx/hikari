@@ -135,6 +135,12 @@ HIKARI_REQUIRE_MEDIA_GOLDENS=set:1;HIKARI_VCPKG_TREE=set:${vcpkg_tree}")
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust")
     set_tests_properties(rust.media-goldens PROPERTIES LABELS "rust;backends" RESOURCE_LOCK rust-test-target TIMEOUT 900
         ENVIRONMENT_MODIFICATION "${media_goldens_environment};HIKARI_MEDIA_HELPER=set:$<TARGET_FILE:hikari_media_helper>")
+    add_test(NAME rust.helper-conformance
+        COMMAND "${cargo_nextest}" nextest run --locked --offline -p hikari-media-protocol --test conformance --no-capture
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust")
+    set_tests_properties(rust.helper-conformance PROPERTIES LABELS "rust;backends" RESOURCE_LOCK rust-test-target
+        TIMEOUT 300
+        ENVIRONMENT_MODIFICATION "${media_goldens_environment};HIKARI_MEDIA_HELPER=set:$<TARGET_FILE:hikari_media_helper>")
 endif()
 if(HIKARI_FFMS2_BRIDGE)
     hikari_add_gtest(hikari_backends_ffms2_bridge_tests SOURCES ffms2_bridge_tests.cpp
@@ -150,6 +156,12 @@ if(HIKARI_FFMS2_BRIDGE)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust")
     set_tests_properties(rust.media-goldens.rust-helper PROPERTIES LABELS "rust;backends" RESOURCE_LOCK rust-test-target
         TIMEOUT 900 ENVIRONMENT_MODIFICATION
+        "${media_goldens_environment};HIKARI_MEDIA_HELPER=set:$<TARGET_FILE:hikari_rust_media_helper>")
+    add_test(NAME rust.helper-conformance.rust-helper
+        COMMAND "${cargo_nextest}" nextest run --locked --offline -p hikari-media-protocol --test conformance --no-capture
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust")
+    set_tests_properties(rust.helper-conformance.rust-helper PROPERTIES LABELS "rust;backends"
+        RESOURCE_LOCK rust-test-target TIMEOUT 300 ENVIRONMENT_MODIFICATION
         "${media_goldens_environment};HIKARI_MEDIA_HELPER=set:$<TARGET_FILE:hikari_rust_media_helper>")
 endif()
 hikari_add_gtest(hikari_backends_indexed_source_tests SOURCES indexed_source_tests.cpp
