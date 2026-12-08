@@ -2,6 +2,7 @@
 #include "perf_harness.h"
 
 #include "docking.h"
+#include "freed_memory.h"
 #include "line_editor_controller.h"
 #include "line_grid.h"
 #include "theme.h"
@@ -20,6 +21,11 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -28,6 +34,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
@@ -146,7 +153,7 @@ public:
 };
 
 struct Options {
-    std::string report, referenceHosts, work, video;
+    std::string report, referenceHosts, work, video, only;
     int memoryCycles = 30;
 };
 
@@ -262,6 +269,15 @@ perf::BenchmarkResult memoryCycle(Shell &shell, const Options &options)
     constexpr int kPriming = 5;
     const QString script = writeScript(options, "mixed-50000", 50'000, perf::ScriptKind::Mixed);
     std::vector<double> pss;
+    std::vector<double> trimMs;
+    ui::freed_memory::setReturn([&trimMs] {
+        QElapsedTimer took;
+        took.start();
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
+        trimMs.push_back(double(took.nsecsElapsed()) / 1e6);
+    });
     for (int cycle = 0; cycle < kPriming + options.memoryCycles; ++cycle) {
         if (!shell.application->openFile(script))
             throw std::runtime_error("memory cycle: open failed");
@@ -283,7 +299,17 @@ perf::BenchmarkResult memoryCycle(Shell &shell, const Options &options)
         if (cycle >= kPriming - 1)
             pss.push_back(double(memory.privateBytes) / 1048576.0);
     }
+    ui::freed_memory::setReturn({});
     perf::BenchmarkResult result{"app.memory_cycle.G_V", std::chrono::milliseconds(0), {}, 0, {}};
+    result.observations["peakResidentMiB"] =
+        double(backends::processMemory(backends::currentProcessId()).peakResidentBytes) / 1048576.0;
+    result.observations["arenas"] = ui::freed_memory::arenas();
+    result.observations["trims"] = double(trimMs.size());
+    if (!trimMs.empty()) {
+        std::ranges::sort(trimMs);
+        result.observations["trimMsP50"] = perf::nearestRank(trimMs, 50);
+        result.observations["trimMsMax"] = trimMs.back();
+    }
     result.observations["cycles"] = options.memoryCycles;
     result.observations["privateMiBAfterPriming"] = pss.front();
     result.observations["privateMiBFinal"] = pss.back();
@@ -333,12 +359,14 @@ int main(int argc, char **argv)
             options.video = next();
         else if (a == QLatin1String("--memory-cycles"))
             options.memoryCycles = std::stoi(next());
+        else if (a == QLatin1String("--only"))
+            options.only = next();
         else
             positional.push_back(a.toStdString());
     }
     if (positional.size() != 2 || options.work.empty()) {
         std::cerr << "usage: hikari_perf_shell <report.json> <reference-hosts.json> --work <dir> [--video <file>]"
-                     " [--memory-cycles N]\n";
+                     " [--memory-cycles N] [--only open|editor|live|memory]\n";
         return 2;
     }
     options.report = positional[0];
@@ -346,19 +374,20 @@ int main(int argc, char **argv)
     ui::theme::chooseControlsStyle();
     std::vector<perf::BenchmarkResult> benchmarks;
     std::vector<perf::FreshResult> sampled;
+    const auto wants = [&options](std::string_view part) { return options.only.empty() || options.only == part; };
     try {
-        {
+        if (wants("open")) {
             Shell shell(QString::fromStdString(options.work + "/open"));
             for (const int lines : {1'000, 10'000, 50'000, 200'000})
                 sampled.push_back(openBySize(shell, options, lines));
         }
-        {
+        if (wants("editor")) {
             Shell shell(QString::fromStdString(options.work + "/editor"));
             shell.application->openFile(writeScript(options, "mixed-50000", 50'000, perf::ScriptKind::Mixed));
             showMiddleLine(shell);
             benchmarks.push_back(keystrokes(shell, "app.editor.keystroke.50k", Typing::Keys));
         }
-        if (!options.video.empty()) {
+        if (wants("live") && !options.video.empty()) {
             Shell shell(QString::fromStdString(options.work + "/live"));
             shell.application->openFile(writeScript(options, "karaoke-20000", 20'000, perf::ScriptKind::Karaoke));
             shell.application->video().openVideo(QString::fromStdString(options.video));
@@ -367,7 +396,7 @@ int main(int argc, char **argv)
             showMiddleLine(shell);
             benchmarks.push_back(keystrokes(shell, "app.live_edit.keystroke.20k", Typing::Controller));
         }
-        {
+        if (wants("memory")) {
             Shell shell(QString::fromStdString(options.work + "/memory"));
             benchmarks.push_back(memoryCycle(shell, options));
         }
