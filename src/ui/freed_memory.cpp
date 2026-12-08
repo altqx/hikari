@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QLoggingCategory>
 #include <QPointer>
+#include <QThreadPool>
 #include <QTimer>
 
 #if defined(__GLIBC__)
@@ -80,7 +81,7 @@ void returnSoon()
         timer = new QTimer(QCoreApplication::instance());
         timer->setSingleShot(true);
         timer->setInterval(2000);
-        QObject::connect(timer, &QTimer::timeout, [] { giveBack()(); });
+        QObject::connect(timer, &QTimer::timeout, [] { QThreadPool::globalInstance()->start(giveBack()); });
     }
     timer->start();
 }
