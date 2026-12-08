@@ -7567,14 +7567,14 @@ int Application::openShellWindow(QQmlEngine &engine, std::function<void(QQuickWi
     m_shellWindows[id].engine = &engine;
     m_shellWindows[id].shown = std::move(shown);
     m_buildingShellWindows.push_back(id);
-    if (m_buildingShellWindows.size() == 1)
-        buildNextShellWindow();
+    buildNextShellWindow();
     return id;
 }
 
 void Application::buildNextShellWindow()
 {
-    if (m_buildingShellWindows.empty())
+    const auto incubating = [](const auto &shell) { return shell.second.incubation != nullptr; };
+    if (m_buildingShellWindows.empty() || std::ranges::any_of(m_shellWindows, incubating))
         return;
     const int id = m_buildingShellWindows.front();
     ShellWindow &shell = m_shellWindows.at(id);
@@ -7598,6 +7598,7 @@ void Application::shellWindowBuilt(int shellWindow)
 {
     ShellWindow &shell = m_shellWindows.at(shellWindow);
     shell.window = shell.incubation->takeWindow();
+    std::erase(m_buildingShellWindows, shellWindow);
     if (!m_projects->root(shellWindow).isEmpty())
         projectScriptsAndPluginsChanged();
     QMetaObject::invokeMethod(this, [this, shellWindow] { stopBuildingShellWindow(shellWindow); }, Qt::QueuedConnection);
@@ -7624,10 +7625,8 @@ void Application::stopBuildingShellWindow(int shellWindow)
 {
     if (const auto found = m_shellWindows.find(shellWindow); found != m_shellWindows.end())
         found->second.incubation.reset();
-    const bool wasNext = !m_buildingShellWindows.empty() && m_buildingShellWindows.front() == shellWindow;
     std::erase(m_buildingShellWindows, shellWindow);
-    if (wasNext)
-        buildNextShellWindow();
+    buildNextShellWindow();
 }
 
 void Application::closeShellWindowDocuments(int shellWindow)
