@@ -138,6 +138,45 @@ mod tests {
     }
 
     #[test]
+    fn a_line_ends_at_its_newline_wherever_it_falls() {
+        for pad in 0..24 {
+            for end in [&b"\n"[..], b"\r\n"] {
+                for final_newline in [false, true] {
+                    let mut stats = b"#options: x".to_vec();
+                    let mut numbers = b"# keyframe format v1".to_vec();
+                    stats.extend_from_slice(end);
+                    numbers.extend_from_slice(end);
+                    let mut expected_stats = Vec::new();
+                    let mut expected_numbers = Vec::new();
+                    for frame in 0..20 {
+                        let width = (pad + frame) % 24;
+                        let kind = if frame % 7 == 0 { 'I' } else { 'p' };
+                        stats.extend(std::iter::repeat_n(b'a', width));
+                        stats.extend_from_slice(format!(" type:{kind}").as_bytes());
+                        numbers.extend(std::iter::repeat_n(b' ', width));
+                        numbers.extend_from_slice(format!("{frame}").as_bytes());
+                        if frame < 19 || final_newline {
+                            stats.extend_from_slice(end);
+                            numbers.extend_from_slice(end);
+                        }
+                        if frame % 5 == 4 && frame < 19 {
+                            stats.extend_from_slice(end);
+                            numbers.extend_from_slice(end);
+                        }
+                        let frame = i32::try_from(frame).unwrap();
+                        if kind == 'I' {
+                            expected_stats.push(frame);
+                        }
+                        expected_numbers.push(frame);
+                    }
+                    assert_eq!(parse(&stats), expected_stats, "stats, pad {pad}, end {end:?}");
+                    assert_eq!(parse(&numbers), expected_numbers, "numbers, pad {pad}, end {end:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn stats_count_i_p_and_b_frames_and_list_the_i_frames() {
         assert_eq!(parse(b"# XviD 2pass stat file\ni\np\nb\ni\n"), [0, 3]);
         assert_eq!(parse(b"#options: x\ntype:I\ntype:B\ntype:i\n"), [0, 2]);
