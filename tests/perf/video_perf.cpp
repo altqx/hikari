@@ -1,10 +1,16 @@
 #include "perf_harness.h"
 
+#include "hikari/backends/ffms_indexed_source.h"
 #include "hikari/backends/helper_protocol.h"
 #include "hikari/backends/process_metrics.h"
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
+
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
+#include <optional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -75,12 +81,43 @@ perf::BenchmarkResult batchBuffer()
     return result;
 }
 
+template <typename T> std::optional<T> await(const std::function<void(std::function<void(T)>)> &start)
+{
+    std::optional<T> result;
+    start([&](T r) { result = std::move(r); });
+    QElapsedTimer t;
+    t.start();
+    while (!result && t.elapsed() < 30'000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    return result;
+}
+
+// Frame steps through the media helper on the 1080p fixture: decode, the pipe, and every copy on both sides.
+perf::BenchmarkResult frameSteps(const std::string &fixture)
+{
+    backends::FfmsIndexedSource source{QStringLiteral(HIKARI_MEDIA_HELPER)};
+    using Opened = std::expected<application::SourceTimeline, application::SourceError>;
+    const auto opened = await<Opened>([&](auto done) { source.open(fixture, {}, std::move(done)); });
+    if (!opened || !*opened || (*opened)->width != 1920)
+        std::abort();
+    const int frames = static_cast<int>((*opened)->pts.size());
+    int next = 0;
+    using Read = std::expected<application::IndexedFrame, application::SourceError>;
+    return perf::run({"backends.media.frame_1080p_step", 5, 200, perf::kWarmWarmup, [&] {
+                          const auto f = await<Read>([&](auto done) { source.frame(next, std::move(done)); });
+                          if (!f || !*f || (*f)->bgra.size() != std::size_t{1920} * 1080 * 4)
+                              std::abort();
+                          next = (next + 1) % frames;
+                      }});
+}
+
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        std::cerr << "usage: hikari_video_perf <report.json> <reference-hosts.json>\n";
+    QCoreApplication app(argc, argv);
+    if (argc != 4) {
+        std::cerr << "usage: hikari_video_perf <report.json> <reference-hosts.json> <1080p-fixture.mkv>\n";
         return 2;
     }
     std::vector<perf::BenchmarkResult> results;
@@ -89,6 +126,7 @@ int main(int argc, char **argv)
     results.push_back(perf::run({"backends.helper_framing.frame_1080p_bgra", 5, 200, perf::kWarmWarmup,
                                  [&] { transfer(frame1080); }}));
     results.push_back(batchBuffer());
+    results.push_back(frameSteps(argv[3]));
 
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, argv[2]);

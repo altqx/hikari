@@ -1,5 +1,7 @@
 #include "grid_filter_controller.h"
 
+#include <QScopedValueRollback>
+
 namespace hikari::ui {
 
 GridFilterController::GridFilterController(QString settingsFile, QObject *parent)
@@ -7,12 +9,14 @@ GridFilterController::GridFilterController(QString settingsFile, QObject *parent
       m_settings(m_ownedSettings.get())
 {
     load();
+    follow();
 }
 
 GridFilterController::GridFilterController(SettingsStore &settings, QObject *parent)
     : QObject(parent), m_settings(&settings)
 {
     load();
+    follow();
 }
 
 void GridFilterController::reload()
@@ -23,10 +27,24 @@ void GridFilterController::reload()
 
 void GridFilterController::settingsReset()
 {
-    const bool ignore = m_ignore;
-    load();
-    m_ignore = ignore;
-    emit changed();
+    reload();
+}
+
+void GridFilterController::follow()
+{
+    connect(m_settings, &SettingsStore::changed, this, [this](const QString &id) {
+        static const QStringList kOwn{QStringLiteral("grid.filterBy"),        QStringLiteral("grid.filterStyles"),
+                                      QStringLiteral("grid.filterInverted"),  QStringLiteral("grid.addToFilter"),
+                                      QStringLiteral("grid.filterAfterLoad"), QStringLiteral("grid.ignoreFiltering")};
+        if (!m_storing && kOwn.contains(id))
+            reload();
+    });
+}
+
+void GridFilterController::store(const char *id, const QVariant &value)
+{
+    const QScopedValueRollback storing(m_storing, true);
+    m_settings->set(id, value);
 }
 
 void GridFilterController::load()
@@ -42,35 +60,35 @@ void GridFilterController::load()
 void GridFilterController::setInverted(bool on)
 {
     m_inverted = on;
-    m_settings->set("grid.filterInverted", m_inverted);
+    store("grid.filterInverted", m_inverted);
     emit changed();
 }
 
 void GridFilterController::setAddToFilter(bool on)
 {
     m_addToFilter = on;
-    m_settings->set("grid.addToFilter", m_addToFilter);
+    store("grid.addToFilter", m_addToFilter);
     emit changed();
 }
 
 void GridFilterController::setAfterLoad(bool on)
 {
     m_afterLoad = on;
-    m_settings->set("grid.filterAfterLoad", m_afterLoad);
+    store("grid.filterAfterLoad", m_afterLoad);
     emit changed();
 }
 
 void GridFilterController::setIgnoreInActions(bool on)
 {
     m_ignore = on;
-    m_settings->set("grid.ignoreFiltering", m_ignore);
+    store("grid.ignoreFiltering", m_ignore);
     emit changed();
 }
 
 void GridFilterController::setFilterBy(int bit, bool on)
 {
     m_filterBy = on ? (m_filterBy | bit) : (m_filterBy & ~bit);
-    m_settings->set("grid.filterBy", m_filterBy);
+    store("grid.filterBy", m_filterBy);
     emit changed();
 }
 
@@ -83,8 +101,8 @@ void GridFilterController::setStyle(const QString &name, bool on)
         m_filterBy &= ~1;
     else
         m_filterBy |= 1;
-    m_settings->set("grid.filterStyles", m_styles);
-    m_settings->set("grid.filterBy", m_filterBy);
+    store("grid.filterStyles", m_styles);
+    store("grid.filterBy", m_filterBy);
     emit changed();
 }
 

@@ -1,0 +1,62 @@
+use std::hint::black_box;
+
+use gungraun::prelude::*;
+use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
+use hikari_bench::{aegisub_keyframes, framed_stream, mixed_ass};
+use hikari_helper_framing::Decoder;
+use hikari_subtitle::DocumentParts;
+
+fn loaded_mixed(lines: usize) -> DocumentParts {
+    load_ass(&mixed_ass(lines)).document
+}
+
+#[library_benchmark]
+#[bench::mixed_50k_lines(args = (50_000), setup = mixed_ass)]
+fn ass_load(bytes: Vec<u8>) -> Loaded {
+    black_box(load_ass(black_box(&bytes)))
+}
+
+#[library_benchmark]
+#[bench::mixed_50k_lines(args = (50_000), setup = loaded_mixed)]
+fn ass_encode(document: DocumentParts) -> Vec<u8> {
+    black_box(encode_ass(black_box(&document), SaveOptions::default()))
+}
+
+#[library_benchmark]
+#[bench::mixed_50k_lines_renderer(args = (50_000), setup = loaded_mixed)]
+fn ass_encode_renderer(document: DocumentParts) -> Vec<u8> {
+    black_box(encode_ass(
+        black_box(&document),
+        SaveOptions {
+            renderer: true,
+            hide_original_on_video: false,
+        },
+    ))
+}
+
+#[library_benchmark]
+#[bench::aegisub_120k_frames(args = (120_000), setup = aegisub_keyframes)]
+fn keyframes_parse(text: Vec<u8>) -> Vec<i32> {
+    black_box(hikari_keyframes::parse(black_box(&text)))
+}
+
+#[library_benchmark]
+#[bench::frames_10k_256_bytes(args = (10_000, 256), setup = framed_stream)]
+fn helper_framing_decode(stream: Vec<u8>) -> usize {
+    let mut decoder = Decoder::new();
+    decoder.feed(black_box(&stream));
+    let mut bytes = 0;
+    while let Some(frame) = decoder.take_frame() {
+        bytes += decoder.payload(&frame).len();
+    }
+    black_box(bytes)
+}
+
+library_benchmark_group!(
+    name = ass,
+    benchmarks = [ass_load, ass_encode, ass_encode_renderer]
+);
+library_benchmark_group!(name = keyframes, benchmarks = keyframes_parse);
+library_benchmark_group!(name = helper_framing, benchmarks = helper_framing_decode);
+
+main!(library_benchmark_groups = [ass, keyframes, helper_framing]);

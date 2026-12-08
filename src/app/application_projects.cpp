@@ -40,8 +40,12 @@ std::optional<int> Application::openWindowBeside(int shellWindow)
 {
     QQuickWindow *from = shellQuickWindow(shellWindow);
     QQmlEngine *engine = from ? qmlEngine(from) : nullptr;
-    QQuickWindow *opened = engine ? openShellWindow(*engine) : nullptr;
-    return opened ? std::optional(opened->property("shellWindow").toInt()) : std::nullopt;
+    if (!engine)
+        return std::nullopt;
+    return openShellWindow(*engine, [](QQuickWindow &window) {
+        window.raise();
+        window.requestActivate();
+    });
 }
 
 bool Application::projectTrusted(const QString &root) const

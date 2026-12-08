@@ -25,14 +25,14 @@ namespace {
 std::mutex g_out;
 int g_protocolFd = 1;
 
-void writeAll(const std::vector<std::byte> &bytes)
+void writeAll(const std::byte *data, std::size_t size)
 {
     std::size_t done = 0;
-    while (done < bytes.size()) {
+    while (done < size) {
 #ifdef _WIN32
-        const int n = ::_write(g_protocolFd, bytes.data() + done, static_cast<unsigned>(bytes.size() - done));
+        const int n = ::_write(g_protocolFd, data + done, static_cast<unsigned>(size - done));
 #else
-        const auto n = ::write(g_protocolFd, bytes.data() + done, bytes.size() - done);
+        const auto n = ::write(g_protocolFd, data + done, size - done);
 #endif
         if (n <= 0)
             return;
@@ -42,11 +42,12 @@ void writeAll(const std::vector<std::byte> &bytes)
 
 bool write(const Frame &frame)
 {
-    const auto bytes = encode(frame);
-    if (!bytes)
+    const auto header = encodeHeader(frame);
+    if (!header)
         return false;
     std::lock_guard lock(g_out);
-    writeAll(*bytes);
+    writeAll(header->data(), header->size());
+    writeAll(frame.payload.data(), frame.payload.size());
     return true;
 }
 

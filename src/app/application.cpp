@@ -78,6 +78,7 @@
 #include <cstring>
 #include <QCollator>
 #include <QGuiApplication>
+#include <QScopedValueRollback>
 #include <QScreen>
 #include <QLocale>
 #include <QCryptographicHash>
@@ -1084,6 +1085,13 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                                 texts << plain;
                         }
             return texts;
+        },
+        [this] {
+            report::Scrubber::TextsKey key;
+            for (const auto id : m_workspace.documents())
+                if (const auto *session = m_files->session(id))
+                    key.insert(key.end(), {id.value, m_files->generation(id), session->revision()});
+            return key;
         });
     m_crashReports->setCurrentFile([this] {
         const auto target = m_workspace.editingTarget();
@@ -1439,7 +1447,6 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     m_autosaveIntervalOverrideMs = options.autosaveIntervalMs;
     m_spellingText = backends::legacySpellingText(true);
     m_bundledDictionaryDir = options.bundledDictionaryDir;
-    m_spellingOn = m_settings->boolean("editor.spellchecker");
     if (!m_dictionaryDir.isEmpty() && options.spellingBackend) {
         m_spellingFolders.emplace_back(m_dictionaryDir.toStdU16String());
         if (!m_bundledDictionaryDir.isEmpty() && m_bundledDictionaryDir != m_dictionaryDir)
@@ -2094,6 +2101,16 @@ QUrl Application::audioDialogFolder() const
     return QUrl::fromLocalFile(QFileInfo(from).absolutePath());
 }
 
+void Application::showLineEditorViewSettings(WindowViews &v)
+{
+    v.editor->setShowFramesSetting(m_settings->boolean("editor.timesToFramesSwitch"),
+                                   [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
+    v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
+                                 [this](bool show) { m_settings->set("editor.hideTags", !show); });
+    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
+                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
+}
+
 void Application::makeViews(WindowViews &v, int shellWindow)
 {
     v.settings = std::make_unique<WindowSettings>(m_settings->storage());
@@ -2115,12 +2132,7 @@ void Application::makeViews(WindowViews &v, int shellWindow)
         o.softLineBreak = m_settings->boolean("editor.softLineBreak");
         return o;
     });
-    v.editor->setShowFramesSetting(m_settings->boolean("editor.timesToFramesSwitch"),
-                                   [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
-    v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
-                                 [this](bool show) { m_settings->set("editor.hideTags", !show); });
-    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
-                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
+    showLineEditorViewSettings(v);
     v.editor->setMoveTags(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     v.shell->setRunMarks(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     connect(v.editor.get(), &ui::LineEditorController::frameDisplayChanged, this, [&v] {
@@ -2239,8 +2251,10 @@ void Application::makeViews(WindowViews &v, int shellWindow)
                                           });
         });
     v.shell->setHiddenColumns(m_settings->integer("grid.hideColumns"));
-    connect(v.shell.get(), &ui::ShellController::hiddenColumnsChanged, this,
-            [this, &v] { m_settings->set("grid.hideColumns", v.shell->hiddenColumns()); });
+    connect(v.shell.get(), &ui::ShellController::hiddenColumnsChanged, this, [this, &v] {
+        if (m_settings->integer("grid.hideColumns") != v.shell->hiddenColumns())
+            m_settings->set("grid.hideColumns", v.shell->hiddenColumns());
+    });
     v.shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
     connect(v.shell.get(), &ui::ShellController::gridColumnWidthsChanged, this,
             [this, &v] { m_settings->set("grid.columnWidths", columnWidthEntries(v.shell->gridColumnWidths())); });
@@ -5709,8 +5723,10 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                 m_spellingWaitsForPlugins = true;
             } else if (status != application::SpellChecker::Status::Ready) {
                 slot->failed = true;
-                if (!views(shellWindow).settings->overridden("editor.dictionaryLanguage"))
+                if (!views(shellWindow).settings->overridden("editor.dictionaryLanguage")) {
+                    const QScopedValueRollback failing(m_spellCheckerFailing, true);
                     m_settings->set("editor.spellchecker", false);
+                }
                 const bool noDictionary = status == application::SpellChecker::Status::NoDictionary;
                 const QString message =
                     status == application::SpellChecker::Status::NoDictionary
@@ -5722,7 +5738,7 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                     m_log->log(QString(message).replace(QLatin1Char('\n'), QLatin1Char(' ')),
                                noDictionary ? ui::LogController::Warning : ui::LogController::Error,
                                QCoreApplication::translate("HikariSub.Spelling", "Spellchecker"));
-                    emit spellingChanged();
+                    spellingRefresh();
                 }, Qt::QueuedConnection);
             }
         }
@@ -5799,12 +5815,6 @@ bool Application::spellingOn() const
     return windowSettings(m_workspace.activeWindow()).boolean("editor.spellchecker");
 }
 
-bool Application::editorSpellingOn() const
-{
-    const int window = m_workspace.activeWindow();
-    return views(window).settings->overridden("editor.spellchecker") ? spellingOn() : m_spellingOn;
-}
-
 QString Application::dictionaryLanguage() const
 {
     return QString::fromStdString(windowSettings(m_workspace.activeWindow()).text("editor.dictionaryLanguage"));
@@ -5817,26 +5827,22 @@ bool Application::suggestionsOnDoubleClick() const
 
 void Application::setSpellingOn(bool on)
 {
-    if (on == m_spellingOn && on == spellingOn())
-        return;
-    m_spellingOn = on;
     m_settings->set("editor.spellchecker", on);
-    spellingRefresh();
 }
 
 void Application::setDictionaryLanguage(const QString &symbol)
 {
-    m_settings->set("editor.dictionaryLanguage", symbol);
+    if (symbol != m_settings->text("editor.dictionaryLanguage")) {
+        m_settings->set("editor.dictionaryLanguage", symbol);
+        return;
+    }
     restartSpellChecker();
     spellingRefresh();
 }
 
 void Application::setSuggestionsOnDoubleClick(bool on)
 {
-    if (on == suggestionsOnDoubleClick())
-        return;
     m_settings->set("editor.suggestionsOnDoubleClick", on);
-    emit spellingChanged();
 }
 
 int Application::spellingRole() const
@@ -5897,7 +5903,7 @@ std::optional<std::u16string> Application::windowLineRaw(int shellWindow, int ro
 QVariantList Application::editorSpellingMarks(int role)
 {
     QVariantList out;
-    if (!editorSpellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
+    if (!spellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
         return out;
     const auto raw = editorRaw(role);
     if (!raw || raw->empty())
@@ -5920,7 +5926,7 @@ QVariantList Application::editorSpellingMarks(int role)
 
 QVariantMap Application::editorMisspellAt(int role, int position)
 {
-    if (!editorSpellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
+    if (!spellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
         return {};
     const auto raw = editorRaw(role);
     auto *checker = spellChecker();
@@ -7531,7 +7537,7 @@ bool Application::makeContinuous(bool withPrevious)
     return done;
 }
 
-QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
+int Application::openShellWindow(QQmlEngine &engine, std::function<void(QQuickWindow &)> shown)
 {
     if (m_shellWindows.empty())
         qGuiApp->installEventFilter(this);
@@ -7558,15 +7564,69 @@ QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
     m_shellWindows[id].media = std::move(media);
     m_shellWindows[id].views = std::move(views);
     wireMedia(*m_shellWindows[id].media);
-    QQmlComponent component(&engine, QStringLiteral("Hikari.Ui"), QStringLiteral("Main"));
-    auto *window = qobject_cast<QQuickWindow *>(component.createWithInitialProperties(qmlProperties(id)));
-    if (!window) {
+    m_shellWindows[id].engine = &engine;
+    m_shellWindows[id].shown = std::move(shown);
+    m_buildingShellWindows.push_back(id);
+    buildNextShellWindow();
+    return id;
+}
+
+void Application::buildNextShellWindow()
+{
+    const auto incubating = [](const auto &shell) { return shell.second.incubation != nullptr; };
+    if (m_buildingShellWindows.empty() || std::ranges::any_of(m_shellWindows, incubating))
+        return;
+    const int id = m_buildingShellWindows.front();
+    ShellWindow &shell = m_shellWindows.at(id);
+    shell.incubation = std::make_unique<MainIncubation>(
+        *shell.engine, qmlProperties(id),
+        MainIncubation::Hooks{
+            .complete = [this, id](QQuickWindow &) { shellWindowBuilt(id); },
+            .shown =
+                [this, id](QQuickWindow &window) {
+                    if (const auto found = m_shellWindows.find(id); found != m_shellWindows.end() && found->second.shown)
+                        std::exchange(found->second.shown, {})(window);
+                },
+            .failed =
+                [this, id](const QList<QQmlError> &) {
+                    QMetaObject::invokeMethod(this, [this, id] { shellWindowFailed(id); }, Qt::QueuedConnection);
+                }});
+    shell.incubation->start();
+}
+
+void Application::shellWindowBuilt(int shellWindow)
+{
+    ShellWindow &shell = m_shellWindows.at(shellWindow);
+    shell.window = shell.incubation->takeWindow();
+    std::erase(m_buildingShellWindows, shellWindow);
+    if (!m_projects->root(shellWindow).isEmpty())
+        projectScriptsAndPluginsChanged();
+    QMetaObject::invokeMethod(this, [this, shellWindow] { stopBuildingShellWindow(shellWindow); }, Qt::QueuedConnection);
+}
+
+void Application::shellWindowFailed(int shellWindow)
+{
+    for (const auto id : m_workspace.tabs(shellWindow))
+        moveTab(id.value, 0, -1);
+    stopBuildingShellWindow(shellWindow);
+    m_shellWindows.erase(shellWindow);
+}
+
+void Application::settleIncubation(QQmlEngine &engine)
+{
+    for (const int id : std::exchange(m_buildingShellWindows, {})) {
+        m_windowPlaces.erase(id);
         m_shellWindows.erase(id);
-        return nullptr;
     }
-    m_shellWindows[id].window = window;
-    activateShellWindow(id);
-    return window;
+    drainIncubation(engine);
+}
+
+void Application::stopBuildingShellWindow(int shellWindow)
+{
+    if (const auto found = m_shellWindows.find(shellWindow); found != m_shellWindows.end())
+        found->second.incubation.reset();
+    std::erase(m_buildingShellWindows, shellWindow);
+    buildNextShellWindow();
 }
 
 void Application::closeShellWindowDocuments(int shellWindow)
@@ -7854,7 +7914,8 @@ void Application::forgetShellWindow(int shellWindow)
     m_windowPlaces.erase(shellWindow);
     const QPointer<QQuickWindow> window = found->second.window;
     if (!window) {
-        m_shellWindows.erase(found);
+        stopBuildingShellWindow(shellWindow);
+        m_shellWindows.erase(shellWindow);
         return;
     }
     keepProjectTabs(shellWindow);
@@ -7934,6 +7995,13 @@ void Application::settingChanged(const QString &id)
 {
     if (id.startsWith(QLatin1String("grammar.")) || id == QLatin1String("editor.spellchecker"))
         applyGrammarSettings();
+    if (id == QLatin1String("editor.dictionaryLanguage"))
+        restartSpellChecker();
+    if (id == QLatin1String("editor.spellchecker") || id == QLatin1String("editor.dictionaryLanguage")) {
+        if (!m_spellCheckerFailing)
+            spellingRefresh();
+    } else if (id == QLatin1String("editor.suggestionsOnDoubleClick"))
+        emit spellingChanged();
     if (id == QLatin1String("trust.folders") && m_projects)
         for (const int window : sessionWindows())
             if (const QString root = m_projects->root(window);
@@ -8006,8 +8074,11 @@ void Application::settingChanged(const QString &id)
             views->shell->setTagsMode(gridTagsMode(), m_settings->text("grid.tagsSwapCharacter"));
     else if (id == QLatin1String("program.language"))
         switchLanguage();
-    else if (id == QLatin1String("program.font") || id == QLatin1String("program.fontSize"))
+    else if (id == QLatin1String("program.font") || id == QLatin1String("program.fontSize")) {
         applyProgramFont();
+        if (!m_resettingSettings)
+            destroyDialogs();
+    }
     else if (id == QLatin1String("automation.traceLevel"))
         m_automation->manager().setTraceLevel(m_settings->integer("automation.traceLevel"));
     else if (id == QLatin1String("video.subtitleProvider") &&
@@ -8392,18 +8463,7 @@ void Application::applySettings(const QVariantMap &values, bool resetAll)
         if (list != m_settings->list(AiFeatures::kCustomAgentsSetting))
             m_settings->set(AiFeatures::kCustomAgentsSetting, list);
     }
-    const auto written = application::commitOptionsDialog(m_settings->settings(), m_optionsLists, fromVariant(values));
-    const auto wrote = [&](std::string_view id) { return std::ranges::find(written, id) != written.end(); };
-    if (wrote("editor.spellchecker"))
-        m_spellingOn = m_settings->boolean("editor.spellchecker");
-    if (wrote("editor.dictionaryLanguage"))
-        restartSpellChecker();
-    if (wrote("editor.spellchecker") || wrote("editor.dictionaryLanguage"))
-        spellingRefresh();
-    else if (wrote("editor.suggestionsOnDoubleClick"))
-        emit spellingChanged();
-    if (wrote("program.font") || wrote("program.fontSize"))
-        destroyDialogs();
+    application::commitOptionsDialog(m_settings->settings(), m_optionsLists, fromVariant(values));
     m_hotkeys->commitOptions();
 }
 
@@ -8777,9 +8837,11 @@ void Application::resetAllSettings()
     m_pasteColumns = int(m_settings->integer("grid.pasteColumns") | (m_settings->integer("grid.pasteColumnTags") & core::column::Tags));
     m_gridFilter->settingsReset();
     for (auto *views : allViews()) {
+        views->shell->setHiddenColumns(m_settings->integer("grid.hideColumns"));
         views->shell->setAutoHideColumns(m_settings->boolean("grid.autoHideColumns"));
         views->shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
         views->shell->setFoldGenerated(m_settings->boolean("grid.foldGenerated"));
+        showLineEditorViewSettings(*views);
     }
     if (!m_selectLinesOpened) {
         m_selectOptions = m_settings->integer("selectLines.options");

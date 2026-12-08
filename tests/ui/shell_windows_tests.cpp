@@ -26,11 +26,13 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QQmlApplicationEngine>
+#include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QTemporaryDir>
 #include <QtMath>
 #include <QtQuickTest/quicktest.h>
@@ -357,6 +359,7 @@ class ShellWindowsTest : public QObject {
     void tearDownAfterQuit()
     {
         delete second.data();
+        application->settleIncubation(*engine);
         engine.reset();
         application.reset();
     }
@@ -484,10 +487,11 @@ private slots:
         firstTab = *target();
         loadFirstWindow();
 
-        second = application->openShellWindow(*engine);
-        QVERIFY(second);
-        second->show();
+        const int opened = application->openShellWindow(*engine);
+        QCOMPARE(opened, 1);
+        QTRY_VERIFY((second = newestShellWindow()));
         QVERIFY(QTest::qWaitForWindowExposed(second));
+        application->activateShellWindow(opened);
         QTRY_VERIFY(second->property("arrangementSettled").toBool());
         QCOMPARE(application->workspace().activeWindow(), 1);
         QVERIFY(application->openFile(writeSubtitles(dir.filePath(QStringLiteral("second.ass")), "second", 1280)));
@@ -503,9 +507,34 @@ private slots:
         }
         application->setSessionRestore(0);
         application->endSession();
+        application->settleIncubation(*engine);
         engine.reset();
         application.reset();
         wiring.reset();
+    }
+
+    void aLaterWindowIsBuiltInSlicesWhileTheAppKeepsRunning()
+    {
+        int beats = 0;
+        QTimer heartbeat;
+        heartbeat.setInterval(0);
+        connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; });
+        heartbeat.start();
+        const int opened = application->openShellWindow(*engine);
+        QCOMPARE(shellId(newestShellWindow()), shellId(second));
+        QTRY_VERIFY(shellId(newestShellWindow()) == opened);
+        QVERIFY2(beats > 1, qPrintable(QStringLiteral("%1 heartbeats while the window was built").arg(beats)));
+        QTRY_VERIFY(newestShellWindow()->property("arrangementSettled").toBool());
+    }
+
+    void quittingWhileAWindowIsBuiltLeavesNothingIncubating()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("in the process of being created at engine destruction")));
+        application->openShellWindow(*engine);
+        QTRY_VERIFY(engine->incubationController()->incubatingObjectCount() > 0);
+        tearDownAfterQuit();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        relaunch();
     }
 
     void theSecondWindowIsAFullShell()
@@ -567,12 +596,12 @@ private slots:
 
     void eachWindowsOverlayDrawsOnItsOwnPicture()
     {
-        const QString dummy = QStringLiteral("?dummy:25.000000:250:1280:720:47:163:254:");
-        for (const int window : {0, 1}) {
+        for (const auto &[window, size] : {std::pair{0, "640:360"}, std::pair{1, "1280:720"}}) {
             focus(window);
-            application->video().openVideo(dummy);
+            application->video().openVideo(QStringLiteral("?dummy:25.000000:250:%1:47:163:254:").arg(QLatin1String(size)));
             QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
             QVERIFY(application->video().showFrameAt(37));
+            QTRY_COMPARE_WITH_TIMEOUT(shownFrame(shellWindow(window)), 37, 20000);
         }
         for (QQuickWindow *window : {first(), second.data()})
             QVERIFY(QMetaObject::invokeMethod(controller(window, "visualTools"), "selectFamily", Q_ARG(int, 1)));
@@ -581,6 +610,26 @@ private slots:
             for (QQuickWindow *window : {first(), second.data()})
                 QTRY_VERIFY_WITH_TIMEOUT(!overlay(window).isEmpty(), 20000);
         }
+    }
+
+    void aResolutionQuestionWaitsForItsOwnWindowAndAsksOnce()
+    {
+        QSignalSpy asked(application.get(), &app::Application::resolutionMismatch);
+        QCOMPARE(application->workspace().activeWindow(), 1);
+        videoOf(first())->openVideo(QStringLiteral("?dummy:25.000000:250:1280:720:47:163:254:"));
+        QTRY_VERIFY_WITH_TIMEOUT(ready(first()), 20000);
+        QVERIFY(videoOf(first())->showFrameAt(37));
+        QTRY_COMPARE_WITH_TIMEOUT(shownFrame(first()), 37, 20000);
+        QCOMPARE(asked.count(), 0);
+        application->activateShellWindow(0);
+        QVERIFY(videoOf(first())->showFrameAt(38));
+        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 20000);
+        QCOMPARE(asked.first().first().toMap().value(QStringLiteral("subsWidth")).toInt(), 640);
+        application->activateShellWindow(1);
+        application->activateShellWindow(0);
+        QVERIFY(videoOf(first())->showFrameAt(39));
+        QTRY_COMPARE(shownFrame(first()), 39);
+        QCOMPARE(asked.count(), 1);
     }
 
     void anEditReachesAnotherWindowOnlyWhenItChangesThatWindowsTab()

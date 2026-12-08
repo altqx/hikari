@@ -18,11 +18,12 @@ HelperHost::HelperHost(QString program, QStringList arguments, std::uint32_t pro
     m_process.setReadChannel(QProcess::StandardOutput);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &HelperHost::readOutput);
     connect(&m_process, &QProcess::readyReadStandardError, this, &HelperHost::readDiagnostics);
-    connect(&m_process, &QProcess::finished, this, [this] { fail(); });
+    // QProcess signals these from inside its own notifiers; queued, lost's handlers may delete this host.
+    connect(&m_process, &QProcess::finished, this, [this] { fail(); }, Qt::QueuedConnection);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart || e == QProcess::Crashed)
             fail();
-    });
+    }, Qt::QueuedConnection);
 }
 
 HelperHost::~HelperHost()
@@ -63,10 +64,12 @@ void HelperHost::readPending()
 
 void HelperHost::write(const Frame &frame)
 {
-    const auto bytes = encode(frame);
-    if (!bytes)
+    const auto header = encodeHeader(frame);
+    if (!header)
         return;
-    m_outgoing.append(reinterpret_cast<const char *>(bytes->data()), static_cast<qsizetype>(bytes->size()));
+    m_outgoing.append(reinterpret_cast<const char *>(header->data()), static_cast<qsizetype>(header->size()));
+    m_outgoing.append(reinterpret_cast<const char *>(frame.payload.data()),
+                      static_cast<qsizetype>(frame.payload.size()));
     if (!m_flushQueued) {
         m_flushQueued = true;
         QMetaObject::invokeMethod(this, &HelperHost::flush, Qt::QueuedConnection);

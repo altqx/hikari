@@ -1,0 +1,22 @@
+[package]
+name = "hikari-ffms2-bridge"
+description = "Owner types over the C seam to FFMS2, libavformat and libswresample, and their checks on the test fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+cxx.workspace = true
+hikari-bridge-guard.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+
+[lints]
+workspace = true

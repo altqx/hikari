@@ -53,21 +53,31 @@ BenchmarkResult run(const BenchmarkSpec &spec)
             spec.operation();
             samples.push_back(std::chrono::duration<double, std::micro>(clock::now() - t0).count());
         }
-        std::ranges::sort(samples);
-        RunStats s;
-        s.operations = samples.size();
-        s.p50Us = nearestRank(samples, 50);
-        s.p95Us = nearestRank(samples, 95);
-        s.p99Us = nearestRank(samples, 99);
-        s.maxUs = samples.empty() ? 0 : samples.back();
-        s.meanUs = samples.empty() ? 0 : std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
-        result.runs.push_back(s);
+        result.runs.push_back(statsOf(std::move(samples)));
     }
-    if (!result.runs.empty()) {
-        const auto [lo, hi] = std::ranges::minmax_element(result.runs, {}, &RunStats::p95Us);
-        result.p95SpreadPercent = lo->p95Us > 0 ? (hi->p95Us - lo->p95Us) / lo->p95Us * 100.0 : 0;
-    }
+    result.p95SpreadPercent = p95SpreadPercent(result.runs);
     return result;
+}
+
+RunStats statsOf(std::vector<double> samples)
+{
+    std::ranges::sort(samples);
+    RunStats s;
+    s.operations = samples.size();
+    s.p50Us = nearestRank(samples, 50);
+    s.p95Us = nearestRank(samples, 95);
+    s.p99Us = nearestRank(samples, 99);
+    s.maxUs = samples.empty() ? 0 : samples.back();
+    s.meanUs = samples.empty() ? 0 : std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
+    return s;
+}
+
+double p95SpreadPercent(const std::vector<RunStats> &runs)
+{
+    if (runs.empty())
+        return 0;
+    const auto [lo, hi] = std::ranges::minmax_element(runs, {}, &RunStats::p95Us);
+    return lo->p95Us > 0 ? (hi->p95Us - lo->p95Us) / lo->p95Us * 100.0 : 0;
 }
 
 std::vector<TraceEvent> parseTrace(std::string_view text)
@@ -237,7 +247,12 @@ bool writeReport(const std::string &path, const HostIdentity &host, bool calibra
         distribution("peakResidentMiB", r.peakResidentMiB);
         out << ", ";
         distribution("privateMiB", r.privateMiB);
-        out << "}" << (f + 1 < fresh.size() ? "," : "") << "\n";
+        out << ", \"observations\": {";
+        for (bool first = true; const auto &[key, value] : r.observations) {
+            out << (first ? "" : ", ") << "\"" << escape(key) << "\": " << value;
+            first = false;
+        }
+        out << "}}" << (f + 1 < fresh.size() ? "," : "") << "\n";
     }
     out << " ]\n}\n";
     return static_cast<bool>(out);

@@ -41,6 +41,7 @@
 #include "hikari/app/language_providers.h"
 #include "hikari/app/language_servers.h"
 #include "hikari/app/user_folder.h"
+#include "hikari/app/main_incubation.h"
 #include "hikari/app/automation_reset_notice.h"
 #include "hikari/app/project_windows.h"
 #include "hikari/core/ass_attachments.h"
@@ -1135,7 +1136,12 @@ public:
     LanguageServers *languageServers() const { return m_languageServers.get(); }
     QVariantMap qmlProperties(int shellWindow = 0);
     // A further shell window on the engine of the first (ADR 0025); MW2 gives it the user-facing moves.
-    QQuickWindow *openShellWindow(QQmlEngine &engine);
+    // Returns its id at once; Main is built in slices (MainIncubation), one window at a time, and `shown` runs
+    // once it is on screen; activating it is the caller's choice. A window still building is not usable.
+    int openShellWindow(QQmlEngine &engine, std::function<void(QQuickWindow &)> shown = {});
+    // Before `engine` is destroyed: drops the windows still building and finishes, for a bounded time, what
+    // the engine is still incubating (drainIncubation).
+    void settleIncubation(QQmlEngine &engine);
     // Each shell window reports itself once loaded, so the Session can keep its geometry.
     Q_INVOKABLE void shellWindowLoaded(QQuickWindow *window);
     // The layout file keeps the active window's arrangement (ADR 0025).
@@ -1551,6 +1557,7 @@ private:
     const WindowViews &activeViews() const { return views(m_workspace.activeWindow()); }
     std::vector<WindowViews *> allViews();
     void makeViews(WindowViews &views, int shellWindow);
+    void showLineEditorViewSettings(WindowViews &views);
     void makeTemplateEditor(WindowViews &views, int shellWindow);
     void makeNodeEffects(WindowViews &views, int shellWindow);
     void showPluginContent();
@@ -1568,6 +1575,8 @@ private:
     void settingChanged(const QString &id);
     QStringList m_dictionaryDirs;
     bool m_resettingSettings = false;
+    // MUST KILL: a failed spell checker start turns Check spelling off at once but refreshes the views only from its queued call
+    bool m_spellCheckerFailing = false;
     bool m_selectLinesOpened = false;
     application::OptionsLists m_optionsLists;
     std::unique_ptr<AutomationShell> m_automation;
@@ -1651,6 +1660,9 @@ private:
         std::unique_ptr<ui::WorkspaceLayoutController> layout;
         QPointer<QQuickWindow> window;
         bool closing = false;
+        QQmlEngine *engine = nullptr;
+        std::unique_ptr<MainIncubation> incubation;
+        std::function<void(QQuickWindow &)> shown;
     };
     std::map<int, ShellWindow> m_shellWindows;
     int m_nextShellWindow = 1;
@@ -1658,6 +1670,11 @@ private:
     // MUST KILL: ~Application saves the Session again after the QQuickWindows are gone
     std::map<int, application::SessionWindow> m_windowPlaces;
     QQuickWindow *shellQuickWindow(int shellWindow) const;
+    std::deque<int> m_buildingShellWindows;
+    void buildNextShellWindow();
+    void shellWindowBuilt(int shellWindow);
+    void shellWindowFailed(int shellWindow);
+    void stopBuildingShellWindow(int shellWindow);
     std::vector<int> sessionWindows() const;
     application::SessionWindow sessionWindow(int shellWindow);
     void placeShellWindow(QQuickWindow &window, const application::SessionWindow &saved);
@@ -1874,8 +1891,6 @@ private:
     bool m_spellingWaitsForPlugins = false;
     void readPluginDictionaries();
     SpellSlot *spellSlot(const QString &language, const QString &projectRoot = {});
-    // MUST KILL: the editor keeps the toggle's value after a failed start unless the Project sets it
-    bool editorSpellingOn() const;
     application::SpellingText m_spellingText;
     application::SpellingBackendLoader m_spellingLoader;
     std::unique_ptr<application::SpellChecker> m_sampleChecker;
@@ -1883,8 +1898,6 @@ private:
     bool m_sampleCheckerReady = false;
     std::unique_ptr<backends::SubtitleRendererSelection> m_sampleRenderer;
     int m_testSounds = 0;
-    // MUST KILL: the Line editor's own switch, apart from the editor.spellchecker setting.
-    bool m_spellingOn = true;
     QString m_dictionaryDir;
     QString m_bundledDictionaryDir;
     struct GrammarCheck {

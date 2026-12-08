@@ -1,0 +1,14 @@
+app.startup.warm: 0 failed
+  spawn -> first_frame: p50 786.242 ms, p95 848.842 ms, max 886.859 ms (20 samples)
+  process_start -> first_frame: p50 765.412 ms, p95 828.011 ms, max 866.039 ms (20 samples)
+  qguiapp_ready -> window_complete: p50 716.5 ms, p95 769.738 ms, max 817.515 ms (20 samples)
+  window_complete -> first_frame: p50 44.1347 ms, p95 49.0206 ms, max 56.9113 ms (20 samples)
+  memory at first_frame: peak RSS p50 240.184 MiB, private p50 219.381 MiB
+app.startup.new_user_folder: 0 failed
+  spawn -> first_frame: p50 835.434 ms, p95 1137.83 ms, max 1196.01 ms (20 samples)
+  process_start -> first_frame: p50 814.907 ms, p95 1113.55 ms, max 1175.26 ms (20 samples)
+  qguiapp_ready -> window_complete: p50 769.397 ms, p95 1068.57 ms, max 1130.55 ms (20 samples)
+  window_complete -> first_frame: p50 43.8649 ms, p95 47.3331 ms, max 48.3298 ms (20 samples)
+  memory at first_frame: peak RSS p50 240.508 MiB, private p50 219.697 MiB
+app.quit.unreachable_runtime: 0 of 3 starts did not quit within 20 s (#1717; reported, not failed)
+uncalibrated host: observations only

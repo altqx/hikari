@@ -70,19 +70,21 @@ bool Application::moveTabToNewWindow(qulonglong document, QPointF global, bool p
         return false;
     const QQuickWindow *source = shellQuickWindow(*m_workspace.window(id));
     const QSize size = source ? source->size() : QSize();
-    const auto opened = shellWindowOf(openShellWindow(*engine));
-    if (!opened)
-        return false;
-    QQuickWindow &window = *shellQuickWindow(*opened);
-    if (place && !size.isEmpty()) {
-        const QRect at = ui::clientWholeOnScreenAt(window, QRect(global.toPoint() - kTabGrabbedAt, size), global.toPoint());
-        application::SessionWindow placed;
-        placed.geometry = application::SessionGeometry{at.x(), at.y(), at.width(), at.height()};
-        placeShellWindow(window, placed);
-    } else if (!size.isEmpty()) {
-        window.resize(size);
-    }
-    return moveTab(document, *opened, 0);
+    openShellWindow(*engine, [this, document, global, place, size](QQuickWindow &window) {
+        if (place && !size.isEmpty()) {
+            const QRect at =
+                ui::clientWholeOnScreenAt(window, QRect(global.toPoint() - kTabGrabbedAt, size), global.toPoint());
+            application::SessionWindow placed;
+            placed.geometry = application::SessionGeometry{at.x(), at.y(), at.width(), at.height()};
+            placeShellWindow(window, placed);
+        } else if (!size.isEmpty()) {
+            window.resize(size);
+        }
+        const auto opened = shellWindowOf(&window);
+        activateShellWindow(*opened);
+        moveTab(document, *opened, 0);
+    });
+    return true;
 }
 
 void Application::dropTab(qulonglong document, QPointF global)

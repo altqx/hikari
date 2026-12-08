@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "bridges/*", "staticlibs/*"]
-exclude = ["fuzz"]
+exclude = ["fuzz", "bench"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,8 +13,10 @@ publish = false
 [workspace.dependencies]
 cxx = "=1.0.205"
 cxx-build = "=1.0.205"
+memchr = "=2.8.4"
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-document-bridge = { path = "bridges/document" }
+hikari-ffms2-bridge = { path = "bridges/ffms2" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
 hikari-helper-framing = { path = "crates/helper-framing" }
 hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
