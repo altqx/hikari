@@ -7,7 +7,9 @@
 #include "hikari/backends/libass_renderer.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QTimer>
 
 #include <algorithm>
@@ -33,6 +35,22 @@ struct Presenter : application::PresenterPort {
         done({p.generation, application::PresentOutcome::Accepted, application::PresentStage::Rendered, {}});
     }
 };
+
+double helperPeakResidentMiB()
+{
+    const QByteArray parent = "\nPPid:\t" + QByteArray::number(QCoreApplication::applicationPid()) + "\n";
+    for (const QString &pid : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QFile file(QStringLiteral("/proc/%1/status").arg(pid));
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray status = file.readAll();
+        const qsizetype at = status.indexOf("\nVmHWM:");
+        if (!status.startsWith("Name:\thikari-media-h") || !status.contains(parent) || at < 0)
+            continue;
+        return status.mid(at + 7, status.indexOf('\n', at + 1) - at - 7).trimmed().split(' ').front().toDouble() / 1024.0;
+    }
+    return -1;
+}
 
 bool waitFor(const std::function<bool()> &done, int ms = 60'000)
 {
@@ -108,6 +126,7 @@ perf::BenchmarkResult measure(const std::string &fixture, int decoderThreads)
     }
     std::ranges::sort(batchMs);
     result.observations["batchEvery10thMsMedian"] = batchMs[batchMs.size() / 2];
+    result.observations["helperPeakResidentMiB"] = helperPeakResidentMiB();
     return result;
 }
 
