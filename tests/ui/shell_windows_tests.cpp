@@ -26,11 +26,13 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QQmlApplicationEngine>
+#include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QTemporaryDir>
 #include <QtMath>
 #include <QtQuickTest/quicktest.h>
@@ -357,6 +359,7 @@ class ShellWindowsTest : public QObject {
     void tearDownAfterQuit()
     {
         delete second.data();
+        application->settleIncubation(*engine);
         engine.reset();
         application.reset();
     }
@@ -484,10 +487,11 @@ private slots:
         firstTab = *target();
         loadFirstWindow();
 
-        second = application->openShellWindow(*engine);
-        QVERIFY(second);
-        second->show();
+        const int opened = application->openShellWindow(*engine);
+        QCOMPARE(opened, 1);
+        QTRY_VERIFY((second = newestShellWindow()));
         QVERIFY(QTest::qWaitForWindowExposed(second));
+        application->activateShellWindow(opened);
         QTRY_VERIFY(second->property("arrangementSettled").toBool());
         QCOMPARE(application->workspace().activeWindow(), 1);
         QVERIFY(application->openFile(writeSubtitles(dir.filePath(QStringLiteral("second.ass")), "second", 1280)));
@@ -503,9 +507,34 @@ private slots:
         }
         application->setSessionRestore(0);
         application->endSession();
+        application->settleIncubation(*engine);
         engine.reset();
         application.reset();
         wiring.reset();
+    }
+
+    void aLaterWindowIsBuiltInSlicesWhileTheAppKeepsRunning()
+    {
+        int beats = 0;
+        QTimer heartbeat;
+        heartbeat.setInterval(0);
+        connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; });
+        heartbeat.start();
+        const int opened = application->openShellWindow(*engine);
+        QCOMPARE(shellId(newestShellWindow()), shellId(second));
+        QTRY_VERIFY(shellId(newestShellWindow()) == opened);
+        QVERIFY2(beats > 1, qPrintable(QStringLiteral("%1 heartbeats while the window was built").arg(beats)));
+        QTRY_VERIFY(newestShellWindow()->property("arrangementSettled").toBool());
+    }
+
+    void quittingWhileAWindowIsBuiltLeavesNothingIncubating()
+    {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("in the process of being created at engine destruction")));
+        application->openShellWindow(*engine);
+        QTRY_VERIFY(engine->incubationController()->incubatingObjectCount() > 0);
+        tearDownAfterQuit();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        relaunch();
     }
 
     void theSecondWindowIsAFullShell()

@@ -7551,7 +7551,7 @@ bool Application::makeContinuous(bool withPrevious)
     return done;
 }
 
-QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
+int Application::openShellWindow(QQmlEngine &engine, std::function<void(QQuickWindow &)> shown)
 {
     if (m_shellWindows.empty())
         qGuiApp->installEventFilter(this);
@@ -7578,15 +7578,69 @@ QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
     m_shellWindows[id].media = std::move(media);
     m_shellWindows[id].views = std::move(views);
     wireMedia(*m_shellWindows[id].media);
-    QQmlComponent component(&engine, QStringLiteral("Hikari.Ui"), QStringLiteral("Main"));
-    auto *window = qobject_cast<QQuickWindow *>(component.createWithInitialProperties(qmlProperties(id)));
-    if (!window) {
+    m_shellWindows[id].engine = &engine;
+    m_shellWindows[id].shown = std::move(shown);
+    m_buildingShellWindows.push_back(id);
+    buildNextShellWindow();
+    return id;
+}
+
+void Application::buildNextShellWindow()
+{
+    const auto incubating = [](const auto &shell) { return shell.second.incubation != nullptr; };
+    if (m_buildingShellWindows.empty() || std::ranges::any_of(m_shellWindows, incubating))
+        return;
+    const int id = m_buildingShellWindows.front();
+    ShellWindow &shell = m_shellWindows.at(id);
+    shell.incubation = std::make_unique<MainIncubation>(
+        *shell.engine, qmlProperties(id),
+        MainIncubation::Hooks{
+            .complete = [this, id](QQuickWindow &) { shellWindowBuilt(id); },
+            .shown =
+                [this, id](QQuickWindow &window) {
+                    if (const auto found = m_shellWindows.find(id); found != m_shellWindows.end() && found->second.shown)
+                        std::exchange(found->second.shown, {})(window);
+                },
+            .failed =
+                [this, id](const QList<QQmlError> &) {
+                    QMetaObject::invokeMethod(this, [this, id] { shellWindowFailed(id); }, Qt::QueuedConnection);
+                }});
+    shell.incubation->start();
+}
+
+void Application::shellWindowBuilt(int shellWindow)
+{
+    ShellWindow &shell = m_shellWindows.at(shellWindow);
+    shell.window = shell.incubation->takeWindow();
+    std::erase(m_buildingShellWindows, shellWindow);
+    if (!m_projects->root(shellWindow).isEmpty())
+        projectScriptsAndPluginsChanged();
+    QMetaObject::invokeMethod(this, [this, shellWindow] { stopBuildingShellWindow(shellWindow); }, Qt::QueuedConnection);
+}
+
+void Application::shellWindowFailed(int shellWindow)
+{
+    for (const auto id : m_workspace.tabs(shellWindow))
+        moveTab(id.value, 0, -1);
+    stopBuildingShellWindow(shellWindow);
+    m_shellWindows.erase(shellWindow);
+}
+
+void Application::settleIncubation(QQmlEngine &engine)
+{
+    for (const int id : std::exchange(m_buildingShellWindows, {})) {
+        m_windowPlaces.erase(id);
         m_shellWindows.erase(id);
-        return nullptr;
     }
-    m_shellWindows[id].window = window;
-    activateShellWindow(id);
-    return window;
+    drainIncubation(engine);
+}
+
+void Application::stopBuildingShellWindow(int shellWindow)
+{
+    if (const auto found = m_shellWindows.find(shellWindow); found != m_shellWindows.end())
+        found->second.incubation.reset();
+    std::erase(m_buildingShellWindows, shellWindow);
+    buildNextShellWindow();
 }
 
 void Application::closeShellWindowDocuments(int shellWindow)
@@ -7874,7 +7928,8 @@ void Application::forgetShellWindow(int shellWindow)
     m_windowPlaces.erase(shellWindow);
     const QPointer<QQuickWindow> window = found->second.window;
     if (!window) {
-        m_shellWindows.erase(found);
+        stopBuildingShellWindow(shellWindow);
+        m_shellWindows.erase(shellWindow);
         return;
     }
     keepProjectTabs(shellWindow);

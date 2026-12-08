@@ -44,6 +44,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QThread>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 
@@ -477,6 +478,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                  mainFailed = true;
                  QTimer::singleShot(0, &app, [] { QCoreApplication::exit(2); });
              }});
+    const auto settle = qScopeGuard([&application, &engine] { application.settleIncubation(engine); });
     incubation.start();
     const int code = app.exec();
     if (mainFailed || mode == StartupMode::ExitAfterWindowCreated)
