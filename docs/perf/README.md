@@ -111,3 +111,16 @@ tools/perf/summarize-observations.py docs/perf/observations/<date> --host-invent
 - **Pinned versions:** `rust/bench/Cargo.lock` pins gungraun. The job installs `gungraun-runner` at the same version with `cargo install --locked`, caches it by that version, and checks that the two match.
 - **Checks:** `rust.bench-deny` (`ctest -R rust.bench-deny`) runs cargo-deny's licences, bans and sources checks on the bench lock. Its one exception is a second `syn` for derive_more-impl. `tools.callgrind-summary` covers the job summary.
 - **Local runs:** valgrind isn't installed on the hosts. Run the bench binary in a container (`podman run --memory=4g`, with valgrind inside) and set `GUNGRAUN_WORKSPACE_ROOT`. Inside a container, `setarch` can't turn off address-space randomisation, so local runs also need `GUNGRAUN_ALLOW_ASLR=yes`.
+
+## Heap gate
+
+`.github/workflows/perf-heap.yml` ("Heap peak (+10 % fails)") runs on pull requests that touch the non-UI sources, `rust/`, the perf sources and fixtures, the build files or the workflow (Q1040). It records heap peaks with heaptrack on a hosted `ubuntu-26.04` runner. A run takes 60–85 minutes, mostly provisioning and the base build.
+
+- **Workloads:** `tools/perf/heap-pass.sh` runs each one as its own process with `--heap-pass --only NAME`:
+  - `hikari_core_perf`: `core.ass_load.50k_lines`, `core.ass_save.50k_lines`, `core.ass_save.renderer.tlmode.50k_lines`, `core.edit_session.commit.50k` and `core.edit_session.history.50k`;
+  - `hikari_spelling_perf`: `spelling.load.{en,ko,pl,ta}_TEST`.
+
+  `--heap-pass` runs 20 operations with no warmup, so the peak doesn't depend on timing. The history workload always makes its 100 commits. The threaded spelling workloads and the `*_fonts` pair stay out.
+- **Base and change:** the job checks out the parent commit with the change's `tests/perf`, `tests/support/perf` and `tests/fixtures/spelling`, builds the two binaries and records the base peaks. Then it checks out the change and rebuilds in the same build folder. A workload fails when its peak is over 1.10× the base and at least 64 KiB higher. If the perf sources don't build or run on the parent, the summary's first line says the run is observe-only.
+- **Checks:** `tools.heap-compare` covers the summary and the threshold. `PerfHarness.HeapPassRunsAFixedCountWithoutWarmupOrMinimums` and `PerfHarness.OnlyPicksOneWorkloadByName` cover the two flags.
+- **Local runs:** heaptrack isn't installed on the hosts. Run `tools/perf/heap-pass.sh BUILD_DIR OUT_DIR` in a container (`podman run --memory=4g`, with heaptrack inside).
