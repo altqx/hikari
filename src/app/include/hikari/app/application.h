@@ -1551,6 +1551,7 @@ private:
     const WindowViews &activeViews() const { return views(m_workspace.activeWindow()); }
     std::vector<WindowViews *> allViews();
     void makeViews(WindowViews &views, int shellWindow);
+    void showLineEditorViewSettings(WindowViews &views);
     void makeTemplateEditor(WindowViews &views, int shellWindow);
     void makeNodeEffects(WindowViews &views, int shellWindow);
     void showPluginContent();

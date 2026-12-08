@@ -2102,6 +2102,16 @@ QUrl Application::audioDialogFolder() const
     return QUrl::fromLocalFile(QFileInfo(from).absolutePath());
 }
 
+void Application::showLineEditorViewSettings(WindowViews &v)
+{
+    v.editor->setShowFramesSetting(m_settings->boolean("editor.timesToFramesSwitch"),
+                                   [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
+    v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
+                                 [this](bool show) { m_settings->set("editor.hideTags", !show); });
+    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
+                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
+}
+
 void Application::makeViews(WindowViews &v, int shellWindow)
 {
     v.settings = std::make_unique<WindowSettings>(m_settings->storage());
@@ -2123,12 +2133,7 @@ void Application::makeViews(WindowViews &v, int shellWindow)
         o.softLineBreak = m_settings->boolean("editor.softLineBreak");
         return o;
     });
-    v.editor->setShowFramesSetting(m_settings->boolean("editor.timesToFramesSwitch"),
-                                   [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
-    v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
-                                 [this](bool show) { m_settings->set("editor.hideTags", !show); });
-    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
-                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
+    showLineEditorViewSettings(v);
     v.editor->setMoveTags(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     v.shell->setRunMarks(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     connect(v.editor.get(), &ui::LineEditorController::frameDisplayChanged, this, [&v] {
@@ -2247,8 +2252,10 @@ void Application::makeViews(WindowViews &v, int shellWindow)
                                           });
         });
     v.shell->setHiddenColumns(m_settings->integer("grid.hideColumns"));
-    connect(v.shell.get(), &ui::ShellController::hiddenColumnsChanged, this,
-            [this, &v] { m_settings->set("grid.hideColumns", v.shell->hiddenColumns()); });
+    connect(v.shell.get(), &ui::ShellController::hiddenColumnsChanged, this, [this, &v] {
+        if (m_settings->integer("grid.hideColumns") != v.shell->hiddenColumns())
+            m_settings->set("grid.hideColumns", v.shell->hiddenColumns());
+    });
     v.shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
     connect(v.shell.get(), &ui::ShellController::gridColumnWidthsChanged, this,
             [this, &v] { m_settings->set("grid.columnWidths", columnWidthEntries(v.shell->gridColumnWidths())); });
@@ -8790,9 +8797,11 @@ void Application::resetAllSettings()
     m_pasteColumns = int(m_settings->integer("grid.pasteColumns") | (m_settings->integer("grid.pasteColumnTags") & core::column::Tags));
     m_gridFilter->settingsReset();
     for (auto *views : allViews()) {
+        views->shell->setHiddenColumns(m_settings->integer("grid.hideColumns"));
         views->shell->setAutoHideColumns(m_settings->boolean("grid.autoHideColumns"));
         views->shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
         views->shell->setFoldGenerated(m_settings->boolean("grid.foldGenerated"));
+        showLineEditorViewSettings(*views);
     }
     if (!m_selectLinesOpened) {
         m_selectOptions = m_settings->integer("selectLines.options");
