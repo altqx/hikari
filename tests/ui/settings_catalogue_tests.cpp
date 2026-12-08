@@ -49,6 +49,13 @@ TEST(SettingsCatalogue, EveryRowOnTheSettingsPagesIsCatalogued)
     EXPECT_TRUE(SettingsCatalogue::label(QStringLiteral("audio.autoScroll")).isEmpty());
 }
 
+TEST(SettingsCatalogue, TheAudioRowsReadOnlyWhenAudioOpensSaySo)
+{
+    for (const char *id : {"audio.delay", "audio.ramCache", "audio.cacheFilesLimit", "video.acceptedAudioStream"})
+        EXPECT_TRUE(SettingsCatalogue::description(QLatin1String(id)).endsWith(QStringLiteral("Applies when the audio opens again.")))
+            << id;
+}
+
 TEST(SettingsCatalogue, EachCataloguedSettingIsOneTheAppKeepsInOneKnownSection)
 {
     QSet<QString> sections;

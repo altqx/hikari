@@ -2430,7 +2430,7 @@ Settings	Options	%1 (slow; only for VSFilterMod tags)		src/app/application.cpp
 Settings	Options	%n kept the keys you gave them.		src/ui/SettingsDialog.qml
 Settings	Options	%n rules		src/ui/SettingsDialog.qml
 Settings	Options	%n skipped: their keys are taken.		src/ui/SettingsDialog.qml
-Settings	Options	0 keeps them all.		src/ui/SettingsDialog.qml
+Settings	Options	0 keeps them all. Applies when the audio opens again.		src/ui/settings_catalogue.cpp
 Settings	Options	Accent		src/ui/AppearancePage.qml
 Settings	Options	Accent color	spelling:colour	src/ui/AppearancePage.qml src/ui/theme.cpp
 Settings	Options	Active line		src/ui/SettingsDialog.qml
@@ -2443,6 +2443,7 @@ Settings	Options	Always open subtitles in a new tab		src/ui/SettingsDialog.qml
 Settings	Options	Always send crash reports		src/ui/CrashReportWindow.qml src/ui/SettingsDialog.qml
 Settings	Options	API		Automation/automation/Include/l0/DependencyControl/test/release-notes.moon src/ui/SettingsDialog.qml
 Settings	Options	Appearance		src/ui/SettingsDialog.qml
+Settings	Options	Applies when the audio opens again.		src/ui/settings_catalogue.cpp
 Settings	Options	Applies when the output opens again.		src/ui/SettingsDialog.qml
 Settings	Options	Applies when the tab opens again.		src/ui/SettingsDialog.qml
 Settings	Options	Applies when the video opens again.		src/ui/SettingsDialog.qml
@@ -2628,7 +2629,7 @@ Settings	Options	Script resolution		src/ui/ScriptResolutionDialog.qml src/ui/Set
 Settings	Options	Scripts a subtitle file names load without asking when they are in one of these folders.		src/ui/SettingsDialog.qml
 Settings	Options	Search hotkeys		src/ui/SettingsDialog.qml
 Settings	Options	Send anonymous usage data		src/ui/GettingStartedDialog.qml src/ui/SettingsDialog.qml
-Settings	Options	Separated by semicolons.		src/ui/SettingsDialog.qml
+Settings	Options	Separated by semicolons. Applies when the audio opens again.		src/ui/settings_catalogue.cpp
 Settings	Options	Set a missing script resolution from the video without asking		src/ui/SettingsDialog.qml
 Settings	Options	Set shortcuts		src/ui/SettingsDialog.qml
 Settings	Options	Show hidden rows		src/ui/SettingsDialog.qml

@@ -19,6 +19,15 @@ using application::RenderError;
 namespace {
 constexpr int kMaxDimension = 16384;
 
+// Opaque white with the padding byte 0, the backdrop BGR_ is drawn onto.
+void fillWhite(std::vector<std::uint8_t> &white, std::size_t from, std::size_t to)
+{
+    for (std::size_t i = from; i < to; i += 4) {
+        white[i] = white[i + 1] = white[i + 2] = 255;
+        white[i + 3] = 0;
+    }
+}
+
 #ifdef _WIN32
 // AddFontMemResourceEx fonts are private and not enumerable; VSFilter finds them by family name.
 std::shared_ptr<void> addPrivateFont(const application::FontLease &font)
@@ -211,20 +220,24 @@ std::expected<OverlayFrame, RenderError> CsriRenderer::render(core::DocumentTime
     if (m_pixfmt == csri::BGR_) {
         // BGR_ blends with no alpha: the same instant drawn onto black and white gives coverage.
         std::vector<std::uint8_t> &white = m_white;
-        white.resize(buffer.bytes->size());
-        for (std::size_t i = 0; i < white.size(); i += 4) {
-            white[i] = white[i + 1] = white[i + 2] = 255;
-            white[i + 3] = 0;
+        if (white.size() != buffer.bytes->size()) {
+            white.resize(buffer.bytes->size());
+            fillWhite(white, 0, white.size());
         }
         target.planes[0] = white.data();
         m_renderer->render(m_instance, &target, double(ms / 1000.0));
         int left = width, top = height, right = -1, bottom = -1;
+        int dirtyTop = height, dirtyBottom = -1;
         for (int y = 0; y < height; ++y) {
             std::uint8_t *row = buffer.bytes->data() + static_cast<std::size_t>(y) * frame.stride;
             const std::uint8_t *whiteRow = white.data() + static_cast<std::size_t>(y) * frame.stride;
             for (int x = 0; x < width; ++x) {
                 std::uint8_t *p = row + 4 * x;
                 const std::uint8_t *w = whiteRow + 4 * x;
+                if (w[0] != 255 || w[1] != 255 || w[2] != 255 || w[3] != 0) {
+                    dirtyTop = (std::min)(dirtyTop, y);
+                    dirtyBottom = y;
+                }
                 int through = 0;
                 for (int c = 0; c < 3; ++c)
                     through += (std::max)(0, int(w[c]) - int(p[c]));
@@ -244,6 +257,9 @@ std::expected<OverlayFrame, RenderError> CsriRenderer::render(core::DocumentTime
         }
         if (right >= 0)
             bounds = {left, top, right - left + 1, bottom - top + 1};
+        if (dirtyBottom >= 0)
+            fillWhite(white, static_cast<std::size_t>(dirtyTop) * frame.stride,
+                      static_cast<std::size_t>(dirtyBottom + 1) * frame.stride);
     } else {
         bounds = premultiplyStraightAlpha(buffer.bytes->data(), width, height, frame.stride);
     }

@@ -48,6 +48,7 @@ public:
         int planarFrameUploads = 0;
         int cpuConvertedFrames = 0;
         std::size_t lastFrameBytes = 0;
+        int cpuConversionBuffers = 0;
     };
     UploadStats uploadStats() const;
 
