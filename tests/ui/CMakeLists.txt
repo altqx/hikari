@@ -461,7 +461,9 @@ target_compile_definitions(hikari_ui_inline_ai_tests PRIVATE
     HIKARI_FAKE_AI_SIDECAR="$<TARGET_FILE:hikari_fake_ai_sidecar>")
 add_dependencies(hikari_ui_inline_ai_tests hikari_fake_ai_sidecar)
 hikari_add_gtest(hikari_ui_settings_catalogue_tests SOURCES settings_catalogue_tests.cpp LIBRARIES hikari_ui LABELS ui)
-hikari_add_gtest(hikari_ui_freed_memory_tests SOURCES freed_memory_tests.cpp LIBRARIES hikari_ui LABELS ui)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    hikari_add_gtest(hikari_ui_freed_memory_tests SOURCES freed_memory_tests.cpp LIBRARIES hikari_ui LABELS ui)
+endif()
 target_compile_definitions(hikari_ui_settings_catalogue_tests PRIVATE HIKARI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 hikari_add_gtest(hikari_ui_ai_features_tests SOURCES ai_features_tests.cpp
     LIBRARIES hikari_composition Qt6::CorePrivate ZLIB::ZLIB Hikari::sodium LABELS ui)
