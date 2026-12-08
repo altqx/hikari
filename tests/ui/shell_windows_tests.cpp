@@ -567,12 +567,12 @@ private slots:
 
     void eachWindowsOverlayDrawsOnItsOwnPicture()
     {
-        const QString dummy = QStringLiteral("?dummy:25.000000:250:1280:720:47:163:254:");
-        for (const int window : {0, 1}) {
+        for (const auto &[window, size] : {std::pair{0, "640:360"}, std::pair{1, "1280:720"}}) {
             focus(window);
-            application->video().openVideo(dummy);
+            application->video().openVideo(QStringLiteral("?dummy:25.000000:250:%1:47:163:254:").arg(QLatin1String(size)));
             QTRY_VERIFY_WITH_TIMEOUT(application->video().hasVideo(), 20000);
             QVERIFY(application->video().showFrameAt(37));
+            QTRY_COMPARE_WITH_TIMEOUT(shownFrame(shellWindow(window)), 37, 20000);
         }
         for (QQuickWindow *window : {first(), second.data()})
             QVERIFY(QMetaObject::invokeMethod(controller(window, "visualTools"), "selectFamily", Q_ARG(int, 1)));
