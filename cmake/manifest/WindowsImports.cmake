@@ -9,7 +9,8 @@ function(hikari_sort_windows_imports dlls system_dir os_out runtime_out problems
         string(TOLOWER "${dll}" lower)
         if(lower MATCHES "^(msvcp|vcruntime|concrt|vccorlib)[0-9_]*\\.dll$")
             list(APPEND runtime "${dll}")
-        elseif(lower MATCHES "^api-ms-win-crt-" OR EXISTS "${system_dir}/${dll}")
+        # API sets (api-ms-win-*, ext-ms-win-*) are names Windows resolves through its API set schema, not files.
+        elseif(lower MATCHES "^(api|ext)-ms-win-" OR EXISTS "${system_dir}/${dll}")
             list(APPEND os "${dll}")
         else()
             list(APPEND problems "dynamic dependency ${dll} is not an operating-system library")
