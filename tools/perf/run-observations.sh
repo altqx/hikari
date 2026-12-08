@@ -5,8 +5,8 @@
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
 #                                  [--only NAMES] [--diagnostics] [--drop-caches]
 #
-# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app and
-# perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
+# Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app, perf.app.rs (the Rust runner's
+# startups, while both runners exist) and perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
 # repetitions of at least 200 timed operations after ten seconds of warmup,
 # reporting nearest-rank p95/p99/max per run (tests/support/perf). perf.app
 # starts the app 20 times per workload in the current session and times each
@@ -49,8 +49,10 @@ APP_BIN="$BUILD_DIR/src/app/hikarisub"
 OUT="${OUT:-$ROOT/docs/perf/observations/$(date +%F)/$LABEL}"
 REFERENCE_HOSTS="$ROOT/tests/perf/reference-hosts.json"
 wanted() { [[ -z "$ONLY" || "$ONLY" == *",$1,"* ]]; }
-for b in hikari_core_perf hikari_ui_perf hikari_subtitle_perf hikari_spelling_perf hikari_perf_app hikari_perf_shell; do
-    [[ -x "$PERF/$b" ]] || { echo "missing $PERF/$b" >&2; exit 1; }
+for pair in perf.core:hikari_core_perf perf.ui:hikari_ui_perf perf.subtitles:hikari_subtitle_perf \
+    perf.spelling:hikari_spelling_perf perf.app:hikari_perf_app perf.shell:hikari_perf_shell; do
+    wanted "${pair%%:*}" || continue
+    [[ -x "$PERF/${pair#*:}" ]] || { echo "missing $PERF/${pair#*:}" >&2; exit 1; }
 done
 [[ -x "$APP_BIN" ]] || { echo "missing $APP_BIN" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
@@ -125,6 +127,12 @@ run_workload perf.spelling "$PERF/hikari_spelling_perf"
 run_workload perf.shell "$PERF/hikari_perf_shell" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
     --work "$ROOT/out/perf-shell/$LABEL" --video "$BUILD_DIR/tests/backends/media-fixtures/cfr.mkv"
 run_workload perf.app "$PERF/hikari_perf_app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- "${APP_ARGS[@]}"
+if [[ -x "$BUILD_DIR/rust/hikari-perf-app" ]]; then
+    RS_APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app-rs/$LABEL" --quit-samples 3)
+    ((DROP_CACHES)) && RS_APP_ARGS+=(--drop-caches)
+    run_workload perf.app.rs "$BUILD_DIR/rust/hikari-perf-app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
+        "${RS_APP_ARGS[@]}"
+fi
 
 if ((DIAGNOSTICS)); then
     # HIKARI_TEST_AUDIO_DEVICE is unset so the PortAudio test skips instead of playing a loud ramp.
@@ -149,5 +157,5 @@ fi
 
 echo "ended: $(date --iso-8601=seconds)" >>"$OUT/environment.txt"
 source "$ROOT/tools/perf/portable-paths.sh"
-portable_paths "$ROOT" "$(sed -n 's/^HIKARI_SDK_DIR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)" "$OUT/environment.txt" "$OUT"/raw/*
+portable_paths "$ROOT" "$(sed -n 's/^HIKARI_SDK_DIR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)" "$OUT/environment.txt" $(find "$OUT/raw" -type f)
 echo "raw results in $OUT"
