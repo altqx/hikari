@@ -98,3 +98,16 @@ tools/perf/summarize-observations.py docs/perf/observations/<date> --host-invent
 - **Output:** the job summary starts with the verdict. A failure names the workload, tonight's p95, the baseline median and the ratio. Below that is a table with each workload's raw numbers. The raw results and the history are uploaded as an artifact for 30 days.
 
 `tests/tools/perf_nightly_tests.py` (`ctest -R tools.perf-nightly`) covers the comparison.
+
+## Callgrind gate
+
+`.github/workflows/perf-gate.yml` runs on each pull request and each main push that touches `rust/`, `rust-toolchain.toml`, the workflow or its summary script (Q1040). It counts the instructions of the Qt-free Rust crates under Callgrind with [gungraun](https://github.com/gungraun/gungraun) on a hosted `ubuntu-26.04` runner.
+
+- **Benchmarks:** `rust/bench` is its own workspace with its own `Cargo.lock`, like `rust/fuzz`, so gungraun stays out of `rust/Cargo.lock`. Its `benches/callgrind.rs` covers:
+  - ASS load and encode (plain and renderer) of the 50,000-Line Mixed script, the same bytes as `tests/support/perf/generated_scripts.cpp`;
+  - parsing a 120,000-frame Aegisub keyframe file;
+  - decoding 10,000 helper frames.
+- **Base and change:** the change's `rust/bench` is copied into its parent commit's tree and run there with `--save-baseline=base`. Then it runs on the change with `--baseline=base --callgrind-limits='ir=3%'`, and a benchmark over +3 % instructions fails the step "Instructions over +3 %". If the benchmarks don't build on the parent (an API change), the run is observe-only and says so.
+- **Pinned versions:** `rust/bench/Cargo.lock` pins gungraun. The job installs `gungraun-runner` at the same version with `cargo install --locked`, caches it by that version, and checks that the two match.
+- **Checks:** `rust.bench-deny` (`ctest -R rust.bench-deny`) runs cargo-deny's licences, bans and sources checks on the bench lock. Its one exception is a second `syn` for derive_more-impl. `tools.callgrind-summary` covers the job summary.
+- **Local runs:** valgrind isn't installed on the hosts. Run the bench binary in a container (`podman run --memory=4g`, with valgrind inside) and set `GUNGRAUN_WORKSPACE_ROOT`. Inside a container, `setarch` can't turn off address-space randomisation, so local runs also need `GUNGRAUN_ALLOW_ASLR=yes`.

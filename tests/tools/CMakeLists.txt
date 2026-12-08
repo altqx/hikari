@@ -27,6 +27,9 @@ set_tests_properties(tools.plugin-guide PROPERTIES LABELS "tools" TIMEOUT 60)
 add_test(NAME tools.perf-nightly
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/perf_nightly_tests.py")
 set_tests_properties(tools.perf-nightly PROPERTIES LABELS "tools" TIMEOUT 60)
+add_test(NAME tools.callgrind-summary
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/callgrind_summary_tests.py")
+set_tests_properties(tools.callgrind-summary PROPERTIES LABELS "tools" TIMEOUT 60)
 add_test(NAME tools.vcpkg-tool-download
     COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vcpkg-tool-download"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_tool_download_tests.cmake")
