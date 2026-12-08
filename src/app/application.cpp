@@ -7611,6 +7611,15 @@ void Application::shellWindowFailed(int shellWindow)
     m_shellWindows.erase(shellWindow);
 }
 
+void Application::settleIncubation(QQmlEngine &engine)
+{
+    for (const int id : std::exchange(m_buildingShellWindows, {})) {
+        m_windowPlaces.erase(id);
+        m_shellWindows.erase(id);
+    }
+    drainIncubation(engine);
+}
+
 void Application::stopBuildingShellWindow(int shellWindow)
 {
     if (const auto found = m_shellWindows.find(shellWindow); found != m_shellWindows.end())

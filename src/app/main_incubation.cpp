@@ -1,5 +1,8 @@
 #include "hikari/app/main_incubation.h"
 
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QLoggingCategory>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlIncubationController>
@@ -14,6 +17,25 @@ namespace {
 
 constexpr int kSliceMs = 8;
 
+Q_LOGGING_CATEGORY(incubationLog, "hikari.incubation")
+
+}
+
+int drainIncubation(QQmlEngine &engine, std::chrono::milliseconds cap)
+{
+    QQmlIncubationController *controller = engine.incubationController();
+    if (!controller)
+        return 0;
+    const int pending = controller->incubatingObjectCount();
+    QElapsedTimer spent;
+    spent.start();
+    while (controller->incubatingObjectCount() > 0 && spent.elapsed() < cap.count())
+        controller->incubateFor(kSliceMs);
+    const int left = controller->incubatingObjectCount();
+    qCDebug(incubationLog) << "drained" << pending - left << "of" << pending << "objects in" << spent.elapsed() << "ms";
+    if (left > 0)
+        qWarning() << "Still incubating" << left << "objects as the engine goes";
+    return left;
 }
 
 class MainIncubation::Controller : public QObject, public QQmlIncubationController {

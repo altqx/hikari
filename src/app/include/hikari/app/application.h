@@ -1139,6 +1139,9 @@ public:
     // Returns its id at once; Main is built in slices (MainIncubation), one window at a time, and `shown` runs
     // once it is on screen; activating it is the caller's choice. A window still building is not usable.
     int openShellWindow(QQmlEngine &engine, std::function<void(QQuickWindow &)> shown = {});
+    // Before `engine` is destroyed: drops the windows still building and finishes, for a bounded time, what
+    // the engine is still incubating (drainIncubation).
+    void settleIncubation(QQmlEngine &engine);
     // Each shell window reports itself once loaded, so the Session can keep its geometry.
     Q_INVOKABLE void shellWindowLoaded(QQuickWindow *window);
     // The layout file keeps the active window's arrangement (ADR 0025).

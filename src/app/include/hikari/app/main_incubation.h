@@ -6,6 +6,7 @@
 #include <QQmlError>
 #include <QVariantMap>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 
@@ -15,6 +16,10 @@ class QQmlIncubationController;
 class QQuickWindow;
 
 namespace hikari::app {
+
+// Finishes what the engine is still incubating, for at most `cap`; returns the objects still incubating.
+// Call before the engine is destroyed: an incubation still pending then crashes when its object goes.
+int drainIncubation(QQmlEngine &engine, std::chrono::milliseconds cap = std::chrono::milliseconds(500));
 
 // Builds the main window from Main.qml in short slices on the running event loop, so the load never holds
 // the main thread for its whole length. The window stays hidden until it is complete and is shown only

@@ -306,6 +306,8 @@ private slots:
     {
         for (int id = 1; id < 4; ++id)
             closeShell(id);
+        if (application && engine)
+            application->settleIncubation(*engine);
         delete engine;
         engine = nullptr;
         delete forwarded;
