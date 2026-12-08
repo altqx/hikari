@@ -1,5 +1,6 @@
 #include "hikari/app/application.h"
 #include "docking.h"
+#include "freed_memory.h"
 
 #include <QDir>
 #include <QFile>
@@ -7,6 +8,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -93,6 +95,37 @@ class CloseReviewTests : public QObject {
     }
 
 private slots:
+    void closingAFileOrItsMediaGivesFreedMemoryBackOnceABurstSettles()
+    {
+        int returned = 0;
+        ui::freed_memory::setReturn([&returned] { ++returned; });
+        const auto restore = qScopeGuard([] { ui::freed_memory::setReturn({}); });
+        app::Application a;
+        for (const char *name : {"freed-1.ass", "freed-2.ass", "freed-3.ass"})
+            QVERIFY(a.openFile(writeFile(dir, name, "x")));
+        QTest::qWait(2500);
+        QCOMPARE(returned, 0);
+
+        a.video().openVideo(QStringLiteral("?dummy:25.000000:50:320:240:47:163:254:"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.video().hasVideo(), 30000);
+        QVERIFY(a.video().unloadVideo());
+        QTRY_COMPARE_WITH_TIMEOUT(returned, 1, 5000);
+
+        a.audio().openAudio(QStringLiteral("dummy"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.audio().hasAudio(), 30000);
+        a.audio().closeAudio();
+        QTRY_COMPARE_WITH_TIMEOUT(returned, 2, 5000);
+        a.audio().closeAudio();
+        QTest::qWait(2500);
+        QCOMPARE(returned, 2);
+
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(a.closeEditingTarget());
+        QTRY_COMPARE_WITH_TIMEOUT(returned, 3, 5000);
+        QTest::qWait(2500);
+        QCOMPARE(returned, 3);
+    }
+
     void aCleanDocumentClosesWithoutReview()
     {
         app::Application a;
