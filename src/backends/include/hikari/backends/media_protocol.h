@@ -31,7 +31,9 @@
 //         terminal Ok: empty
 //         terminal InvalidInput: not open; Failed: FFMS2's text
 // Frame   request: u8 Frame, i32 index
-//         terminal Ok: i32 width, i32 height, i32 stride, i64 pts, bytes bgra
+//         reply, in order: the next whole rows of bgra (raw, no length), up to
+//                  kMaxPayload each, so a frame over 64 MiB arrives in parts
+//         terminal Ok: i32 width, i32 height, i32 stride, i64 pts
 //         terminal InvalidInput: past the end (EOF) or not open
 // OpenAudio request: u8 OpenAudio, i32 track
 //         terminal Ok: i32 track, i32 sampleFormat (FFMS_FMT_*), i32 rate,

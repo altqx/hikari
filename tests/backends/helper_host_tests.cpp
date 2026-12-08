@@ -5,6 +5,7 @@
 #include <QThread>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <optional>
 
 using namespace hikari::backends::helper;
@@ -107,6 +108,25 @@ TEST_F(HelperHostTest, AHelperWithoutAnEventHandlerEndsAnEventUnsupported)
     ASSERT_TRUE(waitFor([&] { return r.resolved(); }));
     ASSERT_EQ(r.events.size(), 1u);
     EXPECT_EQ(r.events[0]->outcome, Outcome::Unsupported);
+}
+
+TEST_F(HelperHostTest, APayloadOverTheFrameLimitFailsOnlyItsRequest)
+{
+    auto host = startHelper();
+    ASSERT_TRUE(waitFor([&] { return host->state() == HelperHost::State::Ready; }));
+    for (const char *command : {"huge-reply", "huge-call", "huge-terminal"}) {
+        Results huge;
+        ASSERT_TRUE(host->request(1, bytesOf(command), huge.handler())) << command;
+        ASSERT_TRUE(waitFor([&] { return huge.resolved(); })) << command;
+        ASSERT_TRUE(huge.events.back()) << command << ": the helper was lost";
+        EXPECT_EQ(huge.events.back()->outcome, Outcome::Failed) << command;
+        EXPECT_EQ(textOf(huge.events.back()->payload), "the payload is over the 64 MiB frame limit") << command;
+        Results next;
+        ASSERT_TRUE(host->request(1, bytesOf("echo:after"), next.handler())) << command;
+        ASSERT_TRUE(waitFor([&] { return next.resolved(); })) << command;
+        ASSERT_TRUE(next.events.back()) << command;
+        EXPECT_EQ(next.events.back()->outcome, Outcome::Ok) << command;
+    }
 }
 
 TEST_F(HelperHostTest, IncompatibleHelperIsRefusedBeforeAnyWork)
@@ -289,7 +309,7 @@ TEST_F(HelperHostTest, DiagnosticsKeepOnlyTheNewestBytes)
 
 TEST(HelperProtocol, DecoderHandlesSplitAndMalformedInput)
 {
-    const auto bytes = encode(Frame{Kind::Reply, 7, 1, 2, 3, bytesOf("payload")});
+    const auto bytes = *encode(Frame{Kind::Reply, 7, 1, 2, 3, bytesOf("payload")});
     Decoder d;
     d.feed(bytes.data(), 5);
     EXPECT_FALSE(d.next());
@@ -304,4 +324,31 @@ TEST(HelperProtocol, DecoderHandlesSplitAndMalformedInput)
     bad.feed(reinterpret_cast<const std::byte *>(garbage.data()), garbage.size());
     EXPECT_FALSE(bad.next());
     EXPECT_TRUE(bad.failed());
+}
+
+TEST(HelperProtocol, TheHeaderAloneStartsTheEncodedFrame)
+{
+    const Frame frame{Kind::Terminal, 1, 2, 3, 4, bytesOf("payload")};
+    const auto header = encodeHeader(frame);
+    const auto whole = encode(frame);
+    ASSERT_TRUE(header);
+    ASSERT_TRUE(whole);
+    EXPECT_TRUE(std::equal(header->begin(), header->end(), whole->begin()));
+    EXPECT_EQ(whole->size(), kHeaderSize + frame.payload.size());
+    EXPECT_FALSE(encodeHeader(Frame{Kind::Reply, 0, 0, 0, 0, std::vector<std::byte>(kMaxPayload + 1)}));
+}
+
+TEST(HelperProtocol, AViewReadsABytesFieldWhereItIs)
+{
+    const auto payload = Writer().i32(7).str("pixels").u8(1).take();
+    Reader in(payload);
+    EXPECT_EQ(in.i32(), 7);
+    const auto view = in.view();
+    EXPECT_EQ(std::string(reinterpret_cast<const char *>(view.data()), view.size()), "pixels");
+    EXPECT_GE(view.data(), payload.data());
+    EXPECT_LT(view.data(), payload.data() + payload.size());
+    EXPECT_EQ(in.u8(), 1);
+    EXPECT_TRUE(in.atEnd());
+    EXPECT_TRUE(in.view().empty());
+    EXPECT_FALSE(in.ok());
 }

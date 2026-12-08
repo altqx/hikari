@@ -1,0 +1,10 @@
+{
+  "name": "perf.subtitles",
+  "binary": "out/build/ph/tests/perf/hikari_subtitle_perf",
+  "sha256": "de88ae6f629f471eb124e8f361b75012659a783177939f1db09f7858964722a6",
+  "builtAt": "2026-12-08T11:16:10+07:00",
+  "started": "2026-12-08T12:07:45,878325413+07:00",
+  "ended": "2026-12-08T12:08:28,239817295+07:00",
+  "exitCode": 0,
+  "pid": 1591403
+}

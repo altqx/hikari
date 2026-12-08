@@ -1,0 +1,5 @@
+hikari.libass: libass API version: 0x1705020
+hikari.libass: libass source: meson, commit: failed to determine (>= 0.17.5)
+hikari.libass: Shaper: FriBidi 1.0.17 (SIMPLE) HarfBuzz-ng 14.5.0 (COMPLEX)
+hikari.libass: Added subtitle file: <memory> (2 styles, 48 events)
+hikari.libass: fontselect: (Titillium Web, 700, 0) -> TitilliumWeb-Regular, 0, TitilliumWeb-Regular

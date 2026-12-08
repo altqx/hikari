@@ -46,6 +46,15 @@ int main(int argc, char **argv)
             }
             r.reply(*answer);
             r.terminal(Outcome::Ok);
+        } else if (command.starts_with("huge-")) {
+            std::vector<std::byte> huge(kMaxPayload + 1, std::byte{1});
+            if (command == "huge-reply")
+                r.reply(std::move(huge));
+            else if (command == "huge-call")
+                (void)r.call(std::move(huge));
+            else
+                r.terminal(Outcome::Ok, std::move(huge));
+            r.terminal(Outcome::Ok);
         } else if (command == "noisy") {
             std::printf("HKRI junk on stdout\n");
             std::fflush(stdout);

@@ -14,7 +14,14 @@ publish = false
 cxx = "=1.0.205"
 cxx-build = "=1.0.205"
 hikari-bridge-guard = { path = "crates/bridge-guard" }
+hikari-document-bridge = { path = "bridges/document" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
+hikari-helper-framing = { path = "crates/helper-framing" }
+hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
+hikari-keyframes = { path = "crates/keyframes" }
+hikari-keyframes-bridge = { path = "bridges/keyframes" }
+hikari-subtitle = { path = "crates/subtitle" }
+hikari-ass = { path = "crates/ass" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

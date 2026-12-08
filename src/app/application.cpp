@@ -1085,6 +1085,13 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                                 texts << plain;
                         }
             return texts;
+        },
+        [this] {
+            report::Scrubber::TextsKey key;
+            for (const auto id : m_workspace.documents())
+                if (const auto *session = m_files->session(id))
+                    key.insert(key.end(), {id.value, m_files->generation(id), session->revision()});
+            return key;
         });
     m_crashReports->setCurrentFile([this] {
         const auto target = m_workspace.editingTarget();
@@ -7557,6 +7564,7 @@ QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
     media->window = id;
     makeVideo(*media);
     makeAudio(*media);
+    media->video->setSubtitlesAtScreenSize(subtitlesAtScreenSize());
     auto views = std::make_unique<WindowViews>();
     views->media = media.get();
     makeViews(*views, id);
@@ -7946,8 +7954,10 @@ void Application::settingChanged(const QString &id)
                 applyWindowProject(window);
     if (id == QLatin1String("audio.outputHostApi") && activeMedia().audioPlayer)
         activeMedia().audioPlayer->reopenOutput();
-    if (id == QLatin1String("audio.playMono") && activeMedia().audioPlayer)
-        activeMedia().audioPlayer->setMono(m_settings->boolean("audio.playMono"));
+    if (id == QLatin1String("audio.playMono"))
+        for (auto *media : allMedia())
+            if (media->audioPlayer)
+                media->audioPlayer->setMono(m_settings->boolean("audio.playMono"));
     if (id == QLatin1String("audio.outputDevice") && m_audioRouting)
         m_audioRouting->refresh();
     if (id == QLatin1String("video.playbackPlayer"))
@@ -8016,24 +8026,36 @@ void Application::settingChanged(const QString &id)
     else if (id == QLatin1String("video.subtitleProvider") &&
              m_renderer.select(m_settings->text("video.subtitleProvider").toStdString())) {
         m_fontCollector->setDisplayRenderer(QString::fromStdString(m_renderer.provider()));
-        activeMedia().videoRevision.reset();
-        activeMedia().videoScript.clear();
-        refreshVideo();
+        renderEveryWindowAgain();
         applySubtitlesAt();
     } else if (id == QLatin1String("video.previewSubtitlesAt")) {
         applySubtitlesAt();
     } else if (id == QLatin1String("video.renderCost")) {
         m_renderer.countCost(m_settings->boolean("video.renderCost"));
-        activeMedia().videoRevision.reset();
-        activeMedia().videoScript.clear();
-        refreshVideo();
+        renderEveryWindowAgain();
     }
+}
+
+void Application::renderEveryWindowAgain()
+{
+    for (auto *media : allMedia()) {
+        media->videoRevision.reset();
+        media->videoScript.clear();
+    }
+    refreshVideo();
+}
+
+bool Application::subtitlesAtScreenSize() const
+{
+    return m_settings->integer("video.previewSubtitlesAt") == 1 && m_renderer.usesLibass();
 }
 
 void Application::applySubtitlesAt()
 {
-    const bool screen = m_settings->integer("video.previewSubtitlesAt") == 1 && m_renderer.usesLibass();
-    activeMedia().video->setSubtitlesAtScreenSize(screen);
+    const bool screen = subtitlesAtScreenSize();
+    for (auto *media : allMedia())
+        if (media->video)
+            media->video->setSubtitlesAtScreenSize(screen);
     if (m_styleManager)
         m_styleManager->setPreviewAtScreenSize(screen);
     if (m_fontCatalogs)
@@ -8107,6 +8129,8 @@ application::OptionsState fromVariant(const QVariantMap &values)
     application::OptionsState out;
     for (const auto &b : application::optionsBindings()) {
         const QString id = qs(b.setting);
+        if (b.control == OptionsControl::Font && values.contains(qs(b.sizeSetting)))
+            out[std::string(b.sizeSetting)] = std::int64_t(values.value(qs(b.sizeSetting)).toLongLong());
         if (!values.contains(id))
             continue;
         const QVariant v = values.value(id);
@@ -8124,8 +8148,6 @@ application::OptionsState fromVariant(const QVariantMap &values)
             out[std::string(b.setting)] = std::int64_t(v.toLongLong());
             break;
         }
-        if (b.control == OptionsControl::Font && values.contains(qs(b.sizeSetting)))
-            out[std::string(b.sizeSetting)] = std::int64_t(values.value(qs(b.sizeSetting)).toLongLong());
     }
     return out;
 }

@@ -54,6 +54,11 @@ hikari_add_gtest(hikari_backends_visual_perspective_render_tests SOURCES visual_
 target_compile_definitions(hikari_backends_visual_perspective_render_tests PRIVATE
     HIKARI_TEST_FONT="${HIKARI_QT_PREFIX}/../../Examples/Qt-${HIKARI_QT_VERSION}/quickcontrols/wearable/WearableStyle/fonts/TitilliumWeb-Regular.ttf")
 
+hikari_add_gtest(hikari_backends_helper_framing_tests SOURCES helper_framing_oracle_tests.cpp legacy_helper_framing.cpp
+    LIBRARIES hikari_helper_endpoint LABELS backends rust)
+target_compile_definitions(hikari_backends_helper_framing_tests PRIVATE
+    HIKARI_FRAMING_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-framing/goldens.txt")
+
 add_executable(hikari_test_helper test_helper.cpp)
 target_link_libraries(hikari_test_helper PRIVATE hikari_helper_endpoint)
 hikari_add_gtest(hikari_backends_helper_tests SOURCES helper_host_tests.cpp
@@ -69,7 +74,7 @@ add_dependencies(hikari_backends_plugin_process_tests hikari_plugin_helper hikar
 # Generated at build time: discovered GoogleTest cases ignore a CTest setup fixture.
 set(HIKARI_MEDIA_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/media-fixtures")
 set(_hikari_media_fixtures "")
-foreach(kind cfr vfr bframes longgop slowseek long longaudio audio tracks unknown color601 color709 color709full colorhd colorhdr audiodelay audioonly sar mkvextract yuv10 keypoint fade)
+foreach(kind cfr vfr bframes longgop slowseek 8k long longaudio audio tracks unknown color601 color709 color709full colorhd colorhdr audiodelay audioonly sar mkvextract yuv10 keypoint fade)
     set(out "${HIKARI_MEDIA_FIXTURE_DIR}/${kind}.mkv")
     add_custom_command(OUTPUT "${out}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${HIKARI_MEDIA_FIXTURE_DIR}"
@@ -293,6 +298,11 @@ add_test(NAME media-helper-manifest-control COMMAND "${CMAKE_COMMAND}"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/manifest-control.json"
     -P "${PROJECT_SOURCE_DIR}/cmake/manifest/HelperManifest.cmake")
 set_tests_properties(media-helper-manifest-control PROPERTIES LABELS packaging TIMEOUT 120 WILL_FAIL TRUE)
+add_test(NAME manifest-windows-imports COMMAND "${CMAKE_COMMAND}"
+    "-DCLASSIFIER=${PROJECT_SOURCE_DIR}/cmake/manifest/WindowsImports.cmake"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/windows-imports"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/windows_imports.cmake")
+set_tests_properties(manifest-windows-imports PROPERTIES LABELS packaging TIMEOUT 60)
 
 hikari_add_gtest(hikari_backends_line_audition_tests SOURCES line_audition_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends PROPERTIES RUN_SERIAL TRUE)

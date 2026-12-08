@@ -279,6 +279,23 @@ TEST_F(Csri, BgraRefusedFallsBackToBgrx)
     EXPECT_TRUE(std::ranges::all_of(frame->pixels, [](std::uint8_t b) { return b == 0; }));
 }
 
+TEST_F(Csri, BgrxDrawsEveryFrameOntoCleanWhite)
+{
+    calls.refuse = {csri::BGRA};
+    CsriRenderer r(twoRenderers(), "other_textsub", logger());
+    ASSERT_TRUE(r.prepare(snapshotOf("[Script Info]\n")));
+    ASSERT_TRUE(r.render(core::DocumentTime(0), 8, 6));
+    calls.x = 5;
+    calls.y = 4;
+    const auto moved = r.render(core::DocumentTime(0), 8, 6);
+    CsriRenderer fresh(twoRenderers(), "other_textsub", logger());
+    ASSERT_TRUE(fresh.prepare(snapshotOf("[Script Info]\n")));
+    const auto reference = fresh.render(core::DocumentTime(0), 8, 6);
+    ASSERT_TRUE(moved && reference);
+    EXPECT_EQ(moved->bounds, (PixelRect{5, 4, 1, 1}));
+    EXPECT_TRUE(moved->pixels == reference->pixels);
+}
+
 // VSFilterMod r5.3.1-hikari.2 draws BGRA with straight alpha; r5.2.6 refuses BGRA and gets BGR_.
 TEST_F(Csri, VsfilterModIsAskedForBgraThenBgrx)
 {

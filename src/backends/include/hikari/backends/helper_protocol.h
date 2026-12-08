@@ -4,15 +4,19 @@
 // Frame: "HKRI" | u32 payload length | u16 kind | u16 code | u64 session |
 //        u64 run | u64 request | payload. Little-endian.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace hikari::backends::helper {
 
 inline constexpr std::uint32_t kMaxPayload = 64u << 20; // a larger frame is a protocol violation
+inline constexpr std::size_t kHeaderSize = 36;
 
 enum class Kind : std::uint16_t {
     Hello = 1,     // helper -> host: code = protocol version, payload = helper name
@@ -45,20 +49,24 @@ struct Frame {
     std::vector<std::byte> payload;
 };
 
-std::vector<std::byte> encode(const Frame &frame);
+// Nothing when the payload is over kMaxPayload.
+std::optional<std::vector<std::byte>> encode(const Frame &frame);
+// The header alone, for writers that send the payload from where it is. Nothing when it is over kMaxPayload.
+std::optional<std::array<std::byte, kHeaderSize>> encodeHeader(const Frame &frame);
 
 // Incremental decoder: feed bytes, take complete frames. A malformed stream
 // (bad magic, oversized payload) sets failed() and yields nothing more.
 class Decoder {
 public:
+    Decoder();
+    ~Decoder();
     void feed(const std::byte *data, std::size_t size);
     std::optional<Frame> next();
-    bool failed() const { return m_failed; }
+    bool failed() const;
 
 private:
-    std::vector<std::byte> m_buffer;
-    std::size_t m_offset = 0;
-    bool m_failed = false;
+    struct State;
+    std::unique_ptr<State> m_state;
 };
 
 // Payload fields: little-endian integers, length-prefixed strings and bytes.
@@ -88,6 +96,8 @@ public:
     double f64();
     std::string str();
     std::vector<std::byte> bytes();
+    // A bytes field left where it is: valid while the payload is.
+    std::span<const std::byte> view();
     bool ok() const { return m_ok; }
     bool atEnd() const { return m_pos == m_in.size(); }
 

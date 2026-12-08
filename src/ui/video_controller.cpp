@@ -1,4 +1,5 @@
 #include "video_controller.h"
+#include "freed_memory.h"
 
 #include "video_presenter.h"
 
@@ -150,6 +151,7 @@ bool VideoController::unloadVideo()
     m_session.close();
     emit changed();
     emit unloaded();
+    freed_memory::returnSoon();
     return true;
 }
 

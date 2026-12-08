@@ -1,0 +1,10 @@
+{
+  "name": "perf.ui",
+  "binary": "out/build/ph/tests/perf/hikari_ui_perf",
+  "sha256": "2fca9b7a1bffb45a7c1e4ef9de9f81cd850d73982837a4c6a7ef2bd6dfc3f98a",
+  "builtAt": "2026-12-08T11:16:10+07:00",
+  "started": "2026-12-08T12:06:34,652401143+07:00",
+  "ended": "2026-12-08T12:07:43,286785626+07:00",
+  "exitCode": 0,
+  "pid": 1587709
+}

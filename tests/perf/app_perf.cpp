@@ -19,6 +19,7 @@ namespace {
 struct Options {
     std::string report, referenceHosts, app, work;
     int samples = perf::kMinimumFreshSamples;
+    int quitSamples = perf::kMinimumFreshSamples;
     bool dropCaches = false;
 };
 
@@ -113,7 +114,8 @@ perf::FreshResult quitWithUnreachableRuntime(const Options &options)
 {
     perf::FreshSpec spec;
     spec.name = "app.quit.unreachable_runtime";
-    spec.samples = options.samples;
+    spec.samples = options.quitSamples;
+    spec.minimumSamples = 1;
     spec.spans = {{perf::kSpawnEvent, "first_frame"}};
     spec.traceFolder = options.work + "/traces";
     spec.timeout = std::chrono::seconds(20);
@@ -151,6 +153,8 @@ int main(int argc, char **argv)
             options.work = next();
         else if (a == QLatin1String("--samples"))
             options.samples = std::stoi(next());
+        else if (a == QLatin1String("--quit-samples"))
+            options.quitSamples = std::stoi(next());
         else if (a == QLatin1String("--drop-caches"))
             options.dropCaches = true;
         else
@@ -158,7 +162,7 @@ int main(int argc, char **argv)
     }
     if (positional.size() != 2 || options.app.empty()) {
         std::cerr << "usage: hikari_perf_app <report.json> <reference-hosts.json> --app <hikarisub> [--work <dir>]"
-                     " [--samples N] [--drop-caches]\n";
+                     " [--samples N] [--quit-samples N] [--drop-caches]\n";
         return 2;
     }
     options.report = positional[0];
@@ -185,7 +189,7 @@ int main(int argc, char **argv)
         failed = failed || r.failures > 0;
     }
 #ifndef _WIN32
-    std::cout << quit.name << ": " << quit.failures << " of " << options.samples
+    std::cout << quit.name << ": " << quit.failures << " of " << options.quitSamples
               << " starts did not quit within 20 s (#1717; reported, not failed)\n";
 #endif
     std::cout << (calibrated ? "calibrated host\n" : "uncalibrated host: observations only\n");

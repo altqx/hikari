@@ -36,6 +36,33 @@ add_test(NAME perf.seek
             "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
 set_tests_properties(perf.seek PROPERTIES LABELS perf TIMEOUT 3600 RUN_SERIAL TRUE)
 
+add_executable(hikari_video_perf video_perf.cpp)
+target_link_libraries(hikari_video_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
+target_compile_definitions(hikari_video_perf PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
+add_dependencies(hikari_video_perf hikari_media_helper hikari_media_fixtures)
+add_test(NAME perf.video
+    COMMAND hikari_video_perf "${CMAKE_BINARY_DIR}/perf-report-video.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json"
+            "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
+set_tests_properties(perf.video PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_keyframes_perf keyframes_perf.cpp ../application/legacy_keyframe_files.cpp)
+target_link_libraries(hikari_keyframes_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
+add_test(NAME perf.keyframes
+    COMMAND hikari_keyframes_perf "${CMAKE_BINARY_DIR}/perf-report-keyframes.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.keyframes PROPERTIES LABELS perf TIMEOUT 900 RUN_SERIAL TRUE)
+
+add_executable(hikari_scrub_perf scrub_perf.cpp)
+target_link_libraries(hikari_scrub_perf PRIVATE hikari_perf_harness hikari_composition)
+foreach(mode keyed unkeyed)
+    add_test(NAME perf.scrub.${mode}
+        COMMAND hikari_scrub_perf "${CMAKE_BINARY_DIR}/perf-report-scrub-${mode}.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" ${mode})
+    set_tests_properties(perf.scrub.${mode} PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
+
 hikari_add_gtest(hikari_perf_harness_tests SOURCES harness_tests.cpp
     LIBRARIES hikari_perf_fresh LABELS control)
 
@@ -57,6 +84,13 @@ add_test(NAME perf.app
             --work "${CMAKE_CURRENT_BINARY_DIR}/perf-app")
 set_tests_properties(perf.app PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_test(NAME perf.app.rs
+    COMMAND hikari-perf-app "${CMAKE_BINARY_DIR}/perf-report-app-rs.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" --app $<TARGET_FILE:hikarisub>
+            --work "${CMAKE_CURRENT_BINARY_DIR}/perf-app-rs")
+set_tests_properties(perf.app.rs PROPERTIES LABELS perf TIMEOUT 1800 RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(hikari_perf_shell shell_perf.cpp)
 target_link_libraries(hikari_perf_shell PRIVATE hikari_perf_harness hikari_composition
     hikari_test_url_recorder hikari_test_desktop_routes Qt6::Test)
@@ -66,3 +100,11 @@ add_test(NAME perf.shell
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json" --work "${CMAKE_CURRENT_BINARY_DIR}/perf-shell"
             --video "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/cfr.mkv")
 set_tests_properties(perf.shell PROPERTIES LABELS perf TIMEOUT 3600 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(hikari_video_kernels_perf video_kernels_perf.cpp)
+target_link_libraries(hikari_video_kernels_perf PRIVATE hikari_perf_harness hikari_backends hikari_application
+    Qt6::Multimedia)
+add_test(NAME perf.video_kernels
+    COMMAND hikari_video_kernels_perf "${CMAKE_BINARY_DIR}/perf-report-video-kernels.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.video_kernels PROPERTIES LABELS perf TIMEOUT 1200 RUN_SERIAL TRUE)

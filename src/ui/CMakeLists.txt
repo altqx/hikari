@@ -3,7 +3,7 @@ qt_add_library(hikari_ui STATIC line_table_model.cpp line_table_model.h line_gri
     automation_dialog_controller.cpp automation_dialog_controller.h script_dialog_memory.cpp script_dialog_memory.h video_presenter.cpp video_presenter.h
     automation_manager_controller.cpp automation_manager_controller.h template_editor_controller.cpp template_editor_controller.h node_effects_controller.cpp node_effects_controller.h node_effects_controller_form.cpp node_effects_controller_canvas.cpp node_effects_controller_library.cpp node_effects_controller_sources.cpp node_field_values.cpp node_field_values.h node_catalogue_text.cpp node_catalogue_text.h code_spans.cpp code_spans.h
     automation_services_qt.cpp automation_services_qt.h video_controller.cpp video_controller.h
-    automation_runs.cpp automation_runs.h log_controller.cpp log_controller.h karaoke_report.cpp karaoke_report.h tag_buttons_controller.cpp tag_buttons_controller.h
+    freed_memory.cpp freed_memory.h automation_runs.cpp automation_runs.h log_controller.cpp log_controller.h karaoke_report.cpp karaoke_report.h tag_buttons_controller.cpp tag_buttons_controller.h
     line_measures.cpp line_measures.h grid_filter_controller.cpp grid_filter_controller.h
     colour_picker_controller.cpp colour_picker_controller.h docking.cpp docking.h panel_dock.cpp panel_dock.h side_bar_model.cpp side_bar_model.h
     workspace_layout.cpp workspace_layout.h file_write_queue.cpp file_write_queue.h controls_style.h shell_menus.h shift_times_controller.cpp shift_times_controller.h presets_file.cpp presets_file.h tiered_presets.cpp tiered_presets.h export_recipes.cpp export_recipes.h
@@ -40,7 +40,8 @@ qt_add_shaders(hikari_ui "hikari_ui_shaders"
     BATCHABLE
     PREFIX "/hikari/ui"
     FILES shaders/ycbcr.vert shaders/ycbcr.frag)
-target_link_libraries(hikari_ui PRIVATE Qt6::GuiPrivate)
+find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS QuickPrivate)
+target_link_libraries(hikari_ui PRIVATE Qt6::GuiPrivate Qt6::QuickPrivate)
 # Some KDDW headers include their siblings relative to the kddockwidgets directory.
 get_target_property(hikari_kddw_include KDAB::kddockwidgets INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(hikari_ui PRIVATE "${hikari_kddw_include}/kddockwidgets")

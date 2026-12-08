@@ -25,14 +25,14 @@ namespace {
 std::mutex g_out;
 int g_protocolFd = 1;
 
-void writeAll(const std::vector<std::byte> &bytes)
+void writeAll(const std::byte *data, std::size_t size)
 {
     std::size_t done = 0;
-    while (done < bytes.size()) {
+    while (done < size) {
 #ifdef _WIN32
-        const int n = ::_write(g_protocolFd, bytes.data() + done, static_cast<unsigned>(bytes.size() - done));
+        const int n = ::_write(g_protocolFd, data + done, static_cast<unsigned>(size - done));
 #else
-        const auto n = ::write(g_protocolFd, bytes.data() + done, bytes.size() - done);
+        const auto n = ::write(g_protocolFd, data + done, size - done);
 #endif
         if (n <= 0)
             return;
@@ -40,11 +40,15 @@ void writeAll(const std::vector<std::byte> &bytes)
     }
 }
 
-void write(const Frame &frame)
+bool write(const Frame &frame)
 {
-    const auto bytes = encode(frame);
+    const auto header = encodeHeader(frame);
+    if (!header)
+        return false;
     std::lock_guard lock(g_out);
-    writeAll(bytes);
+    writeAll(header->data(), header->size());
+    writeAll(frame.payload.data(), frame.payload.size());
+    return true;
 }
 
 void protectProtocolChannel()
@@ -108,7 +112,8 @@ public:
         w.i64(static_cast<std::int64_t>(id));
         auto body = w.take();
         body.insert(body.end(), payload.begin(), payload.end());
-        send(Kind::Service, 0, std::move(body));
+        if (!send(Kind::Service, 0, std::move(body)))
+            return std::unexpected(Outcome::Failed);
 
         std::unique_lock lock(m_inbox.mutex);
         m_inbox.ready.wait(lock, [&] {
@@ -129,11 +134,17 @@ public:
     bool ended() const { return m_ended; }
 
 private:
-    void send(Kind kind, std::uint16_t code, std::vector<std::byte> payload)
+    // A payload over kMaxPayload ends the request as Failed instead, so the stream stays usable.
+    bool send(Kind kind, std::uint16_t code, std::vector<std::byte> payload)
     {
         if (m_ended && kind != Kind::Terminal)
-            return;
-        write(Frame{kind, code, m_session, m_request.run, m_request.request, std::move(payload)});
+            return false;
+        if (write(Frame{kind, code, m_session, m_request.run, m_request.request, std::move(payload)}))
+            return true;
+        m_ended = true;
+        write(Frame{Kind::Terminal, static_cast<std::uint16_t>(Outcome::Failed), m_session, m_request.run,
+                    m_request.request, bytesOf("the payload is over the 64 MiB frame limit")});
+        return false;
     }
     const Frame &m_request;
     std::uint64_t m_session;

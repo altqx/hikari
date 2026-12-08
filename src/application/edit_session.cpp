@@ -1,8 +1,9 @@
 #include "hikari/application/edit_session.h"
 
+#include "hikari/core/document_core.h"
 #include "hikari/core/line_groups.h"
 
-#include <absl/container/flat_hash_map.h>
+#include <absl/container/node_hash_map.h>
 #include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>
@@ -10,29 +11,52 @@
 
 namespace hikari::application {
 
+namespace bridge = hikari::rust::document;
+
 namespace {
+
+::rust::Slice<const std::uint8_t> bytes(std::string_view text)
+{
+    return {reinterpret_cast<const std::uint8_t *>(text.data()), text.size()};
+}
+
+::rust::Slice<const std::uint8_t> bytes(std::u8string_view text)
+{
+    return {reinterpret_cast<const std::uint8_t *>(text.data()), text.size()};
+}
+
+bridge::SelectionData selectionOut(const Selection &selection)
+{
+    const auto id = [](const std::optional<core::LineId> &line) { return line ? line->value : 0; };
+    bridge::SelectionData out{id(selection.active), {}, id(selection.anchor), id(selection.extent)};
+    out.selected.reserve(selection.selected.size());
+    for (const auto line : selection.selected)
+        out.selected.push_back(line.value);
+    return out;
+}
+
+Selection selectionIn(const bridge::SelectionData &data)
+{
+    const auto id = [](std::uint64_t value) { return value ? std::optional(core::LineId{value}) : std::nullopt; };
+    Selection out{id(data.active), {}, id(data.anchor), id(data.extent)};
+    for (const auto value : data.selected)
+        out.selected.insert(out.selected.end(), core::LineId{value});
+    return out;
+}
 
 bool hasLine(const core::Document &document, core::LineId id)
 {
-    const auto lines = document.lines();
-    return std::ranges::any_of(lines, [&](const core::LineRecord *l) { return l->id == id; });
+    return document.line(id) != nullptr;
 }
 
 bool hasLines(const core::Document &document, const std::set<core::LineId> &ids)
 {
-    std::set<core::LineId> found;
-    for (const auto *line : document.lines())
-        if (ids.contains(line->id))
-            found.insert(line->id);
-    return found.size() == ids.size();
+    return std::ranges::all_of(ids, [&](core::LineId id) { return document.line(id) != nullptr; });
 }
 
 const core::LineRecord *findLine(const core::Document &document, core::LineId id)
 {
-    for (const auto *line : document.lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
+    return document.line(id);
 }
 
 void merge(DraftChange &into, const DraftChange &change)
@@ -151,80 +175,6 @@ bool sameFields(const core::LineRecord &a, const core::LineRecord &b)
            a.startFrame == b.startFrame && a.endFrame == b.endFrame && a.extra == b.extra;
 }
 
-bool sameLine(const core::LineRecord &a, const core::LineRecord &b)
-{
-    return sameFields(a, b) && a.bookmark == b.bookmark && a.visibility == b.visibility && a.group == b.group &&
-           a.outerGroups == b.outerGroups && a.unconfirmed == b.unconfirmed;
-}
-
-struct LinesTouched {
-    std::size_t lines = 0;
-    std::size_t row = 0;
-};
-
-boost::dynamic_bitset<> outsideLongestIncreasingRun(const std::vector<std::size_t> &order)
-{
-    std::vector<std::size_t> tails;
-    std::vector<std::ptrdiff_t> previous(order.size(), -1);
-    for (std::size_t i = 0; i < order.size(); ++i) {
-        const auto at = std::ranges::lower_bound(tails, order[i], {}, [&](std::size_t t) { return order[t]; }) - tails.begin();
-        if (at > 0)
-            previous[i] = std::ptrdiff_t(tails[std::size_t(at) - 1]);
-        if (std::size_t(at) == tails.size())
-            tails.push_back(i);
-        else
-            tails[std::size_t(at)] = i;
-    }
-    boost::dynamic_bitset<> moved(order.size());
-    moved.set();
-    for (auto i = tails.empty() ? std::ptrdiff_t(-1) : std::ptrdiff_t(tails.back()); i >= 0; i = previous[std::size_t(i)])
-        moved.reset(std::size_t(i));
-    return moved;
-}
-
-LinesTouched linesTouched(const core::Document &before, const core::Document &after)
-{
-    const auto old = before.lines();
-    absl::flat_hash_map<std::uint64_t, std::size_t> oldRow;
-    oldRow.reserve(old.size());
-    for (std::size_t row = 0; row < old.size(); ++row)
-        oldRow.emplace(old[row]->id.value, row);
-
-    LinesTouched touched;
-    const auto touch = [&](std::size_t row) {
-        ++touched.lines;
-        touched.row = row + 1;
-    };
-    boost::dynamic_bitset<> kept(old.size());
-    std::vector<std::size_t> keptOrder;
-    std::vector<std::size_t> keptRows;
-    const auto now = after.lines();
-    for (std::size_t row = 0; row < now.size(); ++row) {
-        const auto it = oldRow.find(now[row]->id.value);
-        if (it == oldRow.end()) {
-            touch(row);
-            continue;
-        }
-        kept.set(it->second);
-        if (!sameLine(*old[it->second], *now[row])) {
-            touch(row);
-            continue;
-        }
-        keptOrder.push_back(it->second);
-        keptRows.push_back(row);
-    }
-    const auto moved = outsideLongestIncreasingRun(keptOrder);
-    for (std::size_t i = 0; i < moved.size(); ++i)
-        if (moved[i])
-            touch(keptRows[i]);
-    for (std::size_t row = 0; row < old.size(); ++row)
-        if (!kept[row])
-            touch(row);
-    if (touched.lines != 1)
-        touched.row = 0;
-    return touched;
-}
-
 constexpr std::int64_t kMarginMax = 9999;
 
 std::optional<DraftProblem> problemOf(const core::LineRecord &line)
@@ -244,12 +194,84 @@ bool sameLineFields(const core::LineRecord &a, const core::LineRecord &b)
     return sameFields(a, b);
 }
 
+struct EditSession::History {
+    ::rust::Box<bridge::HistoryCore> core;
+    mutable absl::node_hash_map<std::uint64_t, core::Document> documents;
+
+    const core::Document &at(std::size_t step) const
+    {
+        const std::uint64_t content = bridge::history_content(*core, step);
+        auto it = documents.find(content);
+        if (it == documents.end())
+            it = documents
+                     .emplace(content, core::DocumentCoreAccess::adopt(
+                                           bridge::clone_document(bridge::history_document(*core, step))))
+                     .first;
+        return it->second;
+    }
+
+    void refresh(std::uint64_t from, std::uint64_t to)
+    {
+        auto node = documents.extract(from);
+        if (node.empty())
+            return;
+        node.key() = to;
+        node.mapped() = core::DocumentCoreAccess::adopt(
+            bridge::clone_document(bridge::history_document(*core, bridge::history_cursor(*core))));
+        documents.insert(std::move(node));
+    }
+
+    void prune()
+    {
+        absl::erase_if(documents, [&](const auto &entry) { return bridge::history_index_of(*core, entry.first) < 0; });
+        const std::uint64_t current = bridge::history_content(*core, bridge::history_cursor(*core));
+        for (const auto &[content, document] : documents)
+            if (content != current)
+                core::DocumentCoreAccess::dropCaches(document);
+    }
+};
+
 EditSession::EditSession(core::Document document, bool protectedReference) : m_protected(protectedReference)
 {
     static std::atomic<std::uint64_t> nextSerial{1};
     m_serial = nextSerial++;
-    m_states.push_back(State{std::move(document), ContentId{m_nextContent++}, {}, "Open"});
-    m_saved = m_states.front().content;
+    m_history = std::make_unique<History>(
+        History{bridge::new_history(core::DocumentCoreAccess::take(std::move(document)), bytes("Open")), {}});
+    m_saved = contentId();
+}
+
+EditSession::~EditSession() = default;
+EditSession::EditSession(EditSession &&) noexcept = default;
+EditSession &EditSession::operator=(EditSession &&) noexcept = default;
+
+const core::Document &EditSession::document() const
+{
+    return m_history->at(historyCursor());
+}
+
+ContentId EditSession::contentId() const
+{
+    return ContentId{bridge::history_content(*m_history->core, historyCursor())};
+}
+
+std::size_t EditSession::historySize() const
+{
+    return bridge::history_len(*m_history->core);
+}
+
+std::size_t EditSession::droppedSteps() const
+{
+    return bridge::history_dropped(*m_history->core);
+}
+
+const core::Document &EditSession::stepDocument(std::size_t step) const
+{
+    return m_history->at(step);
+}
+
+std::size_t EditSession::historyCursor() const
+{
+    return bridge::history_cursor(*m_history->core);
 }
 
 void EditSession::setSelection(Selection selection)
@@ -325,20 +347,13 @@ std::optional<DraftProblem> EditSession::draftProblem() const
 
 void EditSession::pushState(core::Document document, std::string name, std::optional<ContentId> amending)
 {
-    if (amending && *amending == contentId() && m_cursor > 0 && m_cursor + 1 == m_states.size()) {
-        m_states[m_cursor].document = std::move(document);
-        m_states[m_cursor].content = ContentId{m_nextContent++};
-        recordTouched(m_states[m_cursor], m_states[m_cursor - 1].document);
-        ++m_revision;
-        return;
-    }
-    while (m_states.size() > m_cursor + 1)
-        m_states.pop_back();
-    m_states.push_back(State{std::move(document), ContentId{m_nextContent++}, m_selection, std::move(name)});
-    recordTouched(m_states.back(), m_states[m_states.size() - 2].document);
-    if (m_states.size() > kHistoryCapacity)
-        m_states.pop_front(); // the saved identity survives its entry
-    m_cursor = m_states.size() - 1;
+    const ContentId before = contentId();
+    const bool amends = amending && *amending == before && historyCursor() > 0 && historyCursor() + 1 == historySize();
+    bridge::history_push(*m_history->core, core::DocumentCoreAccess::take(std::move(document)), bytes(name),
+                         selectionOut(m_selection), amending ? amending->value : 0);
+    if (amends)
+        m_history->refresh(before.value, contentId().value);
+    m_history->prune();
     ++m_revision;
 }
 
@@ -535,12 +550,23 @@ std::expected<void, CommandRefusal> EditSession::run(const Command &command)
 
 bool EditSession::canUndo() const
 {
-    return m_cursor > 0 || m_draft.has_value();
+    return historyCursor() > 0 || m_draft.has_value();
 }
 
 bool EditSession::canRedo() const
 {
-    return m_cursor + 1 < m_states.size();
+    return historyCursor() + 1 < historySize();
+}
+
+bool EditSession::jumped(const bridge::JumpOut &jump)
+{
+    if (jump.kind == 0)
+        return false;
+    if (jump.kind == 2) {
+        m_selection = selectionIn(jump.selection);
+        ++m_revision;
+    }
+    return true;
 }
 
 bool EditSession::undo()
@@ -550,73 +576,39 @@ bool EditSession::undo()
     if (m_draft && draftProblem() && m_policy == InvalidCommitPolicy::Block)
         return false;
     commitDraft();
-    if (m_cursor == 0)
-        return false;
-    m_selection = m_states[m_cursor].selection;
-    --m_cursor;
-    ++m_revision;
-    return true;
+    return jumped(bridge::history_undo(*m_history->core));
 }
 
 bool EditSession::redo()
 {
     if (m_protected || m_readOnly || m_draft || !canRedo())
         return false;
-    ++m_cursor;
-    m_selection = m_states[m_cursor].selection;
-    ++m_revision;
-    return true;
-}
-
-void EditSession::recordTouched(State &step, const core::Document &before)
-{
-    const auto touched = linesTouched(before, step.document);
-    step.touchedLines = touched.lines;
-    step.touchedRow = touched.row;
+    return jumped(bridge::history_redo(*m_history->core));
 }
 
 bool EditSession::foldSteps(ContentId base, ContentId last, std::string name)
 {
-    const auto indexOf = [this](ContentId content) {
-        return std::ranges::find(m_states, content, &State::content) - m_states.begin();
-    };
-    const auto from = indexOf(base);
-    const auto to = indexOf(last);
-    const auto end = std::ssize(m_states);
-    const auto cursor = std::ptrdiff_t(m_cursor);
-    if (from == end || to == end || to <= from || (cursor > from && cursor < to))
-        return false;
-    m_states[to].name = std::move(name);
-    recordTouched(m_states[to], m_states[from].document);
-    m_states.erase(m_states.begin() + from + 1, m_states.begin() + to);
-    if (cursor >= to)
-        m_cursor -= std::size_t(to - from - 1);
-    return true;
+    const bool folded = bridge::history_fold(*m_history->core, base.value, last.value, bytes(name));
+    m_history->prune();
+    return folded;
 }
 
 std::vector<EditSession::HistoryStep> EditSession::history() const
 {
     std::vector<HistoryStep> out;
-    for (std::size_t i = 0; i < m_states.size(); ++i) {
-        HistoryStep step{m_states[i].name, m_states[i].selection.active, 0, m_states[i].content, m_states[i].touchedLines,
-                         m_states[i].touchedRow};
-        if (step.active) {
-            const auto lines = m_states[i].document.lines();
-            for (std::size_t row = 0; row < lines.size(); ++row)
-                if (lines[row]->id == *step.active)
-                    step.activeRow = row + 1;
-        }
-        out.push_back(std::move(step));
-    }
+    for (const auto &step : bridge::history_steps(*m_history->core))
+        out.push_back(HistoryStep{std::string(step.name.begin(), step.name.end()),
+                                  step.active ? std::optional(core::LineId{step.active}) : std::nullopt, step.active_row,
+                                  ContentId{step.content}, step.touched_lines, step.touched_row});
     return out;
 }
 
 std::optional<std::size_t> EditSession::savedStep() const
 {
-    for (std::size_t i = 0; i < m_states.size(); ++i)
-        if (m_states[i].content == m_saved)
-            return i;
-    return std::nullopt;
+    if (!m_saved)
+        return std::nullopt;
+    const std::int64_t step = bridge::history_index_of(*m_history->core, m_saved->value);
+    return step < 0 ? std::nullopt : std::optional(static_cast<std::size_t>(step));
 }
 
 bool EditSession::goTo(std::size_t step)
@@ -628,14 +620,7 @@ bool EditSession::goTo(std::size_t step)
             return false;
         commitDraft(); // may drop the redo steps, as any new step does
     }
-    if (step >= m_states.size())
-        return false;
-    if (step == m_cursor)
-        return true;
-    m_selection = step < m_cursor ? m_states[step + 1].selection : m_states[step].selection;
-    m_cursor = step;
-    ++m_revision;
-    return true;
+    return jumped(bridge::history_go_to(*m_history->core, step));
 }
 
 std::expected<EditSession::SaveSnapshot, DraftProblem> EditSession::prepareSave()
@@ -659,11 +644,10 @@ void EditSession::markSaved(ContentId content)
         m_preparedVersions.erase(prepared);
         return;
     }
-    for (const auto &state : m_states)
-        if (state.content == content)
-            for (const auto *line : state.document.lines())
-                if (line->changeVersion != 0)
-                    m_savedVersions.insert(line->changeVersion);
+    if (const std::int64_t step = bridge::history_index_of(*m_history->core, content.value); step >= 0)
+        for (const auto *line : stepDocument(static_cast<std::size_t>(step)).lines())
+            if (line->changeVersion != 0)
+                m_savedVersions.insert(line->changeVersion);
 }
 
 int EditSession::changeState(const core::LineRecord &line) const
@@ -675,17 +659,23 @@ int EditSession::changeState(const core::LineRecord &line) const
 
 bool EditSession::amendScriptInfo(std::u8string_view key, std::u8string value)
 {
-    return m_states[m_cursor].document.setScriptInfo(key, std::move(value));
+    const bool changed = bridge::set_script_info(bridge::history_document_mut(*m_history->core), bytes(key), bytes(value));
+    m_history->refresh(contentId().value, contentId().value);
+    return changed;
 }
 
 bool EditSession::amendHikariProperty(std::u8string_view key, std::u8string value)
 {
-    return m_states[m_cursor].document.setHikariProperty(key, std::move(value));
+    const bool changed = bridge::set_hikari_property(bridge::history_document_mut(*m_history->core), bytes(key), bytes(value));
+    m_history->refresh(contentId().value, contentId().value);
+    return changed;
 }
 
 bool EditSession::amendProjectGarbage(std::u8string_view key, std::u8string value)
 {
-    return m_states[m_cursor].document.setProjectGarbage(key, std::move(value));
+    const bool changed = bridge::set_project_garbage(bridge::history_document_mut(*m_history->core), bytes(key), bytes(value));
+    m_history->refresh(contentId().value, contentId().value);
+    return changed;
 }
 
 bool EditSession::isDirty() const

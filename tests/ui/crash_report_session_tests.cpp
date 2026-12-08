@@ -1,5 +1,6 @@
 #include "hikari/app/application.h"
 #include "hikari/app/crash_record.h"
+#include "hikari/application/edit_session.h"
 
 #include "analytics_endpoint.h"
 #include "docking.h"
@@ -81,6 +82,7 @@ class CrashReportSessionTest : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         QVERIFY(QTest::qWaitForWindowExposed(window()));
         QTRY_VERIFY(window()->property("arrangementSettled").toBool());
         application->crashReports().started(QStringLiteral("appimage"), 1, 1.0, QStringLiteral("typesetting"));
@@ -294,6 +296,69 @@ private slots:
                     && in(settings, "setting_privacy.alwaysSendCrashReports")->isVisible());
         QTest::qWait(400);
         shoot(settings, QStringLiteral("settings-updates"));
+    }
+
+    void theScrubbedTextsFollowEveryChangeToTheOpenFiles()
+    {
+        const auto writeAss = [this](const char *name, const char *text) {
+            writeRecord(name, QByteArray("[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, "
+                                         "Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,"
+                                         "0:00:01.00,Default,,0,0,0,,") +
+                                  text + '\n');
+        };
+        const auto u8 = [](const char *text) { return std::u8string(reinterpret_cast<const char8_t *>(text)); };
+        writeAss("known.ass", "first secret line");
+        writeAss("second.ass", "second file secret");
+        start();
+        auto &files = application->files();
+        const auto scrubbed = [this](const char *text) {
+            application->log().log(QStringLiteral("quoted: ") + QLatin1String(text));
+            const QString last = application->crashReports().logTail().constLast();
+            if (!last.endsWith(QStringLiteral("quoted: ‹text›")))
+                qWarning().noquote() << "not scrubbed:" << last;
+            return last.endsWith(QStringLiteral("quoted: ‹text›"));
+        };
+        QVERIFY(application->openFile(path("known.ass")));
+        const auto known = application->workspace().documents().back();
+        QVERIFY(scrubbed("first secret line"));
+
+        writeAss("known.ass", "reloaded secret two");
+        auto staged = files.stageReload(known);
+        QVERIFY(staged);
+        QVERIFY(files.activate(std::move(*staged)));
+        QVERIFY(scrubbed("reloaded secret two"));
+
+        const auto session = [&] { return files.session(known); };
+        const core::LineId line = session()->document().lines().front()->id;
+        QVERIFY(session()->editDraftText(line, u8("edited secret three")));
+        QVERIFY(session()->commitDraft());
+        QVERIFY(scrubbed("edited secret three"));
+        QVERIFY(session()->editDraftText(line, u8("edited secret four")));
+        QVERIFY(session()->commitDraft());
+        QVERIFY(scrubbed("edited secret four"));
+        QVERIFY(session()->undo());
+        QVERIFY(scrubbed("edited secret three"));
+        QVERIFY(session()->redo());
+        QVERIFY(scrubbed("edited secret four"));
+
+        QVERIFY(session()->run(application::Command{"Replace all", session()->revision(), {line},
+                                                    [&](core::Document &d) {
+                                                        return d.editLine(line, [&](core::LineRecord &l) {
+                                                            l.text = u8("replaced secret five");
+                                                        });
+                                                    }}));
+        QVERIFY(scrubbed("replaced secret five"));
+
+        QVERIFY(application->openFile(path("second.ass")));
+        const auto second = application->workspace().documents().back();
+        QVERIFY(second.value != known.value);
+        QVERIFY(scrubbed("second file secret"));
+        application->selectTab(1);
+        QCOMPARE(application->workspace().editingTarget()->value, second.value);
+        QVERIFY(application->closeEditingTarget());
+        QVERIFY(!files.session(second));
+        QVERIFY(files.session(known));
+        QVERIFY(!scrubbed("second file secret"));
     }
 
     void reportIssueOpensTheFilledForm()

@@ -448,6 +448,7 @@ export type SettingsListResult = {
 
 /** The current values of the settings named. */
 export type SettingsGetParams = {
+    /** Setting ids from settings.list; any other id answers not_found. */
     settings: string[];
 };
 
@@ -522,6 +523,7 @@ export type SettingsOpenResult = {
 
 /** Changes a setting; the value must have the setting's type. */
 export type SettingsSetParams = {
+    /** A setting id from settings.list; any other id answers not_found. */
     setting: string;
     value: SettingValue;
 };
