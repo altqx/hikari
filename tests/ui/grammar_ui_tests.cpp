@@ -116,6 +116,7 @@ class GrammarUiTests : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         QVERIFY(window);
         window->requestActivate();

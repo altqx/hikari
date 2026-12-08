@@ -263,7 +263,7 @@ Item {
         implicitWidth: buttons.implicitWidth
         implicitHeight: buttons.implicitHeight
         readonly property real leastWidth: more.implicitWidth
-        readonly property bool folded: width + 0.5 < buttons.implicitWidth
+        readonly property bool folded: visible && width + 0.5 < buttons.implicitWidth
         RowLayout {
             id: buttons
             objectName: "stylesButtons"

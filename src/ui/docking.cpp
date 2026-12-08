@@ -40,6 +40,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QtMath>
+#include <QtQuick/private/qquickitem_p.h>
 #include <qpa/qplatformnativeinterface.h>
 
 #include <algorithm>
@@ -1196,6 +1197,19 @@ QSize Docking::minimumSize(const QString &uniqueName) const
     return dock ? dock->view()->minSize() : QSize();
 }
 
+QQuickItem *Docking::ensureBody(const QString &uniqueName) const
+{
+    KDDockWidgets::Core::DockWidget *dock = dockByName(uniqueName);
+    QQuickItem *guest = dock ? KDDockWidgets::QtQuick::asQQuickItem(dock->guestView().get()) : nullptr;
+    QQuickItem *body = nullptr;
+    if (guest && guest->metaObject()->indexOfMethod("ensureBody()") >= 0) {
+        QVariant built;
+        QMetaObject::invokeMethod(guest, "ensureBody", Q_RETURN_ARG(QVariant, built));
+        body = built.value<QQuickItem *>();
+    }
+    return body;
+}
+
 void Docking::setPanelHeader(const QString &uniqueName, bool horizontal, QQuickItem *toolbar)
 {
     m_headers.insert(uniqueName, Header{horizontal, toolbar});
@@ -1233,6 +1247,41 @@ bool Docking::isHorizontal(const QString &uniqueName) const
 QQuickItem *Docking::toolbar(const QString &uniqueName) const
 {
     return m_headers.value(uniqueName).toolbar;
+}
+
+namespace {
+
+bool shownByItself(const QQuickItem *item)
+{
+    return QQuickItemPrivate::get(item)->explicitVisible;
+}
+
+void collectButtons(const QQuickItem *item, bool inChoice, QVariantList &out)
+{
+    for (QQuickItem *child : item->childItems()) {
+        if (!shownByItself(child))
+            continue;
+        if (child->inherits("QQuickAbstractButton")) {
+            if (!child->property("text").toString().isEmpty())
+                out << QVariantMap{{QStringLiteral("button"), QVariant::fromValue<QObject *>(child)},
+                                   {QStringLiteral("choice"), inChoice}};
+            continue;
+        }
+        collectButtons(child, inChoice || QByteArrayView(child->metaObject()->className()).startsWith("SegmentedButtons_QMLTYPE"),
+                       out);
+    }
+}
+
+}
+
+QVariantList Docking::hiddenToolbarButtons(const QString &uniqueName) const
+{
+    const QQuickItem *bar = toolbar(uniqueName);
+    if (!bar || bar->isVisible() || !shownByItself(bar))
+        return {};
+    QVariantList buttons;
+    collectButtons(bar, false, buttons);
+    return buttons;
 }
 
 void Docking::requestMenu(const QString &uniqueName, QQuickItem *anchor)

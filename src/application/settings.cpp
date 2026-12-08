@@ -616,6 +616,19 @@ std::span<const std::string_view> retiredSettings()
     return ids;
 }
 
+std::span<const std::string_view> unreadSettings()
+{
+    static const std::string_view ids[] = {
+        "audio.grabTimesOnSelect", "workspace.audioBoxHeight", "automation.loadingMethod",
+        "automation.oldScriptsCompatibility", "grid.autoSelectLinesFromLastTab", "convert.showSettings", "grid.font",
+        "grid.fontSize", "grid.loadSortedSubs", "grid.dontCenterActiveLine", "shiftTimes.changeValuesWithTab",
+        "workspace.shiftTimesOn", "workspace.styleManagerPosition", "workspace.styleManagerDetachEditWindow",
+        "textEditor.fontSize", "textEditor.hideStatusBar", "textEditor.changeQuotes", "toolbar.actions",
+        "toolbar.alignment", "video.index", "workspace.videoWindowSize", "workspace.windowMaximized",
+        "workspace.windowPosition", "workspace.windowSize", "workspace.monitorPosition", "workspace.monitorSize"};
+    return ids;
+}
+
 GridTagsMode gridTagsModeOfHideTags(bool hideTags, const std::optional<std::string> &swapCharacter)
 {
     if (!hideTags)

@@ -347,6 +347,44 @@ TEST(VideoSnapshot, CompositeOverlayLaysItAsTheSnapshotDoes)
     EXPECT_EQ(picture, before);
 }
 
+TEST(VideoSnapshot, CompositeOverlaySaturatesAndSkipsClearRunsAsTheSnapshotDoes)
+{
+    constexpr int kW = 130, kH = 6, kStride = kW * 4;
+    std::uint32_t seed = 1682;
+    const auto next = [&] { return (seed = seed * 1664525u + 1013904223u) >> 24; };
+    IndexedFrame f;
+    f.width = kW;
+    f.height = kH;
+    f.stride = kStride;
+    f.bgra.resize(static_cast<std::size_t>(kStride) * kH);
+    for (auto &b : f.bgra)
+        b = std::byte{static_cast<std::uint8_t>(next())};
+    std::vector<std::uint8_t> over(static_cast<std::size_t>(kW) * kH * 4, 0);
+    for (std::size_t i = 0; i < over.size(); i += 4)
+        if ((i / 4) % 40 >= 20)
+            for (int c = 0; c < 4; ++c)
+                over[i + static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(next());
+    OverlayFrame o;
+    o.width = kW;
+    o.height = kH;
+    o.stride = kStride;
+    o.empty = false;
+    o.pixels = OverlayPixels(over);
+    const SnapshotImage expected = snapshotImage(f, &o);
+    std::vector<std::uint8_t> picture(f.bgra.size());
+    std::memcpy(picture.data(), f.bgra.data(), picture.size());
+    compositeOverlay(o, picture.data(), kW, kH, kStride);
+    int bad = 0;
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            const std::uint8_t *px = picture.data() + y * kStride + x * 4;
+            const std::uint8_t *rgb = expected.rgb.data() + (static_cast<std::size_t>(y) * kW + x) * 3;
+            bad += px[2] != rgb[0] || px[1] != rgb[1] || px[0] != rgb[2] ||
+                   px[3] != std::to_integer<std::uint8_t>(f.bgra[static_cast<std::size_t>(y * kStride + x * 4 + 3)]);
+        }
+    EXPECT_EQ(bad, 0);
+}
+
 TEST(VideoMatrix, Names)
 {
     using namespace ffms_colour;

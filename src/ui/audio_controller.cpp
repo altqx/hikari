@@ -1,4 +1,5 @@
 #include "audio_controller.h"
+#include "freed_memory.h"
 
 #include "settings_store.h"
 #include "theme.h"
@@ -205,10 +206,13 @@ bool AudioController::reloadAudio()
 
 void AudioController::closeAudio()
 {
+    const bool hadAudio = hasAudio();
     m_box.close();
     newView();
     emit changed();
     redraw();
+    if (hadAudio)
+        freed_memory::returnSoon();
 }
 
 AudioController::~AudioController()
