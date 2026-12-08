@@ -85,6 +85,12 @@ void Scrubber::setKnownTexts(std::function<QStringList()> texts, std::function<T
 
 const QStringList &Scrubber::knownTexts()
 {
+    if (m_textsKey) {
+        TextsKey key = m_textsKey();
+        if (m_knownKey == key)
+            return m_known;
+        m_knownKey = std::move(key);
+    }
     m_known = m_texts ? m_texts() : QStringList{};
     m_known.removeIf([](const QString &t) { return t.trimmed().size() < 4; });
     std::sort(m_known.begin(), m_known.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
