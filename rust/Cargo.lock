@@ -229,6 +229,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-media-protocol"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-framing",
+ "hikari-helper-messages",
+]
+
+[[package]]
 name = "hikari-perf"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,42 @@
+# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
+# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+fixture subs-mov.mov <772 fnv1a:055ec67c3ef004c5>
+> Probe path="$FIXTURE"
+< Terminal Ok hasVideo=0 tracks=[0]
+> Chapters path="$FIXTURE"
+< Terminal Ok chapters=[0]
+> SubtitleTracks path="$FIXTURE"
+< Terminal Ok tracks=[1]
+    track=0 name="" language="" codec="mov_text"
+> Attachments path="$FIXTURE"
+< Terminal Ok count=0
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
+< Terminal Unsupported stage=5 text="no video track"
+> Subtitles path="$FIXTURE" track=0
+< Progress x5 fnv1a:75de0daba006432d last start=3469 total=3469
+< Terminal Ok extradata="" packets=[5]
+    start=0 duration=1235 line=""
+    start=1235 duration=500 line=""
+    start=1735 duration=734 line=""
+    start=2469 duration=1000 line=""
+    start=3469 duration=0 line=""
+> Subtitles path="$FIXTURE" track=0
+< Progress x5 fnv1a:75de0daba006432d last start=3469 total=3469
+< Terminal Ok extradata="" packets=[5]
+    start=0 duration=1235 line=""
+    start=1235 duration=500 line=""
+    start=1735 duration=734 line=""
+    start=2469 duration=1000 line=""
+    start=3469 duration=0 line=""
+> Close
+< Terminal Ok
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Audio start=0 count=1
+< Terminal InvalidInput text="not open"
+> PcmNext maxFrames=1
+< Terminal InvalidInput text="no PCM session"
+> DisplayRead start=0 frames=1 decode=1 fresh=1
+< Terminal InvalidInput stage=5 text="not open"

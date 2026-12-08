@@ -122,7 +122,7 @@ A cargo-built binary would only make sense once the endpoint, `shrinkFrame` and 
 As with framing (#1753) and keyframes (#1766):
 
 1. **Goldens from the C++ first.** Before the Rust helper exists, a recorder drives today's C++ helper through every command on our own fixtures: the 22 generated MKV kinds, the six `mkv-*` files, mp4, mov, ts and the checked-in webm files. It records each Reply, Progress and Terminal frame.
-   - Pixel, sample and attachment payloads are stored as their length and a SHA-256, so the goldens stay small and hold no media.
+   - Pixel, sample and attachment payloads are stored as their length and a 64-bit FNV-1a digest, so the goldens stay small and hold no media. The digest only has to show that the bytes changed, and nothing chooses the bytes to make a collision, so it needs no crate.
    - The goldens are recorded after #1756 and #1757 merge, because both change the wire: #1756 sends large frames in parts, and #1757 adds the decoder thread counts to Open. The card also orders the copy fix before the Rust trial, so the oracle pins the better behaviour.
 2. **Side by side while both exist.** The C++ helper moves unchanged to `tests/support/legacy_media_helper/` and builds as `hikari-media-helper-legacy`, for tests only; it is never packaged. `media_helper_oracle_tests` runs the same request script against both helpers over real pipes and compares their frames byte for byte. Cancel timing isn't deterministic, so cancel cases compare only the outcome.
 3. **One endpoint conformance script** covers cancel, the 64 MiB limit, one request at a time and stdin EOF. It runs against the C++ endpoint and the Rust endpoint for as long as both exist.

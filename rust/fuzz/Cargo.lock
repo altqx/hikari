@@ -58,6 +58,7 @@ dependencies = [
  "hikari-helper-framing",
  "hikari-helper-messages",
  "hikari-keyframes",
+ "hikari-media-protocol",
  "hikari-settings",
  "libfuzzer-sys",
 ]
@@ -75,6 +76,13 @@ name = "hikari-keyframes"
 version = "0.1.0"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "hikari-media-protocol"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-messages",
 ]
 
 [[package]]
