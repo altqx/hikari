@@ -181,8 +181,16 @@ mod tests {
                         }
                         expected_numbers.push(frame);
                     }
-                    assert_eq!(parse(&stats), expected_stats, "stats, pad {pad}, end {end:?}");
-                    assert_eq!(parse(&numbers), expected_numbers, "numbers, pad {pad}, end {end:?}");
+                    assert_eq!(
+                        parse(&stats),
+                        expected_stats,
+                        "stats, pad {pad}, end {end:?}"
+                    );
+                    assert_eq!(
+                        parse(&numbers),
+                        expected_numbers,
+                        "numbers, pad {pad}, end {end:?}"
+                    );
                 }
             }
         }
