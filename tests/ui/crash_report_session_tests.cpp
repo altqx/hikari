@@ -353,8 +353,11 @@ private slots:
         const auto second = application->workspace().documents().back();
         QVERIFY(second.value != known.value);
         QVERIFY(scrubbed("second file secret"));
+        application->selectTab(1);
+        QCOMPARE(application->workspace().editingTarget()->value, second.value);
         QVERIFY(application->closeEditingTarget());
-        QTRY_VERIFY(!files.session(second));
+        QVERIFY(!files.session(second));
+        QVERIFY(files.session(known));
         QVERIFY(!scrubbed("second file secret"));
     }
 
