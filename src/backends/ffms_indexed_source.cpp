@@ -17,7 +17,7 @@ namespace hikari::backends {
 using application::SourceError;
 using namespace helper;
 
-int defaultBatchDecodeThreads()
+int defaultDecodeThreads()
 {
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 2);
 }

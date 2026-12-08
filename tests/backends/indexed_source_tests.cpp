@@ -249,11 +249,11 @@ TEST_F(Fixture, LongGopSeeksAreExact)
         EXPECT_EQ(barcode(*frame(i)), i) << i;
 }
 
-TEST(DecodeThreads, SeeksDecodeOnOneThreadAndBatchesOnUpToTwo)
+TEST(DecodeThreads, SeeksAndBatchesDecodeOnHalfTheCoresUpToTwo)
 {
     const backends::FfmsIndexedSource::DecodeThreads threads;
-    EXPECT_EQ(threads.seek, 1);
     const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    EXPECT_EQ(threads.seek, std::clamp(cores / 2, 1, 2)) << cores << " cores";
     EXPECT_EQ(threads.batch, std::clamp(cores / 2, 1, 2)) << cores << " cores";
 }
 
