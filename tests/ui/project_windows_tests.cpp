@@ -665,6 +665,29 @@ private slots:
         QCOMPARE(application->projectLastTabs(0).value(QStringLiteral("count")).toInt(), 1);
     }
 
+    void aFileForwardedIntoANewWindowIsNotEditedWhileTheWindowIsBuilt()
+    {
+        start();
+        const QString show = folder("show");
+        forwarded->take({{show}, {}, application::WindowRequest::Default});
+        QTRY_COMPARE(application->projectRoot(0), canonical(show));
+        const QString loose =
+            writeAss(dir.filePath(QStringLiteral("loose.ass")), "loose\nDialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,next");
+        forwarded->take({{loose}, {}, application::WindowRequest::New});
+        QTRY_VERIFY(shell(1) && shell(1)->isVisible());
+        QTRY_VERIFY(shell(1)->property("arrangementSettled").toBool());
+        const auto tabs = application->workspace().tabs(1);
+        QCOMPARE(tabs.size(), std::size_t(1));
+        auto *session = application->files().session(tabs.front());
+        QVERIFY(session);
+        QCOMPARE(session->document().lines().size(), std::size_t(2));
+        QVERIFY(!session->draftLine());
+        QVERIFY(!session->isDirty());
+        QVERIFY(session->navigateTo(session->document().lines()[1]->id));
+        QCOMPARE(session->document().lines()[0]->text, std::u8string(u8"loose"));
+        QVERIFY(!session->isDirty());
+    }
+
     void aForwardedFolderOpensAsAProject()
     {
         start();
