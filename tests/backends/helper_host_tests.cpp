@@ -1,6 +1,7 @@
 #include "hikari/backends/helper_host.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QThread>
 #include <gtest/gtest.h>
@@ -164,6 +165,29 @@ TEST_F(HelperHostTest, CrashResolvesEveryPendingRequestOnce)
     EXPECT_EQ(queued.events[0].error(), HostError::HelperLost);
     Results after;
     EXPECT_EQ(host->request(1, bytesOf("echo:x"), after.handler()).error(), HostError::NotReady);
+}
+
+TEST_F(HelperHostTest, AHelperThatCannotStartIsLostAndItsOwnerMayDeleteItThen)
+{
+    auto host = std::make_unique<HelperHost>(QDir::temp().filePath(QStringLiteral("hikari-no-such-helper")),
+                                             QStringList{}, 1);
+    QObject::connect(host.get(), &HelperHost::lost, [&] { host.reset(); });
+    host->start();
+    ASSERT_TRUE(waitFor([&] { return !host; }));
+    QCoreApplication::processEvents();
+}
+
+TEST_F(HelperHostTest, AHelperThatCrashesIsLostAndItsOwnerMayDeleteItThen)
+{
+    auto host = startHelper();
+    ASSERT_TRUE(waitFor([&] { return host->state() == HelperHost::State::Ready; }));
+    QObject::connect(host.get(), &HelperHost::lost, [&] { host.reset(); });
+    Results crashing;
+    ASSERT_TRUE(host->request(1, bytesOf("crash"), crashing.handler()));
+    ASSERT_TRUE(waitFor([&] { return !host; }));
+    QCoreApplication::processEvents();
+    ASSERT_EQ(crashing.events.size(), 1u);
+    EXPECT_EQ(crashing.events[0].error(), HostError::HelperLost);
 }
 
 TEST_F(HelperHostTest, CancelReachesARunningRequest)
