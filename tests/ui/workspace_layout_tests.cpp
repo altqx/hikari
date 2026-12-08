@@ -481,6 +481,7 @@ private slots:
         });
         QVERIFY(QMetaObject::invokeMethod(dock("audioDock"), "close"));
         QTRY_COMPARE_WITH_TIMEOUT(written.load(), 1, 3500);
+        layouts.fileWrites().finishWrites();
         const QJsonObject payload =
             QJsonDocument::fromJson(readAll(layoutFile())).object().value(QStringLiteral("payload")).toObject();
         QVERIFY(payload.value(QStringLiteral("closedDockWidgets")).toArray().contains(QStringLiteral("Audio")));
