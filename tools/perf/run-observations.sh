@@ -4,6 +4,7 @@
 #
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
 #                                  [--only NAMES] [--diagnostics] [--drop-caches]
+#                                  [--wait-idle SECONDS]
 #
 # Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app, perf.app.rs (the Rust runner's
 # startups, while both runners exist) and perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
@@ -12,6 +13,9 @@
 # starts the app 20 times per workload in the current session and times each
 # start from spawn to its first frame; --drop-caches makes its new-folder
 # workload cold (needs sudo -n).
+# --wait-idle waits up to SECONDS for load1 < 1.5 and no fossilize_replay
+# before starting, records the wait in environment.txt, and exits 3 if the
+# host stays busy.
 # --diagnostics adds the single-shot timing observations printed by backend
 # tests (helper startup, frame transfer, simulated-device audition tail);
 # they are not harness workloads.
@@ -30,6 +34,7 @@ LABEL="run-$(date +%H%M%S)"
 ONLY=""
 DIAGNOSTICS=0
 DROP_CACHES=0
+WAIT_IDLE=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
     --build-dir) BUILD_DIR="$2"; shift ;;
@@ -38,8 +43,9 @@ while [[ $# -gt 0 ]]; do
     --only) ONLY=",$2," ; shift ;;
     --diagnostics) DIAGNOSTICS=1 ;;
     --drop-caches) DROP_CACHES=1 ;;
-    # MUST KILL: --help prints this file's header lines 2-23
-    -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --wait-idle) WAIT_IDLE="$2"; shift ;;
+    # MUST KILL: --help prints this file's header lines 2-27
+    -h | --help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -56,6 +62,27 @@ for pair in perf.core:hikari_core_perf perf.ui:hikari_ui_perf perf.subtitles:hik
 done
 [[ -x "$APP_BIN" ]] || { echo "missing $APP_BIN" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
+[[ -z "$WAIT_IDLE" || "$WAIT_IDLE" =~ ^[0-9]+$ ]] || { echo "--wait-idle needs whole seconds" >&2; exit 2; }
+
+busy_reasons() {
+    local load1
+    read -r load1 _ </proc/loadavg
+    awk -v l="$load1" 'BEGIN { exit !(l >= 1.5) }' && echo "load1 $load1"
+    pgrep -f '[f]ossilize_replay' >/dev/null && echo "fossilize_replay running"
+}
+IDLE_WAIT="not requested"
+if [[ -n "$WAIT_IDLE" ]]; then
+    wait_start=$SECONDS
+    while busy="$(busy_reasons)"; [[ -n "$busy" ]]; do
+        if ((SECONDS - wait_start >= WAIT_IDLE)); then
+            echo "host still busy after ${WAIT_IDLE}s: ${busy//$'\n'/, }" >&2
+            exit 3
+        fi
+        echo "waiting for an idle host: ${busy//$'\n'/, }"
+        sleep 10
+    done
+    IDLE_WAIT="$((SECONDS - wait_start))s (limit ${WAIT_IDLE}s), load $(cut -d' ' -f1-3 /proc/loadavg) at the start"
+fi
 mkdir -p "$OUT/raw"
 
 snapshot() {
@@ -116,6 +143,7 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     echo "power profile: $(powerprofilesctl get 2>/dev/null || echo unknown)"
     echo "qpa platform: ${QT_QPA_PLATFORM:-offscreen}"
     echo "build dir: $BUILD_DIR"
+    echo "idle wait: $IDLE_WAIT"
 } >"$OUT/environment.txt"
 
 APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app/$LABEL" --quit-samples 3)
