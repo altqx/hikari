@@ -22,10 +22,13 @@ add_test(NAME perf.subtitles
 set_tests_properties(perf.subtitles PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
 add_executable(hikari_video_perf video_perf.cpp)
-target_link_libraries(hikari_video_perf PRIVATE hikari_perf_harness hikari_backends)
+target_link_libraries(hikari_video_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
+target_compile_definitions(hikari_video_perf PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
+add_dependencies(hikari_video_perf hikari_media_helper hikari_media_fixtures)
 add_test(NAME perf.video
     COMMAND hikari_video_perf "${CMAKE_BINARY_DIR}/perf-report-video.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json"
+            "${CMAKE_BINARY_DIR}/tests/backends/media-fixtures/slowseek.mkv")
 set_tests_properties(perf.video PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
 add_executable(hikari_keyframes_perf keyframes_perf.cpp ../application/legacy_keyframe_files.cpp)

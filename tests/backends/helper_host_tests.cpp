@@ -5,6 +5,7 @@
 #include <QThread>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <optional>
 
 using namespace hikari::backends::helper;
@@ -323,4 +324,31 @@ TEST(HelperProtocol, DecoderHandlesSplitAndMalformedInput)
     bad.feed(reinterpret_cast<const std::byte *>(garbage.data()), garbage.size());
     EXPECT_FALSE(bad.next());
     EXPECT_TRUE(bad.failed());
+}
+
+TEST(HelperProtocol, TheHeaderAloneStartsTheEncodedFrame)
+{
+    const Frame frame{Kind::Terminal, 1, 2, 3, 4, bytesOf("payload")};
+    const auto header = encodeHeader(frame);
+    const auto whole = encode(frame);
+    ASSERT_TRUE(header);
+    ASSERT_TRUE(whole);
+    EXPECT_TRUE(std::equal(header->begin(), header->end(), whole->begin()));
+    EXPECT_EQ(whole->size(), kHeaderSize + frame.payload.size());
+    EXPECT_FALSE(encodeHeader(Frame{Kind::Reply, 0, 0, 0, 0, std::vector<std::byte>(kMaxPayload + 1)}));
+}
+
+TEST(HelperProtocol, AViewReadsABytesFieldWhereItIs)
+{
+    const auto payload = Writer().i32(7).str("pixels").u8(1).take();
+    Reader in(payload);
+    EXPECT_EQ(in.i32(), 7);
+    const auto view = in.view();
+    EXPECT_EQ(std::string(reinterpret_cast<const char *>(view.data()), view.size()), "pixels");
+    EXPECT_GE(view.data(), payload.data());
+    EXPECT_LT(view.data(), payload.data() + payload.size());
+    EXPECT_EQ(in.u8(), 1);
+    EXPECT_TRUE(in.atEnd());
+    EXPECT_TRUE(in.view().empty());
+    EXPECT_FALSE(in.ok());
 }
