@@ -116,7 +116,7 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     echo "build dir: $BUILD_DIR"
 } >"$OUT/environment.txt"
 
-APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app/$LABEL")
+APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app/$LABEL" --quit-samples 3)
 ((DROP_CACHES)) && APP_ARGS+=(--drop-caches)
 run_workload perf.core "$PERF/hikari_core_perf"
 run_workload perf.ui "$PERF/hikari_ui_perf" QT_QPA_PLATFORM=offscreen
