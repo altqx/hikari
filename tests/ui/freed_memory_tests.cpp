@@ -2,7 +2,8 @@
 
 #include <gtest/gtest.h>
 
-#include <barrier>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <thread>
 #include <vector>
@@ -15,20 +16,24 @@ namespace {
 
 [[noreturn]] void exitWithArenasOfEightAllocatingThreads()
 {
-    constexpr int threads = 8;
-    std::barrier allocated(threads + 1);
-    std::barrier counted(threads + 1);
+    std::atomic<bool> stop = false;
     std::vector<std::jthread> workers;
-    for (int i = 0; i < threads; ++i)
-        workers.emplace_back([&] {
-            void *held = std::malloc(4096);
-            allocated.arrive_and_wait();
-            counted.arrive_and_wait();
-            std::free(held);
+    for (int i = 0; i < 8; ++i)
+        workers.emplace_back([&stop] {
+            std::vector<void *> held;
+            while (!stop) {
+                for (std::size_t k = 0; k < 64; ++k)
+                    held.push_back(std::malloc(64 + k * 997 % 70000));
+                for (void *p : held)
+                    std::free(p);
+                held.clear();
+            }
         });
-    allocated.arrive_and_wait();
-    const int arenas = freed_memory::arenas();
-    counted.arrive_and_wait();
+    int arenas = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < until && (arenas = freed_memory::arenas()) <= 2)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    stop = true;
     workers.clear();
     std::_Exit(arenas);
 }
