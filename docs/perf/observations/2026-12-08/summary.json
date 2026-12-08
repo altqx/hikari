@@ -1,0 +1,3212 @@
+{
+ "card": "PERF-0 #1675",
+ "contract": "docs/performance.md",
+ "label": "uncalibrated observation",
+ "host": {
+  "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+  "logicalCores": 12,
+  "os": "Linux 7.3.6-11-omarchy",
+  "compiler": "gcc 16.2.1 20260810",
+  "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+ },
+ "hostInventory": "docs/perf/hosts/sapphire.json",
+ "contaminationRule": {
+  "load1AtStartAbove": 1.5,
+  "otherCpuMedianAbovePercent": 25.0,
+  "otherCpuPeakAbovePercent": 100.0,
+  "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own pid excluded"
+ },
+ "workloadRuns": [
+  {
+   "workload": "core.ass_load.50k_lines",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 10.6,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 66.077,
+     "p95Ms": 70.706,
+     "p99Ms": 75.963,
+     "maxMs": 78.153,
+     "meanMs": 66.553
+    },
+    {
+     "operations": 200,
+     "p50Ms": 65.628,
+     "p95Ms": 69.779,
+     "p99Ms": 72.81,
+     "maxMs": 73.92,
+     "meanMs": 66.213
+    },
+    {
+     "operations": 200,
+     "p50Ms": 66.25,
+     "p95Ms": 77.181,
+     "p99Ms": 91.993,
+     "maxMs": 92.935,
+     "meanMs": 68.144
+    },
+    {
+     "operations": 200,
+     "p50Ms": 66.571,
+     "p95Ms": 70.243,
+     "p99Ms": 72.087,
+     "maxMs": 78.092,
+     "meanMs": 67.044
+    },
+    {
+     "operations": 200,
+     "p50Ms": 66.365,
+     "p95Ms": 70.276,
+     "p99Ms": 73.99,
+     "maxMs": 84.35,
+     "meanMs": 66.83
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "inconclusive",
+   "verdictDetail": "worst run p95 77.181 ms, p99 91.993 ms against G open → parsed, selectable visible grid, W p95 2000 ms / p99 4000 ms: component within the bound; measures only in-process parse of a generated 50,000-Line ASS script (no process start, file read, model, grid or presentation); uncalibrated host; contaminated by other CPU work",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.edit_session.commit.50k",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 27.0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 0.013,
+     "p95Ms": 0.014,
+     "p99Ms": 3.091,
+     "maxMs": 3.093,
+     "meanMs": 0.075
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.013,
+     "p95Ms": 0.014,
+     "p99Ms": 3.092,
+     "maxMs": 3.132,
+     "meanMs": 0.075
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.013,
+     "p95Ms": 0.018,
+     "p99Ms": 3.092,
+     "maxMs": 3.136,
+     "meanMs": 0.075
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.013,
+     "p95Ms": 0.014,
+     "p99Ms": 3.092,
+     "maxMs": 3.116,
+     "meanMs": 0.075
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.013,
+     "p95Ms": 0.014,
+     "p99Ms": 3.09,
+     "maxMs": 3.104,
+     "meanMs": 0.075
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.ass_save.50k_lines",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 1.1,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 0.557,
+     "p95Ms": 0.563,
+     "p99Ms": 0.572,
+     "maxMs": 0.573,
+     "meanMs": 0.557
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.556,
+     "p95Ms": 0.563,
+     "p99Ms": 0.566,
+     "maxMs": 0.576,
+     "meanMs": 0.556
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.556,
+     "p95Ms": 0.564,
+     "p99Ms": 0.571,
+     "maxMs": 0.594,
+     "meanMs": 0.556
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.555,
+     "p95Ms": 0.569,
+     "p99Ms": 0.602,
+     "maxMs": 0.622,
+     "meanMs": 0.557
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.556,
+     "p95Ms": 0.568,
+     "p99Ms": 0.582,
+     "maxMs": 0.614,
+     "meanMs": 0.557
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.ass_save.renderer.tlmode.50k_lines",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 2.6,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 46.233,
+     "p95Ms": 48.021,
+     "p99Ms": 49.158,
+     "maxMs": 50.879,
+     "meanMs": 46.431
+    },
+    {
+     "operations": 200,
+     "p50Ms": 46.189,
+     "p95Ms": 47.907,
+     "p99Ms": 50.853,
+     "maxMs": 52.761,
+     "meanMs": 46.434
+    },
+    {
+     "operations": 200,
+     "p50Ms": 46.129,
+     "p95Ms": 47.17,
+     "p99Ms": 49.209,
+     "maxMs": 49.62,
+     "meanMs": 46.275
+    },
+    {
+     "operations": 200,
+     "p50Ms": 46.14,
+     "p95Ms": 46.812,
+     "p99Ms": 47.833,
+     "maxMs": 49.717,
+     "meanMs": 46.201
+    },
+    {
+     "operations": 200,
+     "p50Ms": 46.259,
+     "p95Ms": 48.009,
+     "p99Ms": 52.582,
+     "maxMs": 75.932,
+     "meanMs": 46.696
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.frame_lookup.ntsc.x1000",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 0.01,
+     "p95Ms": 0.01,
+     "p99Ms": 0.013,
+     "maxMs": 0.013,
+     "meanMs": 0.01
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.01,
+     "p95Ms": 0.01,
+     "p99Ms": 0.013,
+     "maxMs": 0.016,
+     "meanMs": 0.01
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.01,
+     "p95Ms": 0.01,
+     "p99Ms": 0.01,
+     "maxMs": 0.013,
+     "meanMs": 0.01
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.01,
+     "p95Ms": 0.01,
+     "p99Ms": 0.01,
+     "maxMs": 0.013,
+     "meanMs": 0.01
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.01,
+     "p95Ms": 0.01,
+     "p99Ms": 0.01,
+     "maxMs": 0.013,
+     "meanMs": 0.01
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.edit_session.history.50k",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {
+    "heapMiBAfter100Commits": 6.79231,
+    "heapMiBAfter20Commits": 4.64374,
+    "residentMiBAfter100Commits": 0.144531,
+    "residentMiBAfter20Commits": 0.144531
+   },
+   "runs": [],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.edit_session.commit.50k_fonts",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 4.9,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 0.146,
+     "p95Ms": 3.593,
+     "p99Ms": 3.761,
+     "maxMs": 3.868,
+     "meanMs": 0.496
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.148,
+     "p95Ms": 3.754,
+     "p99Ms": 3.94,
+     "maxMs": 4.406,
+     "meanMs": 0.512
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.148,
+     "p95Ms": 3.586,
+     "p99Ms": 5.048,
+     "maxMs": 5.292,
+     "meanMs": 0.525
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.147,
+     "p95Ms": 3.578,
+     "p99Ms": 3.645,
+     "maxMs": 3.857,
+     "meanMs": 0.493
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.146,
+     "p95Ms": 3.683,
+     "p99Ms": 3.837,
+     "maxMs": 3.976,
+     "meanMs": 0.503
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "core.edit_session.history.50k_fonts",
+   "binaryRun": "perf.core",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:03:37,036005076+07:00",
+   "ended": "2026-12-08T12:06:32,091417611+07:00",
+   "binarySha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {
+    "heapMiBAfter20Commits": 16.613,
+    "residentMiBAfter20Commits": 0.398438
+   },
+   "runs": [],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 76,
+    "load1Start": 1.4,
+    "load1Min": 1.36,
+    "load1Max": 2.68,
+    "load1Mean": 1.92,
+    "otherCpuMedian": 12.4,
+    "otherCpuPeak": 348.5,
+    "busiestOthers": [
+     [
+      "opencode",
+      120.8
+     ],
+     [
+      "claude",
+      78.2
+     ],
+     [
+      "t3",
+      73.3
+     ],
+     [
+      "node-MainThread",
+      46.5
+     ],
+     [
+      "Discord",
+      39.6
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     59.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "other processes peaked at 348% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "app.editor.keystroke.50k",
+   "binaryRun": "perf.shell",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:44,083557324+07:00",
+   "ended": "2026-12-08T12:14:34,194066585+07:00",
+   "binarySha256": "7e57f7bf0a7d12452bf1f07a91ce4b7942d03d5cbc15adf83661cf413474f937",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 8.8,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 27.577,
+     "p95Ms": 35.79,
+     "p99Ms": 88.809,
+     "maxMs": 91.07,
+     "meanMs": 30.835
+    },
+    {
+     "operations": 200,
+     "p50Ms": 27.417,
+     "p95Ms": 34.425,
+     "p99Ms": 86.56,
+     "maxMs": 89.754,
+     "meanMs": 30.362
+    },
+    {
+     "operations": 200,
+     "p50Ms": 27.703,
+     "p95Ms": 34.661,
+     "p99Ms": 91.156,
+     "maxMs": 93.877,
+     "meanMs": 30.475
+    },
+    {
+     "operations": 200,
+     "p50Ms": 27.444,
+     "p95Ms": 34.776,
+     "p99Ms": 88.881,
+     "maxMs": 90.441,
+     "meanMs": 30.564
+    },
+    {
+     "operations": 200,
+     "p50Ms": 27.467,
+     "p95Ms": 37.467,
+     "p99Ms": 88.6,
+     "maxMs": 94.805,
+     "meanMs": 30.512
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "inconclusive",
+   "verdictDetail": "worst run p95 37.467 ms, p99 91.156 ms against G select/reveal; E keystroke/composition update → visible, W p95 50 ms / p99 100 ms: component within the bound; measures only one key into the edit box of the generated 50,000-Line script → the queued refresh → the next swapped frame, inside one running app (the G script, not the E fixture; no IME; frameSwapped, not a native presentation trace); uncalibrated host; contaminated by other CPU work",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "app.live_edit.keystroke.20k",
+   "binaryRun": "perf.shell",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:44,083557324+07:00",
+   "ended": "2026-12-08T12:14:34,194066585+07:00",
+   "binarySha256": "7e57f7bf0a7d12452bf1f07a91ce4b7942d03d5cbc15adf83661cf413474f937",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 1.9,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 34.031,
+     "p95Ms": 86.611,
+     "p99Ms": 95.531,
+     "maxMs": 96.715,
+     "meanMs": 38.409
+    },
+    {
+     "operations": 200,
+     "p50Ms": 34.266,
+     "p95Ms": 87.961,
+     "p99Ms": 91.272,
+     "maxMs": 92.776,
+     "meanMs": 38.754
+    },
+    {
+     "operations": 200,
+     "p50Ms": 34.259,
+     "p95Ms": 87.454,
+     "p99Ms": 92.291,
+     "maxMs": 98.43,
+     "meanMs": 38.706
+    },
+    {
+     "operations": 200,
+     "p50Ms": 34.15,
+     "p95Ms": 86.361,
+     "p99Ms": 90.925,
+     "maxMs": 94.957,
+     "meanMs": 38.349
+    },
+    {
+     "operations": 200,
+     "p50Ms": 34.263,
+     "p95Ms": 87.349,
+     "p99Ms": 91.513,
+     "maxMs": 92.868,
+     "meanMs": 38.77
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "app.memory_cycle.G_V",
+   "binaryRun": "perf.shell",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:44,083557324+07:00",
+   "ended": "2026-12-08T12:14:34,194066585+07:00",
+   "binarySha256": "7e57f7bf0a7d12452bf1f07a91ce4b7942d03d5cbc15adf83661cf413474f937",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {
+    "cycles": 30,
+    "finalGrowthMiB": 0.710938,
+    "fittedMiBPerCycleLast10": 0.0309482,
+    "privateMiBAfterPriming": 952.365,
+    "privateMiBFinal": 953.076
+   },
+   "runs": [],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.load.en_TEST",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 1.78,
+     "p95Ms": 1.78,
+     "p99Ms": 1.78,
+     "maxMs": 1.78,
+     "meanMs": 1.78
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.load.ko_TEST",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 0.283,
+     "p95Ms": 0.283,
+     "p99Ms": 0.283,
+     "maxMs": 0.283,
+     "meanMs": 0.283
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.load.pl_TEST",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 5.275,
+     "p95Ms": 5.275,
+     "p99Ms": 5.275,
+     "maxMs": 5.275,
+     "meanMs": 5.275
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.load.ta_TEST",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 1.0,
+     "p95Ms": 1.0,
+     "p99Ms": 1.0,
+     "maxMs": 1.0,
+     "meanMs": 1.0
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.start",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 0.191,
+     "p95Ms": 0.191,
+     "p99Ms": 0.191,
+     "maxMs": 0.191,
+     "meanMs": 0.191
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.first_pass_5000",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 93.548,
+     "p95Ms": 93.548,
+     "p99Ms": 93.548,
+     "maxMs": 93.548,
+     "meanMs": 93.548
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.first_pass_waiting_5000",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 68.936,
+     "p95Ms": 68.936,
+     "p99Ms": 68.936,
+     "maxMs": 68.936,
+     "meanMs": 68.936
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.cached_pass_5000",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 0,
+   "p95SpreadPercent": 0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1,
+     "p50Ms": 65.184,
+     "p95Ms": 65.184,
+     "p99Ms": 65.184,
+     "maxMs": 65.184,
+     "meanMs": 65.184
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "spelling.cached_line",
+   "binaryRun": "perf.spelling",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:08:30,895883613+07:00",
+   "ended": "2026-12-08T12:08:41,500307958+07:00",
+   "binarySha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 0.5,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 1000,
+     "p50Ms": 0.01,
+     "p95Ms": 0.039,
+     "p99Ms": 0.039,
+     "maxMs": 0.042,
+     "meanMs": 0.013
+    },
+    {
+     "operations": 1000,
+     "p50Ms": 0.01,
+     "p95Ms": 0.039,
+     "p99Ms": 0.039,
+     "maxMs": 0.043,
+     "meanMs": 0.013
+    },
+    {
+     "operations": 1000,
+     "p50Ms": 0.01,
+     "p95Ms": 0.039,
+     "p99Ms": 0.04,
+     "maxMs": 0.057,
+     "meanMs": 0.013
+    },
+    {
+     "operations": 1000,
+     "p50Ms": 0.01,
+     "p95Ms": 0.039,
+     "p99Ms": 0.047,
+     "maxMs": 0.073,
+     "meanMs": 0.014
+    },
+    {
+     "operations": 1000,
+     "p50Ms": 0.01,
+     "p95Ms": 0.039,
+     "p99Ms": 0.04,
+     "maxMs": 0.054,
+     "meanMs": 0.013
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 5,
+    "load1Start": 2.53,
+    "load1Min": 2.3,
+    "load1Max": 2.53,
+    "load1Mean": 2.44,
+    "otherCpuMedian": 14.9,
+    "otherCpuPeak": 49.5,
+    "busiestOthers": [
+     [
+      "t3",
+      40.6
+     ],
+     [
+      "codex",
+      14.9
+     ],
+     [
+      "t3code",
+      8.9
+     ],
+     [
+      "claude",
+      5.0
+     ]
+    ],
+    "cpuTempC": [
+     47.4,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.53 at start (limit 1.5)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "subtitles.heavy.video_1080p",
+   "binaryRun": "perf.subtitles",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:07:45,878325413+07:00",
+   "ended": "2026-12-08T12:08:28,239817295+07:00",
+   "binarySha256": "de88ae6f629f471eb124e8f361b75012659a783177939f1db09f7858964722a6",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 5.5,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 1.949,
+     "p95Ms": 2.187,
+     "p99Ms": 2.335,
+     "maxMs": 2.469,
+     "meanMs": 1.989
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.97,
+     "p95Ms": 2.079,
+     "p99Ms": 2.119,
+     "maxMs": 2.144,
+     "meanMs": 1.944
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.933,
+     "p95Ms": 2.121,
+     "p99Ms": 2.159,
+     "maxMs": 2.264,
+     "meanMs": 1.938
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.926,
+     "p95Ms": 2.141,
+     "p99Ms": 2.314,
+     "maxMs": 3.168,
+     "meanMs": 1.951
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.978,
+     "p95Ms": 2.193,
+     "p99Ms": 2.297,
+     "maxMs": 2.501,
+     "meanMs": 1.99
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 18,
+    "load1Start": 1.73,
+    "load1Min": 1.67,
+    "load1Max": 2.73,
+    "load1Mean": 2.21,
+    "otherCpuMedian": 9.4,
+    "otherCpuPeak": 183.8,
+    "busiestOthers": [
+     [
+      "opencode",
+      164.0
+     ],
+     [
+      "node-MainThread",
+      47.4
+     ],
+     [
+      "t3",
+      34.7
+     ],
+     [
+      "python",
+      33.6
+     ],
+     [
+      "bun",
+      27.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.9
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 1.73 at start (limit 1.5)",
+     "other processes peaked at 184% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "subtitles.heavy.screen_1080p.video_720p",
+   "binaryRun": "perf.subtitles",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:07:45,878325413+07:00",
+   "ended": "2026-12-08T12:08:28,239817295+07:00",
+   "binarySha256": "de88ae6f629f471eb124e8f361b75012659a783177939f1db09f7858964722a6",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 22.2,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 2.179,
+     "p95Ms": 2.71,
+     "p99Ms": 3.024,
+     "maxMs": 3.162,
+     "meanMs": 2.241
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.163,
+     "p95Ms": 2.587,
+     "p99Ms": 2.942,
+     "maxMs": 3.036,
+     "meanMs": 2.212
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.111,
+     "p95Ms": 2.25,
+     "p99Ms": 2.354,
+     "maxMs": 2.365,
+     "meanMs": 2.106
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.088,
+     "p95Ms": 2.237,
+     "p99Ms": 2.278,
+     "maxMs": 2.295,
+     "meanMs": 2.082
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.078,
+     "p95Ms": 2.217,
+     "p99Ms": 2.276,
+     "maxMs": 2.328,
+     "meanMs": 2.076
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 18,
+    "load1Start": 1.73,
+    "load1Min": 1.67,
+    "load1Max": 2.73,
+    "load1Mean": 2.21,
+    "otherCpuMedian": 9.4,
+    "otherCpuPeak": 183.8,
+    "busiestOthers": [
+     [
+      "opencode",
+      164.0
+     ],
+     [
+      "node-MainThread",
+      47.4
+     ],
+     [
+      "t3",
+      34.7
+     ],
+     [
+      "python",
+      33.6
+     ],
+     [
+      "bun",
+      27.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.9
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 1.73 at start (limit 1.5)",
+     "other processes peaked at 184% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "subtitles.heavy.screen_4k.video_1080p",
+   "binaryRun": "perf.subtitles",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:07:45,878325413+07:00",
+   "ended": "2026-12-08T12:08:28,239817295+07:00",
+   "binarySha256": "de88ae6f629f471eb124e8f361b75012659a783177939f1db09f7858964722a6",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 15.0,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 8.009,
+     "p95Ms": 9.305,
+     "p99Ms": 10.228,
+     "maxMs": 11.055,
+     "meanMs": 8.141
+    },
+    {
+     "operations": 200,
+     "p50Ms": 8.055,
+     "p95Ms": 8.982,
+     "p99Ms": 9.706,
+     "maxMs": 10.051,
+     "meanMs": 8.177
+    },
+    {
+     "operations": 200,
+     "p50Ms": 8.235,
+     "p95Ms": 9.808,
+     "p99Ms": 10.276,
+     "maxMs": 10.688,
+     "meanMs": 8.374
+    },
+    {
+     "operations": 200,
+     "p50Ms": 8.206,
+     "p95Ms": 8.566,
+     "p99Ms": 8.974,
+     "maxMs": 9.007,
+     "meanMs": 8.188
+    },
+    {
+     "operations": 200,
+     "p50Ms": 8.137,
+     "p95Ms": 8.526,
+     "p99Ms": 9.931,
+     "maxMs": 13.8,
+     "meanMs": 8.157
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 18,
+    "load1Start": 1.73,
+    "load1Min": 1.67,
+    "load1Max": 2.73,
+    "load1Mean": 2.21,
+    "otherCpuMedian": 9.4,
+    "otherCpuPeak": 183.8,
+    "busiestOthers": [
+     [
+      "opencode",
+      164.0
+     ],
+     [
+      "node-MainThread",
+      47.4
+     ],
+     [
+      "t3",
+      34.7
+     ],
+     [
+      "python",
+      33.6
+     ],
+     [
+      "bun",
+      27.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.9
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 1.73 at start (limit 1.5)",
+     "other processes peaked at 184% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "ui.grid_paint.50k_lines.1280x720",
+   "binaryRun": "perf.ui",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:06:34,652401143+07:00",
+   "ended": "2026-12-08T12:07:43,286785626+07:00",
+   "binarySha256": "2fca9b7a1bffb45a7c1e4ef9de9f81cd850d73982837a4c6a7ef2bd6dfc3f98a",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 1.6,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 2.105,
+     "p95Ms": 2.133,
+     "p99Ms": 3.068,
+     "maxMs": 3.998,
+     "meanMs": 2.122
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.102,
+     "p95Ms": 2.122,
+     "p99Ms": 2.237,
+     "maxMs": 2.628,
+     "meanMs": 2.101
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.101,
+     "p95Ms": 2.12,
+     "p99Ms": 2.134,
+     "maxMs": 2.15,
+     "meanMs": 2.095
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.111,
+     "p95Ms": 2.155,
+     "p99Ms": 2.211,
+     "maxMs": 2.439,
+     "meanMs": 2.11
+    },
+    {
+     "operations": 200,
+     "p50Ms": 2.107,
+     "p95Ms": 2.14,
+     "p99Ms": 2.238,
+     "maxMs": 2.269,
+     "meanMs": 2.106
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 30,
+    "load1Start": 2.16,
+    "load1Min": 1.62,
+    "load1Max": 2.39,
+    "load1Mean": 1.96,
+    "otherCpuMedian": 8.9,
+    "otherCpuPeak": 126.7,
+    "busiestOthers": [
+     [
+      "t3",
+      90.2
+     ],
+     [
+      "claude",
+      76.2
+     ],
+     [
+      "t3code",
+      73.3
+     ],
+     [
+      "btrfs-transaction",
+      17.8
+     ],
+     [
+      "kworker/u48:29-btrfs-endio-write",
+      9.9
+     ]
+    ],
+    "cpuTempC": [
+     50.0,
+     55.6
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.16 at start (limit 1.5)",
+     "other processes peaked at 127% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "inconclusive",
+   "verdictDetail": "worst run p95 2.155 ms, p99 3.068 ms against G scroll, W: presented-frame interval p95 20 ms / p99 34 ms: component within the bound; measures only CPU paint of one 1280×720 Grid frame into a QImage at scattered scroll positions over 50,000 Lines (offscreen; no scene graph, GPU or presented frames); uncalibrated host; contaminated by other CPU work",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "ui.grid_filter.select_all_toggle.50k_lines",
+   "binaryRun": "perf.ui",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:06:34,652401143+07:00",
+   "ended": "2026-12-08T12:07:43,286785626+07:00",
+   "binarySha256": "2fca9b7a1bffb45a7c1e4ef9de9f81cd850d73982837a4c6a7ef2bd6dfc3f98a",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 18.2,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 1.714,
+     "p95Ms": 1.878,
+     "p99Ms": 1.97,
+     "maxMs": 2.027,
+     "meanMs": 1.721
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.736,
+     "p95Ms": 2.159,
+     "p99Ms": 2.912,
+     "maxMs": 4.327,
+     "meanMs": 1.782
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.723,
+     "p95Ms": 1.965,
+     "p99Ms": 2.163,
+     "maxMs": 2.255,
+     "meanMs": 1.741
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.7,
+     "p95Ms": 1.827,
+     "p99Ms": 1.851,
+     "maxMs": 1.957,
+     "meanMs": 1.706
+    },
+    {
+     "operations": 200,
+     "p50Ms": 1.708,
+     "p95Ms": 1.841,
+     "p99Ms": 1.885,
+     "maxMs": 2.115,
+     "meanMs": 1.714
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 30,
+    "load1Start": 2.16,
+    "load1Min": 1.62,
+    "load1Max": 2.39,
+    "load1Mean": 1.96,
+    "otherCpuMedian": 8.9,
+    "otherCpuPeak": 126.7,
+    "busiestOthers": [
+     [
+      "t3",
+      90.2
+     ],
+     [
+      "claude",
+      76.2
+     ],
+     [
+      "t3code",
+      73.3
+     ],
+     [
+      "btrfs-transaction",
+      17.8
+     ],
+     [
+      "kworker/u48:29-btrfs-endio-write",
+      9.9
+     ]
+    ],
+    "cpuTempC": [
+     50.0,
+     55.6
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.16 at start (limit 1.5)",
+     "other processes peaked at 127% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "ui.grid_filter.run_marks_toggle.50k_lines",
+   "binaryRun": "perf.ui",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:06:34,652401143+07:00",
+   "ended": "2026-12-08T12:07:43,286785626+07:00",
+   "binarySha256": "2fca9b7a1bffb45a7c1e4ef9de9f81cd850d73982837a4c6a7ef2bd6dfc3f98a",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 4.4,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 0.267,
+     "p95Ms": 0.273,
+     "p99Ms": 0.275,
+     "maxMs": 0.287,
+     "meanMs": 0.268
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.267,
+     "p95Ms": 0.273,
+     "p99Ms": 0.276,
+     "maxMs": 0.297,
+     "meanMs": 0.267
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.267,
+     "p95Ms": 0.274,
+     "p99Ms": 0.28,
+     "maxMs": 0.291,
+     "meanMs": 0.267
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.267,
+     "p95Ms": 0.274,
+     "p99Ms": 0.277,
+     "maxMs": 0.278,
+     "meanMs": 0.267
+    },
+    {
+     "operations": 200,
+     "p50Ms": 0.27,
+     "p95Ms": 0.285,
+     "p99Ms": 0.369,
+     "maxMs": 0.398,
+     "meanMs": 0.273
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 30,
+    "load1Start": 2.16,
+    "load1Min": 1.62,
+    "load1Max": 2.39,
+    "load1Mean": 1.96,
+    "otherCpuMedian": 8.9,
+    "otherCpuPeak": 126.7,
+    "busiestOthers": [
+     [
+      "t3",
+      90.2
+     ],
+     [
+      "claude",
+      76.2
+     ],
+     [
+      "t3code",
+      73.3
+     ],
+     [
+      "btrfs-transaction",
+      17.8
+     ],
+     [
+      "kworker/u48:29-btrfs-endio-write",
+      9.9
+     ]
+    ],
+    "cpuTempC": [
+     50.0,
+     55.6
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.16 at start (limit 1.5)",
+     "other processes peaked at 127% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  },
+  {
+   "workload": "ui.grid_model.commit_one_line.50k",
+   "binaryRun": "perf.ui",
+   "run": "beta7-sapphire",
+   "started": "2026-12-08T12:06:34,652401143+07:00",
+   "ended": "2026-12-08T12:07:43,286785626+07:00",
+   "binarySha256": "2fca9b7a1bffb45a7c1e4ef9de9f81cd850d73982837a4c6a7ef2bd6dfc3f98a",
+   "warmupMs": 10000,
+   "p95SpreadPercent": 16.9,
+   "observations": {},
+   "runs": [
+    {
+     "operations": 200,
+     "p50Ms": 22.926,
+     "p95Ms": 24.868,
+     "p99Ms": 26.198,
+     "maxMs": 26.845,
+     "meanMs": 23.166
+    },
+    {
+     "operations": 200,
+     "p50Ms": 22.952,
+     "p95Ms": 24.356,
+     "p99Ms": 26.328,
+     "maxMs": 26.828,
+     "meanMs": 23.201
+    },
+    {
+     "operations": 200,
+     "p50Ms": 23.632,
+     "p95Ms": 28.461,
+     "p99Ms": 34.768,
+     "maxMs": 41.106,
+     "meanMs": 24.45
+    },
+    {
+     "operations": 200,
+     "p50Ms": 23.25,
+     "p95Ms": 26.607,
+     "p99Ms": 27.734,
+     "maxMs": 28.445,
+     "meanMs": 23.681
+    },
+    {
+     "operations": 200,
+     "p50Ms": 24.049,
+     "p95Ms": 26.043,
+     "p99Ms": 27.516,
+     "maxMs": 28.61,
+     "meanMs": 24.183
+    }
+   ],
+   "calibrated": false,
+   "harnessNote": "uncalibrated host: observations only, not budget passes",
+   "host": {
+    "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+    "logicalCores": 12,
+    "os": "Linux 7.3.6-11-omarchy",
+    "compiler": "gcc 16.2.1 20260810",
+    "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"
+   },
+   "contention": {
+    "samples": 30,
+    "load1Start": 2.16,
+    "load1Min": 1.62,
+    "load1Max": 2.39,
+    "load1Mean": 1.96,
+    "otherCpuMedian": 8.9,
+    "otherCpuPeak": 126.7,
+    "busiestOthers": [
+     [
+      "t3",
+      90.2
+     ],
+     [
+      "claude",
+      76.2
+     ],
+     [
+      "t3code",
+      73.3
+     ],
+     [
+      "btrfs-transaction",
+      17.8
+     ],
+     [
+      "kworker/u48:29-btrfs-endio-write",
+      9.9
+     ]
+    ],
+    "cpuTempC": [
+     50.0,
+     55.6
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.16 at start (limit 1.5)",
+     "other processes peaked at 127% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic",
+   "verdictDetail": "no budget row",
+   "label": "uncalibrated observation"
+  }
+ ],
+ "freshRuns": [
+  {
+   "workload": "app.startup.warm",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "fresh",
+   "spans": [
+    {
+     "from": "spawn",
+     "to": "first_frame",
+     "ms": {
+      "samples": 20,
+      "p50": 786.242,
+      "p95": 848.842,
+      "max": 886.859
+     }
+    },
+    {
+     "from": "process_start",
+     "to": "first_frame",
+     "ms": {
+      "samples": 20,
+      "p50": 765.412,
+      "p95": 828.011,
+      "max": 866.039
+     }
+    },
+    {
+     "from": "qguiapp_ready",
+     "to": "window_complete",
+     "ms": {
+      "samples": 20,
+      "p50": 716.5,
+      "p95": 769.738,
+      "max": 817.515
+     }
+    },
+    {
+     "from": "window_complete",
+     "to": "first_frame",
+     "ms": {
+      "samples": 20,
+      "p50": 44.1347,
+      "p95": 49.0206,
+      "max": 56.9113
+     }
+    }
+   ],
+   "memoryEvent": "first_frame",
+   "residentMiB": {
+    "samples": 20,
+    "p50": 240.184,
+    "p95": 240.359,
+    "max": 240.461
+   },
+   "peakResidentMiB": {
+    "samples": 20,
+    "p50": 240.184,
+    "p95": 240.359,
+    "max": 240.461
+   },
+   "privateMiB": {
+    "samples": 20,
+    "p50": 219.381,
+    "p95": 219.594,
+    "max": 219.622
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 25,
+    "load1Start": 1.75,
+    "load1Min": 1.53,
+    "load1Max": 1.75,
+    "load1Mean": 1.65,
+    "otherCpuMedian": 80.1,
+    "otherCpuPeak": 281.3,
+    "busiestOthers": [
+     [
+      "opencode",
+      123.8
+     ],
+     [
+      "hikarisub",
+      97.1
+     ],
+     [
+      "claude",
+      70.3
+     ],
+     [
+      "t3",
+      55.5
+     ],
+     [
+      "node-MainThread",
+      45.5
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     52.9
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 1.75 at start (limit 1.5)",
+     "other processes used a median 80% CPU (limit 25%)",
+     "other processes peaked at 281% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "inconclusive",
+   "verdictDetail": "p95 849 ms against Empty startup → input-ready workspace, W 1500 ms: within; measures spawn → first presented frame of the main window, 20 fresh processes (frameSwapped, not a native presentation trace; the first frame is not proven input-ready)"
+  },
+  {
+   "workload": "app.startup.new_user_folder",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "fresh",
+   "spans": [
+    {
+     "from": "spawn",
+     "to": "first_frame",
+     "ms": {
+      "samples": 20,
+      "p50": 835.434,
+      "p95": 1137.83,
+      "max": 1196.01
+     }
+    },
+    {
+     "from": "process_start",
+     "to": "first_frame",
+     "ms": {
+      "samples": 20,
+      "p50": 814.907,
+      "p95": 1113.55,
+      "max": 1175.26
+     }
+    },
+    {
+     "from": "qguiapp_ready",
+     "to": "window_complete",
+     "ms": {
+      "samples": 20,
+      "p50": 769.397,
+      "p95": 1068.57,
+      "max": 1130.55
+     }
+    },
+    {
+     "from": "window_complete",
+     "to": "first_frame",
+     "ms": {
+      "samples": 20,
+      "p50": 43.8649,
+      "p95": 47.3331,
+      "max": 48.3298
+     }
+    }
+   ],
+   "memoryEvent": "first_frame",
+   "residentMiB": {
+    "samples": 20,
+    "p50": 240.508,
+    "p95": 240.727,
+    "max": 240.828
+   },
+   "peakResidentMiB": {
+    "samples": 20,
+    "p50": 240.508,
+    "p95": 240.727,
+    "max": 240.828
+   },
+   "privateMiB": {
+    "samples": 20,
+    "p50": 219.697,
+    "p95": 219.896,
+    "max": 219.918
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 25,
+    "load1Start": 1.75,
+    "load1Min": 1.53,
+    "load1Max": 1.75,
+    "load1Mean": 1.65,
+    "otherCpuMedian": 80.1,
+    "otherCpuPeak": 281.3,
+    "busiestOthers": [
+     [
+      "opencode",
+      123.8
+     ],
+     [
+      "hikarisub",
+      97.1
+     ],
+     [
+      "claude",
+      70.3
+     ],
+     [
+      "t3",
+      55.5
+     ],
+     [
+      "node-MainThread",
+      45.5
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     52.9
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 1.75 at start (limit 1.5)",
+     "other processes used a median 80% CPU (limit 25%)",
+     "other processes peaked at 281% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic"
+  },
+  {
+   "workload": "app.quit.unreachable_runtime",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "fresh",
+   "spans": [
+    {
+     "from": "spawn",
+     "to": "first_frame",
+     "ms": {
+      "samples": 3,
+      "p50": 877.75,
+      "p95": 1080.01,
+      "max": 1080.01
+     }
+    }
+   ],
+   "memoryEvent": "",
+   "residentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "peakResidentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "privateMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 25,
+    "load1Start": 1.75,
+    "load1Min": 1.53,
+    "load1Max": 1.75,
+    "load1Mean": 1.65,
+    "otherCpuMedian": 80.1,
+    "otherCpuPeak": 281.3,
+    "busiestOthers": [
+     [
+      "opencode",
+      123.8
+     ],
+     [
+      "hikarisub",
+      97.1
+     ],
+     [
+      "claude",
+      70.3
+     ],
+     [
+      "t3",
+      55.5
+     ],
+     [
+      "node-MainThread",
+      45.5
+     ]
+    ],
+    "cpuTempC": [
+     47.1,
+     52.9
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 1.75 at start (limit 1.5)",
+     "other processes used a median 80% CPU (limit 25%)",
+     "other processes peaked at 281% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic"
+  },
+  {
+   "workload": "app.open.1k",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "in-process",
+   "spans": [
+    {
+     "from": "openFile",
+     "to": "grid_painted",
+     "ms": {
+      "samples": 20,
+      "p50": 77.0092,
+      "p95": 172.043,
+      "max": 1348.38
+     }
+    },
+    {
+     "from": "openFile",
+     "to": "grid_frame_swapped",
+     "ms": {
+      "samples": 20,
+      "p50": 78.2873,
+      "p95": 174.567,
+      "max": 1350.07
+     }
+    }
+   ],
+   "memoryEvent": "",
+   "residentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "peakResidentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "privateMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic"
+  },
+  {
+   "workload": "app.open.10k",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "in-process",
+   "spans": [
+    {
+     "from": "openFile",
+     "to": "grid_painted",
+     "ms": {
+      "samples": 20,
+      "p50": 186.23,
+      "p95": 212.903,
+      "max": 218.325
+     }
+    },
+    {
+     "from": "openFile",
+     "to": "grid_frame_swapped",
+     "ms": {
+      "samples": 20,
+      "p50": 187.382,
+      "p95": 214.086,
+      "max": 219.683
+     }
+    }
+   ],
+   "memoryEvent": "",
+   "residentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "peakResidentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "privateMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic"
+  },
+  {
+   "workload": "app.open.50k",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "in-process",
+   "spans": [
+    {
+     "from": "openFile",
+     "to": "grid_painted",
+     "ms": {
+      "samples": 20,
+      "p50": 454.366,
+      "p95": 571.882,
+      "max": 576.732
+     }
+    },
+    {
+     "from": "openFile",
+     "to": "grid_frame_swapped",
+     "ms": {
+      "samples": 20,
+      "p50": 455.663,
+      "p95": 573.132,
+      "max": 578.025
+     }
+    }
+   ],
+   "memoryEvent": "",
+   "residentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "peakResidentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "privateMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "inconclusive",
+   "verdictDetail": "p95 573 ms against G open → parsed, selectable visible grid, W 2000 ms: within; measures openFile → the Grid painted the new Document and that frame was swapped, 20 samples inside one running app (no native presentation trace)"
+  },
+  {
+   "workload": "app.open.200k",
+   "run": "beta7-sapphire",
+   "failures": 0,
+   "process": "in-process",
+   "spans": [
+    {
+     "from": "openFile",
+     "to": "grid_painted",
+     "ms": {
+      "samples": 20,
+      "p50": 1286.92,
+      "p95": 1789.17,
+      "max": 2218.36
+     }
+    },
+    {
+     "from": "openFile",
+     "to": "grid_frame_swapped",
+     "ms": {
+      "samples": 20,
+      "p50": 1288.22,
+      "p95": 1790.71,
+      "max": 2219.82
+     }
+    }
+   ],
+   "memoryEvent": "",
+   "residentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "peakResidentMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "privateMiB": {
+    "samples": 0,
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "observations": {},
+   "calibrated": false,
+   "contention": {
+    "samples": 154,
+    "load1Start": 2.3,
+    "load1Min": 1.3,
+    "load1Max": 3.24,
+    "load1Mean": 1.93,
+    "otherCpuMedian": 5.9,
+    "otherCpuPeak": 185.2,
+    "busiestOthers": [
+     [
+      "opencode",
+      150.5
+     ],
+     [
+      "t3",
+      82.1
+     ],
+     [
+      "t3code",
+      68.4
+     ],
+     [
+      "node-MainThread",
+      43.6
+     ],
+     [
+      "python",
+      32.7
+     ]
+    ],
+    "cpuTempC": [
+     48.5,
+     52.8
+    ],
+    "contaminated": true,
+    "reasons": [
+     "load average 2.3 at start (limit 1.5)",
+     "other processes peaked at 185% CPU (limit 100%)"
+    ]
+   },
+   "verdict": "diagnostic"
+  }
+ ],
+ "budgetRows": [
+  {
+   "row": "Empty startup → input-ready workspace, C / W",
+   "release": "4 s / 1.5 s",
+   "coverage": "partial",
+   "detail": "app.startup.warm (W: spawn → first presented frame, 20 fresh processes; C needs the page cache dropped, not measured)",
+   "verdict": "inconclusive",
+   "basedOn": "beta7-sapphire (contaminated)"
+  },
+  {
+   "row": "G open → parsed, selectable visible grid, C / W",
+   "release": "4 s / 2 s",
+   "coverage": "partial",
+   "detail": "app.open.50k (W, inside one running app: openFile → Grid painted → frame swapped; C not measured)",
+   "verdict": "inconclusive",
+   "basedOn": "beta7-sapphire (contaminated)"
+  },
+  {
+   "row": "G scroll, W: presented-frame interval p95 / p99",
+   "release": "20 / 34 ms",
+   "coverage": "partial",
+   "detail": "ui.grid_paint.50k_lines.1280x720 (CPU paint only)",
+   "verdict": "inconclusive",
+   "basedOn": "beta7-sapphire (contaminated)"
+  },
+  {
+   "row": "G select/reveal; E keystroke/composition update → visible, W",
+   "release": "50 ms",
+   "coverage": "partial",
+   "detail": "app.editor.keystroke.50k (keystroke on G only; E fixture with 10,000-character lines and IME not packaged)",
+   "verdict": "inconclusive",
+   "basedOn": "beta7-sapphire (contaminated)"
+  },
+  {
+   "row": "V exact indexed step, W",
+   "release": "100 ms",
+   "coverage": "missing",
+   "detail": "no seek/frame-delivery workload; V fixture not packaged",
+   "verdict": "inconclusive"
+  },
+  {
+   "row": "V seeded random seek → correct frame, W / M",
+   "release": "500 / 1,500 ms",
+   "coverage": "missing",
+   "detail": "no seek workload; V fixture not packaged",
+   "verdict": "inconclusive"
+  },
+  {
+   "row": "A waveform zoom → complete viewport, W / M",
+   "release": "50 / 250 ms",
+   "coverage": "missing",
+   "detail": "no workload; A fixture not packaged",
+   "verdict": "inconclusive"
+  },
+  {
+   "row": "A spectrum zoom → complete viewport, W / M",
+   "release": "100 / 500 ms",
+   "coverage": "missing",
+   "detail": "no workload (spectrum not built yet)",
+   "verdict": "inconclusive"
+  },
+  {
+   "row": "A/V offset p95 / max; drift (three 30-minute wired runs)",
+   "release": "40 / 80 ms; 20 ms",
+   "coverage": "needs-calibration",
+   "detail": "needs calibrated audio-loopback/video capture (≤5 ms uncertainty); callback clocks cannot pass",
+   "verdict": "inconclusive"
+  },
+  {
+   "row": "G+V+A active peak CPU / attributable GPU memory",
+   "release": "1.5 GiB / 256 MiB",
+   "coverage": "missing",
+   "detail": "no workload; no GPU allocation tracking",
+   "verdict": "inconclusive"
+  },
+  {
+   "row": "Memory growth over 30 open/edit/zoom/close cycles (final idle; fitted slope)",
+   "release": "≤32 MiB CPU / 16 MiB GPU; ≤0.5 / 0.25 MiB per cycle",
+   "coverage": "partial",
+   "detail": "app.memory_cycle.G_V (the application's PSS only: no helpers, no zoom, no GPU memory); growth 0.7 MiB, slope 0.03 MiB per cycle: within the bound",
+   "verdict": "inconclusive",
+   "basedOn": "beta7-sapphire (contaminated)"
+  }
+ ],
+ "missingWorkloads": [
+  {
+   "asked": "seek",
+   "needs": "V exact indexed step and seeded random seek (W/M)"
+  },
+  {
+   "asked": "frame delivery",
+   "needs": "presented-frame timing for indexed and general playback; native presentation traces"
+  },
+  {
+   "asked": "overlay rendering",
+   "needs": "libass overlay render/composite timing per frame (part of seek/step/scroll endpoints)"
+  },
+  {
+   "asked": "audio latency",
+   "needs": "A/V offset and drift; needs calibrated loopback capture"
+  },
+  {
+   "asked": "helper resource growth",
+   "needs": "the media and Lua helpers' PSS over the 30 cycles (app.memory_cycle.G_V reads only the application)"
+  }
+ ],
+ "diagnostics": []
+}

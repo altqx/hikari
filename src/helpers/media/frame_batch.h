@@ -28,6 +28,7 @@ struct BatchVideo {
     int frames = 0;
     std::vector<int> keyframeOf;
     std::optional<std::pair<int, int>> inputMatrix;
+    int threads = 1;
 };
 
 struct BatchRequest {

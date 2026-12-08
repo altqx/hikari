@@ -6,7 +6,8 @@
 //                  n: track n alone), str indexFile (empty: none; an index file newer than
 //                  its source is read instead of indexing, a new index is written to it),
 //                  str handoffFile (empty: none; a new index that cannot be written to
-//                  indexFile is written here)
+//                  indexFile is written here), i32 decodeThreads (the Frame source's
+//                  FFMS2 threads), i32 batchThreads (each FrameBatch source's)
 //         progress: i64 done, i64 total
 //         terminal Ok: i32 track, i64 fpsNum, i64 fpsDen, i64 timeBaseNum,
 //                      i64 timeBaseDen, i32 frameCount, i64 pts[frameCount],
@@ -30,7 +31,9 @@
 //         terminal Ok: empty
 //         terminal InvalidInput: not open; Failed: FFMS2's text
 // Frame   request: u8 Frame, i32 index
-//         terminal Ok: i32 width, i32 height, i32 stride, i64 pts, bytes bgra
+//         reply, in order: the next whole rows of bgra (raw, no length), up to
+//                  kMaxPayload each, so a frame over 64 MiB arrives in parts
+//         terminal Ok: i32 width, i32 height, i32 stride, i64 pts
 //         terminal InvalidInput: past the end (EOF) or not open
 // OpenAudio request: u8 OpenAudio, i32 track
 //         terminal Ok: i32 track, i32 sampleFormat (FFMS_FMT_*), i32 rate,
@@ -100,7 +103,7 @@
 //                  i32 decoders, i32 idleMs. The open video's frames from..to, every
 //                  stride-th, each converted as Frame converts it and then shrunk by
 //                  core::shrinkFrame, so the bytes equal Frame's shrunk. Decoded on up to
-//                  `decoders` FFMS2 sources of its own, one thread each, that read ahead;
+//                  `decoders` FFMS2 sources of its own, batchThreads each, that read ahead;
 //                  each closes after idleMs without a FrameBatch.
 //         reply, per frame in order: i32 frame, i32 width, i32 height, bytes pixels
 //         terminal Ok: i32 count

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <thread>
 
 #include "hikari/backends/media_protocol.h"
 
@@ -15,6 +16,11 @@ namespace hikari::backends {
 
 using application::SourceError;
 using namespace helper;
+
+int defaultDecodeThreads()
+{
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 2);
+}
 
 namespace {
 
@@ -166,7 +172,7 @@ std::uint64_t FfmsIndexedSource::openIndexed(const std::string &path, const appl
         }
         auto request = m_host->request(generation,
             Writer().u8(static_cast<std::uint8_t>(media::Command::Open)).str(path).i32(index.audioTrack)
-                .str(index.indexFile).str(handoffFile).take(),
+                .str(index.indexFile).str(handoffFile).i32(m_decodeThreads.seek).i32(m_decodeThreads.batch).take(),
             [this, generation, handoffFile, progress, done](std::expected<Event, HostError> e) {
                 const auto unused = [&] {
                     if (handoffFile.empty())
@@ -305,11 +311,19 @@ void FfmsIndexedSource::frame(int index, FrameReady done)
         return done(std::unexpected(SourceError::NotOpen));
     const std::uint64_t generation = m_generation;
     auto [ticket, finish] = this->track(std::move(done));
+    auto pixels = std::make_shared<std::vector<std::byte>>();
     auto request = m_host->request(generation,
         Writer().u8(static_cast<std::uint8_t>(media::Command::Frame)).i32(index).take(),
-        [generation, index, finish, this](std::expected<Event, HostError> e) {
+        [generation, index, pixels, finish, this](std::expected<Event, HostError> e) {
             if (!e)
                 return finish(std::unexpected(errorOf(e.error())));
+            if (e->kind == Kind::Reply) {
+                if (pixels->empty())
+                    *pixels = std::move(e->payload);
+                else
+                    pixels->insert(pixels->end(), e->payload.begin(), e->payload.end());
+                return;
+            }
             if (e->kind != Kind::Terminal)
                 return;
             if (generation != m_generation)
@@ -324,8 +338,8 @@ void FfmsIndexedSource::frame(int index, FrameReady done)
             f.height = in.i32();
             f.stride = in.i32();
             f.pts = in.i64();
-            f.bgra = in.bytes();
-            if (!in.ok() || f.width <= 0 || f.height <= 0 || f.stride < f.width * 4 ||
+            f.bgra = std::move(*pixels);
+            if (!in.ok() || !in.atEnd() || f.width <= 0 || f.height <= 0 || f.stride < f.width * 4 ||
                 f.bgra.size() != static_cast<std::size_t>(f.stride) * static_cast<std::size_t>(f.height))
                 return finish(std::unexpected(SourceError::BackendFailure));
             finish(std::move(f));
@@ -364,7 +378,7 @@ void FfmsIndexedSource::shrunkFrames(int from, int to, int stride, int maxEdge, 
             if (e->kind == Kind::Reply) {
                 Reader in(e->payload);
                 const int frame = in.i32(), width = in.i32(), height = in.i32();
-                auto pixels = in.bytes();
+                const auto pixels = in.view();
                 const int expected = from + static_cast<int>(frames->pixels.size()) * stride;
                 if (!in.ok() || frame != expected || width <= 0 || height <= 0 ||
                     (!frames->pixels.empty() && (width != frames->width || height != frames->height)))

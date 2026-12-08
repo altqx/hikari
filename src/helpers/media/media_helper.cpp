@@ -181,7 +181,9 @@ void open(Source &source, Reader &in, Responder &r)
     const int audioTrack = in.i32();
     const std::string indexFile = in.str();
     const std::string handoffFile = in.str();
-    if (!in.ok())
+    const int decodeThreads = in.i32();
+    const int batchThreads = in.i32();
+    if (!in.ok() || decodeThreads < 1 || batchThreads < 1)
         return failDisplay(r, Outcome::InvalidInput, Stage::Host, "malformed open");
     source = {};
     char buffer[1024];
@@ -214,7 +216,7 @@ void open(Source &source, Reader &in, Responder &r)
         return failDisplay(r, Outcome::Unsupported, Stage::Host, "no video track");
     // FFMS_SEEK_NORMAL: the accepted seek mode for exact indexed frames.
     std::unique_ptr<FFMS_VideoSource, VideoDeleter> video(
-        FFMS_CreateVideoSource(path.c_str(), track, index.get(), 1, FFMS_SEEK_NORMAL, &err));
+        FFMS_CreateVideoSource(path.c_str(), track, index.get(), decodeThreads, FFMS_SEEK_NORMAL, &err));
     if (!video)
         return failDisplay(r, Outcome::Failed, Stage::Source, errorText(err));
     const FFMS_VideoProperties *props = FFMS_GetVideoProperties(video.get());
@@ -263,7 +265,8 @@ void open(Source &source, Reader &in, Responder &r)
             .i32(encoded->comp[0].depth);
     else
         out.str({}).u8(0).i32(0).i32(0).i32(0).i32(0);
-    source.batchVideo = {path, index.get(), track, first->EncodedWidth, first->EncodedHeight, props->NumFrames, {}, {}};
+    source.batchVideo = {path, index.get(), track, first->EncodedWidth, first->EncodedHeight, props->NumFrames, {}, {},
+                         batchThreads};
     source.batchVideo.keyframeOf.resize(static_cast<std::size_t>(props->NumFrames));
     for (int i = 0, keyframe = 0; i < props->NumFrames; ++i)
         source.batchVideo.keyframeOf[static_cast<std::size_t>(i)] = keyframe = FFMS_GetFrameInfo(t, i)->KeyFrame ? i : keyframe;
@@ -288,15 +291,18 @@ void frame(Source &source, Reader &in, Responder &r)
         return r.terminal(Outcome::Failed, bytesOf(errorText(err)));
     const int width = f->ScaledWidth > 0 ? f->ScaledWidth : f->EncodedWidth;
     const int height = f->ScaledHeight > 0 ? f->ScaledHeight : f->EncodedHeight;
-    // An owned, tightly packed copy: FFMS2's frame is valid only until its next call.
-    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * height * 4);
-    for (int y = 0; y < height; ++y)
-        std::memcpy(pixels.data() + static_cast<std::size_t>(y) * width * 4, f->Data[0] + y * f->Linesize[0],
-                    static_cast<std::size_t>(width) * 4);
+    const auto row = static_cast<std::size_t>(width) * 4;
+    const int rowsPerReply = static_cast<int>(std::max<std::size_t>(1, kMaxPayload / row));
+    // Tightly packed copies: FFMS2's frame is valid only until its next call.
+    for (int y = 0; y < height; y += rowsPerReply) {
+        const int rows = std::min(rowsPerReply, height - y);
+        std::vector<std::byte> pixels(row * static_cast<std::size_t>(rows));
+        for (int i = 0; i < rows; ++i)
+            std::memcpy(pixels.data() + static_cast<std::size_t>(i) * row, f->Data[0] + (y + i) * f->Linesize[0], row);
+        r.reply(std::move(pixels));
+    }
     FFMS_Track *t = FFMS_GetTrackFromVideo(source.video.get());
-    Writer out;
-    out.i32(width).i32(height).i32(width * 4).i64(FFMS_GetFrameInfo(t, n)->PTS).bytes(pixels);
-    r.terminal(Outcome::Ok, out.take());
+    r.terminal(Outcome::Ok, Writer().i32(width).i32(height).i32(width * 4).i64(FFMS_GetFrameInfo(t, n)->PTS).take());
 }
 
 // The source's pixel format is kept.
@@ -337,7 +343,12 @@ void frameBatch(Source &source, Reader &in, Responder &r)
     const auto failure = source.batcher->serve(
         request,
         [&](int frame, const hikari::core::ShrunkFrame &shrunk) {
-            r.reply(Writer().i32(frame).i32(shrunk.width).i32(shrunk.height).bytes(bytesOf(shrunk.bytes)).take());
+            r.reply(Writer()
+                        .i32(frame)
+                        .i32(shrunk.width)
+                        .i32(shrunk.height)
+                        .raw(shrunk.bytes.data(), shrunk.bytes.size())
+                        .take());
             ++count;
         },
         [&] { return r.cancelled(); });

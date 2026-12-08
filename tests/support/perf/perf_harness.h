@@ -45,6 +45,10 @@ double nearestRank(const std::vector<double> &sortedSamples, double p);
 // Throws std::invalid_argument when the spec is below the contract minimums.
 BenchmarkResult run(const BenchmarkSpec &spec);
 
+// One run's nearest-rank statistics, for runs whose samples are not timed operations (frame intervals).
+RunStats statsOf(std::vector<double> samplesUs);
+double p95SpreadPercent(const std::vector<RunStats> &runs);
+
 // One line of a HIKARISUB_PERF_TRACE file: "<event> <steady-clock ns>[ key=value ...]".
 struct TraceEvent {
     std::string name;
@@ -79,6 +83,7 @@ struct FreshResult {
     Distribution residentMiB, peakResidentMiB, privateMiB;
     // Samples taken inside one running process (W) rather than one fresh process each.
     bool inProcess = false;
+    std::map<std::string, double> observations;
 };
 
 struct HostIdentity {

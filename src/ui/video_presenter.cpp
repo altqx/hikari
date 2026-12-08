@@ -14,6 +14,8 @@
 #include "hikari/application/playback_pipeline.h"
 #include "hikari/application/ycbcr_frame.h"
 
+#include <cmath>
+
 namespace hikari::ui {
 
 using application::PresentOutcome;
@@ -140,6 +142,7 @@ public:
     QSGSimpleTextureNode *overlay = nullptr;
     std::shared_ptr<const application::IndexedFrame> frameLease;
     std::shared_ptr<const application::IndexedFrame> bgraLease;
+    std::shared_ptr<application::IndexedFrame> converted;
     std::shared_ptr<const application::OverlayFrame> overlayLease;
     QRect overlayRegion;
     QSizeF overlayScale{1, 1};
@@ -195,6 +198,9 @@ QString layoutError(const application::Presentation &p)
         if (o.width <= 0 || o.height <= 0 || o.stride < o.width * 4 ||
             o.pixels.size() < static_cast<std::size_t>(o.stride) * static_cast<std::size_t>(o.height))
             return QStringLiteral("overlay layout does not match its buffer");
+        if (o.x < 0 || o.y < 0 || (o.wholeWidth && o.x + o.width > o.wholeWidth) ||
+            (o.wholeHeight && o.y + o.height > o.wholeHeight))
+            return QStringLiteral("overlay part lies outside the whole overlay");
     }
     if (!(p.transform.pixelAspect > 0))
         return QStringLiteral("pixel aspect must be positive");
@@ -299,17 +305,31 @@ QRectF VideoPresenter::placement(QSizeF frame, double pixelAspect) const
 void VideoPresenter::updateScreenSize()
 {
     QSize size;
+    QRect visible;
     if (!m_frameSize.isEmpty()) {
+        const QRectF whole{QPointF(), QSizeF(m_frameSize)};
         const QRectF target = placement(QSizeF(m_frameSize), m_pixelAspect);
-        const QRectF source = m_sourceRect.isEmpty() ? QRectF(QPointF(), QSizeF(m_frameSize)) : m_sourceRect;
+        const QRectF source = m_sourceRect.isEmpty() ? whole : m_sourceRect;
         const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-        if (!target.isEmpty() && !source.isEmpty())
+        if (!target.isEmpty() && !source.isEmpty()) {
             size = QSize(qRound(target.width() * m_frameSize.width() / source.width() * dpr),
                          qRound(target.height() * m_frameSize.height() / source.height() * dpr));
+            const QRectF shown = target.intersected(boundingRect());
+            const double kx = source.width() / target.width(), ky = source.height() / target.height();
+            const QRectF part = QRectF(source.x() + (shown.x() - target.x()) * kx,
+                                       source.y() + (shown.y() - target.y()) * ky, shown.width() * kx,
+                                       shown.height() * ky)
+                                    .intersected(whole);
+            const double sx = size.width() / whole.width(), sy = size.height() / whole.height();
+            if (!part.isEmpty())
+                visible = QRect(QPoint(int(std::floor(part.left() * sx)), int(std::floor(part.top() * sy))),
+                                QPoint(int(std::ceil(part.right() * sx)) - 1, int(std::ceil(part.bottom() * sy)) - 1));
+        }
     }
-    if (size == m_screenSize)
+    if (size == m_screenSize && visible == m_visibleScreen)
         return;
     m_screenSize = size;
+    m_visibleScreen = visible;
     emit screenSizeChanged();
 }
 
@@ -412,16 +432,20 @@ QSGNode *VideoPresenter::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             node->showPlanes(false);
             std::shared_ptr<const application::IndexedFrame> bgra = m_shown.frame;
             if (bgra->ycbcr) {
-                auto converted = std::make_shared<application::IndexedFrame>();
-                if (!application::ycbcrToBgra(*bgra, *converted)) {
+                const long holders = node->bgraLease == node->converted ? 2 : 1;
+                const bool fresh = !node->converted || node->converted.use_count() > holders;
+                if (fresh)
+                    node->converted = std::make_shared<application::IndexedFrame>();
+                if (!application::ycbcrToBgra(*bgra, *node->converted)) {
                     if (uploaded)
                         resolveLater(std::move(uploaded->done), {m_shown.generation, PresentOutcome::Error,
                                                                  PresentStage::Submitted, "texture upload failed"});
                     return node;
                 }
-                bgra = std::move(converted);
+                bgra = node->converted;
                 std::lock_guard lock(m_stats->mutex);
                 ++m_stats->cpuConvertedFrames;
+                m_stats->cpuConversionBuffers += fresh;
             }
             const auto &f = *bgra;
             const QImage frameImage(reinterpret_cast<const uchar *>(f.bgra.data()), f.width, f.height, f.stride,
@@ -472,6 +496,8 @@ QSGNode *VideoPresenter::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         if (overlay && !(bounds && bounds->isEmpty())) {
             const auto &o = *overlay;
             const QSize size(o.width, o.height);
+            const QSizeF scale(double(m_shown.frame->width) / (o.wholeWidth ? o.wholeWidth : o.width),
+                               double(m_shown.frame->height) / (o.wholeHeight ? o.wholeHeight : o.height));
             if (inPlace) {
                 auto *texture = dynamic_cast<UpdatableTexture *>(node->overlay->texture());
                 if (!texture) {
@@ -493,9 +519,9 @@ QSGNode *VideoPresenter::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                                            QImage::Format_ARGB32_Premultiplied),
                                     overlay, bounds);
                 node->overlay->markDirty(QSGNode::DirtyMaterial);
-                node->overlayRegion = QRect(QPoint(0, 0), size);
+                node->overlayRegion = QRect(QPoint(o.x, o.y), size);
                 node->overlayLease = overlay;
-                node->overlayScale = {double(m_shown.frame->width) / o.width, double(m_shown.frame->height) / o.height};
+                node->overlayScale = scale;
             } else {
                 const QRect region = padded(*bounds, size);
                 const QImage part(o.pixels.data() + static_cast<std::size_t>(region.y()) * o.stride + region.x() * 4,
@@ -509,9 +535,9 @@ QSGNode *VideoPresenter::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                 }
                 texture->setFiltering(QSGTexture::Linear);
                 node->overlay->setTexture(texture);
-                node->overlayRegion = region;
+                node->overlayRegion = region.translated(o.x, o.y);
                 node->overlayLease = overlay;
-                node->overlayScale = {double(m_shown.frame->width) / o.width, double(m_shown.frame->height) / o.height};
+                node->overlayScale = scale;
                 std::lock_guard lock(m_stats->mutex);
                 ++m_stats->overlayUploads;
                 m_stats->lastOverlayUpload = region;
@@ -565,7 +591,8 @@ VideoPresenter::UploadStats VideoPresenter::uploadStats() const
 {
     std::lock_guard lock(m_stats->mutex);
     return {m_stats->frameUploads,       m_stats->overlayUploads,     m_stats->lastOverlayUpload,
-            m_stats->planarFrameUploads, m_stats->cpuConvertedFrames, m_stats->lastFrameBytes};
+            m_stats->planarFrameUploads, m_stats->cpuConvertedFrames, m_stats->lastFrameBytes,
+            m_stats->cpuConversionBuffers};
 }
 
 void VideoPresenter::onFrameSwapped()

@@ -63,13 +63,16 @@ signals:
 
 private:
     void load();
+    void follow();
     void store(int index);
-    void storeCount();
+    void storeCount(int count);
+    void forget(int index);
 
     std::unique_ptr<SettingsStore> m_ownedSettings;
     SettingsStore *m_settings;
     int m_count = 0;
     std::array<Button, kMaximum> m_buttons;
+    bool m_storing = false;
 };
 
 }

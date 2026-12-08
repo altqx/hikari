@@ -1,0 +1,10 @@
+{
+  "name": "perf.app",
+  "binary": "out/build/ph/tests/perf/hikari_perf_app",
+  "sha256": "46ccb3d27de8ae9d7e1fce0e58a8f705d69990f8e0fda5904850e70365dba3e6",
+  "builtAt": "2026-12-08T11:17:08+07:00",
+  "started": "2026-12-08T12:14:36,865744830+07:00",
+  "ended": "2026-12-08T12:15:33,346890331+07:00",
+  "exitCode": 0,
+  "pid": 1608328
+}

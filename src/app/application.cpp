@@ -1086,6 +1086,13 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                                 texts << plain;
                         }
             return texts;
+        },
+        [this] {
+            report::Scrubber::TextsKey key;
+            for (const auto id : m_workspace.documents())
+                if (const auto *session = m_files->session(id))
+                    key.insert(key.end(), {id.value, m_files->generation(id), session->revision()});
+            return key;
         });
     m_crashReports->setCurrentFile([this] {
         const auto target = m_workspace.editingTarget();
@@ -2095,6 +2102,16 @@ QUrl Application::audioDialogFolder() const
     return QUrl::fromLocalFile(QFileInfo(from).absolutePath());
 }
 
+void Application::showLineEditorViewSettings(WindowViews &v)
+{
+    v.editor->setShowFramesSetting(m_settings->boolean("editor.timesToFramesSwitch"),
+                                   [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
+    v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
+                                 [this](bool show) { m_settings->set("editor.hideTags", !show); });
+    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
+                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
+}
+
 void Application::makeViews(WindowViews &v, int shellWindow)
 {
     v.settings = std::make_unique<WindowSettings>(m_settings->storage());
@@ -2116,12 +2133,7 @@ void Application::makeViews(WindowViews &v, int shellWindow)
         o.softLineBreak = m_settings->boolean("editor.softLineBreak");
         return o;
     });
-    v.editor->setShowFramesSetting(m_settings->boolean("editor.timesToFramesSwitch"),
-                                   [this](bool on) { m_settings->set("editor.timesToFramesSwitch", on); });
-    v.editor->setShowTagsSetting(!m_settings->boolean("editor.hideTags"),
-                                 [this](bool show) { m_settings->set("editor.hideTags", !show); });
-    v.editor->setShowAsItWasSetting(m_settings->boolean("editor.showAsItWas"),
-                                    [this](bool show) { m_settings->set("editor.showAsItWas", show); });
+    showLineEditorViewSettings(v);
     v.editor->setMoveTags(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     v.shell->setRunMarks(v.settings->settings().boolean("translation.autoMoveTagsFromOriginal"));
     connect(v.editor.get(), &ui::LineEditorController::frameDisplayChanged, this, [&v] {
@@ -2240,8 +2252,10 @@ void Application::makeViews(WindowViews &v, int shellWindow)
                                           });
         });
     v.shell->setHiddenColumns(m_settings->integer("grid.hideColumns"));
-    connect(v.shell.get(), &ui::ShellController::hiddenColumnsChanged, this,
-            [this, &v] { m_settings->set("grid.hideColumns", v.shell->hiddenColumns()); });
+    connect(v.shell.get(), &ui::ShellController::hiddenColumnsChanged, this, [this, &v] {
+        if (m_settings->integer("grid.hideColumns") != v.shell->hiddenColumns())
+            m_settings->set("grid.hideColumns", v.shell->hiddenColumns());
+    });
     v.shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
     connect(v.shell.get(), &ui::ShellController::gridColumnWidthsChanged, this,
             [this, &v] { m_settings->set("grid.columnWidths", columnWidthEntries(v.shell->gridColumnWidths())); });
@@ -7529,7 +7543,7 @@ bool Application::makeContinuous(bool withPrevious)
     return done;
 }
 
-QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
+int Application::openShellWindow(QQmlEngine &engine, std::function<void(QQuickWindow &)> shown)
 {
     if (m_shellWindows.empty())
         qGuiApp->installEventFilter(this);
@@ -7556,15 +7570,69 @@ QQuickWindow *Application::openShellWindow(QQmlEngine &engine)
     m_shellWindows[id].media = std::move(media);
     m_shellWindows[id].views = std::move(views);
     wireMedia(*m_shellWindows[id].media);
-    QQmlComponent component(&engine, QStringLiteral("Hikari.Ui"), QStringLiteral("Main"));
-    auto *window = qobject_cast<QQuickWindow *>(component.createWithInitialProperties(qmlProperties(id)));
-    if (!window) {
+    m_shellWindows[id].engine = &engine;
+    m_shellWindows[id].shown = std::move(shown);
+    m_buildingShellWindows.push_back(id);
+    buildNextShellWindow();
+    return id;
+}
+
+void Application::buildNextShellWindow()
+{
+    const auto incubating = [](const auto &shell) { return shell.second.incubation != nullptr; };
+    if (m_buildingShellWindows.empty() || std::ranges::any_of(m_shellWindows, incubating))
+        return;
+    const int id = m_buildingShellWindows.front();
+    ShellWindow &shell = m_shellWindows.at(id);
+    shell.incubation = std::make_unique<MainIncubation>(
+        *shell.engine, qmlProperties(id),
+        MainIncubation::Hooks{
+            .complete = [this, id](QQuickWindow &) { shellWindowBuilt(id); },
+            .shown =
+                [this, id](QQuickWindow &window) {
+                    if (const auto found = m_shellWindows.find(id); found != m_shellWindows.end() && found->second.shown)
+                        std::exchange(found->second.shown, {})(window);
+                },
+            .failed =
+                [this, id](const QList<QQmlError> &) {
+                    QMetaObject::invokeMethod(this, [this, id] { shellWindowFailed(id); }, Qt::QueuedConnection);
+                }});
+    shell.incubation->start();
+}
+
+void Application::shellWindowBuilt(int shellWindow)
+{
+    ShellWindow &shell = m_shellWindows.at(shellWindow);
+    shell.window = shell.incubation->takeWindow();
+    std::erase(m_buildingShellWindows, shellWindow);
+    if (!m_projects->root(shellWindow).isEmpty())
+        projectScriptsAndPluginsChanged();
+    QMetaObject::invokeMethod(this, [this, shellWindow] { stopBuildingShellWindow(shellWindow); }, Qt::QueuedConnection);
+}
+
+void Application::shellWindowFailed(int shellWindow)
+{
+    for (const auto id : m_workspace.tabs(shellWindow))
+        moveTab(id.value, 0, -1);
+    stopBuildingShellWindow(shellWindow);
+    m_shellWindows.erase(shellWindow);
+}
+
+void Application::settleIncubation(QQmlEngine &engine)
+{
+    for (const int id : std::exchange(m_buildingShellWindows, {})) {
+        m_windowPlaces.erase(id);
         m_shellWindows.erase(id);
-        return nullptr;
     }
-    m_shellWindows[id].window = window;
-    activateShellWindow(id);
-    return window;
+    drainIncubation(engine);
+}
+
+void Application::stopBuildingShellWindow(int shellWindow)
+{
+    if (const auto found = m_shellWindows.find(shellWindow); found != m_shellWindows.end())
+        found->second.incubation.reset();
+    std::erase(m_buildingShellWindows, shellWindow);
+    buildNextShellWindow();
 }
 
 void Application::closeShellWindowDocuments(int shellWindow)
@@ -7852,7 +7920,8 @@ void Application::forgetShellWindow(int shellWindow)
     m_windowPlaces.erase(shellWindow);
     const QPointer<QQuickWindow> window = found->second.window;
     if (!window) {
-        m_shellWindows.erase(found);
+        stopBuildingShellWindow(shellWindow);
+        m_shellWindows.erase(shellWindow);
         return;
     }
     keepProjectTabs(shellWindow);
@@ -8774,9 +8843,11 @@ void Application::resetAllSettings()
     m_pasteColumns = int(m_settings->integer("grid.pasteColumns") | (m_settings->integer("grid.pasteColumnTags") & core::column::Tags));
     m_gridFilter->settingsReset();
     for (auto *views : allViews()) {
+        views->shell->setHiddenColumns(m_settings->integer("grid.hideColumns"));
         views->shell->setAutoHideColumns(m_settings->boolean("grid.autoHideColumns"));
         views->shell->setGridColumnWidths(columnWidthsFrom(m_settings->list("grid.columnWidths")));
         views->shell->setFoldGenerated(m_settings->boolean("grid.foldGenerated"));
+        showLineEditorViewSettings(*views);
     }
     if (!m_selectLinesOpened) {
         m_selectOptions = m_settings->integer("selectLines.options");

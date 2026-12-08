@@ -497,9 +497,9 @@ bool VideoViewController::snapshot(const QString &action)
                         || action == QLatin1String("VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD");
     if (!canSnapshot())
         return false;
-    const auto &session = m_video.session();
+    auto &session = m_video.session();
     const auto frame = session.lastFrame();
-    const auto overlay = subbed ? session.lastOverlay() : nullptr;
+    const auto overlay = subbed ? session.wholeOverlay() : nullptr;
     QImage picture;
     if (subtitlesAlone) {
         picture = subtitlesPicture(*frame, overlay.get());
