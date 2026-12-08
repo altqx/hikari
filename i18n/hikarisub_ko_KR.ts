@@ -17240,6 +17240,18 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
         <translation>현재 비디오 프레임에 보이는 줄에 색을 입힙니다.</translation>
     </message>
     <message>
+        <source>Separated by semicolons. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>0 keeps them all. Applies when the audio opens again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Styles for new files</source>
         <translation>새 파일의 스타일</translation>
     </message>
@@ -17457,7 +17469,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>Separated by semicolons.</source>
-        <translation>세미콜론으로 구분합니다.</translation>
+        <translation type="vanished">세미콜론으로 구분합니다.</translation>
     </message>
     <message>
         <source>View</source>
@@ -17812,7 +17824,7 @@ A Build node&apos;s scope choice in the Node panel: one value per generated piec
     </message>
     <message>
         <source>0 keeps them all.</source>
-        <translation>0이면 모두 보관합니다.</translation>
+        <translation type="vanished">0이면 모두 보관합니다.</translation>
     </message>
     <message>
         <source>files</source>
