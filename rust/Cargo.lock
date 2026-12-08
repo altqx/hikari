@@ -199,6 +199,9 @@ dependencies = [
 [[package]]
 name = "hikari-keyframes"
 version = "0.1.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "hikari-keyframes-bridge"
