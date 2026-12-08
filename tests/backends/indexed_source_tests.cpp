@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <numeric>
 #include <random>
+#include <thread>
 
 using namespace hikari;
 using namespace hikari::application;
@@ -245,6 +246,14 @@ TEST_F(Fixture, LongGopSeeksAreExact)
     EXPECT_EQ(t->keyframes, std::vector<int>{0});
     for (int i : {299, 0, 150, 1, 298, 75, 200, 2})
         EXPECT_EQ(barcode(*frame(i)), i) << i;
+}
+
+TEST(DecodeThreads, SeeksDecodeOnOneThreadAndBatchesOnUpToTwo)
+{
+    const backends::FfmsIndexedSource::DecodeThreads threads;
+    EXPECT_EQ(threads.seek, 1);
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    EXPECT_EQ(threads.batch, std::clamp(cores / 2, 1, 2)) << cores << " cores";
 }
 
 struct ThreadedDecoders : Fixture, ::testing::WithParamInterface<const char *> {};
