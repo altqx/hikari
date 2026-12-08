@@ -126,7 +126,7 @@ run_workload perf.shell "$PERF/hikari_perf_shell" QT_QPA_PLATFORM="${QT_QPA_PLAT
     --work "$ROOT/out/perf-shell/$LABEL" --video "$BUILD_DIR/tests/backends/media-fixtures/cfr.mkv"
 run_workload perf.app "$PERF/hikari_perf_app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- "${APP_ARGS[@]}"
 if [[ -x "$BUILD_DIR/rust/hikari-perf-app" ]]; then
-    RS_APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app-rs/$LABEL")
+    RS_APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app-rs/$LABEL" --quit-samples 3)
     ((DROP_CACHES)) && RS_APP_ARGS+=(--drop-caches)
     run_workload perf.app.rs "$BUILD_DIR/rust/hikari-perf-app" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" -- \
         "${RS_APP_ARGS[@]}"

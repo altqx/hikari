@@ -30,6 +30,8 @@ pub struct FreshCommand {
 pub struct FreshSpec<'a> {
     pub name: String,
     pub samples: usize,
+    /// A check that reports only how many samples failed, with no distribution, may go below 20.
+    pub minimum_samples: usize,
     /// Unmeasured runs first, for W: caches primed once. They get negative sample numbers.
     pub priming_runs: usize,
     /// Called once per sample before the spawn; anything it prepares stays out of the measurement.
@@ -46,6 +48,7 @@ pub struct FreshSpec<'a> {
 pub enum FreshError {
     TooFewSamples {
         name: String,
+        minimum: usize,
     },
     Io {
         path: PathBuf,
@@ -56,8 +59,8 @@ pub enum FreshError {
 impl fmt::Display for FreshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooFewSamples { name } => {
-                write!(f, "{name}: fresh-process workloads need 20 samples")
+            Self::TooFewSamples { name, minimum } => {
+                write!(f, "{name}: needs {minimum} samples")
             }
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
         }
@@ -127,9 +130,10 @@ fn mib(bytes: i64) -> f64 {
 /// A sample that times out, fails to start, exits non-zero or misses a span's event counts as a failure and
 /// adds no numbers; so does a failed priming run.
 pub fn run_fresh(spec: &mut FreshSpec<'_>) -> Result<FreshResult, FreshError> {
-    if spec.samples < MINIMUM_FRESH_SAMPLES {
+    if spec.samples < spec.minimum_samples {
         return Err(FreshError::TooFewSamples {
             name: spec.name.clone(),
+            minimum: spec.minimum_samples,
         });
     }
     fs::create_dir_all(&spec.trace_folder).map_err(io_error(&spec.trace_folder))?;
@@ -260,6 +264,7 @@ mod tests {
         let mut spec = FreshSpec {
             name: "short".into(),
             samples: 19,
+            minimum_samples: MINIMUM_FRESH_SAMPLES,
             priming_runs: 0,
             command: Box::new(|_| FreshCommand {
                 program: "unused".into(),
@@ -305,6 +310,7 @@ mod tests {
         let mut spec = FreshSpec {
             name: "fails".into(),
             samples: MINIMUM_FRESH_SAMPLES,
+            minimum_samples: MINIMUM_FRESH_SAMPLES,
             priming_runs: 1,
             command: Box::new(|sample| {
                 commands += 1;
@@ -340,6 +346,7 @@ echo "memory.done $((w + 6000000)) rss=1048576 peak=2097152 private=524288" >> "
         let mut spec = FreshSpec {
             name: "ok".into(),
             samples: MINIMUM_FRESH_SAMPLES,
+            minimum_samples: MINIMUM_FRESH_SAMPLES,
             priming_runs: 0,
             command: Box::new(|_| FreshCommand {
                 program: "/bin/sh".into(),
@@ -365,6 +372,7 @@ echo "memory.done $((w + 6000000)) rss=1048576 peak=2097152 private=524288" >> "
         let mut spec = FreshSpec {
             name: "hangs".into(),
             samples: MINIMUM_FRESH_SAMPLES,
+            minimum_samples: MINIMUM_FRESH_SAMPLES,
             priming_runs: 0,
             command: Box::new(|sample| FreshCommand {
                 program: "/bin/sh".into(),
