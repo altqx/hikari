@@ -1533,8 +1533,6 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     else
         m_audioDevices = std::make_unique<application::NoAudioDevices>();
     m_recentAudio.set(m_settings->settings().list("recent.audio"));
-    if (const int chars = m_settings->integer("program.tabTextMaxChars"); chars > 19)
-        m_tabTextMax = chars;
     m_recentVideo.set(m_settings->settings().list("recent.video"));
     m_recentKeyframes.set(m_settings->settings().list("recent.keyframes"));
     m_recentTimecodes.set(m_settings->settings().list("recent.timecodes"));
@@ -8024,6 +8022,8 @@ void Application::settingChanged(const QString &id)
         m_audioRouting->refresh();
     if (id == QLatin1String("video.playbackPlayer"))
         choosePlayer();
+    if (id == QLatin1String("program.tabTextMaxChars"))
+        emit tabsChanged();
     if (id == QLatin1String("subtitles.saveWithVideoName"))
         emit saveWithVideoNameChanged();
     else if (id == QLatin1String("grid.markCurrentFrame")) {

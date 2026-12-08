@@ -109,6 +109,8 @@ QVariantList Application::windowTabs(int shellWindow) const
 {
     QVariantList rows;
     const auto target = m_workspace.currentTab(shellWindow);
+    const int chars = m_settings->integer("program.tabTextMaxChars");
+    const int maxChars = chars > 19 ? chars : 40;
     for (const auto id : m_workspace.tabs(shellWindow)) {
         const std::string *title = m_workspace.title(id);
         const QString name = title ? qs(*title) : QString();
@@ -117,7 +119,7 @@ QVariantList Application::windowTabs(int shellWindow) const
         const bool modified = session && session->isDirty();
         if (modified)
             label = QStringLiteral("%1*%2").arg(session->historyCursor()).arg(name);
-        label.truncate(m_tabTextMax);
+        label.truncate(maxChars);
         QString video;
         if (const auto it = m_tabMedia.find(id.value); it != m_tabMedia.end() && !it->second.video.isEmpty())
             video = QFileInfo(it->second.video).fileName();

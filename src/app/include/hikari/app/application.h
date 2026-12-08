@@ -2075,7 +2075,6 @@ private:
     QVariantMap reviewSessionRead(std::optional<application::Session> session, const QString &problem = {});
     // MUST KILL: mutable so the const startupSession() can mark itself pending.
     mutable bool m_startupSessionPending = false;
-    int m_tabTextMax = 40;
     void leaveTabMedia(WindowMedia &media, std::optional<application::DocumentId> document);
     void enterTabMedia(WindowMedia &own, std::optional<application::DocumentId> previous, std::optional<application::DocumentId> document);
     int videoPosition(const WindowMedia &media) const;
