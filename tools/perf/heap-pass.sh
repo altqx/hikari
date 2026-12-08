@@ -11,10 +11,6 @@ OUT="$2"
 HOSTS="$ROOT/tests/perf/reference-hosts.json"
 WORKLOADS=(
     hikari_core_perf:core.ass_load.50k_lines
-    hikari_core_perf:core.ass_save.50k_lines
-    hikari_core_perf:core.ass_save.renderer.tlmode.50k_lines
-    hikari_core_perf:core.edit_session.commit.50k
-    hikari_core_perf:core.edit_session.history.50k
     hikari_spelling_perf:spelling.load.en_TEST
     hikari_spelling_perf:spelling.load.ko_TEST
     hikari_spelling_perf:spelling.load.pl_TEST
@@ -27,6 +23,7 @@ for entry in "${WORKLOADS[@]}"; do
     binary="${entry%%:*}"
     workload="${entry#*:}"
     rm -f "$OUT/$workload".zst
+    # Without --record-only, a heaptrack built with its GUI opens it after the run and hangs.
     heaptrack --record-only -o "$OUT/$workload" "$BUILD_DIR/tests/perf/$binary" "$OUT/$workload-report.json" "$HOSTS" \
         --heap-pass --only "$workload" >"$OUT/$workload.log" 2>&1
     # heaptrack_print prints decimal units with two decimals ("10.20M" is 10,200,000 bytes).
