@@ -26186,7 +26186,7 @@ private slots:
 #endif
     }
 
-    void setDefaultKeepsWhatLegacyWindowsHold()
+    void resetAllKeepsRecentFilesAndResetsTheTagButtonsAndGridFilterShown()
     {
         QTemporaryDir own;
         app::Application::Options options;
@@ -26215,16 +26215,16 @@ private slots:
         QVERIFY(!settings.contains("recent.keyframes"));
         QVERIFY(!a.selectLinesSettings().value(QStringLiteral("matchCase")).toBool());
         QCOMPARE(a.colourPicker().recent().first().toMap().value(QStringLiteral("r")).toInt(), 0);
-        QCOMPARE(a.tagButtons().count(), 2);
-        QCOMPARE(a.tagButtons().buttons().first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Bold"));
+        QCOMPARE(a.tagButtons().count(), 0);
+        QVERIFY(a.tagButtons().buttons().isEmpty());
         QVERIFY(a.tagButtons().pressed(0).isEmpty());
         QCOMPARE(a.tagButtons().storedCount(), 0);
         a.tagButtons().setCount(3);
         QCOMPARE(settings.integer("editor.tagButtons"), 3);
-        QCOMPARE(a.tagButtons().buttons().first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Bold"));
+        QCOMPARE(a.tagButtons().buttons().first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("T1"));
         QCOMPARE(a.tagButtons().buttons().last().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("T3"));
         QVERIFY(!settings.contains("editor.tagButton1"));
-        QVERIFY(a.gridFilter().ignoreInActions());
+        QVERIFY(!a.gridFilter().ignoreInActions());
         QVERIFY(!a.gridFilter().inverted());
         QVERIFY(!settings.contains("grid.ignoreFiltering"));
         a.gridFilter().setInverted(true);
@@ -28602,7 +28602,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(!settings.boolean("grid.ignoreFiltering"));
-        QVERIFY(filter.ignoreInActions());
+        QVERIFY(!filter.ignoreInActions());
         QCOMPARE(h.accelOf(QStringLiteral("GRID_FILTER_IGNORE_IN_ACTIONS"), 1), QStringLiteral("Ctrl-Shift-Y"));
         item<QQuickItem>("editingGrid")->forceActiveFocus();
         press(Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
