@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "bridges/*", "staticlibs/*"]
-exclude = ["fuzz"]
+exclude = ["fuzz", "bench"]
 
 [workspace.package]
 version = "0.1.0"

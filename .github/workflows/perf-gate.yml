@@ -1,0 +1,121 @@
+name: perf-gate
+
+# Callgrind instruction counts of the Qt-free Rust crates (rust/bench, Q1040, #1675). The change's own benchmarks run
+# on its parent's crates and then on its crates; a benchmark over +3 % instructions fails the job.
+on:
+  pull_request:
+    paths:
+      - rust-toolchain.toml
+      - rust/**
+      - tools/perf/callgrind-summary.py
+      - .github/workflows/perf-gate.yml
+  push:
+    branches: [main]
+    paths:
+      - rust-toolchain.toml
+      - rust/**
+      - tools/perf/callgrind-summary.py
+      - .github/workflows/perf-gate.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  callgrind:
+    name: Callgrind instructions (+3 % fails)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      GUNGRAUN_HOME: ${{ github.workspace }}/out/gungraun
+      RUNNER_ROOT: ${{ github.workspace }}/out/gungraun-runner
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Valgrind, the Rust toolchain and the pinned gungraun version
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends valgrind > /dev/null
+          valgrind --version
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_ROOT/bin" >> "$GITHUB_PATH"
+          tools=$(cmake -DDOWNLOADS="$RUNNER_TEMP/rust-tools" -P cmake/HikariRust.cmake 2>&1)
+          echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
+          pinned() { awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' rust/bench/Cargo.lock; }
+          library=$(pinned gungraun)
+          runner=$(pinned gungraun-runner)
+          echo "rust/bench/Cargo.lock: gungraun $library, gungraun-runner $runner"
+          test -n "$library" && test "$library" = "$runner"
+          echo "GUNGRAUN_VERSION=$library" >> "$GITHUB_ENV"
+
+      - name: gungraun-runner cache (keyed by the pinned version)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/gungraun-runner
+          key: gungraun-runner-${{ runner.os }}-${{ env.GUNGRAUN_VERSION }}
+
+      - name: gungraun-runner at the pinned version
+        run: |
+          set -euo pipefail
+          if [ "$(gungraun-runner --version 2>/dev/null)" != "gungraun-runner $GUNGRAUN_VERSION" ]; then
+            cargo install gungraun-runner --version "$GUNGRAUN_VERSION" --locked --root "$RUNNER_ROOT"
+          fi
+          test "$(gungraun-runner --version)" = "gungraun-runner $GUNGRAUN_VERSION"
+
+      - name: rustfmt, clippy, tests and cargo-deny (rust/bench)
+        working-directory: rust/bench
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          "$CARGO_DENY" --manifest-path Cargo.toml --locked check licenses bans sources
+
+      - name: Base numbers (this change's benchmarks on its parent's crates)
+        id: base
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse HEAD^1)
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          rm -rf "$RUNNER_TEMP/base/rust/bench"
+          cp -r rust/bench "$RUNNER_TEMP/base/rust/bench"
+          if CARGO_TARGET_DIR="$RUNNER_TEMP/target-base" cargo bench --manifest-path "$RUNNER_TEMP/base/rust/bench/Cargo.toml" \
+            --locked --bench callgrind -- --save-baseline=base; then
+            echo "note=Base: $base, the parent of $(git rev-parse --short HEAD)." >> "$GITHUB_OUTPUT"
+            echo "compare=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "note=Observe-only: these benchmarks don't build or run on the parent $base." >> "$GITHUB_OUTPUT"
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instructions over +3 %
+        env:
+          COMPARE: ${{ steps.base.outputs.compare }}
+          BASE_NOTE: ${{ steps.base.outputs.note }}
+        run: |
+          set -uo pipefail
+          mkdir -p out/gungraun
+          args=(--output-format=json)
+          [ "$COMPARE" = true ] && args+=(--baseline=base --callgrind-limits='ir=3%')
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo bench --manifest-path rust/bench/Cargo.toml --locked \
+            --bench callgrind -- "${args[@]}" > out/gungraun/results.jsonl
+          bench=$?
+          python3 -I tools/perf/callgrind-summary.py out/gungraun/results.jsonl --base-note "$BASE_NOTE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $bench
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: perf-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/gungraun/
+          if-no-files-found: warn
+          retention-days: 14
