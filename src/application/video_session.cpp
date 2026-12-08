@@ -28,17 +28,32 @@ void VideoSession::setFrameWorker(PlaybackPipeline::Post post)
     m_pipeline->setTimeMap(timeMap());
 }
 
-void VideoSession::setScreenSize(std::optional<std::pair<int, int>> size)
+void VideoSession::setScreenSize(std::optional<ScreenView> size)
 {
     if (size == m_screen)
         return;
     m_screen = size;
-    if (m_pipeline)
-        m_pipeline->setScreenSize(size);
-    if (!m_playing) {
-        render();
-        present();
-    }
+    m_pipeline->setScreenSize(size);
+    if (m_playing || !m_hasSubtitles)
+        return;
+    if (m_stillFrame)
+        return submitStill(m_stillFrame, m_stillUs);
+    if (!m_shown)
+        return;
+    const auto start = m_overlayTime ? m_overlayTime : frameStart(m_shown->index);
+    submitStill(m_shown, start ? std::optional(start->microseconds()) : std::nullopt);
+}
+
+void VideoSession::submitStill(std::shared_ptr<const IndexedFrame> frame, std::optional<std::int64_t> subtitleUs)
+{
+    m_stillFrame = frame;
+    m_stillUs = subtitleUs;
+    PlaybackPipeline::Input input;
+    input.epoch = ++m_still;
+    input.still = true;
+    input.subtitleUs = m_hasSubtitles ? subtitleUs : std::nullopt;
+    input.made = std::move(frame);
+    m_pipeline->submit(std::move(input));
 }
 
 std::optional<LegacyColourMatrix::Input> VideoSession::playerColour() const
@@ -200,6 +215,8 @@ void VideoSession::close()
     m_overlay.reset();
     m_lastPresent.reset();
     ++m_request;
+    ++m_still;
+    m_stillFrame.reset();
     notify();
 }
 
@@ -303,6 +320,8 @@ void VideoSession::showFrame(int index)
     if (m_state != State::Ready || index < 0 || index >= frameCount())
         return notify();
     const std::uint64_t request = ++m_request;
+    ++m_still;
+    m_stillFrame.reset();
     const std::weak_ptr<bool> alive = m_alive;
     m_source.frame(index, [this, alive, request, index](std::expected<IndexedFrame, SourceError> frame) {
         if (alive.expired() || request != m_request)
@@ -317,25 +336,23 @@ void VideoSession::showFrame(int index)
         }
         if (m_playing)
             return;
-        PlaybackPipeline::Input input;
-        input.epoch = request;
-        input.still = true;
-        if (m_hasSubtitles)
-            if (const auto start = frameStart(index))
-                input.subtitleUs = start->microseconds();
-        input.make = [shown = std::make_shared<IndexedFrame>(std::move(*frame))](FramePool &) { return shown; };
-        m_pipeline->submit(std::move(input));
+        const auto start = frameStart(index);
+        submitStill(std::make_shared<const IndexedFrame>(std::move(*frame)),
+                    start ? std::optional(start->microseconds()) : std::nullopt);
     });
     notify();
 }
 
 void VideoSession::showStill(PlaybackPipeline::Output out)
 {
-    if (m_playing || out.epoch != m_request || !out.frame)
+    if (m_playing || out.epoch != m_still || !out.frame)
         return;
-    m_shown = std::move(out.frame);
-    m_overlayTime.reset();
-    m_lastPresent.reset();
+    m_stillFrame.reset();
+    if (out.frame != m_shown) {
+        m_shown = std::move(out.frame);
+        m_overlayTime.reset();
+        m_lastPresent.reset();
+    }
     presentRendered(out);
     notify();
 }
@@ -394,6 +411,19 @@ void VideoSession::render()
         return;
     if (auto overlay = renderOverlay(m_renderer, *start, overlaySizeFor(m_shown->width, m_shown->height, m_screen)))
         m_overlay = std::make_shared<const OverlayFrame>(std::move(*overlay));
+}
+
+std::shared_ptr<const OverlayFrame> VideoSession::wholeOverlay()
+{
+    if (!m_overlay || !m_overlay->wholeWidth || !m_shown)
+        return m_overlay;
+    const auto start = m_overlayTime ? m_overlayTime : frameStart(m_shown->index);
+    if (!start)
+        return nullptr;
+    OverlaySize size = overlaySizeFor(m_shown->width, m_shown->height, m_screen);
+    size.window = {};
+    auto overlay = renderOverlay(m_renderer, *start, size);
+    return overlay ? std::make_shared<const OverlayFrame>(std::move(*overlay)) : nullptr;
 }
 
 visual::SourceGeometry VideoSession::sourceGeometry() const
