@@ -14,10 +14,14 @@ doctest = false
 
 [dependencies]
 hikari-document-bridge.workspace = true
+hikari-ffms2-bridge = { workspace = true, optional = true }
 hikari-foundation-bridge.workspace = true
 hikari-helper-framing-bridge.workspace = true
 hikari-helper-messages-bridge.workspace = true
 hikari-keyframes-bridge.workspace = true
+
+[features]
+ffms2-bridge = ["dep:hikari-ffms2-bridge"]
 
 [lints]
 workspace = true

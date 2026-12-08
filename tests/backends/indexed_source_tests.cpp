@@ -5,6 +5,7 @@
 #include "open_files.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <gtest/gtest.h>
@@ -248,11 +249,11 @@ TEST_F(Fixture, LongGopSeeksAreExact)
         EXPECT_EQ(barcode(*frame(i)), i) << i;
 }
 
-TEST(DecodeThreads, SeeksDecodeOnOneThreadAndBatchesOnUpToTwo)
+TEST(DecodeThreads, SeeksAndBatchesDecodeOnHalfTheCoresUpToTwo)
 {
     const backends::FfmsIndexedSource::DecodeThreads threads;
-    EXPECT_EQ(threads.seek, 1);
     const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    EXPECT_EQ(threads.seek, std::clamp(cores / 2, 1, 2)) << cores << " cores";
     EXPECT_EQ(threads.batch, std::clamp(cores / 2, 1, 2)) << cores << " cores";
 }
 
@@ -673,6 +674,19 @@ TEST_F(Fixture, UnreadableFilesFailExplicitly)
     EXPECT_FALSE(failure->message.empty());
     ASSERT_TRUE(open("cfr"));
     EXPECT_FALSE(source.openFailure()) << "a later open that succeeds has no failure";
+}
+
+TEST_F(Fixture, AMissingHelperFailsEveryOpenWithoutCrashing)
+{
+    backends::FfmsIndexedSource missing{QDir::temp().filePath(QStringLiteral("hikari-no-such-media-helper"))};
+    std::vector<SourceError> errors;
+    missing.open(fixture("cfr"), {}, [&](auto first) {
+        errors.push_back(first.error_or(SourceError::Stale));
+        missing.open(fixture("cfr"), {}, [&](auto second) { errors.push_back(second.error_or(SourceError::Stale)); });
+    });
+    ASSERT_TRUE(waitFor([&] { return errors.size() == 2; }));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(errors, (std::vector{SourceError::MissingDependency, SourceError::MissingDependency}));
 }
 
 struct FailingHelperFixture : Fixture {

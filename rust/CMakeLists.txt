@@ -8,7 +8,20 @@ list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/Thirdparty/corrosion/cmake"
 include(Corrosion)
 hikari_fetch_crates("${Rust_CARGO_CACHED}" "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml")
 
-corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-app-rs FROZEN)
+set(HIKARI_FFMS2_BRIDGE OFF)
+set(app_features "")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(HIKARI_FFMS2_BRIDGE ON)
+    set(app_features FEATURES ffms2-bridge)
+endif()
+set(HIKARI_FFMS2_BRIDGE ${HIKARI_FFMS2_BRIDGE} PARENT_SCOPE)
+corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" CRATES hikari-app-rs FROZEN ${app_features})
+if(HIKARI_FFMS2_BRIDGE)
+    add_library(hikari_media_c STATIC bridges/ffms2/media_c.c)
+    target_include_directories(hikari_media_c PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/bridges/ffms2")
+    target_link_libraries(hikari_media_c PRIVATE Hikari::media_deps)
+    set_target_properties(hikari_media_c PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+endif()
 set(HIKARI_RUST_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
 file(MAKE_DIRECTORY "${HIKARI_RUST_INCLUDE_DIR}")
 set(rust_build_environment "HIKARI_RUST_INCLUDE_DIR=${HIKARI_RUST_INCLUDE_DIR}")
@@ -51,7 +64,7 @@ set_property(GLOBAL PROPERTY HIKARI_CARGO_TEST_ENVIRONMENT "${cargo_environment}
 set_property(GLOBAL PROPERTY HIKARI_CARGO_NEXTEST "${HIKARI_CARGO_NEXTEST}")
 
 add_test(NAME rust.nextest
-    COMMAND "${HIKARI_CARGO_NEXTEST}" nextest run --workspace --locked --offline --no-fail-fast
+    COMMAND "${HIKARI_CARGO_NEXTEST}" nextest run --workspace --exclude hikari-ffms2-bridge --locked --offline --no-fail-fast
     WORKING_DIRECTORY "${workspace}")
 add_test(NAME rust.clippy
     COMMAND "${Rust_CARGO_CACHED}" clippy --workspace --all-targets --locked --offline -- -D warnings
