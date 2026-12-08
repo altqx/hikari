@@ -86,3 +86,15 @@ tools/perf/summarize-observations.py docs/perf/observations/<date> --host-invent
 ```
 
 `--shell-only tabs,overlay` passes `--only` to `perf.shell`. Both scripts default to `out/build/ubuntu-x64-release`; pass `--build-dir` for another tree. Stop builds and other heavy work first, and keep the machine on AC power with the recorded power profile. `--wait-idle SECONDS` holds the run until load1 < 1.5 with no `fossilize_replay` running, and exits 3 if the host is still busy at the limit. The wait goes into `environment.txt` and the summary.
+
+## Nightly
+
+`.github/workflows/perf-nightly.yml` runs on main at 19:23 UTC on a GitHub-hosted `ubuntu-26.04` runner. It builds only the perf targets, then runs `run-observations.sh` (the default set), `summarize-observations.py` and `tools/perf/compare-nightly.py`. The runner isn't a bound host, so its numbers are observations. The bound hosts keep their own baselines above.
+
+- **Fails only on wall time:** a step named "p95 over 1.25× baseline" fails when a clean night's p95 for a workload is more than 1.25× the median of the last 7 clean nights on the same runner CPU model, and at least 5 µs more (Q1040).
+- **Observe-only** until a workload has 3 clean nights on that CPU model: after the first nights, after a history cache miss, or on a new runner CPU. A contaminated night is reported but never fails.
+- **Keys:** benchmarks are compared by the median of their per-run p95s. Fresh-process workloads use their main span's p95 and need at least 20 samples. Both are keyed by binary and workload (`perf.app:app.startup.warm`, `perf.app.rs:app.startup.warm`).
+- **History:** one JSON line per night (date, commit, run, runner CPU, p95 and contamination per workload), the last 60 nights, kept in the actions cache `perf-nightly-history-*`. A regressed night goes into the history too, so a lasting regression turns into the baseline after about four nights.
+- **Output:** the job summary starts with the verdict. A failure names the workload, tonight's p95, the baseline median and the ratio. Below that is a table with each workload's raw numbers. The raw results and the history are uploaded as an artifact for 30 days.
+
+`tests/tools/perf_nightly_tests.py` (`ctest -R tools.perf-nightly`) covers the comparison.
