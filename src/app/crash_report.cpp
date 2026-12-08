@@ -75,16 +75,27 @@ QString Scrubber::placeholder(const QString &fileName)
     return *it;
 }
 
+void Scrubber::setKnownTexts(std::function<QStringList()> texts, std::function<TextsKey()> textsKey)
+{
+    m_texts = std::move(texts);
+    m_textsKey = std::move(textsKey);
+    m_knownKey.reset();
+    m_known.clear();
+}
+
+const QStringList &Scrubber::knownTexts()
+{
+    m_known = m_texts ? m_texts() : QStringList{};
+    m_known.removeIf([](const QString &t) { return t.trimmed().size() < 4; });
+    std::sort(m_known.begin(), m_known.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    return m_known;
+}
+
 QString Scrubber::scrub(const QString &input)
 {
     QString text = input;
-    if (m_texts) {
-        QStringList texts = m_texts();
-        texts.removeIf([](const QString &t) { return t.trimmed().size() < 4; });
-        std::sort(texts.begin(), texts.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
-        for (const QString &t : std::as_const(texts))
-            text.replace(t, QStringLiteral("\u2039text\u203A"));
-    }
+    for (const QString &t : knownTexts())
+        text.replace(t, QStringLiteral("\u2039text\u203A"));
     static const QRegularExpression fileUrl(QStringLiteral("file:/*(?=[A-Za-z]:|/)"), QRegularExpression::CaseInsensitiveOption);
     text.replace(fileUrl, QStringLiteral("/"));
     static const QRegularExpression pathToFile(kPathStart + QStringLiteral(R"([^\n\t"“”«»<>|]*?\.(?:)") + kExtensions +

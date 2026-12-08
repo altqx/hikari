@@ -11,8 +11,10 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace hikari::ui {
 class SettingsStore;
@@ -22,17 +24,25 @@ namespace hikari::app::report {
 
 class Scrubber {
 public:
-    // Called at each scrub(): the open files' names and their Lines' texts.
+    using TextsKey = std::vector<std::uint64_t>;
+
+    // Called at each scrub(): the open files' names.
     void setKnownNames(std::function<QStringList()> names) { m_names = std::move(names); }
-    void setKnownTexts(std::function<QStringList()> texts) { m_texts = std::move(texts); }
+    /// The open files' Lines' texts. `textsKey` must change whenever `texts` might give something else; while it
+    /// stays the same, `texts` is not called again. Without a key, `texts` is called at each scrub().
+    void setKnownTexts(std::function<QStringList()> texts, std::function<TextsKey()> textsKey = {});
 
     QString scrub(const QString &text);
 
 private:
     QString placeholder(const QString &fileName);
+    const QStringList &knownTexts();
 
     std::function<QStringList()> m_names;
     std::function<QStringList()> m_texts;
+    std::function<TextsKey()> m_textsKey;
+    std::optional<TextsKey> m_knownKey;
+    QStringList m_known;
     QHash<QString, QString> m_files;
 };
 

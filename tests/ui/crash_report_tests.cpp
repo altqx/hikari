@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <chrono>
 #include <optional>
+#include <random>
 #include <thread>
 
 #ifdef Q_OS_UNIX
@@ -855,6 +856,77 @@ private slots:
             QTest::qWait(100);
         }
         QVERIFY(QFile::exists(path("log-tail.txt")));
+    }
+
+    void theTextsAreAskedForAgainOnlyWhenTheirKeyChanges()
+    {
+        hikari::ui::SettingsStore settings;
+        Analytics analytics(settings, analyticsConfig(QUrl(QStringLiteral("http://127.0.0.1:9/batch/"))));
+        hikari::ui::LogController log;
+        CrashReports reports(settings, analytics, log, config());
+        const QString line = QStringLiteral("We'll meet again at the station");
+        int asked = 0;
+        std::uint64_t revision = 1;
+        reports.setKnown([] { return QStringList{}; },
+                         [&] {
+                             ++asked;
+                             return QStringList{line};
+                         },
+                         [&] { return report::Scrubber::TextsKey{revision}; });
+        for (int i = 0; i < 3; ++i)
+            log.notice(hikari::ui::LogController::Info, line, QStringLiteral("said: ") + line,
+                       QStringLiteral("details: ") + line);
+        QCOMPARE(asked, 1);
+        ++revision;
+        log.log(line);
+        QCOMPARE(asked, 2);
+        const QString tail = reports.logTail().join(u'\n');
+        QVERIFY2(!tail.contains(QStringLiteral("meet again")), qPrintable(tail));
+    }
+
+    void aKeyedScrubberWritesWhatAnUnkeyedOneWrites()
+    {
+        hikari::ui::SettingsStore settings;
+        Analytics analytics(settings, analyticsConfig(QUrl(QStringLiteral("http://127.0.0.1:9/batch/"))));
+        hikari::ui::LogController log;
+        CrashReports::Config unkeyedConfig = config();
+        unkeyedConfig.logTail = path("unkeyed-log-tail.txt");
+        CrashReports keyed(settings, analytics, log, config());
+        CrashReports unkeyed(settings, analytics, log, unkeyedConfig);
+        QStringList texts;
+        std::uint64_t revision = 0;
+        const auto names = [] { return QStringList{QStringLiteral("Episode 03.ass"), QStringLiteral("Signs.ass")}; };
+        keyed.setKnown(names, [&] { return texts; }, [&] { return report::Scrubber::TextsKey{revision}; });
+        unkeyed.setKnown(names, [&] { return texts; });
+        const QStringList pool{QStringLiteral("Kenta waits at the station"), QStringLiteral("{\\an8}Kenta waits"),
+                               QStringLiteral("the station"), QStringLiteral("We'll meet again"),
+                               QStringLiteral("meet again at dawn"), QStringLiteral("Signs.ass"),
+                               QStringLiteral("Opened Episode 03.ass"), QStringLiteral("dawn"), QStringLiteral("ok")};
+        std::mt19937 random(1689);
+        const auto any = [&] { return pool.at(qsizetype(random() % pool.size())); };
+        for (int step = 0; step < 600; ++step) {
+            switch (random() % 5) {
+            case 0:
+                texts << any();
+                ++revision;
+                break;
+            case 1:
+                if (!texts.isEmpty())
+                    texts.removeAt(qsizetype(random() % texts.size()));
+                ++revision;
+                break;
+            case 2:
+                if (!texts.isEmpty())
+                    texts[qsizetype(random() % texts.size())] = any() + u' ' + any();
+                ++revision;
+                break;
+            default:
+                log.notice(hikari::ui::LogController::Severity(random() % 3), random() % 2 ? any() : QString(),
+                           any() + QStringLiteral(" / ") + any(), random() % 2 ? any() + u'\n' + any() : QString());
+            }
+        }
+        QCOMPARE(keyed.logTail(), unkeyed.logTail());
+        QFile::remove(path("unkeyed-log-tail.txt"));
     }
 
     void zipTakesOnlyTheNamedFile()
