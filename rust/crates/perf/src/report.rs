@@ -30,6 +30,7 @@ pub struct FreshResult {
     pub peak_resident_mib: Distribution,
     #[serde(rename = "privateMiB")]
     pub private_mib: Distribution,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub observations: BTreeMap<String, f64>,
 }
 
@@ -120,5 +121,23 @@ mod tests {
         assert_eq!(entry["spans"][0]["ms"]["p95"], 2.0);
         assert_eq!(entry["peakResidentMiB"]["samples"], 0);
         assert_eq!(entry["observations"]["cycles"], 3.0);
+    }
+
+    #[test]
+    fn an_empty_observation_map_writes_no_key_like_the_cpp_report() {
+        let fresh = FreshResult {
+            name: "app.startup.warm".into(),
+            process: "fresh".into(),
+            failures: 0,
+            spans: vec![],
+            memory_event: String::new(),
+            resident_mib: Distribution::default(),
+            peak_resident_mib: Distribution::default(),
+            private_mib: Distribution::default(),
+            observations: BTreeMap::new(),
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&to_json(&Host::default(), false, &[fresh])).expect("valid JSON");
+        assert!(json["fresh"][0].get("observations").is_none());
     }
 }
