@@ -1,0 +1,10 @@
+{
+  "name": "perf.shell",
+  "binary": "out/build/ph/tests/perf/hikari_perf_shell",
+  "sha256": "7e57f7bf0a7d12452bf1f07a91ce4b7942d03d5cbc15adf83661cf413474f937",
+  "builtAt": "2026-12-08T11:16:34+07:00",
+  "started": "2026-12-08T12:08:44,083557324+07:00",
+  "ended": "2026-12-08T12:14:34,194066585+07:00",
+  "exitCode": 0,
+  "pid": 1593846
+}

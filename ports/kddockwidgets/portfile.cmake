@@ -14,6 +14,7 @@ vcpkg_from_github(
     HEAD_REF main
     PATCHES
         hikari-precompile-view-qml.patch
+        hikari-wayland-quick-tab-drag.patch
 )
 # The bundled third-party copies (kdbindings, nlohmann) come from vcpkg instead.
 file(REMOVE_RECURSE "${SOURCE_PATH}/src/3rdparty")
