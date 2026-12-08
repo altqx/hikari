@@ -15,8 +15,7 @@ enum Format {
 /// and DivX "##map version". Lines end at `\n`, one `\r` before it is dropped, and empty lines are
 /// skipped.
 pub fn parse(text: &[u8]) -> Vec<i32> {
-    let mut lines = text
-        .split(|&byte| byte == b'\n')
+    let mut lines = lines(text)
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter(|line| !line.is_empty());
     let Some(format) = lines.next().and_then(format_of) else {
@@ -38,6 +37,19 @@ pub fn parse(text: &[u8]) -> Vec<i32> {
         }
     }
     keyframes
+}
+
+fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let Some(end) = memchr::memchr(b'\n', text) else {
+            rest = None;
+            return Some(text);
+        };
+        rest = text.get(end + 1..);
+        text.get(..end)
+    })
 }
 
 fn format_of(header: &[u8]) -> Option<Format> {
