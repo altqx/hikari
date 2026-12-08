@@ -71,8 +71,10 @@ public:
     CrashReports(ui::SettingsStore &settings, Analytics &analytics, ui::LogController &log, Config config,
                  QObject *parent = nullptr);
 
-    // Callbacks giving the open files' names and their Lines' texts, which reports scrub.
-    void setKnown(std::function<QStringList()> names, std::function<QStringList()> texts);
+    // Callbacks giving the open files' names and their Lines' texts, which reports scrub; `textsKey` as in
+    // report::Scrubber::setKnownTexts.
+    void setKnown(std::function<QStringList()> names, std::function<QStringList()> texts,
+                  std::function<report::Scrubber::TextsKey()> textsKey = {});
     // The callback returns "" without an editing target file.
     void setCurrentFile(std::function<QString()> file) { m_currentFile = std::move(file); }
     void setWindows(const QList<report::Window> &windows);

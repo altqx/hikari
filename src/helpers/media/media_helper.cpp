@@ -181,7 +181,9 @@ void open(Source &source, Reader &in, Responder &r)
     const int audioTrack = in.i32();
     const std::string indexFile = in.str();
     const std::string handoffFile = in.str();
-    if (!in.ok())
+    const int decodeThreads = in.i32();
+    const int batchThreads = in.i32();
+    if (!in.ok() || decodeThreads < 1 || batchThreads < 1)
         return failDisplay(r, Outcome::InvalidInput, Stage::Host, "malformed open");
     source = {};
     char buffer[1024];
@@ -214,7 +216,7 @@ void open(Source &source, Reader &in, Responder &r)
         return failDisplay(r, Outcome::Unsupported, Stage::Host, "no video track");
     // FFMS_SEEK_NORMAL: the accepted seek mode for exact indexed frames.
     std::unique_ptr<FFMS_VideoSource, VideoDeleter> video(
-        FFMS_CreateVideoSource(path.c_str(), track, index.get(), 1, FFMS_SEEK_NORMAL, &err));
+        FFMS_CreateVideoSource(path.c_str(), track, index.get(), decodeThreads, FFMS_SEEK_NORMAL, &err));
     if (!video)
         return failDisplay(r, Outcome::Failed, Stage::Source, errorText(err));
     const FFMS_VideoProperties *props = FFMS_GetVideoProperties(video.get());
@@ -263,7 +265,8 @@ void open(Source &source, Reader &in, Responder &r)
             .i32(encoded->comp[0].depth);
     else
         out.str({}).u8(0).i32(0).i32(0).i32(0).i32(0);
-    source.batchVideo = {path, index.get(), track, first->EncodedWidth, first->EncodedHeight, props->NumFrames, {}, {}};
+    source.batchVideo = {path, index.get(), track, first->EncodedWidth, first->EncodedHeight, props->NumFrames, {}, {},
+                         batchThreads};
     source.batchVideo.keyframeOf.resize(static_cast<std::size_t>(props->NumFrames));
     for (int i = 0, keyframe = 0; i < props->NumFrames; ++i)
         source.batchVideo.keyframeOf[static_cast<std::size_t>(i)] = keyframe = FFMS_GetFrameInfo(t, i)->KeyFrame ? i : keyframe;

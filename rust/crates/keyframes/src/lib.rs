@@ -15,8 +15,7 @@ enum Format {
 /// and DivX "##map version". Lines end at `\n`, one `\r` before it is dropped, and empty lines are
 /// skipped.
 pub fn parse(text: &[u8]) -> Vec<i32> {
-    let mut lines = text
-        .split(|&byte| byte == b'\n')
+    let mut lines = lines(text)
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter(|line| !line.is_empty());
     let Some(format) = lines.next().and_then(format_of) else {
@@ -38,6 +37,19 @@ pub fn parse(text: &[u8]) -> Vec<i32> {
         }
     }
     keyframes
+}
+
+fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let Some(end) = memchr::memchr(b'\n', text) else {
+            rest = None;
+            return Some(text);
+        };
+        rest = text.get(end + 1..);
+        text.get(..end)
+    })
 }
 
 fn format_of(header: &[u8]) -> Option<Format> {
@@ -135,6 +147,53 @@ mod tests {
     fn aegisub_numbers_read_as_atoi_and_saturate_past_i32() {
         let text = b"# keyframe format v1\nfps 23.976\n 42abc\n-17\n99999999999\n-99999999999\n";
         assert_eq!(parse(text), [0, 42, -17, i32::MAX, i32::MIN]);
+    }
+
+    #[test]
+    fn a_line_ends_at_its_newline_wherever_it_falls() {
+        for pad in 0..24 {
+            for end in [&b"\n"[..], b"\r\n"] {
+                for final_newline in [false, true] {
+                    let mut stats = b"#options: x".to_vec();
+                    let mut numbers = b"# keyframe format v1".to_vec();
+                    stats.extend_from_slice(end);
+                    numbers.extend_from_slice(end);
+                    let mut expected_stats = Vec::new();
+                    let mut expected_numbers = Vec::new();
+                    for frame in 0..20 {
+                        let width = (pad + frame) % 24;
+                        let kind = if frame % 7 == 0 { 'I' } else { 'p' };
+                        stats.extend(std::iter::repeat_n(b'a', width));
+                        stats.extend_from_slice(format!(" type:{kind}").as_bytes());
+                        numbers.extend(std::iter::repeat_n(b' ', width));
+                        numbers.extend_from_slice(format!("{frame}").as_bytes());
+                        if frame < 19 || final_newline {
+                            stats.extend_from_slice(end);
+                            numbers.extend_from_slice(end);
+                        }
+                        if frame % 5 == 4 && frame < 19 {
+                            stats.extend_from_slice(end);
+                            numbers.extend_from_slice(end);
+                        }
+                        let frame = i32::try_from(frame).unwrap();
+                        if kind == 'I' {
+                            expected_stats.push(frame);
+                        }
+                        expected_numbers.push(frame);
+                    }
+                    assert_eq!(
+                        parse(&stats),
+                        expected_stats,
+                        "stats, pad {pad}, end {end:?}"
+                    );
+                    assert_eq!(
+                        parse(&numbers),
+                        expected_numbers,
+                        "numbers, pad {pad}, end {end:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

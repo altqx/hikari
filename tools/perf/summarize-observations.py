@@ -134,6 +134,14 @@ def contention(run_dir, name, pid):
     }
 
 
+def idle_wait(run_dir):
+    try:
+        lines = open(os.path.join(run_dir, "environment.txt")).read().splitlines()
+    except FileNotFoundError:
+        return None
+    return next((line.split(": ", 1)[1] for line in lines if line.startswith("idle wait: ")), None)
+
+
 def mib(distribution):
     return f"{distribution['p50']:.1f}" if distribution["samples"] else "—"
 
@@ -163,7 +171,9 @@ def main():
     args = ap.parse_args()
     runs = []
     fresh = []
+    idle_waits = {}
     for run_dir in sorted(d for d in glob.glob(os.path.join(args.date_dir, "*")) if os.path.isdir(os.path.join(d, "raw"))):
+        idle_waits[os.path.basename(run_dir)] = idle_wait(run_dir)
         for run_meta in sorted(glob.glob(os.path.join(run_dir, "raw", "*-run.json"))):
             meta = json.load(open(run_meta))
             report_path = os.path.join(run_dir, "raw", f"{meta['name']}-report.json")
@@ -175,7 +185,8 @@ def main():
                 main_span = next((x for x in f["spans"] if x["from"] == "spawn" or x["to"] == "grid_frame_swapped"),
                                  None)
                 spec = FRESH_WORKLOADS.get(f["name"], {"row": None})
-                entry = {"workload": f["name"], "run": os.path.basename(run_dir), "failures": f["failures"],
+                entry = {"workload": f["name"], "run": f"{os.path.basename(run_dir)} ({meta['name']})",
+                         "failures": f["failures"],
                          "process": f.get("process", "fresh"),
                          "spans": f["spans"], "memoryEvent": f["memoryEvent"], "residentMiB": f["residentMiB"],
                          "peakResidentMiB": f["peakResidentMiB"], "privateMiB": f["privateMiB"],
@@ -229,6 +240,7 @@ def main():
             "otherCpuPeakAbovePercent": OTHER_CPU_PEAK_LIMIT,
             "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own pid excluded",
         },
+        "idleWaits": idle_waits,
         "workloadRuns": runs,
         "freshRuns": fresh,
         "budgetRows": [{"row": r, "release": rel, "coverage": cov, "detail": det,
@@ -272,6 +284,10 @@ def main():
     w("Contamination rule: a run is contaminated when the load average exceeds "
       f"{LOAD1_START_LIMIT} at its start, or other processes use more than a median {OTHER_CPU_MEDIAN_LIMIT:.0f}% "
       f"or a peak {OTHER_CPU_PEAK_LIMIT:.0f}% of a core during it. Both are sampled every ~2 s.")
+    waited = [f"{label} {wait}" for label, wait in idle_waits.items() if wait]
+    if waited:
+        w("")
+        w(f"Idle wait before the run (`--wait-idle`): {'; '.join(waited)}.")
     w("")
     w("## Workload runs")
     w("")
