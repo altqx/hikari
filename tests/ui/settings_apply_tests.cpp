@@ -177,6 +177,24 @@ private slots:
         QVERIFY(!application->gridFilter().inverted());
         QCOMPARE(application->tagButtons().count(), 0);
     }
+
+    void resetAllResetsTheLineEditorViewAndHiddenColumnsShown()
+    {
+        auto &editor = application->editor();
+        editor.setShowTags(false);
+        editor.setShowAsItWas(true);
+        editor.setShowFrames(true);
+        application->shell().toggleColumn(1);
+        QVERIFY(store().boolean("editor.hideTags"));
+        QCOMPARE(store().integer("grid.hideColumns"), 1);
+        application->applySettings({}, true);
+        QVERIFY(editor.showTags());
+        QVERIFY(!editor.showAsItWas());
+        QVERIFY(!editor.showFrames());
+        QCOMPARE(application->shell().hiddenColumns(), 0);
+        for (const char *id : {"editor.hideTags", "editor.showAsItWas", "editor.timesToFramesSwitch", "grid.hideColumns"})
+            QVERIFY2(!store().contains(id), id);
+    }
 };
 
 QTEST_MAIN(SettingsApplyTests)

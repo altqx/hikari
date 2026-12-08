@@ -26229,10 +26229,10 @@ private slots:
         QVERIFY(!settings.contains("grid.ignoreFiltering"));
         a.gridFilter().setInverted(true);
         QVERIFY(!settings.contains("grid.ignoreFiltering"));
-        QCOMPARE(a.shell().hiddenColumns(), 1);
+        QCOMPARE(a.shell().hiddenColumns(), 0);
         QVERIFY(!settings.contains("grid.hideColumns"));
         a.shell().toggleColumn(8192);
-        QCOMPARE(settings.integer("grid.hideColumns"), 8193);
+        QCOMPARE(settings.integer("grid.hideColumns"), 8192);
         QVERIFY(a.shell().autoHideColumns());
         QVERIFY(!settings.contains("grid.autoHideColumns"));
 
