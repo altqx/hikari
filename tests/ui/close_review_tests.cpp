@@ -11,9 +11,13 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QThreadPool>
 #include <QUrl>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
+
+#include <atomic>
 
 Q_IMPORT_QML_PLUGIN(Hikari_UiPlugin)
 
@@ -95,35 +99,44 @@ class CloseReviewTests : public QObject {
     }
 
 private slots:
-    void closingAFileOrItsMediaGivesFreedMemoryBackOnceABurstSettles()
+    void closingAFileOrItsMediaGivesFreedMemoryBackOnceABurstSettlesOffTheGuiThread()
     {
-        int returned = 0;
-        ui::freed_memory::setReturn([&returned] { ++returned; });
-        const auto restore = qScopeGuard([] { ui::freed_memory::setReturn({}); });
+        std::atomic<int> returned = 0;
+        std::atomic<int> onTheGuiThread = 0;
+        ui::freed_memory::setReturn([&returned, &onTheGuiThread, gui = QThread::currentThread()] {
+            if (QThread::currentThread() == gui)
+                ++onTheGuiThread;
+            ++returned;
+        });
+        const auto restore = qScopeGuard([] {
+            QThreadPool::globalInstance()->waitForDone();
+            ui::freed_memory::setReturn({});
+        });
         app::Application a;
         for (const char *name : {"freed-1.ass", "freed-2.ass", "freed-3.ass"})
             QVERIFY(a.openFile(writeFile(dir, name, "x")));
         QTest::qWait(2500);
-        QCOMPARE(returned, 0);
+        QCOMPARE(returned.load(), 0);
 
         a.video().openVideo(QStringLiteral("?dummy:25.000000:50:320:240:47:163:254:"));
         QTRY_VERIFY_WITH_TIMEOUT(a.video().hasVideo(), 30000);
         QVERIFY(a.video().unloadVideo());
-        QTRY_COMPARE_WITH_TIMEOUT(returned, 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(returned.load(), 1, 5000);
 
         a.audio().openAudio(QStringLiteral("dummy"));
         QTRY_VERIFY_WITH_TIMEOUT(a.audio().hasAudio(), 30000);
         a.audio().closeAudio();
-        QTRY_COMPARE_WITH_TIMEOUT(returned, 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(returned.load(), 2, 5000);
         a.audio().closeAudio();
         QTest::qWait(2500);
-        QCOMPARE(returned, 2);
+        QCOMPARE(returned.load(), 2);
 
         for (int i = 0; i < 3; ++i)
             QVERIFY(a.closeEditingTarget());
-        QTRY_COMPARE_WITH_TIMEOUT(returned, 3, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(returned.load(), 3, 5000);
         QTest::qWait(2500);
-        QCOMPARE(returned, 3);
+        QCOMPARE(returned.load(), 3);
+        QCOMPARE(onTheGuiThread.load(), 0);
     }
 
     void aCleanDocumentClosesWithoutReview()
