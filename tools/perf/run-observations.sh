@@ -49,8 +49,10 @@ APP_BIN="$BUILD_DIR/src/app/hikarisub"
 OUT="${OUT:-$ROOT/docs/perf/observations/$(date +%F)/$LABEL}"
 REFERENCE_HOSTS="$ROOT/tests/perf/reference-hosts.json"
 wanted() { [[ -z "$ONLY" || "$ONLY" == *",$1,"* ]]; }
-for b in hikari_core_perf hikari_ui_perf hikari_subtitle_perf hikari_spelling_perf hikari_perf_app hikari_perf_shell; do
-    [[ -x "$PERF/$b" ]] || { echo "missing $PERF/$b" >&2; exit 1; }
+for pair in perf.core:hikari_core_perf perf.ui:hikari_ui_perf perf.subtitles:hikari_subtitle_perf \
+    perf.spelling:hikari_spelling_perf perf.app:hikari_perf_app perf.shell:hikari_perf_shell; do
+    wanted "${pair%%:*}" || continue
+    [[ -x "$PERF/${pair#*:}" ]] || { echo "missing $PERF/${pair#*:}" >&2; exit 1; }
 done
 [[ -x "$APP_BIN" ]] || { echo "missing $APP_BIN" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
@@ -155,5 +157,5 @@ fi
 
 echo "ended: $(date --iso-8601=seconds)" >>"$OUT/environment.txt"
 source "$ROOT/tools/perf/portable-paths.sh"
-portable_paths "$ROOT" "$(sed -n 's/^HIKARI_SDK_DIR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)" "$OUT/environment.txt" "$OUT"/raw/*
+portable_paths "$ROOT" "$(sed -n 's/^HIKARI_SDK_DIR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)" "$OUT/environment.txt" $(find "$OUT/raw" -type f)
 echo "raw results in $OUT"
