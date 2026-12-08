@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <thread>
 
 #include "hikari/backends/media_protocol.h"
 
@@ -15,6 +16,11 @@ namespace hikari::backends {
 
 using application::SourceError;
 using namespace helper;
+
+int defaultBatchDecodeThreads()
+{
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 2);
+}
 
 namespace {
 
