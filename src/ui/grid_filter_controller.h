@@ -40,7 +40,6 @@ public:
     Q_INVOKABLE void setStyle(const QString &name, bool on);
 
     void reload();
-    // MUST KILL: settingsReset leaves ignoreInActions as it was
     void settingsReset();
 
 signals:
@@ -48,6 +47,8 @@ signals:
 
 private:
     void load();
+    void follow();
+    void store(const char *id, const QVariant &value);
 
     std::unique_ptr<SettingsStore> m_ownedSettings;
     SettingsStore *m_settings;
@@ -57,6 +58,7 @@ private:
     bool m_addToFilter = false;
     bool m_afterLoad = false;
     bool m_ignore = false;
+    bool m_storing = false;
 };
 
 }

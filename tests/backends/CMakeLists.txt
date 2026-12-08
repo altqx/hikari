@@ -302,6 +302,11 @@ add_test(NAME media-helper-manifest-control COMMAND "${CMAKE_COMMAND}"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/manifest-control.json"
     -P "${PROJECT_SOURCE_DIR}/cmake/manifest/HelperManifest.cmake")
 set_tests_properties(media-helper-manifest-control PROPERTIES LABELS packaging TIMEOUT 120 WILL_FAIL TRUE)
+add_test(NAME manifest-windows-imports COMMAND "${CMAKE_COMMAND}"
+    "-DCLASSIFIER=${PROJECT_SOURCE_DIR}/cmake/manifest/WindowsImports.cmake"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/windows-imports"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/windows_imports.cmake")
+set_tests_properties(manifest-windows-imports PROPERTIES LABELS packaging TIMEOUT 60)
 
 hikari_add_gtest(hikari_backends_line_audition_tests SOURCES line_audition_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends PROPERTIES RUN_SERIAL TRUE)

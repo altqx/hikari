@@ -1,0 +1,9 @@
+label: beta7-sapphire
+started: 2026-12-08T12:03:35+07:00
+host: sapphire
+kernel: 7.3.6-11-omarchy
+governors:  12 performance
+power profile: performance
+qpa platform: offscreen
+build dir: out/build/ph
+ended: 2026-12-08T12:15:34+07:00

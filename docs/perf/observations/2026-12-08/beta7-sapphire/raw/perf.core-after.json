@@ -1,0 +1,1 @@
+{"at":"2026-12-08T12:06:33,366055516+07:00","load1":2.35,"load5":4.59,"load15":5.96,"cpuPressureSome10":0.00,"cpuTempC":55.8,"busiest":[{"pid":14411,"cpu":42.6,"command":"t3"},{"pid":1961002,"cpu":17.8,"command":"codex"},{"pid":14303,"cpu":5.9,"command":"t3code"}]}
