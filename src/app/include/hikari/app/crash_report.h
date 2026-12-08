@@ -36,7 +36,7 @@ public:
 
 private:
     QString placeholder(const QString &fileName);
-    const QStringList &knownTexts();
+    QStringList knownTexts();
 
     std::function<QStringList()> m_names;
     std::function<QStringList()> m_texts;

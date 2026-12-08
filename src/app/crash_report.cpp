@@ -32,6 +32,14 @@ QString fileNameOf(const QString &path)
     return path.mid(slash + 1);
 }
 
+QStringList longestFirst(const std::function<QStringList()> &texts)
+{
+    QStringList known = texts ? texts() : QStringList{};
+    known.removeIf([](const QString &t) { return t.trimmed().size() < 4; });
+    std::sort(known.begin(), known.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    return known;
+}
+
 QString plain(const QString &value)
 {
     static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_.+-]{1,32}$"));
@@ -83,24 +91,23 @@ void Scrubber::setKnownTexts(std::function<QStringList()> texts, std::function<T
     m_known.clear();
 }
 
-const QStringList &Scrubber::knownTexts()
+QStringList Scrubber::knownTexts()
 {
-    if (m_textsKey) {
-        TextsKey key = m_textsKey();
-        if (m_knownKey == key)
-            return m_known;
+    if (!m_textsKey)
+        return longestFirst(m_texts);
+    TextsKey key = m_textsKey();
+    if (m_knownKey != key) {
         m_knownKey = std::move(key);
+        m_known = longestFirst(m_texts);
     }
-    m_known = m_texts ? m_texts() : QStringList{};
-    m_known.removeIf([](const QString &t) { return t.trimmed().size() < 4; });
-    std::sort(m_known.begin(), m_known.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
     return m_known;
 }
 
 QString Scrubber::scrub(const QString &input)
 {
     QString text = input;
-    for (const QString &t : knownTexts())
+    const QStringList known = knownTexts();
+    for (const QString &t : known)
         text.replace(t, QStringLiteral("\u2039text\u203A"));
     static const QRegularExpression fileUrl(QStringLiteral("file:/*(?=[A-Za-z]:|/)"), QRegularExpression::CaseInsensitiveOption);
     text.replace(fileUrl, QStringLiteral("/"));
