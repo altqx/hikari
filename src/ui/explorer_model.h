@@ -30,6 +30,8 @@ class ExplorerModel : public QAbstractListModel {
     Q_PROPERTY(int currentRow READ currentRow WRITE setCurrentRow NOTIFY currentChanged)
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+    /// While false the tree stays empty and nothing is read or watched; scanFiles() still lists the folder.
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
 public:
     enum Role { NameRole = Qt::UserRole + 1, PathRole, DepthRole, KindRole, ExpandableRole, ExpandedRole };
     Q_ENUM(Role)
@@ -43,6 +45,8 @@ public:
 
     QString folder() const { return m_root; }
     void setFolder(const QString &folder);
+    bool active() const { return m_active; }
+    void setActive(bool active);
     QStringList excludes() const { return m_excludes; }
     void setExcludes(const QStringList &excludes);
     bool allFiles() const { return m_filter.allFiles; }
@@ -81,6 +85,7 @@ signals:
     void countChanged();
     void currentChanged();
     void scanningChanged();
+    void activeChanged();
     void filesFound(const QVariantList &files, bool done);
 
 private:
@@ -116,6 +121,8 @@ private:
     QSet<QString> m_expanded;
     QString m_currentPath;
     QFileSystemWatcher m_watcher{this};
+    QSet<QString> m_watched;
+    bool m_active = true;
     QSet<QString> m_pending;
     QTimer m_rescan;
     bool m_scanning = false;

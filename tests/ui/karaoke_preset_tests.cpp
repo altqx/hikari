@@ -82,6 +82,7 @@ class KaraokePresetTest : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         QVERIFY(QTest::qWaitForWindowExposed(window()));
         QTRY_VERIFY(window()->property("arrangementSettled").toBool());
     }

@@ -2,6 +2,7 @@
 #include "docking.h"
 #include "line_grid.h"
 #include "line_table_model.h"
+#include "menu_rows.h"
 #include "theme.h"
 
 #include <QAccessible>
@@ -11,6 +12,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJSValue>
 #include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -430,6 +432,52 @@ private slots:
         QVERIFY(!shell().referenceLinked());
         clickRow("editingGrid", 1);
         QCOMPARE(referenceRow(), 0);
+    }
+
+    void aHiddenToolbarsButtonsAreInThePanelMenu()
+    {
+        QVERIFY(application->openReference(ref));
+        QQuickItem *dock = item("referenceDock");
+        QTRY_VERIFY(dock->property("isOpen").toBool());
+        QQuickItem *bar = item("referenceBar");
+        QQuickItem *navigation = item("referenceNavigation");
+        QVERIFY(bar && navigation);
+        QTRY_VERIFY(bar->isVisible());
+        QVariant choices = navigation->property("choices");
+        if (choices.canConvert<QJSValue>())
+            choices = choices.value<QJSValue>().toVariant();
+        QVariantList wider = choices.toList();
+        QVariantMap independent = wider.value(0).toMap();
+        independent[QStringLiteral("text")] = QString(120, u'W');
+        wider[0] = independent;
+        navigation->setProperty("choices", wider);
+        QTRY_VERIFY(!bar->isVisible());
+        QVERIFY(!shell().referenceHasNearest());
+
+        QObject *menu = named("panelOptionsMenu");
+        const auto open = [&] {
+            QVERIFY(QMetaObject::invokeMethod(menu, "openFor", Q_ARG(QVariant, QVariant::fromValue<QObject *>(dock)),
+                                              Q_ARG(QVariant, QVariant::fromValue<QObject *>(item("referencePanel")))));
+            QTRY_VERIFY(menu->property("visible").toBool());
+        };
+        open();
+        QCOMPARE(menu_rows::shown(menu).mid(0, 6),
+                 (QStringList{"panelOptions_toolbar_referenceIndependent", "panelOptions_toolbar_referenceLinked",
+                              "panelOptions_toolbar_referencePreviousMatch", "panelOptions_toolbar_referenceNextMatch",
+                              "panelOptions_compareWithReference", "|"}));
+        QVERIFY(named("panelOptions_toolbar_referenceIndependent")->property("checked").toBool());
+        QVERIFY(!named("panelOptions_toolbar_referenceLinked")->property("checked").toBool());
+        QVERIFY(!named("panelOptions_toolbar_referencePreviousMatch")->property("enabled").toBool());
+        QCOMPARE(named("panelOptions_toolbar_referenceLinked")->property("text").toString(), QStringLiteral("Linked"));
+
+        QVERIFY(QMetaObject::invokeMethod(named("panelOptions_toolbar_referenceLinked"), "triggered"));
+        QTRY_VERIFY(shell().referenceLinked());
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        open();
+        QVERIFY(named("panelOptions_toolbar_referenceLinked")->property("checked").toBool());
+        QVERIFY(!named("panelOptions_toolbar_referenceIndependent")->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
     }
 
     void focusNeverMakesTheReferenceWritable()

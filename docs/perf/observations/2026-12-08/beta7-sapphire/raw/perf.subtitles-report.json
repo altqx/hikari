@@ -1,0 +1,12 @@
+{
+ "host": {"cpu": "AMD Ryzen 5 5600 6-Core Processor", "logicalCores": 12, "os": "Linux 7.3.6-11-omarchy", "compiler": "gcc 16.2.1 20260810", "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"},
+ "calibrated": false,
+ "note": "uncalibrated host: observations only, not budget passes",
+ "benchmarks": [
+  {"name": "subtitles.heavy.video_1080p", "warmupMs": 10000, "p95SpreadPercent": 5.47496, "observations": {}, "runs": [{"operations": 200, "p50Us": 1948.69, "p95Us": 2187.3, "p99Us": 2335.14, "maxUs": 2469.13, "meanUs": 1989.39}, {"operations": 200, "p50Us": 1970.16, "p95Us": 2078.77, "p99Us": 2118.58, "maxUs": 2143.74, "meanUs": 1944.02}, {"operations": 200, "p50Us": 1933.31, "p95Us": 2120.99, "p99Us": 2158.71, "maxUs": 2264.05, "meanUs": 1938.18}, {"operations": 200, "p50Us": 1925.97, "p95Us": 2140.59, "p99Us": 2313.86, "maxUs": 3167.53, "meanUs": 1950.94}, {"operations": 200, "p50Us": 1978.31, "p95Us": 2192.59, "p99Us": 2296.98, "maxUs": 2501.49, "meanUs": 1990.44}]},
+  {"name": "subtitles.heavy.screen_1080p.video_720p", "warmupMs": 10000, "p95SpreadPercent": 22.2392, "observations": {}, "runs": [{"operations": 200, "p50Us": 2179.28, "p95Us": 2709.65, "p99Us": 3023.57, "maxUs": 3161.58, "meanUs": 2240.98}, {"operations": 200, "p50Us": 2163.07, "p95Us": 2586.74, "p99Us": 2941.7, "maxUs": 3035.99, "meanUs": 2212.18}, {"operations": 200, "p50Us": 2110.95, "p95Us": 2250.17, "p99Us": 2353.7, "maxUs": 2364.69, "meanUs": 2105.94}, {"operations": 200, "p50Us": 2088.19, "p95Us": 2237.16, "p99Us": 2278.2, "maxUs": 2294.76, "meanUs": 2082.16}, {"operations": 200, "p50Us": 2077.91, "p95Us": 2216.68, "p99Us": 2275.73, "maxUs": 2328.46, "meanUs": 2075.85}]},
+  {"name": "subtitles.heavy.screen_4k.video_1080p", "warmupMs": 10000, "p95SpreadPercent": 15.0408, "observations": {}, "runs": [{"operations": 200, "p50Us": 8009.41, "p95Us": 9304.93, "p99Us": 10227.9, "maxUs": 11055.1, "meanUs": 8141.2}, {"operations": 200, "p50Us": 8054.85, "p95Us": 8981.98, "p99Us": 9706.4, "maxUs": 10050.8, "meanUs": 8177.14}, {"operations": 200, "p50Us": 8235.29, "p95Us": 9808.3, "p99Us": 10275.6, "maxUs": 10687.5, "meanUs": 8374.38}, {"operations": 200, "p50Us": 8205.79, "p95Us": 8566.17, "p99Us": 8973.53, "maxUs": 9007.48, "meanUs": 8188.04}, {"operations": 200, "p50Us": 8137.15, "p95Us": 8525.93, "p99Us": 9931.28, "maxUs": 13799.6, "meanUs": 8156.96}]}
+ ],
+ "fresh": [
+ ]
+}

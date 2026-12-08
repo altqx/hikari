@@ -6,19 +6,29 @@
 #include <QThread>
 #include <QTime>
 
+#include <deque>
+#include <optional>
 #include <utility>
 
 namespace hikari::ui {
 
 namespace {
 constexpr size_t kUnshownKept = 10;
+constexpr size_t kRowsKept = 10'000;
 }
 
 class LogController::Model : public QAbstractListModel {
 public:
     using QAbstractListModel::QAbstractListModel;
 
-    std::vector<Entry> entries;
+    std::deque<Entry> entries;
+    int firstId = 1;
+
+    const Entry *find(int id) const
+    {
+        const int row = id - firstId;
+        return row >= 0 && row < int(entries.size()) ? &entries[size_t(row)] : nullptr;
+    }
 
     int rowCount(const QModelIndex &parent = {}) const override
     {
@@ -46,12 +56,21 @@ public:
                 {LogEntries::SeverityRole, "severity"}, {LogEntries::TitleRole, "title"},
                 {LogEntries::TextRole, "text"},      {LogEntries::DetailsRole, "details"}};
     }
-    void append(Entry entry)
+    std::optional<Severity> append(Entry entry)
     {
+        std::optional<Severity> dropped;
+        if (entries.size() == kRowsKept) {
+            beginRemoveRows({}, 0, 0);
+            dropped = entries.front().severity;
+            entries.pop_front();
+            ++firstId;
+            endRemoveRows();
+        }
         const int row = int(entries.size());
         beginInsertRows({}, row, row);
         entries.push_back(std::move(entry));
         endInsertRows();
+        return dropped;
     }
 };
 
@@ -134,9 +153,10 @@ QString LogController::history() const
 
 int LogController::add(Severity severity, const QString &title, const QString &text, const QString &details)
 {
-    const int id = int(m_model->entries.size()) + 1;
+    const int id = m_model->firstId + int(m_model->entries.size());
     const QString time = m_clock();
-    m_model->append({id, time, severity, title, text, details});
+    if (const auto dropped = m_model->append({id, time, severity, title, text, details}))
+        --m_counts[*dropped];
     ++m_counts[severity];
     emit changed();
     emit added(time, severity, title, text, details);
@@ -174,17 +194,15 @@ void LogController::notice(Severity severity, const QString &title, const QStrin
 
 void LogController::replayNotices()
 {
-    for (const auto [id, window] : std::exchange(m_unshown, {})) {
-        const Entry &entry = m_model->entries[size_t(id - 1)];
-        emit noticed(id, entry.severity, entry.title, entry.text, entry.details, window);
-    }
+    for (const auto [id, window] : std::exchange(m_unshown, {}))
+        if (const Entry *entry = m_model->find(id))
+            emit noticed(id, entry->severity, entry->title, entry->text, entry->details, window);
 }
 
 void LogController::reveal(int id)
 {
-    if (id > 0 && id <= int(m_model->entries.size())) {
-        const Entry &entry = m_model->entries[size_t(id - 1)];
-        m_entries->setShown(entry.severity, true);
+    if (const Entry *entry = m_model->find(id)) {
+        m_entries->setShown(entry->severity, true);
         if (m_entries->rowOf(id) < 0)
             m_entries->setFilterText({});
     }
@@ -200,7 +218,7 @@ QString LogController::shownText() const
     QString text;
     for (int row = 0; row < m_entries->rowCount(); ++row) {
         const int id = m_entries->data(m_entries->index(row, 0), LogEntries::IdRole).toInt();
-        text += lineOf(m_model->entries[size_t(id - 1)]);
+        text += lineOf(*m_model->find(id));
     }
     return text;
 }
@@ -214,8 +232,8 @@ void LogController::copyShown() const
 void LogController::copyEntry(int id) const
 {
     auto *clipboard = QGuiApplication::clipboard();
-    if (clipboard && id > 0 && id <= int(m_model->entries.size()))
-        clipboard->setText(lineOf(m_model->entries[size_t(id - 1)]));
+    if (const Entry *entry = m_model->find(id); clipboard && entry)
+        clipboard->setText(lineOf(*entry));
 }
 
 }

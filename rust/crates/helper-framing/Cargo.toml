@@ -1,0 +1,11 @@
+[package]
+name = "hikari-helper-framing"
+description = "The HKRI frames the app and its helper processes exchange over a pipe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

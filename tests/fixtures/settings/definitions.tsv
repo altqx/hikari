@@ -1,0 +1,419 @@
+id	legacyKey	type	scope	disposition	legacyAudioFile	default	projectable	widens
+audio.autoCommit	AUDIO_AUTO_COMMIT	Bool	profile	Mapped	1	bool:true	0	0
+audio.autoFocus	AUDIO_AUTO_FOCUS	Bool	profile	Mapped	1	bool:true	0	0
+audio.autoScroll	AUDIO_AUTO_SCROLL	Bool	profile	Mapped	1	bool:true	0	0
+audio.cacheFilesLimit	AUDIO_CACHE_FILES_LIMIT	Int	profile	Mapped	1	int:10	0	0
+audio.delay	AUDIO_DELAY	Int	profile	Mapped	1	int:0	0	0
+audio.dontPlayWhenLineChanges	AUDIO_DONT_PLAY_WHEN_LINE_CHANGES	Bool	profile	Mapped	1	bool:false	0	0
+audio.drawKeyframes	AUDIO_DRAW_KEYFRAMES	Bool	profile	Mapped	1	bool:true	0	0
+audio.drawSecondaryLines	AUDIO_DRAW_SECONDARY_LINES	Bool	profile	Mapped	1	bool:true	0	0
+audio.drawSelectionBackground	AUDIO_DRAW_SELECTION_BACKGROUND	Bool	profile	Mapped	1	bool:true	0	0
+audio.drawTimeCursor	AUDIO_DRAW_TIME_CURSOR	Bool	profile	Unresolved	1	bool:true	0	0
+audio.drawVideoPosition	AUDIO_DRAW_VIDEO_POSITION	Bool	profile	Mapped	1	bool:true	0	0
+audio.grabTimesOnSelect	AUDIO_GRAB_TIMES_ON_SELECT	Bool	profile	Mapped	1	bool:true	0	0
+audio.horizontalZoom	AUDIO_HORIZONTAL_ZOOM	Int	profile	Mapped	1	int:50	0	0
+audio.inactiveLinesDisplayMode	AUDIO_INACTIVE_LINES_DISPLAY_MODE	Int	profile	Mapped	1	int:1	0	0
+audio.karaoke	AUDIO_KARAOKE	Bool	profile	Mapped	1	bool:false	0	0
+audio.karaokeMoveOnClick	AUDIO_KARAOKE_MOVE_ON_CLICK	Bool	profile	Mapped	1	bool:false	0	0
+audio.karaokeSplitMode	AUDIO_KARAOKE_SPLIT_MODE	Bool	profile	Mapped	1	bool:true	0	0
+audio.leadInValue	AUDIO_LEAD_IN_VALUE	Int	profile	Mapped	1	int:200	0	0
+audio.leadOutValue	AUDIO_LEAD_OUT_VALUE	Int	profile	Mapped	1	int:300	0	0
+audio.lineBoundariesThickness	AUDIO_LINE_BOUNDARIES_THICKNESS	Int	profile	Mapped	1	int:2	0	0
+audio.link	AUDIO_LINK	Bool	profile	Mapped	1	bool:false	0	0
+audio.lockScrollOnCursor	AUDIO_LOCK_SCROLL_ON_CURSOR	Bool	profile	Mapped	1	bool:true	0	0
+audio.markPlayTime	AUDIO_MARK_PLAY_TIME	Int	profile	Mapped	1	int:1000	0	0
+audio.mergeEveryNWithSyllable	AUDIO_MERGE_EVERY_N_WITH_SYLLABLE	Bool	profile	Mapped	1	bool:false	0	0
+audio.nextLineOnCommit	AUDIO_NEXT_LINE_ON_COMMIT	Bool	profile	Mapped	1	bool:true	0	0
+audio.ramCache	AUDIO_RAM_CACHE	Bool	profile	Mapped	1	bool:false	0	0
+audio.snapToKeyframes	AUDIO_SNAP_TO_KEYFRAMES	Bool	profile	Mapped	1	bool:false	0	0
+audio.snapToOtherLines	AUDIO_SNAP_TO_OTHER_LINES	Bool	profile	Mapped	1	bool:false	0	0
+audio.spectrumOn	AUDIO_SPECTRUM_ON	Bool	profile	Mapped	1	bool:false	0	0
+audio.spectrumCurve	AUDIO_SPECTRUM_NON_LINEAR_ON	Int	profile	Mapped	1	int:0	0	0
+audio.startDragSensitivity	AUDIO_START_DRAG_SENSITIVITY	Int	profile	Mapped	1	int:6	0	0
+audio.verticalZoom	AUDIO_VERTICAL_ZOOM	Int	profile	Mapped	1	int:50	0	0
+audio.volume	AUDIO_VOLUME	Int	profile	Mapped	1	int:50	0	0
+audio.wheelDefaultToZoom	AUDIO_WHEEL_DEFAULT_TO_ZOOM	Bool	profile	Mapped	1	bool:false	0	0
+video.acceptedAudioStream	ACCEPTED_AUDIO_STREAM	String	profile	Mapped	0	str:	0	0
+workspace.audioBoxHeight	AUDIO_BOX_HEIGHT	Int	workspace	Mapped	0	int:170	0	0
+scriptProperties.title	ASS_PROPERTIES_TITLE	String	profile	Mapped	0	str:	1	0
+scriptProperties.script	ASS_PROPERTIES_SCRIPT	String	profile	Mapped	0	str:	1	0
+scriptProperties.translation	ASS_PROPERTIES_TRANSLATION	String	profile	Mapped	0	str:	1	0
+scriptProperties.editing	ASS_PROPERTIES_EDITING	String	profile	Mapped	0	str:	1	0
+scriptProperties.timing	ASS_PROPERTIES_TIMING	String	profile	Mapped	0	str:	1	0
+scriptProperties.update	ASS_PROPERTIES_UPDATE	String	profile	Mapped	0	str:	1	0
+scriptProperties.titleOn	ASS_PROPERTIES_TITLE_ON	Bool	profile	Mapped	0	bool:false	1	0
+scriptProperties.scriptOn	ASS_PROPERTIES_SCRIPT_ON	Bool	profile	Mapped	0	bool:false	1	0
+scriptProperties.translationOn	ASS_PROPERTIES_TRANSLATION_ON	Bool	profile	Mapped	0	bool:false	1	0
+scriptProperties.editingOn	ASS_PROPERTIES_EDITING_ON	Bool	profile	Mapped	0	bool:false	1	0
+scriptProperties.timingOn	ASS_PROPERTIES_TIMING_ON	Bool	profile	Mapped	0	bool:false	1	0
+scriptProperties.updateOn	ASS_PROPERTIES_UPDATE_ON	Bool	profile	Mapped	0	bool:false	1	0
+scriptProperties.askForChange	ASS_PROPERTIES_ASK_FOR_CHANGE	Bool	profile	Mapped	0	bool:false	1	0
+recent.audio	AUDIO_RECENT_FILES	StringList	profile	Mapped	0	list0:	0	0
+recent.commands		StringList	profile	Mapped	0	list0:	0	0
+automation.loadingMethod	AUTOMATION_LOADING_METHOD	Int	profile	Mapped	0	int:0	0	0
+automation.oldScriptsCompatibility	AUTOMATION_OLD_SCRIPTS_COMPATIBILITY	Bool	profile	Mapped	0	bool:false	0	0
+automation.lastScript	AUTOMATION_RECENT_FILES	String	profile	Mapped	0	str:	0	0
+automation.scriptEditor	AUTOMATION_SCRIPT_EDITOR	String	profile	Mapped	0	str:	0	0
+automation.traceLevel	AUTOMATION_TRACE_LEVEL	Int	profile	Mapped	0	int:3	0	0
+translation.autoMoveTagsFromOriginal	AUTO_MOVE_TAGS_FROM_ORIGINAL	Bool	profile	Mapped	0	bool:true	1	0
+autosave.maxFiles	AUTOSAVE_MAX_FILES	Int	profile	Mapped	0	int:3	0	0
+grid.autoSelectLinesFromLastTab	AUTO_SELECT_LINES_FROM_LAST_TAB	Bool	profile	Mapped	0	bool:false	0	0
+grid.calcSpacesAndPunctuationForWraps	CALC_SPACES_AND_PUNCTATION_FOR_WRAPS	Bool	profile	Mapped	0	bool:false	0	0
+grid.calcSpacesAndPunctuationForCps	CALC_SPACES_AND_PUNCTATION_FOR_CPS	Bool	profile	Mapped	0	bool:false	0	0
+colourPicker.recentColours	COLORPICKER_RECENT_COLORS	String	profile	Unresolved	0	str:	0	0
+colourPicker.switchClicks	COLORPICKER_SWITCH_CLICKS	Bool	profile	Mapped	0	bool:false	0	0
+convert.assTagsToInsertInLine	CONVERT_ASS_TAGS_TO_INSERT_IN_LINE	String	profile	Mapped	0	str:	0	0
+convert.fps	CONVERT_FPS	String	profile	Mapped	0	str:23.976	0	0
+convert.fpsFromVideo	CONVERT_FPS_FROM_VIDEO	Bool	profile	Mapped	0	bool:false	0	0
+convert.newEndTimes	CONVERT_NEW_END_TIMES	Bool	profile	Mapped	0	bool:false	0	0
+convert.resolutionWidth	CONVERT_RESOLUTION_WIDTH	String	profile	Mapped	0	str:1280	0	0
+convert.resolutionHeight	CONVERT_RESOLUTION_HEIGHT	String	profile	Mapped	0	str:720	0	0
+convert.showSettings	CONVERT_SHOW_SETTINGS	Bool	profile	Mapped	0	bool:false	0	0
+convert.style	CONVERT_STYLE	String	profile	Mapped	0	str:Default	0	0
+convert.styleCatalog	CONVERT_STYLE_CATALOG	String	profile	Mapped	0	str:Default	0	0
+new.styleCatalog		String	profile	Mapped	0	str:	1	0
+convert.timePerCharacter	CONVERT_TIME_PER_CHARACTER	Int	profile	Mapped	0	int:110	0	0
+grid.copyColumns	COPY_COLLUMS_SELECTIONS	Int	profile	Mapped	0	int:0	0	0
+editor.dictionaryLanguage	DICTIONARY_LANGUAGE	String	profile	Mapped	0	str:en_US	1	0
+video.disableLiveEditing	DISABLE_LIVE_VIDEO_EDITING	Bool	profile	Mapped	0	bool:false	0	0
+video.dontAskForBadResolution	DONT_ASK_FOR_BAD_RESOLUTION	Bool	profile	Mapped	0	bool:false	0	0
+editor.suggestionsOnDoubleClick	EDITBOX_SUGGESTIONS_ON_DOUBLE_CLICK	Bool	profile	Mapped	0	bool:false	0	0
+editor.timesToFramesSwitch	EDITBOX_TIMES_TO_FRAMES_SWITCH	Bool	profile	Mapped	0	bool:false	0	0
+findInSubs.recentFilters	FIND_IN_SUBS_FILTERS_RECENT	StringList	profile	Mapped	0	list0:	0	0
+findInSubs.recentPaths	FIND_IN_SUBS_PATHS_RECENT	StringList	profile	Mapped	0	list0:	0	0
+find.styles	FIND_REPLACE_STYLES	String	profile	Mapped	0	str:	0	0
+find.recentFinds	FIND_RECENT_FINDS	StringList	profile	Mapped	0	list0:	0	0
+find.options	FIND_REPLACE_OPTIONS	Int	profile	Mapped	0	int:0	0	0
+fontCollector.action	FONT_COLLECTOR_ACTION	Int	profile	Mapped	0	int:0	0	0
+fontCollector.directory	FONT_COLLECTOR_DIRECTORY	String	profile	Mapped	0	str:	0	0
+fontCollector.fromMkv	FONT_COLLECTOR_FROM_MKV	Bool	profile	Mapped	0	bool:false	0	0
+fontCollector.useSubsDirectory	FONT_COLLECTOR_USE_SUBS_DIRECTORY	Bool	profile	Mapped	0	bool:false	0	0
+fonts.externalDirectory	EXTERNAL_FONTS_DIRECTORY	String	profile	Mapped	0	str:	0	0
+video.ffms2Seeking	FFMS2_VIDEO_SEEKING	Int	profile	Unresolved	0	int:2	0	0
+grid.changeActiveOnSelection	GRID_CHANGE_ACTIVE_ON_SELECTION	Bool	profile	Mapped	0	bool:true	0	0
+grid.font	GRID_FONT	String	profile	Mapped	0	str:Tahoma	0	0
+grid.fontSize	GRID_FONT_SIZE	Int	profile	Mapped	0	int:10	0	0
+grid.addToFilter	GRID_ADD_TO_FILTER	Bool	profile	Mapped	0	bool:false	0	0
+grid.filterAfterLoad	GRID_FILTER_AFTER_LOAD	Bool	profile	Mapped	0	bool:false	0	0
+grid.filterBy	GRID_FILTER_BY	Int	profile	Mapped	0	int:0	0	0
+grid.filterInverted	GRID_FILTER_INVERTED	Bool	profile	Mapped	0	bool:false	0	0
+grid.filterStyles	GRID_FILTER_STYLES	StringList	profile	Mapped	0	list0:	0	0
+grid.hideColumns	GRID_HIDE_COLUMNS	Int	profile	Mapped	0	int:0	0	0
+grid.tagsMode	GRID_HIDE_TAGS	Int	profile	Mapped	0	int:0	0	0
+grid.ignoreFiltering	GRID_IGNORE_FILTERING	Bool	profile	Mapped	0	bool:false	0	0
+grid.loadSortedSubs	GRID_LOAD_SORTED_SUBS	Bool	profile	Mapped	0	bool:false	0	0
+editor.saveAfterCharacterCount	GRID_SAVE_AFTER_CHARACTER_COUNT	Int	profile	Mapped	0	int:1	0	0
+grid.tagsSwapCharacter	GRID_TAGS_SWAP_CHARACTER	String	profile	Mapped	0	str:☀	0	0
+grid.insertEndOffset	GRID_INSERT_END_OFFSET	Int	profile	Mapped	0	int:0	0	0
+grid.insertStartOffset	GRID_INSERT_START_OFFSET	Int	profile	Mapped	0	int:0	0	0
+grid.duplicationDontChangeSelection	GRID_DUPLICATION_DONT_CHANGE_SELECTION	Bool	profile	Mapped	0	bool:false	0	0
+grid.dontCenterActiveLine	GRID_DONT_CENTER_ACTIVE_LINE	Bool	profile	Mapped	0	bool:false	0	0
+recent.keyframes	KEYFRAMES_RECENT	StringList	profile	Mapped	0	list0:	0	0
+session.restore	LAST_SESSION_CONFIG	Int	profile	Mapped	0	int:0	0	0
+shiftTimes.byTime	SHIFT_TIMES_BY_TIME	Bool	profile	Unresolved	0	bool:false	0	0
+shiftTimes.changeValuesWithTab	SHIFT_TIMES_CHANGE_VALUES_WITH_TAB	Bool	profile	Mapped	0	bool:false	0	0
+shiftTimes.correctEndTimes	SHIFT_TIMES_CORRECT_END_TIMES	Int	profile	Mapped	0	int:0	0	0
+shiftTimes.moveForward	SHIFT_TIMES_MOVE_FORWARD	Bool	profile	Unresolved	0	bool:true	0	0
+shiftTimes.displayFrames	SHIFT_TIMES_DISPLAY_FRAMES	Int	profile	Mapped	0	int:0	0	0
+workspace.shiftTimesOn	SHIFT_TIMES_ON	Bool	profile	Mapped	0	bool:true	0	0
+shiftTimes.options	SHIFT_TIMES_OPTIONS	Int	profile	Mapped	0	int:0	0	0
+shiftTimes.whichLines	SHIFT_TIMES_WHICH_LINES	Int	profile	Mapped	0	int:0	0	0
+shiftTimes.whichTimes	SHIFT_TIMES_WHICH_TIMES	Int	profile	Mapped	0	int:0	0	0
+shiftTimes.styles	SHIFT_TIMES_STYLES	String	profile	Mapped	0	str:	0	0
+shiftTimes.time	SHIFT_TIMES_TIME	Int	profile	Mapped	0	int:2000	0	0
+video.moveToActiveLine	MOVE_VIDEO_TO_ACTIVE_LINE	Int	profile	Mapped	0	int:0	0	0
+editor.dontGoToNextLineOnTimesEdit	EDITBOX_DONT_GO_TO_NEXT_LINE_ON_TIMES_EDIT	Bool	profile	Mapped	0	bool:false	0	0
+subtitles.openInNewTab	OPEN_SUBS_IN_NEW_TAB	Bool	profile	Mapped	0	bool:false	0	0
+video.openAtActiveLine	OPEN_VIDEO_AT_ACTIVE_LINE	Bool	profile	Mapped	0	bool:false	0	0
+grid.pasteColumns	PASTE_COLUMNS_SELECTION	Int	profile	Mapped	0	int:0	0	0
+video.playAfterSelection	VIDEO_PLAY_AFTER_SELECTION	Int	profile	Mapped	0	int:0	0	0
+postprocessor.on	POSTPROCESSOR_ON	Int	profile	Mapped	0	int:0	0	0
+postprocessor.keyframeBeforeStart	POSTPROCESSOR_KEYFRAME_BEFORE_START	Int	profile	Mapped	0	int:0	0	0
+postprocessor.keyframeAfterStart	POSTPROCESSOR_KEYFRAME_AFTER_START	Int	profile	Mapped	0	int:0	0	0
+postprocessor.keyframeBeforeEnd	POSTPROCESSOR_KEYFRAME_BEFORE_END	Int	profile	Mapped	0	int:0	0	0
+postprocessor.keyframeAfterEnd	POSTPROCESSOR_KEYFRAME_AFTER_END	Int	profile	Mapped	0	int:0	0	0
+postprocessor.leadIn	POSTPROCESSOR_LEAD_IN	Int	profile	Mapped	0	int:0	0	0
+postprocessor.leadOut	POSTPROCESSOR_LEAD_OUT	Int	profile	Mapped	0	int:0	0	0
+postprocessor.thresholdStart	POSTPROCESSOR_THRESHOLD_START	Int	profile	Mapped	0	int:0	0	0
+postprocessor.thresholdEnd	POSTPROCESSOR_THRESHOLD_END	Int	profile	Mapped	0	int:0	0	0
+postprocessor.maxOverlap		Int	profile	Mapped	0	int:0	0	0
+styles.previewText	STYLE_PREVIEW_TEXT	String	profile	Mapped	0	str:光 Hikari 日本	0	0
+program.font	PROGRAM_FONT	String	profile	Mapped	0	str:Tahoma	0	0
+program.fontSize	PROGRAM_FONT_SIZE	Int	profile	Mapped	0	int:10	0	0
+program.language	PROGRAM_LANGUAGE	String	profile	Mapped	0	str:	0	0
+program.theme	PROGRAM_THEME	String	profile	Excluded	0	str:DarkSentro	0	0
+find.recentReplacements	REPLACE_RECENT_REPLACEMENTS	StringList	profile	Mapped	0	list0:	0	0
+selectLines.recentSelections	SELECT_LINES_RECENT_SELECTIONS	StringList	profile	Mapped	0	list0:	0	0
+selectLines.options	SELECT_LINES_OPTIONS	Int	profile	Mapped	0	int:0	0	0
+grid.setVisibleLineAfterFullScreen	GRID_SET_VISIBLE_LINE_AFTER_FULL_SCREEN	Bool	profile	Mapped	0	bool:false	0	0
+shiftTimes.profiles	SHIFT_TIMES_PROFILES	StringList	profile	Unresolved	0	list0:	0	0
+editor.spellchecker	SPELLCHECKER_ON	Bool	profile	Mapped	0	bool:true	1	0
+styles.editFilterText	STYLE_EDIT_FILTER_TEXT	String	profile	Mapped	0	str:ĄĆĘŁŃÓŚŹŻąćęłńóśźż	0	0
+styles.editFilterTextOn	STYLE_EDIT_FILTER_TEXT_ON	Bool	profile	Mapped	0	bool:false	0	0
+workspace.styleManagerPosition	STYLE_MANAGER_POSITION	String	workspace	Mapped	0	str:	0	0
+workspace.styleManagerDetachEditWindow	STYLE_MANAGER_DETACH_EDIT_WINDOW	Bool	workspace	Mapped	0	bool:false	0	0
+subtitles.saveWithVideoName	SUBS_AUTONAMING	Bool	profile	Mapped	0	bool:false	0	0
+comparison.type	SUBS_COMPARISON_TYPE	Int	profile	Mapped	0	int:0	0	0
+comparison.styles	SUBS_COMPARISON_STYLES	StringList	profile	Mapped	0	list0:	0	0
+recent.subtitles	SUBS_RECENT_FILES	StringList	profile	Mapped	0	list0:	0	0
+program.tabTextMaxChars	TAB_TEXT_MAX_CHARS	Int	workspace	Mapped	0	int:0	0	0
+textEditor.fontSize	TEXT_EDITOR_FONT_SIZE	Int	profile	Mapped	0	int:0	0	0
+textEditor.hideStatusBar	TEXT_EDITOR_HIDE_STATUS_BAR	Bool	profile	Mapped	0	bool:false	0	0
+textEditor.changeQuotes	TEXT_EDITOR_CHANGE_QUOTES	Bool	profile	Mapped	0	bool:false	0	0
+textEditor.tagListOptions	TEXT_EDITOR_TAG_LIST_OPTIONS	Int	profile	Mapped	0	int:0	0	0
+editor.allowNumpadHotkeys	TEXT_FIELD_ALLOW_NUMPAD_HOTKEYS	Bool	profile	Mapped	0	bool:false	0	0
+translation.showOriginal	TL_MODE_SHOW_ORIGINAL	Bool	profile	Mapped	0	bool:false	0	0
+translation.hideOriginalOnVideo	TL_MODE_HIDE_ORIGINAL_ON_VIDEO	Bool	profile	Mapped	0	bool:false	0	0
+toolbar.actions	TOOLBAR_IDS	StringList	workspace	Mapped	0	list0:	0	0
+toolbar.alignment	TOOLBAR_ALIGNMENT	Int	workspace	Mapped	0	int:0	0	0
+updater.autoCheck	UPDATER_AUTO_CHECK	Bool	profile	Mapped	0	bool:false	0	0
+updater.checkForStable	UPDATER_CHECK_FOR_STABLE	Bool	profile	Mapped	0	bool:true	0	0
+updater.nextCheck	UPDATER_NEXT_CHECK	Int	profile	Mapped	0	int:0	0	0
+video.fullScreenOnStart	VIDEO_FULL_SCREEN_ON_START	Bool	profile	Mapped	0	bool:false	0	0
+video.gpuConversion	VIDEO_GPU_CONVERSION	Bool	profile	Unresolved	0	bool:true	0	0
+video.index	VIDEO_INDEX	Bool	profile	Mapped	0	bool:true	0	0
+video.pauseOnClick	VIDEO_PAUSE_ON_CLICK	Bool	profile	Mapped	0	bool:false	0	0
+video.progressBar	VIDEO_PROGRESS_BAR	Bool	profile	Mapped	0	bool:true	0	0
+recent.video	VIDEO_RECENT_FILES	StringList	profile	Mapped	0	list0:	0	0
+video.volume	VIDEO_VOLUME	Int	profile	Mapped	0	int:0	0	0
+workspace.videoWindowSize	VIDEO_WINDOW_SIZE	String	workspace	Mapped	0	str:500\,350	0	0
+video.visualWarningsOff	VIDEO_VISUAL_WARNINGS_OFF	Bool	profile	Mapped	0	bool:false	0	0
+video.zoomPercent	VIDEO_ZOOM_PERCENT	Int	profile	Mapped	0	int:0	0	0
+video.subtitleProvider	VSFILTER_INSTANCE	String	profile	Unresolved	0	str:	0	0
+workspace.windowMaximized	WINDOW_MAXIMIZED	Bool	workspace	Mapped	0	bool:false	0	0
+workspace.windowPosition	WINDOW_POSITION	String	workspace	Mapped	0	str:	0	0
+workspace.windowSize	WINDOW_SIZE	String	workspace	Mapped	0	str:1000\,700	0	0
+workspace.monitorPosition	MONITOR_POSITION	String	workspace	Mapped	0	str:	0	0
+workspace.monitorSize	MONITOR_SIZE	String	workspace	Mapped	0	str:	0	0
+program.dontShowCrashInfo	DONT_SHOW_CRASH_INFO	String	profile	Unresolved	0	str:	0	0
+scriptProperties.linkResolutions	LINK_RESOLUTIONS	Bool	profile	Mapped	0	bool:false	0	0
+editor.tagButtons	EDITBOX_TAG_BUTTONS	Int	collections	Mapped	0	int:0	0	0
+editor.tagButton1	EDITBOX_TAG_BUTTON_VALUE1	String	collections	Mapped	0	str:	0	0
+editor.tagButton2	EDITBOX_TAG_BUTTON_VALUE2	String	collections	Mapped	0	str:	0	0
+editor.tagButton3	EDITBOX_TAG_BUTTON_VALUE3	String	collections	Mapped	0	str:	0	0
+editor.tagButton4	EDITBOX_TAG_BUTTON_VALUE4	String	collections	Mapped	0	str:	0	0
+editor.tagButton5	EDITBOX_TAG_BUTTON_VALUE5	String	collections	Mapped	0	str:	0	0
+editor.tagButton6	EDITBOX_TAG_BUTTON_VALUE6	String	collections	Mapped	0	str:	0	0
+editor.tagButton7	EDITBOX_TAG_BUTTON_VALUE7	String	collections	Mapped	0	str:	0	0
+editor.tagButton8	EDITBOX_TAG_BUTTON_VALUE8	String	collections	Mapped	0	str:	0	0
+editor.tagButton9	EDITBOX_TAG_BUTTON_VALUE9	String	collections	Mapped	0	str:	0	0
+editor.tagButton10	EDITBOX_TAG_BUTTON_VALUE10	String	collections	Mapped	0	str:	0	0
+editor.tagButton11	EDITBOX_TAG_BUTTON_VALUE11	String	collections	Mapped	0	str:	0	0
+editor.tagButton12	EDITBOX_TAG_BUTTON_VALUE12	String	collections	Mapped	0	str:	0	0
+editor.tagButton13	EDITBOX_TAG_BUTTON_VALUE13	String	collections	Mapped	0	str:	0	0
+editor.tagButton14	EDITBOX_TAG_BUTTON_VALUE14	String	collections	Mapped	0	str:	0	0
+editor.tagButton15	EDITBOX_TAG_BUTTON_VALUE15	String	collections	Mapped	0	str:	0	0
+editor.tagButton16	EDITBOX_TAG_BUTTON_VALUE16	String	collections	Mapped	0	str:	0	0
+editor.tagButton17	EDITBOX_TAG_BUTTON_VALUE17	String	collections	Mapped	0	str:	0	0
+editor.tagButton18	EDITBOX_TAG_BUTTON_VALUE18	String	collections	Mapped	0	str:	0	0
+editor.tagButton19	EDITBOX_TAG_BUTTON_VALUE19	String	collections	Mapped	0	str:	0	0
+editor.tagButton20	EDITBOX_TAG_BUTTON_VALUE20	String	collections	Mapped	0	str:	0	0
+shortcuts.automationMacros		StringList	profile	Mapped	0	list0:	0	0
+shortcuts.hotkeys		StringList	profile	Mapped	0	list0:	0	0
+shortcuts.audioHotkeys		StringList	profile	Mapped	0	list0:	0	0
+appearance.theme		String	profile	Mapped	0	str:dark	0	0
+appearance.followSystem		Bool	profile	Mapped	0	bool:true	0	0
+appearance.lightTheme		String	profile	Mapped	0	str:light	0	0
+appearance.darkTheme		String	profile	Mapped	0	str:dark	0	0
+appearance.highContrastLightTheme		String	profile	Mapped	0	str:highContrastWhite	0	0
+appearance.highContrastDarkTheme		String	profile	Mapped	0	str:highContrastBlack	0	0
+appearance.iconTheme		String	profile	Mapped	0	str:hikarisub	0	0
+appearance.accents		StringList	profile	Mapped	0	list0:	0	0
+appearance.colours		StringList	profile	Mapped	0	list0:	0	0
+appearance.titleBar		String	profile	Mapped	0	str:auto	0	0
+appearance.aiSideBar		String	profile	Mapped	0	str:start	0	0
+workspace.dialogGeometry		StringList	workspace	Mapped	0	list0:	0	0
+workspace.pickerFolders		StringList	workspace	Mapped	0	list0:	0	0
+statusBar.hiddenItems		StringList	profile	Mapped	0	list0:	0	0
+workspace.saveTiers		StringList	workspace	Mapped	0	list0:	0	0
+workspace.settingsPage		String	workspace	Mapped	0	str:general	0	0
+workspace.gettingStarted		String	workspace	Mapped	0	str:	0	0
+workspace.sideBars		String	workspace	Mapped	0	str:	0	0
+home.recentTab		String	workspace	Mapped	0	str:files	0	0
+home.whatsNewClosed		String	profile	Mapped	0	str:	0	0
+home.aiCardClosed		Bool	profile	Mapped	0	bool:false	0	0
+notices.toasts		Bool	profile	Mapped	0	bool:true	0	0
+notices.hiddenQuestions		StringList	profile	Mapped	0	list0:	0	0
+styles.lastCatalog		String	profile	Mapped	0	str:	0	0
+audio.outputHostApi		Int	profile	Mapped	0	int:0	0	0
+audio.outputDevice		String	profile	Mapped	0	str:	0	0
+audio.outputDeviceName		String	profile	Mapped	0	str:	0	0
+audio.syncVideo		Bool	profile	Mapped	0	bool:true	0	0
+audio.playMono		Bool	profile	Mapped	0	bool:false	0	0
+audio.defaultDuration		Int	profile	Mapped	0	int:5000	0	0
+audio.timingKeysEverywhere		Int	profile	Mapped	0	int:1	0	0
+audio.playAround		String	profile	Mapped	0	str:AUDIO_PLAY_500MS_BEFORE	0	0
+audio.panelControls		StringList	profile	Mapped	0	list1:playAround	0	0
+explorer.exclude		StringList	profile	Mapped	0	list2:*.lwi,*.ffindex	1	0
+explorer.allFiles		Bool	profile	Mapped	0	bool:false	0	0
+explorer.groupByName		Bool	profile	Mapped	0	bool:false	0	0
+audio.karaokeDoubleConsonantApart		Bool	profile	Mapped	0	bool:false	0	0
+audio.karaokeThaiClusters		Bool	profile	Mapped	0	bool:true	0	0
+audio.karaokeKfThreshold		Int	profile	Mapped	0	int:100	0	0
+audio.speedPercent		Int	profile	Mapped	0	int:100	0	0
+audio.tapHold		Bool	profile	Mapped	0	bool:true	0	0
+audio.tapLatency		Int	profile	Mapped	0	int:0	0	0
+audio.onsetSnap		Bool	profile	Mapped	0	bool:false	0	0
+audio.kanjiTimerSuggest		Bool	profile	Mapped	0	bool:true	0	0
+editor.softLineBreak		Bool	profile	Mapped	0	bool:false	0	0
+editor.showAsItWas		Bool	profile	Mapped	0	bool:false	0	0
+grid.splitFramesBakeAnimations		Bool	profile	Mapped	0	bool:true	0	0
+grid.splitKaraokeKeepLayout		Bool	profile	Mapped	0	bool:false	0	0
+grid.alignToVideoFrame		Bool	profile	Mapped	0	bool:false	0	0
+grid.copyColumnTags		Int	profile	Mapped	0	int:0	0	0
+grid.pasteColumnTags		Int	profile	Mapped	0	int:0	0	0
+grid.columnTagNames		String	profile	Mapped	0	str:	0	0
+editing.cycleValues.blur		String	profile	Mapped	0	str:0.6\, 0.8\, 1\, 1.2\, 1.5\, 2\, 2.5\, 3\, 4\, 5\, 6\, 8\, 10\, 0.4\, 0.5	0	0
+editing.cycleValues.bord		String	profile	Mapped	0	str:0\, 1\, 1.5\, 2\, 2.5\, 3\, 4\, 5\, 6\, 7\, 8\, 9\, 10\, 11\, 12\, 15\, 20	0	0
+editing.cycleValues.shad		String	profile	Mapped	0	str:0\, 1\, 1.5\, 2\, 2.5\, 3\, 4\, 5\, 6\, 7\, 8\, 9\, 10\, 11\, 12	0	0
+editing.cycleValues.alpha		String	profile	Mapped	0	str:FF\, 00\, 10\, 30\, 60\, 80\, A0\, C0\, E0	0	0
+editing.cycleValues.an		String	profile	Mapped	0	str:1\, 2\, 3\, 4\, 5\, 6\, 7\, 8\, 9	0	0
+editing.cycleValues.fsp		String	profile	Mapped	0	str:0\, 1\, 2\, 3\, 4\, 5\, 6\, 7\, 8\, 10\, 12\, 15\, 20\, 30	0	0
+privacy.usageData		Bool	profile	Mapped	0	bool:true	0	0
+privacy.usageDataId		String	profile	Mapped	0	str:	0	0
+privacy.alwaysSendCrashReports		Bool	profile	Mapped	0	bool:false	0	0
+privacy.discordPresence		Bool	profile	Mapped	0	bool:false	0	0
+privacy.discordFileName		Bool	profile	Mapped	0	bool:false	0	0
+privacy.discordMode		Bool	profile	Mapped	0	bool:true	0	0
+privacy.discordModeIcon		Bool	profile	Mapped	0	bool:true	0	0
+privacy.discordProjectName		Bool	profile	Mapped	0	bool:false	0	0
+privacy.discordActivities		StringList	profile	Mapped	0	list6:watching,effects,styling,spelling,reviewing,exporting	0	0
+privacy.discordText		String	profile	Mapped	0	str:standard	0	0
+privacy.discordDetails		String	profile	Mapped	0	str:	1	1
+privacy.discordState		String	profile	Mapped	0	str:	1	1
+privacy.discordPlugin		String	profile	Mapped	0	str:	0	0
+privacy.discordTime		String	profile	Mapped	0	str:started	0	0
+privacy.discordIdle		String	profile	Mapped	0	str:idle	0	0
+privacy.discordIdleMinutes		Int	profile	Mapped	0	int:10	0	0
+privacy.discordIdleBackground		Bool	profile	Mapped	0	bool:false	0	0
+privacy.discordGetButton		Bool	profile	Mapped	0	bool:true	0	0
+privacy.discordLink		Bool	profile	Mapped	0	bool:false	0	0
+privacy.discordLinkLabel		String	profile	Mapped	0	str:	0	0
+privacy.discordLinkUrl		String	profile	Mapped	0	str:	0	0
+privacy.discordProject		String	profile	Mapped	0	str:yours	1	0
+privacy.discordShow		String	profile	Mapped	0	str:	1	1
+starPrompt.days		Int	profile	Mapped	0	int:0	0	0
+starPrompt.lastDay		String	profile	Mapped	0	str:	0	0
+starPrompt.editingSeconds		Int	profile	Mapped	0	int:0	0	0
+starPrompt.shown		Int	profile	Mapped	0	int:0	0	0
+starPrompt.snoozedUntil		Int	profile	Mapped	0	int:0	0	0
+starPrompt.starred		Bool	profile	Mapped	0	bool:false	0	0
+audio.kanjiTimerMulti		Bool	profile	Mapped	0	bool:false	0	0
+audio.kanjiTimerFurigana		Bool	profile	Mapped	0	bool:false	0	0
+video.playbackPlayer		Int	profile	Mapped	0	int:0	0	0
+video.alignTolerance		Int	profile	Mapped	0	int:20	0	0
+recent.subtitlesOpened		StringList	profile	Mapped	0	list0:	0	0
+recent.projects		StringList	profile	Mapped	0	list0:	0	0
+recent.projectsOpened		StringList	profile	Mapped	0	list0:	0	0
+recent.timecodes		StringList	profile	Mapped	0	list0:	0	0
+updater.autoInstall		Bool	profile	Mapped	0	bool:true	0	0
+plugins.checkUpdates		Bool	profile	Mapped	0	bool:true	0	0
+plugins.autoUpdate		Bool	profile	Mapped	0	bool:true	0	0
+updater.skippedVersion		String	profile	Mapped	0	str:	0	0
+shiftTimes.presets		StringList	profile	Mapped	0	list0:	0	0
+shiftTimes.preset		String	profile	Mapped	0	str:	0	0
+postprocessor.presets		StringList	profile	Mapped	0	list0:	0	0
+postprocessor.preset		String	profile	Mapped	0	str:	0	0
+postprocessor.timingPreset		String	profile	Mapped	0	str:	0	0
+export.recipes		StringList	profile	Mapped	0	list0:	0	0
+postprocessor.whichLines		Int	profile	Mapped	0	int:0	0	0
+postprocessor.styles		String	profile	Mapped	0	str:	0	0
+qcNotes.hideDone		Bool	profile	Mapped	0	bool:false	0	0
+qcNotes.lastSection		String	profile	Mapped	0	str:General	0	0
+tracking.motionOptions		String	profile	Mapped	0	str:	0	0
+tracking.extendOptions		String	profile	Mapped	0	str:	0	0
+typesetting.layerOptions		String	profile	Mapped	0	str:	0	0
+lyrics.importOptions		String	profile	Mapped	0	str:	0	0
+textImport.options		String	profile	Mapped	0	str:	0	0
+tags.removeOptions		String	profile	Mapped	0	str:	0	0
+grid.splitEvery		String	profile	Mapped	0	str:	0	0
+automation.scriptResolutionFromVideo		Bool	profile	Mapped	0	bool:false	0	0
+automation.runLogTimes		Bool	profile	Mapped	0	bool:false	0	0
+automation.disabledAutoload		StringList	profile	Mapped	0	list0:	0	0
+grid.autoHideColumns		Bool	profile	Mapped	0	bool:true	0	0
+grid.columnWidths		StringList	profile	Mapped	0	list0:	0	0
+grid.foldGenerated		Bool	profile	Mapped	0	bool:false	0	0
+grid.markCurrentFrame		Bool	profile	Mapped	0	bool:true	0	0
+grid.cpsWarning		Int	profile	Mapped	0	int:15	0	0
+grid.cpsError		Int	profile	Mapped	0	int:30	0	0
+grid.lineLength		Int	profile	Mapped	0	int:43	0	0
+grid.maxLines		Int	profile	Mapped	0	int:2	0	0
+problems.reading		Bool	profile	Mapped	0	bool:true	0	0
+workspace.karaokeTurnedOn		StringList	workspace	Mapped	0	list0:	0	0
+editor.hideTags		Bool	profile	Mapped	0	bool:false	0	0
+video.fullscreenBar		Int	profile	Mapped	0	int:0	0	0
+video.fullscreenBarPosition		Int	profile	Mapped	0	int:0	0	0
+video.fullscreenHidePointer		Bool	profile	Mapped	0	bool:true	0	0
+video.fullscreenOverlays		Bool	profile	Mapped	0	bool:true	0	0
+video.fullscreenOpensIn		Int	profile	Mapped	0	int:0	0	0
+subtitles.layoutInFile		Bool	profile	Mapped	0	bool:true	0	0
+video.renderCost		Bool	profile	Mapped	0	bool:false	0	0
+video.zoomModel		Int	profile	Mapped	0	int:0	0	0
+video.scrollAction		Int	profile	Mapped	0	int:4	0	0
+video.ctrlScrollAction		Int	profile	Mapped	0	int:0	0	0
+video.shiftScrollAction		Int	profile	Mapped	0	int:2	0	0
+video.previewSubtitlesAt		Int	profile	Mapped	0	int:0	0	0
+automation.fillLastAnswers		Bool	profile	Mapped	0	bool:false	0	0
+automation.dialogAnswers		StringList	profile	Mapped	0	list0:	0	0
+automation.dialogPresets		StringList	profile	Mapped	0	list0:	0	0
+nodeEffects.exportFormat		String	profile	Mapped	0	str:karaOK	0	0
+grammar.language		Int	profile	Mapped	0	int:0	1	0
+trust.folders		StringList	profile	Mapped	0	list0:	0	0
+ai.mcp.server		Bool	profile	Mapped	0	bool:false	0	0
+ai.mcp.http		Bool	profile	Mapped	0	bool:false	0	0
+ai.mcp.skills		Bool	profile	Mapped	0	bool:false	0	0
+ai.mcp.servers		StringList	profile	Mapped	0	list0:	0	0
+ai.mcp.pluginServers		StringList	profile	Mapped	0	list0:	0	0
+ai.exclude		StringList	profile	Mapped	0	list0:	1	0
+ai.off		Bool	profile	Mapped	0	bool:true	0	0
+ai.autoUpdate		Bool	profile	Mapped	0	bool:true	0	0
+ai.promptCaching		Bool	profile	Mapped	0	bool:true	0	0
+ai.webSearch		Bool	profile	Mapped	0	bool:true	0	0
+ai.searchService		String	profile	Mapped	0	str:	0	0
+ai.agent.mode		String	profile	Mapped	0	str:auto	0	0
+ai.agent.threadCapCents		Int	profile	Mapped	0	int:200	0	0
+ai.agent.dailyCapCents		Int	profile	Mapped	0	int:1000	0	0
+ai.agent.costMeter		Bool	profile	Mapped	0	bool:true	0	0
+ai.agent.autoCompact		Bool	profile	Mapped	0	bool:true	0	0
+ai.agent.fullAccessWarned		Bool	profile	Mapped	0	bool:false	0	0
+ai.agent.models		StringList	profile	Mapped	0	list0:	0	0
+ai.models.recent		StringList	profile	Mapped	0	list0:	0	0
+ai.agents.custom		StringList	profile	Mapped	0	list0:	0	0
+ai.inline.actions		StringList	profile	Mapped	0	list0:	0	0
+ai.inline.translateTo		String	profile	Mapped	0	str:English	0	0
+translation.glossary		String	profile	Mapped	0	str:	1	0
+translation.translator		String	profile	Mapped	0	str:	1	1
+translation.reviewer		String	profile	Mapped	0	str:	1	1
+translation.sourceLanguage		String	profile	Mapped	0	str:	1	0
+translation.targetLanguage		String	profile	Mapped	0	str:	1	0
+ai.inline.contextLines		Int	profile	Mapped	0	int:2	0	0
+ai.inline.recentInstructions		StringList	profile	Mapped	0	list0:	0	0
+plugins.network		Bool	profile	Mapped	0	bool:true	0	0
+grammar.group.properNouns		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.initialisms		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.closedCompounds		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.phraseCorrections		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.capitalizationAndCase		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.punctuationAndSpacing		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.numbersAndUnits		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.pronounsAndPossession		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.compoundsAndHyphenation		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.spellingAndOrthography		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.styleAndRedundancy		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.grammarAndAgreement		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.wordChoiceAndUsage		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.regionalismsAndDialect		Bool	profile	Mapped	0	bool:true	1	0
+grammar.group.miscellaneous		Bool	profile	Mapped	0	bool:true	1	0
+export.choices		StringList	profile	Mapped	0	list0:	0	0
+export.format		String	profile	Mapped	0	str:	1	0
+video.handleSize		Int	profile	Mapped	0	int:100	0	0
+video.vectorClipSmoothing		Int	profile	Mapped	0	int:45	0	0
+video.drawingSmoothing		Int	profile	Mapped	0	int:45	0	0
+video.missingMatrix		Int	profile	Mapped	0	int:1	0	0
+video.matrixMismatch		Int	profile	Mapped	0	int:1	0	0
+video.missingLayoutRes		Int	profile	Mapped	0	int:1	0	0
+video.layoutResMismatch		Int	profile	Mapped	0	int:1	0	0
+video.untaggedMatrixWarning		Bool	profile	Mapped	0	bool:true	0	0
+video.hdrWarning		Bool	profile	Mapped	0	bool:true	0	0
+autosave.intervalSeconds		Int	profile	Mapped	0	int:20	0	0
+autosave.savedCopies		Int	profile	Mapped	0	int:3	0	0

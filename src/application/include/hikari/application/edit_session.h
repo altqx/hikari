@@ -8,6 +8,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <absl/container/flat_hash_set.h>
@@ -15,6 +16,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace hikari::rust::document {
+struct JumpOut;
+}
 
 namespace hikari::application {
 
@@ -89,14 +94,17 @@ public:
     static constexpr std::size_t kHistoryCapacity = 500;
 
     explicit EditSession(core::Document document, bool protectedReference = false);
+    ~EditSession();
+    EditSession(EditSession &&) noexcept;
+    EditSession &operator=(EditSession &&) noexcept;
 
-    const core::Document &document() const { return m_states[m_cursor].document; }
+    const core::Document &document() const;
     const Selection &selection() const { return m_selection; }
     std::uint64_t revision() const { return m_revision; }
     // Unique among the process's sessions: what scopes a cache keyed by
     // LineId, which is unique only within one Document.
     std::uint64_t serial() const { return m_serial; }
-    ContentId contentId() const { return m_states[m_cursor].content; }
+    ContentId contentId() const;
 
     // While a macro runs on this Document it is read-only: drafts, commands,
     // Undo and Redo are refused. Selection still moves.
@@ -161,7 +169,9 @@ public:
     bool canRedo() const;
     bool undo(); // a pending draft is committed first, so Redo can bring it back
     bool redo();
-    std::size_t historySize() const { return m_states.size(); }
+    std::size_t historySize() const;
+    // Oldest steps dropped to stay within the step count or the undo memory budget.
+    std::size_t droppedSteps() const;
 
     // Step 0 is the opened Document; each later step names its command and
     // the active Line it was recorded with.
@@ -177,8 +187,8 @@ public:
     };
     std::vector<HistoryStep> history() const;
     // The Document a kept history step holds (0 <= step < historySize()).
-    const core::Document &stepDocument(std::size_t step) const { return m_states[step].document; }
-    std::size_t historyCursor() const { return m_cursor; }
+    const core::Document &stepDocument(std::size_t step) const;
+    std::size_t historyCursor() const;
     // The step whose content is saved, while it is still in history.
     std::optional<std::size_t> savedStep() const;
     // Jumps to a step as a run of Undo or Redo would (the selection recorded
@@ -221,14 +231,8 @@ public:
     bool isNewDocument() const { return m_newDocument; }
 
 private:
-    struct State {
-        core::Document document;
-        ContentId content;
-        Selection selection;
-        std::string name;
-        std::size_t touchedLines = 0;
-        std::size_t touchedRow = 0;
-    };
+    struct History;
+    bool jumped(const hikari::rust::document::JumpOut &jump);
     struct Draft {
         core::LineId line;
         DraftChange change;
@@ -236,11 +240,9 @@ private:
     };
 
     void pushState(core::Document document, std::string name, std::optional<ContentId> amending = std::nullopt);
-    static void recordTouched(State &step, const core::Document &before);
     bool commit(bool leaving, std::string name = "Edit Line", std::optional<ContentId> amending = std::nullopt);
 
-    std::deque<State> m_states;
-    std::size_t m_cursor = 0;
+    std::unique_ptr<History> m_history;
     Selection m_selection;
     std::optional<Draft> m_draft;
     std::optional<ContentId> m_saved;
@@ -249,7 +251,6 @@ private:
     std::map<std::uint64_t, std::vector<std::uint64_t>> m_preparedVersions;
     std::uint64_t m_revision = 0;
     std::uint64_t m_serial = 0;
-    std::uint64_t m_nextContent = 1;
     bool m_protected = false;
     bool m_readOnly = false;
     bool m_newDocument = false;

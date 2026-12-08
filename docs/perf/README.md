@@ -25,11 +25,24 @@ The harness reports `calibrated: true` only for a fingerprint listed in `tests/p
 
 The binaries were copied from the shared build tree, with their hashes in `raw/*-run.json`. `hikari_core_perf` was built at 11:51 and `hikari_ui_perf` at 12:10. Their measured sources (`tests/perf`, `tests/support/perf`, ASS load, frame timeline, Grid model and paint) are identical at `c8db96c4`. A clean run needs the host idle, with no builds, no Winix VM and no other agents.
 
+## 2026-12-08 beta.7 baseline (sapphire)
+
+[Summary](observations/2026-12-08/summary.md). This is the beta.7 "before" for the PERF cards ([#1675](https://github.com/altqx/hikari/issues/1675)). It's one run, `beta7-sapphire`, taken in a quiet window with every pack's builds and tests held.
+
+- **Build:** main `a0950612e` (Qt 6.12.1 SDK, vcpkg tree `26c30d9d3`, GCC 16.2.1, Release). The perf harness adds two commits on top: the summary changes and `--quit-samples`. `hikarisub` is main's.
+- **Setup:** offscreen (`QT_QPA_PLATFORM=offscreen` under vx11), in a capped unit (4 GiB), with the governors at `performance` and no pinning.
+- **Contaminated:** every workload. The start gate passed at a 1-minute load average of 1.40, with no builds, VM or shader replay running. But the agents' own CPU kept the average at 1.7–2.5, and other processes peaked at 127–348 % of a core (opencode, claude, t3, Discord). The numbers are observations, not budget results.
+- **Startup is warm:** the host had been up for 22 hours, so the page cache was warm. `app.startup.cold` needs the page cache dropped (`--drop-caches`, root) and was not measured. Only `app.startup.warm` and `app.startup.new_user_folder` are here.
+- **`app.quit.unreachable_runtime`:** 0 of 3 starts hung. [#1758](https://github.com/altqx/hikari/pull/1758) fixed [#1717](https://github.com/altqx/hikari/issues/1717) before this build, while a 12-05 build hung in 20 of 20 starts ([evidence](https://github.com/altqx/hikari/issues/1717#issuecomment-7506840419)). The check stays as a regression guard; it is not a "before" number. Observation runs pass `--quit-samples 3`, because the check reports a count, not a distribution.
+- **Observation-only workloads:** `core.edit_session.history.*` and `app.memory_cycle.G_V` report only their readings (heap or resident MiB after N commits; growth and slope). The summary lists them under "One-shot readings", not as latency rows.
+- **Not run:** `perf.video` and `perf.keyframes`, which their pack measures in its own slice. The ruby (Windows) baseline gets its own lease.
+
 ## Rules the scripts apply
 
 - Repetitions follow the contract: five runs, at least 1,000 timed operations, 10 s warmup for W, and nearest-rank p95/p99/max per run, never pooled. The harness enforces the minimums.
 - Every run records the load average and the other processes' CPU. It is **contaminated** when the 1-minute load average exceeds 1.5 at its start, or other processes use more than a median 25 % or a peak 100 % of a core while it runs. A contaminated run is still kept, and is labelled as contaminated.
 - A workload that measures only part of an endpoint can make the endpoint **inconclusive**, or **fail** when the part alone exceeds the bound on a clean run. It never makes the endpoint pass.
+- Recorded files name no user, checkout or font folder. `tools/perf/portable-paths.sh` rewrites the source tree to `<worktree>`, the SDK root to `<sdk>`, a font folder under `~/.local/share/fonts` to `<folder>` and the home directory to `~`.
 - Large raw traces stay out of git. Today's raw files are a few hundred kilobytes.
 
 ## Workloads
@@ -41,7 +54,7 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 | `perf.subtitles` | `hikari_subtitle_perf` | `subtitles.heavy.*` |
 | `perf.spelling` | `hikari_spelling_perf` | dictionary load, start, first and cached passes |
 | `perf.shell` | `hikari_perf_shell` | the app's Application and Main.qml in one process, timed by existing signals (`LineGrid::painted`, `frameSwapped`): `app.open.{1k,10k,50k,200k}` (generated mixed scripts; open → Grid painted → frame swapped, 20 samples each), `app.editor.keystroke.50k` (one key into the edit box → the queued refresh → the next frame) and `app.live_edit.keystroke.20k` (karaoke with the `cfr.mkv` fixture; one character through `LineEditorController::textEdited`, as the edit box sends it, because the karaoke layout shows another editor), `app.memory_cycle.G_V` (5 priming + 30 cycles of open, video, 10 keys, commit, close, 5 s rest; PSS or private bytes per cycle, growth and the fitted slope of the last ten) |
-| `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`), `app.quit.unreachable_runtime` (Linux: an empty `XDG_RUNTIME_DIR`; its Failed column counts the starts that did not quit within 20 s, [#1717](https://github.com/altqx/hikari/issues/1717), and does not fail the test) |
+| `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`), `app.quit.unreachable_runtime` (Linux: an empty `XDG_RUNTIME_DIR`; its Failed column counts the starts that did not quit within 20 s, [#1717](https://github.com/altqx/hikari/issues/1717), and does not fail the test; `--quit-samples N` sets its count, 20 by default and 3 in `run-observations.sh`, because it reports a count, not a distribution) |
 
 `perf.app` starts the real `hikarisub` 20 times per workload, the contract's C/W rule, through `perf::runFresh` (`tests/support/perf/fresh_run.h`). Each start gets its own user and cache folders, and a private `XDG_RUNTIME_DIR` that links everything in the real one except HikariSub's single-instance files, so a running HikariSub never takes the launch while Wayland, PipeWire and the session bus stay reachable. It runs offscreen unless `QT_QPA_PLATFORM` says otherwise; run it inside `vx11` for xcb.
 
@@ -56,6 +69,7 @@ With `HIKARISUB_PERF_TRACE=<file>` set, the app appends one line per event, `<ev
 | `qguiapp_ready` | the `QGuiApplication` exists |
 | `window_complete` | the main window finished incubating |
 | `first_frame` | the main window's first `frameSwapped` |
+| `arrangement_settled` | the main window's saved layout is restored and its panels placed; since #1685 this comes before `first_frame` |
 | `memory.first_frame` | `rss=`, `peak=` and `private=` bytes right after it (Linux: `VmRSS`, `VmHWM`, PSS from `smaps_rollup`; Windows: working set, peak working set, private bytes) |
 
 `first_frame` is a frame callback, not a native presentation trace, so startup results stay observations even on a bound host.

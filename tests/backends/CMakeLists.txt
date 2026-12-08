@@ -54,6 +54,11 @@ hikari_add_gtest(hikari_backends_visual_perspective_render_tests SOURCES visual_
 target_compile_definitions(hikari_backends_visual_perspective_render_tests PRIVATE
     HIKARI_TEST_FONT="${HIKARI_QT_PREFIX}/../../Examples/Qt-${HIKARI_QT_VERSION}/quickcontrols/wearable/WearableStyle/fonts/TitilliumWeb-Regular.ttf")
 
+hikari_add_gtest(hikari_backends_helper_framing_tests SOURCES helper_framing_oracle_tests.cpp legacy_helper_framing.cpp
+    LIBRARIES hikari_helper_endpoint LABELS backends rust)
+target_compile_definitions(hikari_backends_helper_framing_tests PRIVATE
+    HIKARI_FRAMING_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-framing/goldens.txt")
+
 add_executable(hikari_test_helper test_helper.cpp)
 target_link_libraries(hikari_test_helper PRIVATE hikari_helper_endpoint)
 hikari_add_gtest(hikari_backends_helper_tests SOURCES helper_host_tests.cpp
@@ -293,6 +298,11 @@ add_test(NAME media-helper-manifest-control COMMAND "${CMAKE_COMMAND}"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/manifest-control.json"
     -P "${PROJECT_SOURCE_DIR}/cmake/manifest/HelperManifest.cmake")
 set_tests_properties(media-helper-manifest-control PROPERTIES LABELS packaging TIMEOUT 120 WILL_FAIL TRUE)
+add_test(NAME manifest-windows-imports COMMAND "${CMAKE_COMMAND}"
+    "-DCLASSIFIER=${PROJECT_SOURCE_DIR}/cmake/manifest/WindowsImports.cmake"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/windows-imports"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/windows_imports.cmake")
+set_tests_properties(manifest-windows-imports PROPERTIES LABELS packaging TIMEOUT 60)
 
 hikari_add_gtest(hikari_backends_line_audition_tests SOURCES line_audition_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends PROPERTIES RUN_SERIAL TRUE)

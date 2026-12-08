@@ -206,6 +206,7 @@ ApplicationWindow {
     ExplorerModel {
         id: explorerModel
         folder: root.projectRoot
+        active: explorerPanel.bodyItem !== null
         excludes: {
             root.projectRevision
             return root.app.explorerExcludes(root.shellWindow)
@@ -357,7 +358,7 @@ ApplicationWindow {
             }
         }
         root.stopIdleTasks()
-        searchTool.save()
+        searchPanel.bodyItem?.save()
         root.app.endSession()
     }
     Connections {
@@ -380,7 +381,7 @@ ApplicationWindow {
             closeReview.review(rows)
         }
         function onFindReplaceDestroyed() {
-            searchTool.destroyTool()
+            searchPanel.bodyItem?.destroyTool()
             searchDock.close()
         }
     }
@@ -402,6 +403,8 @@ ApplicationWindow {
     }
 
     function defaultLayout() {
+        for (const panel of root.panels)
+            panel.holdBody = true
         dockingArea.addDockWidget(gridDock, KDDW.KDDockWidgets.Location_OnBottom)
         dockingArea.addDockWidget(videoDock, KDDW.KDDockWidgets.Location_OnTop, gridDock, Qt.size(640, 520))
         dockingArea.addDockWidget(editorDock, KDDW.KDDockWidgets.Location_OnRight, videoDock,
@@ -422,6 +425,8 @@ ApplicationWindow {
         root.addExplorer()
         if (root.projectRoot.length === 0)
             explorerDock.close()
+        for (const panel of root.panels)
+            panel.holdBody = false
     }
 
     function nodeEffectsLayout() {
@@ -475,7 +480,7 @@ ApplicationWindow {
         if (!root.inSideBar(stylesDock)) {
             dockingArea.addDockWidget(stylesDock, KDDW.KDDockWidgets.Location_OnRight, videoDock,
                                       Qt.size(Math.round(area * 0.24), 0))
-            const tools = stylesTool.toolbar
+            const tools = stylesPanel.ensureBody().toolbar
             const short = Math.ceil(tools.implicitWidth + 12 - tools.width)
             if (tools.visible && short > 0)
                 Docking.resizeInLayout(root.engineName("Styles"), short, 0, 0, 0)
@@ -527,7 +532,7 @@ ApplicationWindow {
     function showHistory() {
         root.addHistory(true)
         root.showPanel(historyDock)
-        historyTool.focusCurrentStep()
+        historyPanel.ensureBody().focusCurrentStep()
     }
     function karaokeLayout() {
         dockingArea.addDockWidget(audioDock, KDDW.KDDockWidgets.Location_OnTop, gridDock,
@@ -639,10 +644,10 @@ ApplicationWindow {
             dockingArea.addDockWidget(dock, KDDW.KDDockWidgets.Location_OnBottom, null, Qt.size(0, dock === spellDock ? 200 : 180))
     }
     function openSpellChecker() {
-        const checking = spellTool.checking
+        const checking = spellPanel.bodyItem?.checking ?? false
         root.showPanel(spellDock)
         if (checking)
-            spellTool.start()
+            spellPanel.ensureBody().start()
     }
 
     function addStyles() {
@@ -841,6 +846,8 @@ ApplicationWindow {
                 if (!root.sideBarHomes[name])
                     root.sideBarHomes[name] = panel.parent
                 panel.parent = name === leftShown ? leftSideBar.slot : name === rightShown ? rightSideBar.slot : sideBarStash
+                if (name === leftShown || name === rightShown)
+                    panel.ensureBody()
                 if (dock.isOpen)
                     dock.close()
             } else if (root.sideBarHomes[name]) {
@@ -1009,7 +1016,7 @@ ApplicationWindow {
         if (root.videoFullscreen.active)
             root.videoFullscreen.leave()
         root.showPanel(automationDock)
-        automationTool.showRun(runId)
+        automationPanel.ensureBody().showRun(runId)
     }
 
     readonly property var builtIns: [
@@ -1318,18 +1325,18 @@ ApplicationWindow {
     onFoldTurnedOnChanged: root.keepKaraokeTurnedOn()
 
     function openFind(withReplace) {
-        if (root.panelShown(searchDock) && searchPanel.activeFocus && (!withReplace || searchTool.replaceShown)) {
+        if (root.panelShown(searchDock) && searchPanel.activeFocus && (!withReplace || (searchPanel.bodyItem?.replaceShown ?? false))) {
             root.hidePanel(searchDock)
             root.focusPanel(editorPanel, Qt.OtherFocusReason)
             return
         }
-        searchTool.open(withReplace)
+        searchPanel.ensureBody().open(withReplace)
         root.showPanel(searchDock)
-        searchTool.focusFind()
+        searchPanel.bodyItem.focusFind()
     }
 
     function applyShift(tool) {
-        const panel = tool === "postprocessor" ? postprocessorTool : shiftTimesPanel
+        const panel = (tool === "postprocessor" ? postprocessorPanel : timingPanel).ensureBody()
         panel.message = root.app.applyShift(tool)
         panel.refresh()
     }
@@ -1355,16 +1362,16 @@ ApplicationWindow {
             GLOBAL_EXTEND_PREVIOUS_TO_START: () => app.extendNeighbour(false),
             GLOBAL_EXTEND_NEXT_TO_END: () => app.extendNeighbour(true),
             GLOBAL_TIMING_ASSISTANT: () => {
-                postprocessorTool.assistant = true
+                postprocessorPanel.ensureBody().assistant = true
                 root.showPanel(postprocessorDock)
-                postprocessorTool.focusAssistant()
+                postprocessorPanel.bodyItem.focusAssistant()
                 return true
             },
             GLOBAL_TIMING_ASSISTANT_ACCEPT: () => app.acceptTimingSuggestion(root.shellWindow, -1, -1),
         }
         if (!helpers[symbol]())
             root.notices.post("info", qsTr("No line changed"), "")
-        postprocessorTool.schedule()
+        postprocessorPanel.bodyItem?.schedule()
     }
 
     function focusedDock() {
@@ -1426,13 +1433,13 @@ ApplicationWindow {
         return dock !== originalDock || root.editor.translationMode
     }
     function stepQcNote(forward) {
-        if (!qcNotesTool.step(forward) && !root.panelShown(qcNotesDock))
+        if (!qcNotesPanel.ensureBody().step(forward) && !root.panelShown(qcNotesDock))
             root.notices.post("info", qsTranslate("HikariSub.QcNotes", "QC notes"), qsTranslate("HikariSub.QcNotes", "No more notes"))
     }
     function quickFix() {
-        const inList = qcNotesTool.activeFocus
+        const inList = qcNotesPanel.bodyItem?.activeFocus ?? false
         const field = root.editedField()
-        const choices = inList ? qcNotesTool.quickFixChoices() : root.problems.editorFixesAt(field.role, field.cursorPosition)
+        const choices = inList ? qcNotesPanel.bodyItem.quickFixChoices() : root.problems.editorFixesAt(field.role, field.cursorPosition)
         if (choices.length === 0) {
             root.notices.post("info", qsTranslate("HikariSub.QcNotes", "Quick fix"),
                               inList ? qsTranslate("HikariSub.QcNotes", "The chosen row has no quick fixes.")
@@ -1444,7 +1451,7 @@ ApplicationWindow {
             return
         }
         quickFixMenu.choices = choices
-        const at = inList ? qcNotesTool.chosenItem() : field
+        const at = inList ? qcNotesPanel.bodyItem.chosenItem() : field
         if (inList && at)
             quickFixMenu.popup(at, 0, at.height)
         else
@@ -1479,7 +1486,7 @@ ApplicationWindow {
             return
         }
         root.showPanel(qcNotesDock)
-        qcNotesTool.startAdding(ms)
+        qcNotesPanel.ensureBody().startAdding(ms)
     }
     function showPanel(dock) { root.revealPanel(dock, true) }
     function revealPanel(dock, focus) {
@@ -1492,15 +1499,15 @@ ApplicationWindow {
         root.analytics.panelOpened(root.panelName(dock))
         if (root.inSideBar(dock)) {
             root.showInSideBar(dock, focus)
-            if (dock === spellDock && !spellTool.checking)
-                spellTool.start()
+            if (dock === spellDock && !spellPanel.ensureBody().checking)
+                spellPanel.bodyItem.start()
             return
         }
         root.openAtFirstPlace(dock)
         root.workspaceLayout.keepFloatingPanelsOnScreen()
         dock.raise()
-        if (dock === spellDock && !spellTool.checking)
-            spellTool.start()
+        if (dock === spellDock && !spellPanel.ensureBody().checking)
+            spellPanel.bodyItem.start()
         if (focus)
             root.focusPanel(panels[dockList.indexOf(dock)], Qt.OtherFocusReason)
     }
@@ -1593,12 +1600,12 @@ ApplicationWindow {
                       iconRole: "hotkeys", run: () => root.openSettings("hotkeys", 7) }]
         if (dock === spellDock)
             return [{ name: "spellIgnoreComments", text: qsTranslate("HikariSub.Spelling", "Ignore comments"), checkable: true,
-                      checked: () => spellTool.ignoreComments, run: () => spellTool.setIgnoreComments(!spellTool.ignoreComments) },
+                      checked: () => spellPanel.ensureBody().ignoreComments, run: () => spellPanel.bodyItem.setIgnoreComments(!spellPanel.bodyItem.ignoreComments) },
                     { name: "spellIgnoreUpper", text: qsTranslate("HikariSub.Spelling", "Ignore words in capitals"), checkable: true,
-                      checked: () => spellTool.ignoreUpperCase,
-                      run: () => spellTool.setIgnoreUpperCase(!spellTool.ignoreUpperCase) },
+                      checked: () => spellPanel.ensureBody().ignoreUpperCase,
+                      run: () => spellPanel.bodyItem.setIgnoreUpperCase(!spellPanel.bodyItem.ignoreUpperCase) },
                     { name: "spellAddedWords", text: qsTranslate("HikariSub.Spelling", "Words added to dictionary…"),
-                      iconRole: "dictionary", run: () => spellTool.openAddedWords() }]
+                      iconRole: "dictionary", run: () => spellPanel.ensureBody().openAddedWords() }]
         if (dock === gridDock)
             return [{ name: "ignoreFilteringInActions", text: qsTranslate("HikariSub.Grid", "Ignore filtering in some actions"),
                       command: "GRID_FILTER_IGNORE_IN_ACTIONS", checkable: true,
@@ -1614,31 +1621,31 @@ ApplicationWindow {
                       run: () => root.templateEditor.apply(true) }]
         if (dock === qcNotesDock)
             return [{ name: "qcNotesImport", text: qsTranslate("HikariSub.QcNotes", "Import notes file…"), iconRole: "import",
-                      enabled: () => root.qcNotes.editable, run: () => qcNotesTool.openImport() },
+                      enabled: () => root.qcNotes.editable, run: () => qcNotesPanel.ensureBody().openImport() },
                     { name: "qcNotesImportClipboard", text: qsTranslate("HikariSub.QcNotes", "Import notes from the clipboard…"),
                       iconRole: "edit-paste", enabled: () => root.qcNotes.editable && root.qcNotes.clipboardHasNotes,
-                      run: () => qcNotesTool.importClipboard() },
+                      run: () => qcNotesPanel.ensureBody().importClipboard() },
                     { name: "qcNotesExport", text: qsTranslate("HikariSub.QcNotes", "Export notes…"), iconRole: "export",
-                      enabled: () => root.qcNotes.total > 0, run: () => qcNotesTool.openExport() },
+                      enabled: () => root.qcNotes.total > 0, run: () => qcNotesPanel.ensureBody().openExport() },
                     { name: "qcNotesMarkAllNotDone", text: qsTranslate("HikariSub.QcNotes", "Mark all as not done"), iconRole: "qc-done-reset",
                       enabled: () => root.qcNotes.editable && root.qcNotes.sections.some(s => s.open < s.count),
                       run: () => root.qcNotes.markAllNotDone() }]
         if (dock === explorerDock)
             return [{ name: "explorerNewFile", text: qsTranslate("HikariSub.Explorer", "New subtitle file"),
-                      iconRole: "new-subtitle-file", enabled: () => explorerTool.hasProject,
-                      run: () => explorerTool.startNewFile(explorerModel.folderAt(explorerModel.currentRow)) },
+                      iconRole: "new-subtitle-file", enabled: () => explorerPanel.bodyItem?.hasProject ?? false,
+                      run: () => explorerPanel.ensureBody().startNewFile(explorerModel.folderAt(explorerModel.currentRow)) },
                     { name: "explorerRefresh", text: qsTranslate("HikariSub.Explorer", "Refresh"), iconRole: "refresh",
-                      enabled: () => explorerTool.hasProject, run: () => explorerModel.refresh() },
+                      enabled: () => explorerPanel.bodyItem?.hasProject ?? false, run: () => explorerModel.refresh() },
                     { name: "explorerGroupByName", text: qsTranslate("HikariSub.Explorer", "Group by name"), checkable: true,
-                      enabled: () => explorerTool.hasProject, checked: () => explorerModel.groupByName,
+                      enabled: () => explorerPanel.bodyItem?.hasProject ?? false, checked: () => explorerModel.groupByName,
                       run: () => explorerModel.groupByName = !explorerModel.groupByName },
                     { name: "explorerAllFiles", text: qsTranslate("HikariSub.Explorer", "Show all files"), checkable: true,
-                      enabled: () => explorerTool.hasProject, checked: () => explorerModel.allFiles,
+                      enabled: () => explorerPanel.bodyItem?.hasProject ?? false, checked: () => explorerModel.allFiles,
                       run: () => explorerModel.allFiles = !explorerModel.allFiles }]
         if (dock === nodeGraphDock)
             return [{ name: "nodeGraphMinimap", text: qsTranslate("HikariSub.NodeEffects", "Minimap"), checkable: true,
-                      enabled: () => root.nodeEffects.hasGraph, checked: () => nodeGraphTool.minimapShown,
-                      run: () => nodeGraphTool.minimapShown = !nodeGraphTool.minimapShown }]
+                      enabled: () => root.nodeEffects.hasGraph, checked: () => nodeGraphPanel.ensureBody().minimapShown,
+                      run: () => nodeGraphPanel.bodyItem.minimapShown = !nodeGraphPanel.bodyItem.minimapShown }]
         if (root.isPluginDock(dock))
             return root.pluginPanelItems(dock)
         return []
@@ -1650,7 +1657,7 @@ ApplicationWindow {
                       run: () => root.automation.runs.clear() }]
         if (dock === qcNotesDock)
             return [{ name: "qcNotesDeleteAll", text: qsTranslate("HikariSub.QcNotes", "Delete all notes…"), iconRole: "delete",
-                      enabled: () => root.qcNotes.editable && root.qcNotes.total > 0, run: () => qcNotesTool.deleteAll() }]
+                      enabled: () => root.qcNotes.editable && root.qcNotes.total > 0, run: () => qcNotesPanel.ensureBody().deleteAll() }]
         return []
     }
     function pluginPanelItems(dock) {
@@ -1706,7 +1713,8 @@ ApplicationWindow {
         id: panelOptionsMenu
         objectName: "panelOptionsMenu"
         property var dock: null
-        readonly property var ownItems: dock ? root.panelOwnItems(dock) : []
+        property var toolbarItems: []
+        readonly property var ownItems: dock ? toolbarItems.concat(root.panelOwnItems(dock)) : []
         readonly property var ownMenus: dock ? root.panelOwnMenus(dock) : []
         readonly property var ownTail: dock ? root.panelOwnTail(dock) : []
         readonly property bool closable: dock !== null
@@ -1732,6 +1740,13 @@ ApplicationWindow {
             for (let i = count - 1; i >= 0; --i)
                 if (hostedMenus.includes(menuAt(i)))
                     takeMenu(i)
+            const listed = root.panelOwnItems(target).map(item => item.name)
+            toolbarItems = Docking.hiddenToolbarButtons(target.uniqueName)
+                .filter(({button}) => !listed.includes(button.objectName))
+                .map(({button, choice}, index) => ({
+                    name: "toolbar_" + (button.objectName || index), text: button.text, iconRole: button.iconRole ?? "",
+                    checkable: button.checkable || choice, checked: () => button.checked, enabled: () => button.enabled,
+                    run: () => button.click() }))
             dock = target
             if (target === gridDock)
                 hostedMenus.forEach((menu, i) => insertMenu(i, menu))
@@ -4744,7 +4759,7 @@ ApplicationWindow {
                     onTriggered: macro => {
                         if (root.hotkeys.shiftClicked(true)) {
                             root.showPanel(automationDock)
-                            automationTool.record(root.automationHotkeys.legacyNameFor(macro.path, macro.ordinal))
+                            automationPanel.ensureBody().record(root.automationHotkeys.legacyNameFor(macro.path, macro.ordinal))
                         } else {
                             root.automationManager.run(macro.path, macro.ordinal)
                         }
@@ -5591,8 +5606,9 @@ ApplicationWindow {
         Repeater {
             objectName: field.objectName + "CurrentMisspell"
             model: {
-                const state = spellTool.current
-                if (!field.spelled || !spellTool.checking || spellTool.grammarMode || state.found !== true
+                const spell = spellPanel.bodyItem
+                const state = spell?.current ?? {}
+                if (!field.spelled || !spell?.checking || spell.grammarMode || state.found !== true
                         || state.line !== root.shell.activeLineNumber || (state.from ?? -1) < 0 || state.to > field.length || state.to <= state.from)
                     return []
                 field.text
@@ -6122,7 +6138,24 @@ ApplicationWindow {
         default property alias content: body.data
         readonly property real bodyHeight: body.height
         property string dockName
-        property size minimumBodySize: Qt.size(0, 0)
+        property QtObject dock: null
+        property Component body: null
+        readonly property alias bodyItem: built.item
+        property size minimumBodyHint: Qt.size(0, 0)
+        property size minimumBodySize: bodyItem && bodyItem.minimumBodySize !== undefined ? bodyItem.minimumBodySize : minimumBodyHint
+        function ensureBody() {
+            if (body)
+                built.active = true
+            return bodyItem
+        }
+        property bool holdBody: false
+        readonly property bool opened: dock !== null && dock.isOpen
+        function buildIfOpen() {
+            if (opened)
+                ensureBody()
+        }
+        onOpenedChanged: if (!holdBody) buildIfOpen()
+        onHoldBodyChanged: if (!holdBody) buildIfOpen()
         property Item keyTarget: null
         readonly property size minimumSize: Qt.size(Math.ceil(minimumBodySize.width) + 2 * body.anchors.margins,
                                                     Math.ceil(minimumBodySize.height) + 2 * body.anchors.margins)
@@ -6131,7 +6164,10 @@ ApplicationWindow {
                 Docking.setMinimumSize(dockName, minimumSize)
         }
         onMinimumSizeChanged: reportMinimumSize()
-        Component.onCompleted: Qt.callLater(reportMinimumSize)
+        Component.onCompleted: {
+            buildIfOpen()
+            Qt.callLater(reportMinimumSize)
+        }
         activeFocusOnTab: false
         clip: true
         Accessible.role: Accessible.Pane
@@ -6147,6 +6183,13 @@ ApplicationWindow {
             anchors {
                 fill: parent
                 margins: 4
+            }
+            Loader {
+                id: built
+                anchors.fill: parent
+                active: false
+                focus: panel.body !== null
+                sourceComponent: panel.body
             }
         }
     }
@@ -9110,19 +9153,23 @@ ApplicationWindow {
                 anchors.fill: parent
                 objectName: "referencePanel"
                 dockName: root.engineName("Reference")
-                keyTarget: referenceTray.grid
-                minimumBodySize: Qt.size(240, referenceTray.grid.rowHeight * 3)
+                dock: referenceDock
+                keyTarget: bodyItem?.grid ?? null
+                minimumBodySize: Qt.size(240, (bodyItem?.grid.rowHeight ?? 0) * 3)
                 visible: shell.hasReference
                 title: qsTranslate("HikariSub.Reference", "Reference (protected, read-only): %1").arg(shell.referenceTitle)
-                ReferenceTray {
-                    id: referenceTray
-                    anchors.fill: parent
-                    focus: true
-                    app: root.app
-                    shell: root.shell
-                    hotkeys: root.hotkeys
-                    shellRoot: root
-                    editingGrid: grid
+                body: Component {
+                    ReferenceTray {
+                        id: referenceTray
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("Reference"), true, toolbar)
+                        anchors.fill: parent
+                        focus: true
+                        app: root.app
+                        shell: root.shell
+                        hotkeys: root.hotkeys
+                        shellRoot: root
+                        editingGrid: root.editingGrid
+                    }
                 }
             }
         }
@@ -9137,23 +9184,25 @@ ApplicationWindow {
                 id: timingPanel
                 objectName: "timingPanel"
                 dockName: root.engineName("Timing")
-                minimumBodySize: shiftTimesPanel.minimumBodySize
+                dock: timingDock
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.TimeShift", "Shift times")
-                ShiftTimesPanel {
-                    id: shiftTimesPanel
-                    objectName: "shiftTimesPanel"
-                    anchors.fill: parent
-                    focus: true
-                    shiftTimes: root.shiftTimes
-                    app: root.app
-                    shellWindow: root.shellWindow
-                    messages: root.messages
-                    hasVideo: root.video.hasVideo
-                    audioHasMark: root.audio.hasMark
-                    onApply: root.applyShift("shift")
-                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
-                    onOpenVideo: openVideoAction.trigger()
+                body: Component {
+                    ShiftTimesPanel {
+                        id: shiftTimesPanel
+                        objectName: "shiftTimesPanel"
+                        anchors.fill: parent
+                        focus: true
+                        shiftTimes: root.shiftTimes
+                        app: root.app
+                        shellWindow: root.shellWindow
+                        messages: root.messages
+                        hasVideo: root.video.hasVideo
+                        audioHasMark: root.audio.hasMark
+                        onApply: root.applyShift("shift")
+                        onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                        onOpenVideo: openVideoAction.trigger()
+                    }
                 }
             }
         }
@@ -9168,34 +9217,36 @@ ApplicationWindow {
                 id: postprocessorPanel
                 objectName: "postprocessorPanel"
                 dockName: root.engineName("Postprocessor")
-                minimumBodySize: postprocessorTool.minimumBodySize
+                dock: postprocessorDock
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.TimeShift", "Timing postprocessor")
-                TimingPostprocessorPanel {
-                    id: postprocessorTool
-                    anchors.fill: parent
-                    focus: true
-                    shiftTimes: root.shiftTimes
-                    app: root.app
-                    shellWindow: root.shellWindow
-                    messages: root.messages
-                    onApply: root.applyShift("postprocessor")
-                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
-                    onOpenVideo: openVideoAction.trigger()
-                    onOpenKeyframes: openKeyframesAction.trigger()
+                body: Component {
+                    TimingPostprocessorPanel {
+                        id: postprocessorTool
+                        anchors.fill: parent
+                        focus: true
+                        shiftTimes: root.shiftTimes
+                        app: root.app
+                        shellWindow: root.shellWindow
+                        messages: root.messages
+                        onApply: root.applyShift("postprocessor")
+                        onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                        onOpenVideo: openVideoAction.trigger()
+                        onOpenKeyframes: openKeyframesAction.trigger()
+                    }
                 }
                 Connections {
                     target: root.editor
-                    function onChanged() { shiftTimesPanel.schedule(); postprocessorTool.schedule() }
+                    function onChanged() { timingPanel.bodyItem?.schedule(); postprocessorPanel.bodyItem?.schedule() }
                 }
                 Connections {
                     target: root.video
-                    function onChanged() { shiftTimesPanel.schedule(); postprocessorTool.schedule() }
-                    function onTextsChanged() { shiftTimesPanel.schedule(); postprocessorTool.schedule() }
+                    function onChanged() { timingPanel.bodyItem?.schedule(); postprocessorPanel.bodyItem?.schedule() }
+                    function onTextsChanged() { timingPanel.bodyItem?.schedule(); postprocessorPanel.bodyItem?.schedule() }
                 }
                 Connections {
                     target: root.audio
-                    function onMarkChanged() { shiftTimesPanel.schedule(); postprocessorTool.schedule() }
+                    function onMarkChanged() { timingPanel.bodyItem?.schedule(); postprocessorPanel.bodyItem?.schedule() }
                 }
             }
         }
@@ -9211,22 +9262,24 @@ ApplicationWindow {
                 id: historyPanel
                 objectName: "historyPanel"
                 dockName: root.engineName("History")
-                minimumBodySize: historyTool.minimumBodySize
+                dock: historyDock
                 anchors.fill: parent
                 title: qsTr("History")
-                HistoryPanel {
-                    id: historyTool
-                    objectName: "historyTool"
-                    anchors.fill: parent
-                    focus: true
-                    editor: root.editor
-                    review: root.review
-                    documentName: root.shell.editingTitle
-                    target: {
-                        const tab = root.app.tabs[root.app.currentTab]
-                        return tab ? tab.id : null
+                body: Component {
+                    HistoryPanel {
+                        id: historyTool
+                        objectName: "historyTool"
+                        anchors.fill: parent
+                        focus: true
+                        editor: root.editor
+                        review: root.review
+                        documentName: root.shell.editingTitle
+                        target: {
+                            const tab = root.app.tabs[root.app.currentTab]
+                            return tab ? tab.id : null
+                        }
+                        onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
                     }
-                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
                 }
             }
         }
@@ -9240,18 +9293,20 @@ ApplicationWindow {
                 id: qcNotesPanel
                 objectName: "qcNotesPanel"
                 dockName: root.engineName("QcNotes")
+                dock: qcNotesDock
                 onActiveFocusChanged: root.app.presenceActivity(root.shellWindow, "reviewing", activeFocus)
-                minimumBodySize: qcNotesTool.minimumBodySize
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.QcNotes", "Problems")
-                QcNotesPanel {
-                    id: qcNotesTool
-                    anchors.fill: parent
-                    focus: true
-                    qcNotes: root.qcNotes
-                    problems: root.problems
-                    messages: root.messages
-                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                body: Component {
+                    QcNotesPanel {
+                        id: qcNotesTool
+                        anchors.fill: parent
+                        focus: true
+                        qcNotes: root.qcNotes
+                        problems: root.problems
+                        messages: root.messages
+                        onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                    }
                 }
             }
         }
@@ -9266,15 +9321,14 @@ ApplicationWindow {
                 id: reviewPanel
                 objectName: "reviewPanel"
                 dockName: root.engineName("Review")
+                dock: reviewDock
                 minimumBodySize: Qt.size(240, 160)
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Review", "Review")
-                Loader {
-                    id: reviewLoader
-                    anchors.fill: parent
-                    active: root.review.on
-                    focus: true
-                    sourceComponent: ReviewPanel {
+                body: root.review.on ? reviewBody : null
+                Component {
+                    id: reviewBody
+                    ReviewPanel {
                         review: root.review
                         targetTitle: root.shell.hasEditingTarget ? root.shell.editingTitle : ""
                         onGoToTab: document => {
@@ -9312,15 +9366,11 @@ ApplicationWindow {
                 id: agentPanel
                 objectName: "agentPanel"
                 dockName: root.engineName("Agent")
-                minimumBodySize: Qt.size(300, Math.max(240, agentLoader.item?.minimumHeight ?? 0))
+                dock: agentDock
+                minimumBodySize: Qt.size(300, Math.max(240, bodyItem?.minimumHeight ?? 0))
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Agent", "Agent")
-                Loader {
-                    id: agentLoader
-                    anchors.fill: parent
-                    focus: true
-                    sourceComponent: root.agent.on ? agentPanelOn : agentPanelOff
-                }
+                body: root.agent.on ? agentPanelOn : agentPanelOff
                 Component {
                     id: agentPanelOff
                     AgentPanelOff {
@@ -9350,22 +9400,25 @@ ApplicationWindow {
             uniqueName: root.engineName("Search")
             affinities: root.dockAffinities
             title: qsTranslate("HikariSub.Search", "Find")
-            onIsOpenChanged: if (!isOpen) searchTool.save()
+            onIsOpenChanged: if (!isOpen) searchPanel.bodyItem?.save()
             Panel {
                 id: searchPanel
                 objectName: "searchPanel"
                 dockName: root.engineName("Search")
-                minimumBodySize: searchTool.minimumSize
+                dock: searchDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Search", "Find")
-                onActiveFocusChanged: if (activeFocus) searchTool.activated()
-                SearchTool {
-                    id: searchTool
-                    anchors.fill: parent
-                    app: root.app
-                    shellWindow: root.shellWindow
-                    editor: root.editor
-                    onEscaped: root.focusPanel(editorPanel, Qt.OtherFocusReason)
+                onActiveFocusChanged: if (activeFocus) bodyItem?.activated()
+                body: Component {
+                    SearchTool {
+                        id: searchTool
+                        anchors.fill: parent
+                        app: root.app
+                        shellWindow: root.shellWindow
+                        editor: root.editor
+                        onEscaped: root.focusPanel(editorPanel, Qt.OtherFocusReason)
+                    }
                 }
             }
         }
@@ -9380,30 +9433,33 @@ ApplicationWindow {
                 id: automationPanel
                 objectName: "automationPanel"
                 dockName: root.engineName("Automation")
-                minimumBodySize: automationTool.minimumSize
+                dock: automationDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Automation", "Automation")
-                AutomationManager {
-                    id: automationTool
-                    objectName: "automationTool"
-                    anchors.fill: parent
-                    controller: root.automationManager
-                    automation: root.automation
-                    shellWindow: root.shellWindow
-                    lockedScripts: {
-                        root.projectRevision
-                        root.automationManager.scripts
-                        return root.automation.lockedScripts(root.shellWindow)
+                body: Component {
+                    AutomationManager {
+                        id: automationTool
+                        objectName: "automationTool"
+                        anchors.fill: parent
+                        controller: root.automationManager
+                        automation: root.automation
+                        shellWindow: root.shellWindow
+                        lockedScripts: {
+                            root.projectRevision
+                            root.automationManager.scripts
+                            return root.automation.lockedScripts(root.shellWindow)
+                        }
+                        onTrustRequested: root.app.trustProject(root.shellWindow)
+                        macroHotkeys: root.automationHotkeys
+                        hotkeys: root.hotkeys
+                        loadAction: loadScriptAction
+                        refreshAction: reloadAutoloadAction
+                        documentName: root.shell.editingTitle
+                        documentTab: root.app.currentTab
+                        settings: root.app.settings
+                        notices: root.notices
                     }
-                    onTrustRequested: root.app.trustProject(root.shellWindow)
-                    macroHotkeys: root.automationHotkeys
-                    hotkeys: root.hotkeys
-                    loadAction: loadScriptAction
-                    refreshAction: reloadAutoloadAction
-                    documentName: root.shell.editingTitle
-                    documentTab: root.app.currentTab
-                    settings: root.app.settings
-                    notices: root.notices
                 }
             }
         }
@@ -9414,25 +9470,29 @@ ApplicationWindow {
             uniqueName: root.engineName("Spellchecker")
             affinities: root.dockAffinities
             title: qsTranslate("HikariSub.Spelling", "Spellchecker")
-            onIsOpenChanged: if (!isOpen) spellTool.stop()
+            onIsOpenChanged: if (!isOpen) spellPanel.bodyItem?.stop()
             Panel {
                 id: spellPanel
                 objectName: "spellPanel"
                 dockName: root.engineName("Spellchecker")
-                minimumBodySize: spellTool.minimumSize
+                dock: spellDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Spelling", "Spellchecker")
-                readonly property string guideId: spellTool.grammarMode ? "Spellchecker.grammar" : ""
-                SpellCheckerPanel {
-                    id: spellTool
-                    objectName: "spellCheckerPanel"
-                    anchors.fill: parent
-                    focus: true
-                    app: root.app
-                    shellWindow: root.shellWindow
-                    notices: root.notices
-                    onSettingsRequested: root.openSettings("spelling")
-                    onSettingRequested: setting => root.openSettingLink(setting, false)
+                readonly property string guideId: bodyItem?.grammarMode ? "Spellchecker.grammar" : ""
+                body: Component {
+                    SpellCheckerPanel {
+                        id: spellTool
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("Spellchecker"), true, toolbar)
+                        objectName: "spellCheckerPanel"
+                        anchors.fill: parent
+                        focus: true
+                        app: root.app
+                        shellWindow: root.shellWindow
+                        notices: root.notices
+                        onSettingsRequested: root.openSettings("spelling")
+                        onSettingRequested: setting => root.openSettingLink(setting, false)
+                    }
                 }
             }
         }
@@ -9447,22 +9507,26 @@ ApplicationWindow {
                 id: stylesPanel
                 objectName: "stylesPanel"
                 dockName: root.engineName("Styles")
+                dock: stylesDock
                 minimumBodySize: Qt.size(180, 120)
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Styles", "Styles")
                 accessibleName: qsTranslate("HikariSub.Styles", "Styles")
-                StylesPanel {
-                    id: stylesTool
-                    objectName: "stylesTool"
-                    anchors.fill: parent
-                    styles: root.styleManager
-                    shellWindow: root.shellWindow
-                    activeNumber: root.shell.activeLineNumber
-                    editor: root.editor
-                    app: root.app
-                    managerLoader: styleManagerWindowLoader
-                    catalogs: root.fontCatalogs
-                    live: root.panelShown(stylesDock)
+                body: Component {
+                    StylesPanel {
+                        id: stylesTool
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("Styles"), true, toolbar)
+                        objectName: "stylesTool"
+                        anchors.fill: parent
+                        styles: root.styleManager
+                        shellWindow: root.shellWindow
+                        activeNumber: root.shell.activeLineNumber
+                        editor: root.editor
+                        app: root.app
+                        managerLoader: styleManagerWindowLoader
+                        catalogs: root.fontCatalogs
+                        live: root.panelShown(stylesDock)
+                    }
                 }
             }
         }
@@ -9482,19 +9546,23 @@ ApplicationWindow {
                 id: templatePanel
                 objectName: "templatePanel"
                 dockName: root.engineName("Template")
-                minimumBodySize: templateTool.minimumSize
+                dock: templateDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.TemplateEditor", "Template editor")
-                TemplateEditor {
-                    id: templateTool
-                    objectName: "templateTool"
-                    anchors.fill: parent
-                    controller: root.templateEditor
-                    video: root.video
-                    automation: root.automation
-                    onShowLineRequested: id => root.shell.activateLine(id)
-                    onDetailsRequested: runId => root.openAutomationRun(runId)
-                    onTrustGuideRequested: root.nodeEffects.openTrustGuide()
+                body: Component {
+                    TemplateEditor {
+                        id: templateTool
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("Template"), false, toolbar)
+                        objectName: "templateTool"
+                        anchors.fill: parent
+                        controller: root.templateEditor
+                        video: root.video
+                        automation: root.automation
+                        onShowLineRequested: id => root.shell.activateLine(id)
+                        onDetailsRequested: runId => root.openAutomationRun(runId)
+                        onTrustGuideRequested: root.nodeEffects.openTrustGuide()
+                    }
                 }
             }
         }
@@ -9514,18 +9582,22 @@ ApplicationWindow {
                 id: nodeGraphPanel
                 objectName: "nodeGraphPanelHost"
                 dockName: root.engineName("NodeGraph")
-                minimumBodySize: nodeGraphTool.minimumSize
+                dock: nodeGraphDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: root.nodeEffects.hasGraph ? qsTranslate("HikariSub.NodeEffects", "Graph: %1").arg(root.nodeEffects.name)
                                                  : qsTranslate("HikariSub.NodeEffects", "Graph")
                 accessibleName: qsTranslate("HikariSub.NodeEffects", "Graph")
-                keyTarget: nodeGraphTool.keyTarget
-                NodeGraphCanvas {
-                    id: nodeGraphTool
-                    anchors.fill: parent
-                    controller: root.nodeEffects
-                    onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
-                    hotkeys: root.hotkeys
+                keyTarget: bodyItem?.keyTarget ?? null
+                body: Component {
+                    NodeGraphCanvas {
+                        id: nodeGraphTool
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("NodeGraph"), true, toolbar)
+                        anchors.fill: parent
+                        controller: root.nodeEffects
+                        onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
+                        hotkeys: root.hotkeys
+                    }
                 }
             }
         }
@@ -9540,15 +9612,18 @@ ApplicationWindow {
                 id: nodeInspectorPanel
                 objectName: "nodeInspectorPanel"
                 dockName: root.engineName("NodeInspector")
-                minimumBodySize: nodeInspectorTool.minimumSize
+                dock: nodeInspectorDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.NodeEffects", "Node")
-                NodeInspector {
-                    id: nodeInspectorTool
-                    anchors.fill: parent
-                    controller: root.nodeEffects
-                    colourPicker: root.colourPicker
-                    onGoToNode: node => nodeGraphTool.centreOn(node)
+                body: Component {
+                    NodeInspector {
+                        id: nodeInspectorTool
+                        anchors.fill: parent
+                        controller: root.nodeEffects
+                        colourPicker: root.colourPicker
+                        onGoToNode: node => nodeGraphPanel.ensureBody().centreOn(node)
+                    }
                 }
             }
         }
@@ -9563,14 +9638,18 @@ ApplicationWindow {
                 id: nodeSourcesPanel
                 objectName: "nodeSourcesPanel"
                 dockName: root.engineName("NodeSources")
-                minimumBodySize: nodeSourcesTool.minimumSize
+                dock: nodeSourcesDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.NodeEffects", "Source lines")
-                NodeSourceLines {
-                    id: nodeSourcesTool
-                    anchors.fill: parent
-                    controller: root.nodeEffects
-                    video: root.video
+                body: Component {
+                    NodeSourceLines {
+                        id: nodeSourcesTool
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("NodeSources"), true, toolbar)
+                        anchors.fill: parent
+                        controller: root.nodeEffects
+                        video: root.video
+                    }
                 }
             }
         }
@@ -9585,25 +9664,28 @@ ApplicationWindow {
                 id: explorerPanel
                 objectName: "explorerPanel"
                 dockName: root.engineName("Explorer")
-                minimumBodySize: explorerTool.minimumBodySize
+                dock: explorerDock
                 anchors.fill: parent
                 title: qsTranslate("HikariSub.Explorer", "Explorer")
-                ExplorerPanel {
-                    id: explorerTool
-                    anchors.fill: parent
-                    focus: true
-                    model: explorerModel
-                    messages: root.messages
-                    onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
-                    onOpenSubtitles: (path, newTab) => root.openFromExplorer(path, newTab)
-                    onOpenMedia: (path, kind) => root.openMediaFromExplorer(path, kind)
-                    onOpenProjectSettings: {
-                        root.openSettings()
-                        root.settingsWindow().projectTab = true
+                body: Component {
+                    ExplorerPanel {
+                        id: explorerTool
+                        Component.onCompleted: Docking.setPanelHeader(root.engineName("Explorer"), true, toolbar)
+                        anchors.fill: parent
+                        focus: true
+                        model: explorerModel
+                        messages: root.messages
+                        onEscaped: root.focusPanel(gridPanel, Qt.OtherFocusReason)
+                        onOpenSubtitles: (path, newTab) => root.openFromExplorer(path, newTab)
+                        onOpenMedia: (path, kind) => root.openMediaFromExplorer(path, kind)
+                        onOpenProjectSettings: {
+                            root.openSettings()
+                            root.settingsWindow().projectTab = true
+                        }
+                        onOpenFolder: projectFolderDialog.show()
+                        onShowInFolder: path => root.app.showInFolder(path)
+                        onCopyPath: path => root.app.copyText(path)
                     }
-                    onOpenFolder: projectFolderDialog.show()
-                    onShowInFolder: path => root.app.showInFolder(path)
-                    onCopyPath: path => root.app.copyText(path)
                 }
             }
         }
@@ -9618,36 +9700,33 @@ ApplicationWindow {
                 id: logPanel
                 objectName: "logPanel"
                 dockName: root.engineName("Log")
-                minimumBodySize: logView.minimumSize
+                dock: logDock
+                minimumBodySize: bodyItem?.minimumSize ?? minimumBodyHint
                 anchors.fill: parent
                 title: qsTr("Log")
-                LogPanel {
-                    id: logView
-                    objectName: "logView"
-                    anchors.fill: parent
-                    log: root.log
+                body: Component {
+                    LogPanel {
+                        id: logView
+                        objectName: "logView"
+                        anchors.fill: parent
+                        log: root.log
+                    }
                 }
             }
         }
 
         Component.onCompleted: {
             Docking.setPanelHeader(root.engineName("Grid"), true, gridHeaderTools)
-            Docking.setPanelHeader(root.engineName("Reference"), true, referenceTray.toolbar)
             Docking.setPanelHeader(root.engineName("Search"), true, null)
             Docking.setPanelHeader(root.engineName("Log"), true, null)
-            Docking.setPanelHeader(root.engineName("Spellchecker"), true, spellTool.toolbar)
             Docking.setPanelHeader(root.engineName("Original"), true, originalTools)
-            Docking.setPanelHeader(root.engineName("Styles"), true, stylesTool.toolbar)
-            Docking.setPanelHeader(root.engineName("Template"), false, templateTool.toolbar)
-            Docking.setPanelHeader(root.engineName("NodeGraph"), true, nodeGraphTool.toolbar)
-            Docking.setPanelHeader(root.engineName("NodeSources"), true, nodeSourcesTool.toolbar)
             Docking.setPanelHeader(root.engineName("NodeInspector"), true, null)
-            Docking.setPanelHeader(root.engineName("Explorer"), true, explorerTool.toolbar)
             Docking.setPanelHeader(root.engineName("Video"), true, videoHeaderTools)
             root.defaultLayout()
         }
     }
     property bool building: false
+    onBuildingChanged: if (!building) settleArrangement()
     property bool arrangementSettled: false
     function settleArrangement() {
         if (root.arrangementSettled)
@@ -9666,18 +9745,14 @@ ApplicationWindow {
         Docking.guardClose(root, root.admitClose)
         Docking.followLayoutMinimum(dockingArea.uniqueName)
         root.loadSideBars()
+        root.workspaceLayout.markArranged()
+        root.afterFirstFrame(() => root.workspaceLayout.fitFloatingWindows())
     }
     onFrameSwapped: settleArrangement()
     Timer { // a hidden window swaps no frames
         interval: 1000
         running: !root.arrangementSettled && !root.building
         onTriggered: root.settleArrangement()
-    }
-    Timer {
-        interval: 5000
-        running: true
-        repeat: true
-        onTriggered: root.workspaceLayout.save()
     }
 
     header: ColumnLayout {
@@ -9966,7 +10041,7 @@ ApplicationWindow {
             onManageLibrary: root.lazy(nodeLibraryDialogLoader).show()
             onProblemChosen: node => {
                 root.nodeEffects.selection = [node]
-                nodeGraphTool.centreOn(node)
+                nodeGraphPanel.ensureBody().centreOn(node)
                 root.focusPanel(nodeGraphPanel, Qt.OtherFocusReason)
             }
         }
@@ -10105,6 +10180,7 @@ ApplicationWindow {
         }
     }
     readonly property alias notices: notices
+    readonly property alias editingGrid: grid
     Connections {
         target: root.starPrompt
         function onDue() {
@@ -12141,8 +12217,8 @@ ApplicationWindow {
     function undoAllAiChanges() {
         if (root.review.editedSince(0, -1) > 0) {
             root.showPanel(reviewDock)
-            if (reviewLoader.item)
-                reviewLoader.item.confirming = { change: 0, item: -1 }
+            if (reviewPanel.bodyItem)
+                reviewPanel.bodyItem.confirming = { change: 0, item: -1 }
             return
         }
         root.review.undo(0, -1, false)
@@ -12379,6 +12455,12 @@ ApplicationWindow {
         }
         return built
     }
+    function buildPanelBodies() {
+        const unbuilt = root.panels.filter(panel => panel.body && !panel.bodyItem)
+        for (const panel of unbuilt)
+            panel.ensureBody()
+        return unbuilt.length > 0
+    }
     function buildMenus() {
         const built = root.buildAppMenus()
         return ShellMenus.buildAll(root) || built
@@ -12561,7 +12643,7 @@ ApplicationWindow {
         if (symbol.startsWith("GRID_"))
             return root.runGridHotkey(symbol)
         if (symbol.startsWith("NODE_GRAPH_"))
-            return nodeGraphTool.runHotkey(symbol)
+            return root.nodeEffects.hasGraph && nodeGraphPanel.ensureBody().runHotkey(symbol)
         const menuSelected1 = ["GLOBAL_OPEN_SUBS", "GLOBAL_OPEN_VIDEO", "GLOBAL_OPEN_KEYFRAMES", "GLOBAL_OPEN_DUMMY_VIDEO",
                                "GLOBAL_OPEN_TIMECODES", "GLOBAL_SAVE_TIMECODES", "GLOBAL_SAVE_KEYFRAMES",
                                "GLOBAL_OPEN_AUTO_SAVE", "GLOBAL_DELETE_TEMPORARY_FILES",

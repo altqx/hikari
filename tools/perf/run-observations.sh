@@ -112,10 +112,11 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     echo "kernel: $(uname -r)"
     echo "governors: $(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c | tr -s ' ' | paste -sd ',')"
     echo "power profile: $(powerprofilesctl get 2>/dev/null || echo unknown)"
+    echo "qpa platform: ${QT_QPA_PLATFORM:-offscreen}"
     echo "build dir: $BUILD_DIR"
 } >"$OUT/environment.txt"
 
-APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app/$LABEL")
+APP_ARGS=(--app "$APP_BIN" --work "$ROOT/out/perf-app/$LABEL" --quit-samples 3)
 ((DROP_CACHES)) && APP_ARGS+=(--drop-caches)
 run_workload perf.core "$PERF/hikari_core_perf"
 run_workload perf.ui "$PERF/hikari_ui_perf" QT_QPA_PLATFORM=offscreen
@@ -147,4 +148,6 @@ if ((DIAGNOSTICS)); then
 fi
 
 echo "ended: $(date --iso-8601=seconds)" >>"$OUT/environment.txt"
+source "$ROOT/tools/perf/portable-paths.sh"
+portable_paths "$ROOT" "$(sed -n 's/^HIKARI_SDK_DIR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)" "$OUT/environment.txt" "$OUT"/raw/*
 echo "raw results in $OUT"

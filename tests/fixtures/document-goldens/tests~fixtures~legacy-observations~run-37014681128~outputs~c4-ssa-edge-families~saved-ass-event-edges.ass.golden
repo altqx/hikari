@@ -1,0 +1,198 @@
+== load 6804
+document format=ass encoding=utf8-bom source-bytes=1628
+section kind=script-info header="[Script Info]" header-span=3+13+2
+  opaque span=18+56+2
+  property key="ScriptType" value="v4.00+" span=76+18+2 edited=0 inserted=0
+  property key="YCbCr Matrix" value="TV.601" span=96+20+2 edited=0 inserted=0
+  property key="PlayResX" value="1280" span=118+14+2 edited=0 inserted=0
+  property key="PlayResY" value="720" span=134+13+2 edited=0 inserted=0
+  property key="Active Line" value="12" span=149+15+2 edited=0 inserted=0
+  opaque span=166+0+2
+section kind=styles header="[V4+ Styles]" header-span=168+12+2
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding "] span=182+238+2
+  style name="Default" fields=[" Default","Arial","24","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","2","0","2","10","10","10","1"] span=422+106+2 inserted=0 edited=0
+  opaque span=530+1+2
+section kind=events header="[Events]" header-span=533+8+2
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=543+79+2
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:10.00" end-us=10000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="in script info" span=624+64+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:00.00" end-us=0 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Dialog: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,dialog prefix" span=690+111+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:02.00" end-us=2000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="commentary prefix" span=803+66+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:00.00" end-us=0 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0" span=871+96+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="Ann" bookmark=1 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="bookmark" span=969+71+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="[hidden]Bob" bookmark=1 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="hidden then bookmark" span=1042+91+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="AB" bookmark=1 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="repeated bookmark" span=1135+79+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="Group" bookmark=0 visibility=visible group=description outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="group description" span=1216+90+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=opened outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="opened group" span=1308+75+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="Cat" bookmark=0 visibility=visible-block group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="visible block" span=1385+75+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="X[hidden]" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="marker not first" span=1462+75+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  opaque span=1539+16+2
+  line id=12 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=hidden group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="hidden line" span=1557+69+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 1627
+﻿[Script Info]
+; Script generated by Golden
+; https://example.invalid
+ScriptType: v4.00+
+YCbCr Matrix: TV.601
+PlayResX: 1280
+PlayResY: 720
+Active Line: 12
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding 
+Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+ 
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,in script info
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,Dialog: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,dialog prefix
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,commentary prefix
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark]Ann,0,0,0,,bookmark
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark][hidden]Bob,0,0,0,,hidden then bookmark
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark]AB,0,0,0,,repeated bookmark
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[tree_description]Group,0,0,0,,group description
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[tree_opened],0,0,0,,opened group
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[visible]Cat,0,0,0,,visible block
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,X[hidden],0,0,0,,marker not first
+; events comment
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,[hidden],0,0,0,,hidden line
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 0
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 7755
+document format=ass encoding=utf8-bom source-bytes=1628
+section kind=script-info header="[Script Info]" header-span=3+13+2
+  opaque span=18+56+2
+  property key="ScriptType" value="v4.00+" span=76+18+2 edited=0 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=166+0+2
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=168+12+2
+  format fields=[" Name"," Fontname"," Fontsize"," PrimaryColour"," SecondaryColour"," OutlineColour"," BackColour"," Bold"," Italic"," Underline"," StrikeOut"," ScaleX"," ScaleY"," Spacing"," Angle"," BorderStyle"," Outline"," Shadow"," Alignment"," MarginL"," MarginR"," MarginV"," Encoding "] span=182+238+2
+  style name=" Default" fields=[" Default","Arial","77","&H00FFFFFF","&H000000FF","&H00000000","&H00000000","0","0","0","0","100","100","0","0","1","2","0","2","10","10","10","1"] span=422+106+2 inserted=0 edited=1
+  opaque span=530+1+2
+section kind=events header="[Events]" header-span=533+8+2
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=543+79+2
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:10.00" end-us=10000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}" span=624+64+2 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=hidden group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="hidden line" span=1557+69+2 edited=0 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before{\x5cb1}" span=1557+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="X[hidden]" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="marker not first" span=1462+75+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="Cat" bookmark=0 visibility=visible-block group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="visible block" span=1385+75+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=opened outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="opened group" span=1308+75+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=15 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=1385+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="AB" bookmark=1 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="repeated bookmark{\x5cb1}" span=1135+79+2 edited=1 inserted=0 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="[hidden]Bob" bookmark=1 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="hidden then bookmark" span=1042+91+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="Ann" bookmark=1 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="bookmark" span=969+71+2 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:00.00" start-us=61230000 end="0:00:00.00" end-us=0 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="Dialog: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,dialog prefix" span=690+111+2 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=690+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:00.00" start-us=0 end="0:00:00.00" end-us=0 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0{\x5cb1}" span=871+96+2 edited=1 inserted=0 translation="" unconfirmed=0 change=8 generated-from=0 extradata-ids=[] extra=[]
+  opaque span=1539+16+2
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 2034
+﻿[Script Info]
+;Script generated by HikariSub v0.0.1-rc.1  HEAD 20d647c
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding 
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+ 
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,[hidden],0,0,0,,hidden line
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before{\b1}
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,X[hidden],0,0,0,,marker not first
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[visible]Cat,0,0,0,,visible block
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[tree_opened],0,0,0,,opened group
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark]AB,0,0,0,,repeated bookmark{\b1}
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark][hidden]Bob,0,0,0,,hidden then bookmark
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark]Ann,0,0,0,,bookmark
+Comment: 3,0:01:01.23,0:00:00.00,Golden,Gate kept,12,0,0,Banner;10,Dialog: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,dialog prefix
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0{\b1}
+; events comment
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 1702
+﻿[Script Info]
+;Script generated by HikariSub v0.0.1-rc.1  HEAD 20d647c
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding 
+Style:  Default,Arial,77,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+ 
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,[hidden],0,0,0,,hidden line
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before{\b1}
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,X[hidden],0,0,0,,marker not first
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[visible]Cat,0,0,0,,visible block
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[tree_opened],0,0,0,,opened group
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark]AB,0,0,0,,repeated bookmark{\b1}
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark][hidden]Bob,0,0,0,,hidden then bookmark
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,[bookmark]Ann,0,0,0,,bookmark
+Comment: 3,0:01:01.23,0:00:00.00,Golden,Gate kept,12,0,0,Banner;10,Dialog: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,dialog prefix
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0{\b1}
+; events comment
+
