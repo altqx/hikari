@@ -2183,7 +2183,6 @@ DialogWindow {
                         SettingsRow {
                             host: dialog
                             setting: "audio.cacheFilesLimit"
-                            note: qsTr("0 keeps them all.")
                             SettingNumber {
                                 setting: "audio.cacheFilesLimit"; from: 0; to: 10000; unit: qsTr("files"); name: qsTr("Cache files kept")
                                 tip: qsTr("0–10000. At 0, audio cache files are never removed.")

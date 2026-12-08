@@ -1,0 +1,22 @@
+# hikari_sort_windows_imports(<dlls> <system dir> <os var> <runtime var> <problems var>)
+# Sorts an executable's direct DLL imports, as dumpbin /dependents names them, into operating-system libraries, the
+# Visual C++ Redistributable, and problems: any other import. Names keep their case.
+function(hikari_sort_windows_imports dlls system_dir os_out runtime_out problems_out)
+    set(os "")
+    set(runtime "")
+    set(problems "")
+    foreach(dll IN LISTS dlls)
+        string(TOLOWER "${dll}" lower)
+        if(lower MATCHES "^(msvcp|vcruntime|concrt|vccorlib)[0-9_]*\\.dll$")
+            list(APPEND runtime "${dll}")
+        # API sets (api-ms-win-*, ext-ms-win-*) are names Windows resolves through its API set schema, not files.
+        elseif(lower MATCHES "^(api|ext)-ms-win-" OR EXISTS "${system_dir}/${dll}")
+            list(APPEND os "${dll}")
+        else()
+            list(APPEND problems "dynamic dependency ${dll} is not an operating-system library")
+        endif()
+    endforeach()
+    set(${os_out} "${os}" PARENT_SCOPE)
+    set(${runtime_out} "${runtime}" PARENT_SCOPE)
+    set(${problems_out} "${problems}" PARENT_SCOPE)
+endfunction()

@@ -366,6 +366,7 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
     Output out;
     out.epoch = input.epoch;
     out.startUs = input.startUs;
+    out.still = input.still;
     out.frame = input.make ? input.make(*m_pool) : nullptr;
     auto ahead = std::exchange(m_state->ahead, {});
     const auto unused = [this, &ahead](bool taken) {
@@ -400,6 +401,18 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
         return out;
     }
     const OverlaySize size = overlaySizeFor(out.frame->width, out.frame->height, screen);
+    const auto draw = [&](std::int64_t us) {
+        if (auto overlay = renderOverlay(m_renderer, core::DocumentTime(us), size)) {
+            out.overlayBounds = overlayBounds(*overlay);
+            out.overlay = std::make_shared<const OverlayFrame>(std::move(*overlay));
+        }
+    };
+    if (input.still) {
+        unused(false);
+        if (input.subtitleUs)
+            draw(*input.subtitleUs);
+        return out;
+    }
     for (auto &made : ahead)
         if (made.serial == serial && millisecond(made.at.timeUs) == millisecond(input.startUs) && made.at.size == size) {
             out.overlay = std::move(made.overlay);
@@ -410,10 +423,7 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
             return out;
         }
     unused(false);
-    if (auto overlay = renderOverlay(m_renderer, core::DocumentTime(subtitleUs(timeMap, input.startUs)), size)) {
-        out.overlayBounds = overlayBounds(*overlay);
-        out.overlay = std::make_shared<const OverlayFrame>(std::move(*overlay));
-    }
+    draw(subtitleUs(timeMap, input.startUs));
     return out;
 }
 
@@ -456,7 +466,8 @@ void PlaybackPipeline::run()
             continue;
         }
         bool withheld = false;
-        const std::optional<std::int64_t> next = state->pace.next(input->epoch, input->startUs, input->endUs, withheld);
+        const std::optional<std::int64_t> next =
+            input->still ? std::nullopt : state->pace.next(input->epoch, input->startUs, input->endUs, withheld);
         Output out = process(std::move(*input));
         const bool shown = out.frame != nullptr;
         const int width = shown ? out.frame->width : 0, height = shown ? out.frame->height : 0;

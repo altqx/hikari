@@ -1,4 +1,5 @@
 #include "hikari/app/application.h"
+#include "freed_memory.h"
 
 #include "hikari/app/session_json.h"
 #include "hikari/application/grid_clipboard.h"
@@ -249,6 +250,7 @@ void Application::closeDocument(application::DocumentId document)
     forgetTab(document);
     refreshViews();
     saveLastSession();
+    ui::freed_memory::returnSoon();
 }
 
 void Application::forgetTab(application::DocumentId document)

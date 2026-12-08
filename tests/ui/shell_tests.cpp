@@ -21,6 +21,7 @@
 #include "hikari/application/resample.h"
 #include "hikari/application/script_resolution.h"
 #include "hikari/application/kanji_timer.h"
+#include "hikari/application/karaoke_tap.h"
 #include "hikari/core/tag_transfer.h"
 #include "hikari/core/tag_cleanup.h"
 #include "hikari/application/options_dialog.h"
@@ -26186,7 +26187,7 @@ private slots:
 #endif
     }
 
-    void setDefaultKeepsWhatLegacyWindowsHold()
+    void resetAllKeepsRecentFilesAndResetsTheTagButtonsAndGridFilterShown()
     {
         QTemporaryDir own;
         app::Application::Options options;
@@ -26215,16 +26216,16 @@ private slots:
         QVERIFY(!settings.contains("recent.keyframes"));
         QVERIFY(!a.selectLinesSettings().value(QStringLiteral("matchCase")).toBool());
         QCOMPARE(a.colourPicker().recent().first().toMap().value(QStringLiteral("r")).toInt(), 0);
-        QCOMPARE(a.tagButtons().count(), 2);
-        QCOMPARE(a.tagButtons().buttons().first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Bold"));
+        QCOMPARE(a.tagButtons().count(), 0);
+        QVERIFY(a.tagButtons().buttons().isEmpty());
         QVERIFY(a.tagButtons().pressed(0).isEmpty());
         QCOMPARE(a.tagButtons().storedCount(), 0);
         a.tagButtons().setCount(3);
         QCOMPARE(settings.integer("editor.tagButtons"), 3);
-        QCOMPARE(a.tagButtons().buttons().first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Bold"));
+        QCOMPARE(a.tagButtons().buttons().first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("T1"));
         QCOMPARE(a.tagButtons().buttons().last().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("T3"));
         QVERIFY(!settings.contains("editor.tagButton1"));
-        QVERIFY(a.gridFilter().ignoreInActions());
+        QVERIFY(!a.gridFilter().ignoreInActions());
         QVERIFY(!a.gridFilter().inverted());
         QVERIFY(!settings.contains("grid.ignoreFiltering"));
         a.gridFilter().setInverted(true);
@@ -28602,7 +28603,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(settingsButton("settingsClose"), "click"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(!settings.boolean("grid.ignoreFiltering"));
-        QVERIFY(filter.ignoreInActions());
+        QVERIFY(!filter.ignoreInActions());
         QCOMPARE(h.accelOf(QStringLiteral("GRID_FILTER_IGNORE_IN_ACTIONS"), 1), QStringLiteral("Ctrl-Shift-Y"));
         item<QQuickItem>("editingGrid")->forceActiveFocus();
         press(Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
@@ -31522,17 +31523,30 @@ private slots:
         QVERIFY(audio.playing());
         QVERIFY(!visualItem("audioTapResume")->isVisible());
         QCOMPARE(syllableState(0), int(ui::AudioController::TapSyllableTapped));
-        QTest::qWait(400);
-        const int before = audio.tapSongNow();
+        const std::int64_t rate = audio.box().audio()->sampleRate();
+        const auto playsFromMs = [&] { return range().start * 1000 / rate; };
+        const auto lineId = [&](int i) { return targetSession()->document().lines()[i]->id.value; };
+        const auto prerollFromMs = [&](int i) {
+            const auto startMs = targetSession()->document().lines()[i]->start.value.microseconds() / 1000;
+            return std::max<std::int64_t>(0, startMs - application::KaraokeTap::kPrerollMs);
+        };
         item("editingGrid")->forceActiveFocus();
-        application->selectLine(targetSession()->document().lines()[0]->id.value);
+        application->selectLine(lineId(0));
         QTRY_VERIFY(item("audioDisplay")->hasActiveFocus());
         QCOMPARE(audio.tapLine(), 1);
         QCOMPARE(audio.tapState(), int(ui::AudioController::TapTapping));
         QCOMPARE(syllableState(0), int(ui::AudioController::TapSyllableNext));
         QVERIFY(audio.playing());
-        QVERIFY2(audio.tapSongNow() + 200 < before, qPrintable(QStringLiteral("%1 %2").arg(audio.tapSongNow()).arg(before)));
-        application->selectLine(targetSession()->document().lines()[1]->id.value);
+        QCOMPARE(playsFromMs(), prerollFromMs(0));
+        application->selectLine(lineId(1));
+        QCOMPARE(audio.tapLine(), 2);
+        QCOMPARE(syllableState(0), int(ui::AudioController::TapSyllableNext));
+        QCOMPARE(playsFromMs(), 1500);
+        application->selectLine(lineId(0));
+        QCOMPARE(audio.tapLine(), 1);
+        QVERIFY(audio.playing());
+        QCOMPARE(playsFromMs(), prerollFromMs(0));
+        application->selectLine(lineId(1));
         QCOMPARE(audio.tapLine(), 2);
         key(Qt::Key_Space, true);
         QTest::qWait(100);

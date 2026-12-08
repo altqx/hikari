@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <numeric>
 #include <random>
+#include <thread>
 
 using namespace hikari;
 using namespace hikari::application;
@@ -150,6 +151,19 @@ TEST_F(Fixture, ConstantRateFramesAreExact)
     expectExactFrames(48);
 }
 
+TEST_F(Fixture, FramesOver64MiBArriveWholeAndTheHelperKeepsWorking)
+{
+    const auto t = open("8k");
+    ASSERT_TRUE(t);
+    ASSERT_EQ(t->width, 7680);
+    ASSERT_EQ(t->height, 4320);
+    expectExactFrames(3);
+    const auto f = frame(1);
+    ASSERT_TRUE(f);
+    EXPECT_EQ(f->stride, 7680 * 4);
+    EXPECT_EQ(f->bgra.size(), std::size_t{7680} * 4 * 4320);
+}
+
 struct WebmSample {
     const char *file;
     std::vector<int> keyframes;
@@ -233,6 +247,28 @@ TEST_F(Fixture, LongGopSeeksAreExact)
     for (int i : {299, 0, 150, 1, 298, 75, 200, 2})
         EXPECT_EQ(barcode(*frame(i)), i) << i;
 }
+
+TEST(DecodeThreads, SeeksDecodeOnOneThreadAndBatchesOnUpToTwo)
+{
+    const backends::FfmsIndexedSource::DecodeThreads threads;
+    EXPECT_EQ(threads.seek, 1);
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    EXPECT_EQ(threads.batch, std::clamp(cores / 2, 1, 2)) << cores << " cores";
+}
+
+struct ThreadedDecoders : Fixture, ::testing::WithParamInterface<const char *> {};
+
+TEST_P(ThreadedDecoders, KeepFramesAndBatchesExact)
+{
+    source.setDecodeThreads({4, 4});
+    const auto t = open(GetParam());
+    ASSERT_TRUE(t);
+    const int count = static_cast<int>(t->pts.size());
+    expectExactFrames(count);
+    expectShrunkLikeFrames(0, count - 1, 1, 24, false);
+}
+
+INSTANTIATE_TEST_SUITE_P(Fixtures, ThreadedDecoders, ::testing::Values("cfr", "vfr", "bframes", "longgop"));
 
 TEST_F(Fixture, EndOfStreamAndNotOpen)
 {

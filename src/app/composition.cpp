@@ -1,5 +1,6 @@
 #include "hikari/app/composition.h"
 #include "docking.h"
+#include "freed_memory.h"
 #include "theme.h"
 #include "workspace_layout.h"
 
@@ -460,6 +461,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                                 [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
                                     if (windowShown)
                                         windowShown();
+                                    ui::freed_memory::logArenas();
                                     keepStartupLook(&application, look);
                                     application.automation().autoload();
                                 });
@@ -511,6 +513,8 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
 
 int run(int argc, char **argv, StartupMode mode, const std::function<void()> &windowShown)
 {
+    if (!qEnvironmentVariableIsSet("MALLOC_ARENA_MAX"))
+        ui::freed_memory::capArenas(2);
     application::setInstalledVersion(HIKARI_VERSION);
     QLoggingCategory::setFilterRules(QStringLiteral("hikari.*.debug=false\nqt.multimedia.ffmpeg.info=false"));
     qtMessageHandler = qInstallMessageHandler(dropOpenTypeFallbackNotes);

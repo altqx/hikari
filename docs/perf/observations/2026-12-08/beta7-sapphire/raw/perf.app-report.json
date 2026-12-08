@@ -1,0 +1,12 @@
+{
+ "host": {"cpu": "AMD Ryzen 5 5600 6-Core Processor", "logicalCores": 12, "os": "Linux 7.3.6-11-omarchy", "compiler": "gcc 16.2.1 20260810", "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"},
+ "calibrated": false,
+ "note": "uncalibrated host: observations only, not budget passes",
+ "benchmarks": [
+ ],
+ "fresh": [
+  {"name": "app.startup.warm", "process": "fresh", "failures": 0, "spans": [{"from": "spawn", "to": "first_frame", "ms": {"samples": 20, "p50": 786.242, "p95": 848.842, "max": 886.859}}, {"from": "process_start", "to": "first_frame", "ms": {"samples": 20, "p50": 765.412, "p95": 828.011, "max": 866.039}}, {"from": "qguiapp_ready", "to": "window_complete", "ms": {"samples": 20, "p50": 716.5, "p95": 769.738, "max": 817.515}}, {"from": "window_complete", "to": "first_frame", "ms": {"samples": 20, "p50": 44.1347, "p95": 49.0206, "max": 56.9113}}], "memoryEvent": "first_frame", "residentMiB": {"samples": 20, "p50": 240.184, "p95": 240.359, "max": 240.461}, "peakResidentMiB": {"samples": 20, "p50": 240.184, "p95": 240.359, "max": 240.461}, "privateMiB": {"samples": 20, "p50": 219.381, "p95": 219.594, "max": 219.622}},
+  {"name": "app.startup.new_user_folder", "process": "fresh", "failures": 0, "spans": [{"from": "spawn", "to": "first_frame", "ms": {"samples": 20, "p50": 835.434, "p95": 1137.83, "max": 1196.01}}, {"from": "process_start", "to": "first_frame", "ms": {"samples": 20, "p50": 814.907, "p95": 1113.55, "max": 1175.26}}, {"from": "qguiapp_ready", "to": "window_complete", "ms": {"samples": 20, "p50": 769.397, "p95": 1068.57, "max": 1130.55}}, {"from": "window_complete", "to": "first_frame", "ms": {"samples": 20, "p50": 43.8649, "p95": 47.3331, "max": 48.3298}}], "memoryEvent": "first_frame", "residentMiB": {"samples": 20, "p50": 240.508, "p95": 240.727, "max": 240.828}, "peakResidentMiB": {"samples": 20, "p50": 240.508, "p95": 240.727, "max": 240.828}, "privateMiB": {"samples": 20, "p50": 219.697, "p95": 219.896, "max": 219.918}},
+  {"name": "app.quit.unreachable_runtime", "process": "fresh", "failures": 0, "spans": [{"from": "spawn", "to": "first_frame", "ms": {"samples": 3, "p50": 877.75, "p95": 1080.01, "max": 1080.01}}], "memoryEvent": "", "residentMiB": {"samples": 0, "p50": 0, "p95": 0, "max": 0}, "peakResidentMiB": {"samples": 0, "p50": 0, "p95": 0, "max": 0}, "privateMiB": {"samples": 0, "p50": 0, "p95": 0, "max": 0}}
+ ]
+}

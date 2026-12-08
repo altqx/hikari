@@ -1085,6 +1085,13 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
                                 texts << plain;
                         }
             return texts;
+        },
+        [this] {
+            report::Scrubber::TextsKey key;
+            for (const auto id : m_workspace.documents())
+                if (const auto *session = m_files->session(id))
+                    key.insert(key.end(), {id.value, m_files->generation(id), session->revision()});
+            return key;
         });
     m_crashReports->setCurrentFile([this] {
         const auto target = m_workspace.editingTarget();

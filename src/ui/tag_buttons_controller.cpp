@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -38,12 +39,14 @@ TagButtonsController::TagButtonsController(QString settingsFile, QObject *parent
       m_settings(m_ownedSettings.get())
 {
     load();
+    follow();
 }
 
 TagButtonsController::TagButtonsController(SettingsStore &settings, QObject *parent)
     : QObject(parent), m_settings(&settings)
 {
     load();
+    follow();
 }
 
 void TagButtonsController::reload()
@@ -83,14 +86,30 @@ QStringList TagButtonsController::iconRoles()
     return roles;
 }
 
+void TagButtonsController::follow()
+{
+    connect(m_settings, &SettingsStore::changed, this, [this](const QString &id) {
+        if (!m_storing && id.startsWith(QLatin1String("editor.tagButton")))
+            reload();
+    });
+}
+
 void TagButtonsController::store(int index)
 {
+    const QScopedValueRollback storing(m_storing, true);
     m_settings->setValue(key(index), toLegacy(m_buttons[static_cast<std::size_t>(index)]));
 }
 
-void TagButtonsController::storeCount()
+void TagButtonsController::storeCount(int count)
 {
-    m_settings->set("editor.tagButtons", m_count);
+    const QScopedValueRollback storing(m_storing, true);
+    m_settings->set("editor.tagButtons", count);
+}
+
+void TagButtonsController::forget(int index)
+{
+    const QScopedValueRollback storing(m_storing, true);
+    m_settings->reset(key(index));
 }
 
 bool TagButtonsController::add(const QString &name, const QString &tag, int type, const QString &icon)
@@ -100,7 +119,7 @@ bool TagButtonsController::add(const QString &name, const QString &tag, int type
     m_buttons[static_cast<std::size_t>(m_count)] = Button{tag, std::clamp(type, 0, 2), name, knownIcon(icon)};
     store(m_count);
     ++m_count;
-    storeCount();
+    storeCount(m_count);
     emit changed();
     return true;
 }
@@ -115,8 +134,8 @@ void TagButtonsController::remove(int index)
     }
     --m_count;
     m_buttons[static_cast<std::size_t>(m_count)] = fromLegacy({}, m_count);
-    m_settings->reset(key(m_count));
-    storeCount();
+    forget(m_count);
+    storeCount(m_count);
     emit changed();
 }
 
@@ -148,12 +167,12 @@ void TagButtonsController::replace(const QVariantList &list)
     }
     for (int i = count; i < m_count; ++i) {
         m_buttons[static_cast<std::size_t>(i)] = fromLegacy({}, i);
-        m_settings->reset(key(i));
+        forget(i);
     }
     if (!any)
         return;
     m_count = count;
-    storeCount();
+    storeCount(m_count);
     emit changed();
 }
 
@@ -176,7 +195,7 @@ QString TagButtonsController::problem(const QString &tag, int type) const
 void TagButtonsController::setCount(int count)
 {
     count = std::clamp(count, 0, kMaximum);
-    m_settings->set("editor.tagButtons", count);
+    storeCount(count);
     for (int i = m_count; i < count; ++i)
         m_buttons[static_cast<std::size_t>(i)] = fromLegacy(m_settings->value(key(i)).toString(), i);
     if (count == m_count)
