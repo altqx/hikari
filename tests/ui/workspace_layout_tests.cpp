@@ -73,6 +73,13 @@ class WorkspaceLayoutTest : public QObject {
     {
         return engine->rootObjects().first()->findChild<QObject *>(QLatin1String(name));
     }
+    void flushSaves()
+    {
+        auto &layouts = application->workspaceLayout();
+        QTest::qWait(3500);
+        layouts.save();
+        layouts.fileWrites().finishWrites();
+    }
     void writeLayout(const QByteArray &bytes)
     {
         QFile f(layoutFile());
@@ -448,7 +455,7 @@ private slots:
         start();
         auto &layouts = application->workspaceLayout();
         auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
-        QTest::qWait(3500);
+        flushSaves();
         std::atomic<int> written = 0;
         layouts.fileWrites().setBeforeEachWrite([&written] { ++written; });
         const QSize size = window->size();
@@ -466,9 +473,12 @@ private slots:
     {
         start();
         auto &layouts = application->workspaceLayout();
-        QTest::qWait(3500);
+        flushSaves();
         std::atomic<int> written = 0;
-        layouts.fileWrites().setBeforeEachWrite([&written] { ++written; });
+        layouts.fileWrites().setBeforeEachWrite([&written] {
+            ++written;
+            QThread::msleep(300);
+        });
         QVERIFY(QMetaObject::invokeMethod(dock("audioDock"), "close"));
         QTRY_COMPARE_WITH_TIMEOUT(written.load(), 1, 3500);
         const QJsonObject payload =
@@ -486,7 +496,7 @@ private slots:
             QSKIP("On Wayland the compositor places windows (docs/docking.md)");
         start();
         auto &layouts = application->workspaceLayout();
-        QTest::qWait(3500);
+        flushSaves();
         std::atomic<int> written = 0;
         layouts.fileWrites().setBeforeEachWrite([&written] { ++written; });
         QVERIFY(dock("editorDock")->setProperty("isFloating", true));
