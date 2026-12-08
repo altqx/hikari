@@ -583,6 +583,26 @@ private slots:
         }
     }
 
+    void aResolutionQuestionWaitsForItsOwnWindowAndAsksOnce()
+    {
+        QSignalSpy asked(application.get(), &app::Application::resolutionMismatch);
+        QCOMPARE(application->workspace().activeWindow(), 1);
+        videoOf(first())->openVideo(QStringLiteral("?dummy:25.000000:250:1280:720:47:163:254:"));
+        QTRY_VERIFY_WITH_TIMEOUT(ready(first()), 20000);
+        QVERIFY(videoOf(first())->showFrameAt(37));
+        QTRY_COMPARE_WITH_TIMEOUT(shownFrame(first()), 37, 20000);
+        QCOMPARE(asked.count(), 0);
+        application->activateShellWindow(0);
+        QVERIFY(videoOf(first())->showFrameAt(38));
+        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 20000);
+        QCOMPARE(asked.first().first().toMap().value(QStringLiteral("subsWidth")).toInt(), 640);
+        application->activateShellWindow(1);
+        application->activateShellWindow(0);
+        QVERIFY(videoOf(first())->showFrameAt(39));
+        QTRY_COMPARE(shownFrame(first()), 39);
+        QCOMPARE(asked.count(), 1);
+    }
+
     void anEditReachesAnotherWindowOnlyWhenItChangesThatWindowsTab()
     {
         QCOMPARE(application->workspace().activeWindow(), 1);
