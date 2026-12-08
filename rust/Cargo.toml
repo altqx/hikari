@@ -24,6 +24,7 @@ hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
 hikari-helper-messages = { path = "crates/helper-messages" }
 hikari-helper-messages-bridge = { path = "bridges/helper-messages" }
 hikari-keyframes = { path = "crates/keyframes" }
+hikari-media-helper = { path = "crates/media-helper" }
 hikari-media-protocol = { path = "crates/media-protocol" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
 hikari-subtitle = { path = "crates/subtitle" }
