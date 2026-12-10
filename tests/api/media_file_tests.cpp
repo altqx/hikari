@@ -287,4 +287,42 @@ TEST_F(MediaAndFiles, VideoFrameScaledBase64MatchesOddDimensions)
     }
 }
 
+TEST_F(MediaAndFiles, GrantsIsolateCallersRegrantInPlaceAndRevokeCleanly)
+{
+    const Caller alice{"plugin:alice", "Alice", false};
+    const Caller bob{"plugin:bob", "Bob", false};
+    for (int i = 0; i < 200; ++i) {
+        const std::string path = "/alice/f" + std::to_string(i) + ".txt";
+        host.files.contents[path] = "a" + std::to_string(i);
+        api.grantFile(alice.id, path, false);
+    }
+    host.files.contents["/bob/only.txt"] = "b";
+    const std::string bobFile = api.grantFile(bob.id, "/bob/only.txt", false);
+    const std::string aliceDir = api.grantFolder(alice.id, "/alice/dir", false);
+    const std::string bobDir = api.grantFolder(bob.id, "/bob/dir", true);
+
+    EXPECT_EQ(api.grantFile(bob.id, "/bob/only.txt", true), bobFile);
+    EXPECT_EQ(api.grantFolder(alice.id, "/alice/dir", true), aliceDir);
+    EXPECT_EQ(api.grantedPath(bob.id, bobFile), "/bob/only.txt");
+    EXPECT_FALSE(api.grantedPath(alice.id, bobFile));
+    EXPECT_EQ(api.writeTarget(bob, *Json::parse(R"({"folder": ")" + bobDir + R"(", "path": "x.txt"})")),
+              "/bob/dir/x.txt");
+    EXPECT_FALSE(api.writeTarget(alice, *Json::parse(R"({"folder": ")" + bobDir + R"(", "path": "x.txt"})")));
+
+    const Result aliceList = client.call(alice, "files.list", Json::object());
+    ASSERT_TRUE(aliceList);
+    EXPECT_EQ(aliceList->find("files")->asArray().size(), 200u);
+    EXPECT_EQ(aliceList->find("folders")->asArray().size(), 1u);
+
+    api.revokeFiles(alice.id);
+    const Result aliceAfter = client.call(alice, "files.list", Json::object());
+    ASSERT_TRUE(aliceAfter);
+    EXPECT_TRUE(aliceAfter->find("files")->asArray().empty());
+    EXPECT_TRUE(aliceAfter->find("folders")->asArray().empty());
+    EXPECT_EQ(api.grantedPath(bob.id, bobFile), "/bob/only.txt");
+    const Result bobRead = client.call(bob, "files.read", *Json::parse(R"({"file": ")" + bobFile + R"("})"));
+    ASSERT_TRUE(bobRead);
+    EXPECT_EQ(*bobRead->find("data"), Json("b"));
+}
+
 }

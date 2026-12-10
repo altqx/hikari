@@ -1,3 +1,4 @@
+#include "document_counters.h"
 #include "fake_host.h"
 #include "script_client.h"
 
@@ -673,4 +674,58 @@ TEST_F(PluginFeatures, StatusItemsChangeOnlyForTheirPlugin)
     EXPECT_EQ(code(call("status_items.set", R"({"item": "words"})", Caller{"ai:agent", "Hikari AI", false})),
               errors::kNotGranted);
     EXPECT_EQ(code(call("status_items.set", R"({"item": "words", "tone": "loud"})", wordCount)), errors::kInvalidParams);
+}
+
+TEST_F(PluginFeatures, ProblemsListFiltersByLinesSourceSeverityAndDropsStale)
+{
+    const auto revision = [&] { return std::to_string(host.target()->revision()); };
+    const Caller other{"plugin:example.other", "Other", false};
+    ASSERT_TRUE(call("problems.set", R"({"revision": )" + revision() + R"(, "problems": [
+        {"line": 3, "from": 0, "to": 3, "severity": "warning", "message": "L3 warn"},
+        {"line": 1, "from": 5, "to": 10, "severity": "error", "message": "L1 late"},
+        {"line": 1, "from": 0, "to": 5, "severity": "info", "message": "L1 early"}]})"));
+    ASSERT_TRUE(call("problems.set", R"({"revision": )" + revision() + R"(, "problems": [
+        {"line": 2, "severity": "hint", "message": "L2 hint"},
+        {"line": 3, "from": 2, "to": 5, "severity": "error", "message": "L3 err"}]})", other));
+
+    const Result filtered = call("problems.list", R"({"lines": [3, 1], "severity": "warning"})", aiCaller());
+    ASSERT_TRUE(filtered) << filtered.error().message;
+    const Json::Array &items = filtered->find("problems")->asArray();
+    ASSERT_EQ(items.size(), 3u);
+    EXPECT_EQ(items[0].find("message")->asString(), "L1 late");
+    EXPECT_EQ(items[1].find("message")->asString(), "L3 warn");
+    EXPECT_EQ(items[2].find("message")->asString(), "L3 err");
+
+    const Result bySource = call("problems.list", R"({"lines": [2, 3], "source": "example.other"})", aiCaller());
+    ASSERT_TRUE(bySource) << bySource.error().message;
+    const Json::Array &otherItems = bySource->find("problems")->asArray();
+    ASSERT_EQ(otherItems.size(), 2u);
+    EXPECT_EQ(otherItems[0].find("message")->asString(), "L2 hint");
+    EXPECT_EQ(otherItems[1].find("message")->asString(), "L3 err");
+
+    ASSERT_TRUE(host.target()->editDraftText(core::LineId{1}, u8"Changed line 1"));
+    ASSERT_TRUE(host.target()->commitDraft());
+    const Result afterEdit = call("problems.list", R"({"lines": [1, 3]})", aiCaller());
+    ASSERT_TRUE(afterEdit) << afterEdit.error().message;
+    const Json::Array &kept = afterEdit->find("problems")->asArray();
+    ASSERT_EQ(kept.size(), 2u);
+    EXPECT_EQ(kept[0].find("message")->asString(), "L3 warn");
+    EXPECT_EQ(kept[1].find("message")->asString(), "L3 err");
+}
+
+TEST_F(PluginFeatures, ProblemsListDoesNotWalkAllDocumentLines)
+{
+    const auto revision = std::to_string(host.target()->revision());
+    const Caller other{"plugin:example.other", "Other", false};
+    ASSERT_TRUE(call("problems.set",
+                     R"({"revision": )" + revision +
+                         R"(, "problems": [{"line": 2, "severity": "warning", "message": "L2 warn"}]})",
+                     other));
+
+    const std::uint64_t before = core::counters::documentLinesCalls.load(std::memory_order_relaxed);
+    const Result listed = call("problems.list", R"({"lines": [2], "source": "example.other"})", aiCaller());
+    const std::uint64_t calls = core::counters::documentLinesCalls.load(std::memory_order_relaxed) - before;
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->find("problems")->asArray().size(), 1u);
+    EXPECT_EQ(calls, 0u);
 }
