@@ -99,13 +99,6 @@ jobs:
           python3 tools/rust/check-headless-feature.py --self-test
           python3 tools/rust/check-headless-feature.py
 
-      - name: Headless feature isolation
-        run: |
-          python tools/rust/check-headless-feature.py --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/rust/check-headless-feature.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: clippy
         run: cargo clippy --workspace --all-targets --frozen -- -D warnings
 
