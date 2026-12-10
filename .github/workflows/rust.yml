@@ -8,13 +8,20 @@ on:
       - Cargo.toml
       - Cargo.lock
       - deny.toml
+      - vcpkg.json
+      - vcpkg-configuration.json
+      - ports/**
+      - triplets/**
+      - packaging/linux/floor/almalinux9.sh
       - src/**
       - benches/**
       - fuzz/**
       - i18n/locales/**
       - tests/fixtures/**
       - tests/rust/fixtures/**
+      - tests/tools/provision_vcpkg_tests.py
       - tools/rust/**
+      - tools/sdk/**
       - .github/workflows/rust.yml
   pull_request:
     paths:
@@ -22,13 +29,20 @@ on:
       - Cargo.toml
       - Cargo.lock
       - deny.toml
+      - vcpkg.json
+      - vcpkg-configuration.json
+      - ports/**
+      - triplets/**
+      - packaging/linux/floor/almalinux9.sh
       - src/**
       - benches/**
       - fuzz/**
       - i18n/locales/**
       - tests/fixtures/**
       - tests/rust/fixtures/**
+      - tests/tools/provision_vcpkg_tests.py
       - tools/rust/**
+      - tools/sdk/**
       - .github/workflows/rust.yml
   schedule:
     - cron: '17 5 * * 1'
@@ -41,25 +55,50 @@ concurrency:
   group: rust-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  FLOOR_IMAGE: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
+
 jobs:
   linux:
     name: Linux x64
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           submodules: false
 
-      - name: GPUI Linux build and smoke-run prerequisites
+      - name: GPUI, vcpkg and media-fixture Linux prerequisites
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            pkg-config ninja-build nasm autoconf autoconf-archive automake libtool zip unzip \
+            libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
-            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
+            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: vcpkg tool cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: vcpkg binary cache (Ubuntu 26.04)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-ubuntu-26.04-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/**') }}
+          restore-keys: |
+            vcpkg-archives-ubuntu-26.04-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          python3 -B tests/tools/provision_vcpkg_tests.py
+          python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
 
       - name: Cargo registry cache (keyed by Cargo.lock)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -94,21 +133,21 @@ jobs:
           python3 tools/rust/check-layers.py
 
       - name: clippy
-        run: cargo clippy --workspace --all-targets --frozen -- -D warnings
+        run: cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg --frozen -- -D warnings
 
-      - name: FFmpeg for bit-exact media fixtures
-        run: |
-          set -euo pipefail
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
-          ffmpeg -version | head -n 1
+      - name: Build hikari-media-helper (vcpkg FFMS2)
+        run: CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
 
-      - name: nextest
+      - name: nextest (with FFMS2 checks and bit-exact fixtures)
         env:
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
-        run: '"$NEXTEST" nextest run --workspace --frozen --no-fail-fast'
+        run: '"$NEXTEST" nextest run --workspace --features hikari-ffms2/vcpkg --frozen --no-fail-fast'
+
+      - name: Media helper protocol conformance (vcpkg FFMS2)
+        env:
+          HIKARI_REQUIRE_MEDIA_GOLDENS: '1'
+          HIKARI_MEDIA_HELPER: ${{ github.workspace }}/target/debug/hikari-media-helper
+        run: '"$NEXTEST" nextest run -p hikari-media-protocol --test conformance --frozen --no-fail-fast'
 
       - name: Build and smoke-run hikarisub
         run: |
@@ -128,7 +167,9 @@ jobs:
           "$CARGO_DENY" --frozen check licenses bans sources
           "$CARGO_DENY" --manifest-path benches/Cargo.toml --locked check licenses bans sources
           for cfg in deny.toml benches/deny.toml; do
-            if out=$("$CARGO_DENY" --color never --config "$cfg"               --manifest-path tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml               --frozen check licenses bans sources 2>&1); then
+            if out=$("$CARGO_DENY" --color never --config "$cfg" \
+              --manifest-path tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml \
+              --frozen check licenses bans sources 2>&1); then
               echo "::error::$cfg failed to reject dev-dep-violation fixture"
               exit 1
             fi
@@ -148,23 +189,43 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
-      - name: Floor build prerequisites
-        run: |
-          set -euo pipefail
-          dnf -y -q install dnf-plugins-core epel-release
-          dnf config-manager --set-enabled crb
-          dnf -y -q install \
-            gcc-toolset-14-gcc gcc-toolset-14-gcc-c++ gcc-toolset-14-binutils \
-            pkgconf-pkg-config git binutils tar gzip \
-            libxcb-devel libX11-devel libxkbcommon-devel libxkbcommon-x11-devel \
-            wayland-devel mesa-libEGL-devel mesa-libGL-devel fontconfig-devel freetype-devel
+      - name: Git for the checkout
+        run: dnf -y -q install git-core > /dev/null
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           submodules: false
+
+      - name: Floor and GPUI build prerequisites
+        run: |
+          set -euo pipefail
+          sh packaging/linux/floor/almalinux9.sh
+          dnf -y -q install \
+            libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
+
+      - name: vcpkg tool cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: vcpkg binary cache (AlmaLinux 9 floor)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/**', 'packaging/linux/floor/almalinux9.sh') }}
+          restore-keys: |
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
 
       - name: Cargo registry cache (keyed by Cargo.lock)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -176,14 +237,15 @@ jobs:
           restore-keys: |
             cargo-Linux-
 
-      - name: Build hikarisub offline and check glibc/libstdc++ floor
+      - name: Build hikarisub and hikari-media-helper offline and check glibc/libstdc++ floor
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
-          . /opt/rh/gcc-toolset-14/enable
+          . /etc/profile.d/hikari-floor.sh
           rust_bin=$(tools/rust/install-rustup.sh)
           export PATH="$rust_bin:$PATH"
           cargo fetch --locked
+
           CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub
           ldd target/release/hikarisub
           ver_info=$(readelf -V target/release/hikarisub)
@@ -197,10 +259,24 @@ jobs:
             exit 1
           fi
 
+          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
+          ldd target/release/hikari-media-helper
+          helper_ver=$(readelf -V target/release/hikari-media-helper)
+          bad_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$helper_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)')
+          if [ -n "$bad_glibc" ]; then
+            echo "::error::hikari-media-helper requires glibc newer than 2.34: $bad_glibc"
+            exit 1
+          fi
+          bad_glibcxx=$(grep -oE 'GLIBCXX_[0-9]+\.[0-9]+\.[0-9]+' <<< "$helper_ver" | sort -uV | awk -F'[_.]' '$2 > 3 || ($2 == 3 && $3 > 4) || ($2 == 3 && $3 == 4 && $4 > 29)')
+          if [ -n "$bad_glibcxx" ]; then
+            echo "::error::hikari-media-helper requires libstdc++ newer than GLIBCXX_3.4.29: $bad_glibcxx"
+            exit 1
+          fi
+
   windows:
     name: Windows x64 (latest MSVC)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -219,6 +295,35 @@ jobs:
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
             if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
           }
+
+      - name: Windows vcpkg prerequisites
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja --no-progress -y | Out-Null
+          }
+
+      - name: vcpkg tool cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: vcpkg binary cache (Windows 2025)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/**') }}
+          restore-keys: |
+            vcpkg-archives-windows-2025-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B tests/tools/provision_vcpkg_tests.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Cargo registry cache (keyed by Cargo.lock)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -243,12 +348,18 @@ jobs:
 
       - name: clippy
         run: |
-          cargo clippy --workspace --all-targets --frozen -- -D warnings
+          cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg --frozen -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: nextest
+      - name: Build hikari-media-helper (vcpkg FFMS2)
         run: |
-          & $env:NEXTEST nextest run --workspace --frozen --no-fail-fast
+          $env:CARGO_NET_OFFLINE = 'true'
+          cargo build --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: nextest (with FFMS2 checks)
+        run: |
+          & $env:NEXTEST nextest run --workspace --features hikari-ffms2/vcpkg --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and smoke-run hikarisub

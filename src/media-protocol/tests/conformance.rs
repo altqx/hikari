@@ -5,6 +5,8 @@
 //! Needs `HIKARI_MEDIA_HELPER` and `HIKARI_MEDIA_FIXTURES`; without them the test passes unless
 //! `HIKARI_REQUIRE_MEDIA_GOLDENS=1`.
 
+mod media_fixtures;
+
 use hikari_helper_framing::{Decoder, Header, MAX_PAYLOAD, Outcome, encode, kind};
 use hikari_media_protocol::reply::{self, Answer, Value, layout};
 use hikari_media_protocol::{Command, HELPER_NAME, PROTOCOL_VERSION, Request};
@@ -152,32 +154,58 @@ struct Setup {
     helper: PathBuf,
     audio: Vec<u8>,
     video: Vec<u8>,
+    generated_temp: Option<PathBuf>,
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.generated_temp {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
 
 fn setup() -> Option<Setup> {
     let required = env::var("HIKARI_REQUIRE_MEDIA_GOLDENS").is_ok_and(|v| v == "1");
-    let (Some(helper), Some(fixtures)) = (
-        env::var_os("HIKARI_MEDIA_HELPER"),
-        env::var_os("HIKARI_MEDIA_FIXTURES"),
-    ) else {
-        assert!(
-            !required,
-            "HIKARI_MEDIA_HELPER and HIKARI_MEDIA_FIXTURES are required"
-        );
+    let Some(helper) = env::var_os("HIKARI_MEDIA_HELPER").map(PathBuf::from) else {
+        assert!(!required, "HIKARI_MEDIA_HELPER is required");
         return None;
     };
-    let fixture = |name: &str| {
-        PathBuf::from(&fixtures)
-            .join(name)
-            .to_str()
-            .unwrap()
-            .as_bytes()
-            .to_vec()
+    let (fixtures, generated_temp) = match env::var_os("HIKARI_MEDIA_FIXTURES").map(PathBuf::from) {
+        Some(dir) => (dir, None),
+        None => {
+            let ffmpeg = media_fixtures::ffmpeg_binary()
+                .expect("HIKARI_MEDIA_FIXTURES is unset and `ffmpeg` was not found on PATH");
+            let temp = env::temp_dir().join(format!(
+                "hikari-media-conformance-fixtures-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&temp);
+            let out = temp.join("fixtures");
+            let scratch = temp.join("scratch");
+            std::fs::create_dir_all(&out).expect("create conformance fixtures dir");
+            std::fs::create_dir_all(&scratch).expect("create conformance scratch dir");
+            media_fixtures::ffmpeg::generate_ffmpeg_fixture(
+                &ffmpeg,
+                "audio.mkv",
+                &out.join("audio.mkv"),
+                &scratch,
+            );
+            media_fixtures::ffmpeg::generate_ffmpeg_fixture(
+                &ffmpeg,
+                "cfr.mkv",
+                &out.join("cfr.mkv"),
+                &scratch,
+            );
+            (out, Some(temp))
+        }
     };
+    let fixture = |name: &str| fixtures.join(name).to_str().unwrap().as_bytes().to_vec();
     Some(Setup {
-        helper: PathBuf::from(helper),
+        helper,
         audio: fixture("audio.mkv"),
         video: fixture("cfr.mkv"),
+        generated_temp,
     })
 }
 

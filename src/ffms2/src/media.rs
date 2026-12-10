@@ -39,6 +39,26 @@ pub fn init() {
     INIT.call_once(|| unsafe { sys::hk_media_init() });
 }
 
+/// Duplicates the protocol stdout channel and redirects C stdout to stderr.
+pub fn protect_protocol_stdout() -> Option<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::FromRawFd;
+        // SAFETY: hk_media_protect_stdout returns a newly dup'd fd owned by this caller, or -1.
+        let fd = unsafe { sys::hk_media_protect_stdout() };
+        // SAFETY: fd >= 0 is a valid, exclusively owned descriptor from dup(1).
+        (fd >= 0).then(|| unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::FromRawHandle;
+        // SAFETY: hk_media_protect_stdout_handle returns an owned HANDLE from DuplicateHandle, or null.
+        let handle = unsafe { sys::hk_media_protect_stdout_handle() };
+        // SAFETY: non-null handle is an exclusively owned OS handle from DuplicateHandle.
+        (!handle.is_null()).then(|| unsafe { std::fs::File::from_raw_handle(handle) })
+    }
+}
+
 /// FFMS2 builds sources from an index under one process-wide lock, as `frame_batch.cpp` does.
 static SOURCE_OPEN: Mutex<()> = Mutex::new(());
 
