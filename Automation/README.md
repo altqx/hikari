@@ -29,7 +29,8 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   implementation individually, because the `pairs` loop upstream uses does not
   survive on LuaJIT.
 - `automation/include/aegisub/re.moon` frees the match result buffer with
-  `ffi.C.free`.
+  `ffi.C.free`, and keeps a 64-entry LRU cache of compiled regexes for the
+  module-level convenience wrappers (`re.sub`, `re.find`, `re.match`, etc.).
 - `automation/include/lyger/LibLyger.moon` declares `has_script_info` local
   before use.
 - The `a-mo/*.moon` modules and `autoload/a-mo.Aegisub-Motion.moon` carry

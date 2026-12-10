@@ -469,6 +469,68 @@ std::optional<perf::BenchmarkResult> benchAssfEffectiveTags(const QString &workD
     return r;
 }
 
+std::optional<perf::BenchmarkResult> benchReSub50k(const QString &workDir)
+{
+    constexpr int kCalls = 50'000;
+    const QString scriptPath = workDir + QStringLiteral("/re-sub-50k.lua");
+    {
+        QFile f(scriptPath);
+        if (!f.open(QIODevice::WriteOnly))
+            return std::nullopt;
+        f.write("script_name = 're.sub 50k bench'\n"
+                "local re = require('aegisub.re')\n"
+                "aegisub.register_macro('ReSub', '', function()\n"
+                "  local line = '{\\\\an5\\\\fs48\\\\bord2}Sample subtitle line text'\n"
+                "  local changed = 0\n"
+                "  for i = 1, 50000 do\n"
+                "    local out = re.sub(line, '\\\\\\\\fs\\\\d+', '')\n"
+                "    if #out < #line then changed = changed + 1 end\n"
+                "  end\n"
+                "  aegisub.log('%d', changed)\n"
+                "end)\n");
+    }
+
+    LuaScriptHost host(QStringLiteral(HIKARI_LUA_HELPER), scriptPath, QStringLiteral(HIKARI_LUA_INCLUDE));
+    std::optional<LuaScriptHost::RunOutcome> outcome;
+    QObject::connect(&host, &LuaScriptHost::finished, [&](LuaScriptHost::RunOutcome o, const QString &) { outcome = o; });
+    host.load();
+    if (!waitFor([&] { return host.state() != LuaScriptHost::State::Loading; }) ||
+        host.state() != LuaScriptHost::State::Ready)
+        return std::nullopt;
+
+    const int index = findMacro(host, "ReSub");
+    if (index < 0)
+        return std::nullopt;
+
+    auto runOnce = [&]() -> std::optional<double> {
+        outcome.reset();
+        const auto start = Clock::now();
+        if (!host.run(index) || !waitFor([&] { return outcome.has_value(); }))
+            return std::nullopt;
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (*outcome != LuaScriptHost::RunOutcome::Ok)
+            return std::nullopt;
+        return us;
+    };
+
+    if (!runOnce())
+        return std::nullopt;
+
+    std::vector<double> samples;
+    for (int i = 0; i < 5; ++i) {
+        const auto us = runOnce();
+        if (!us)
+            return std::nullopt;
+        samples.push_back(*us);
+    }
+
+    perf::BenchmarkResult r;
+    r.name = "lualib.re_sub_50k";
+    r.runs.push_back(perf::statsOf(std::move(samples)));
+    r.observations["calls"] = kCalls;
+    return r;
+}
+
 }
 
 int main(int argc, char **argv)
@@ -483,8 +545,8 @@ int main(int argc, char **argv)
         return 1;
 
     std::vector<perf::BenchmarkResult> results;
-    for (auto fn :
-         {benchTaskFlood, benchSkewGradient, benchAssfParseTagged, benchAssfParsePlain, benchAssfEffectiveTags}) {
+    for (auto fn : {benchTaskFlood, benchSkewGradient, benchAssfParseTagged, benchAssfParsePlain,
+                    benchAssfEffectiveTags, benchReSub50k}) {
         auto r = fn(dir.path());
         if (!r)
             return 1;

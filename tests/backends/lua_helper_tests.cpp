@@ -3118,3 +3118,107 @@ end)
     ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "MERGE_CALLS=%d", &mergeCalls), 1) << summary.toStdString();
     EXPECT_LE(mergeCalls, 40);
 }
+
+TEST_F(LuaHelper, ReWrapperCachesCompiledPatterns)
+{
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString scriptPath = work.filePath(QStringLiteral("re-cache.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"lua(
+script_name = "re cache test"
+aegisub.register_macro("Test", "", function()
+    local re = require("aegisub.re")
+    local impl = require("aegisub.__re_impl")
+    local compiles = 0
+    local origCompile = impl.compile
+    impl.compile = function(...)
+        compiles = compiles + 1
+        return origCompile(...)
+    end
+
+    local ok, err = pcall(function()
+        -- Parity across all static wrappers vs re.compile
+        local pat = "\\\\fs(\\d+)"
+        local compiled = re.compile(pat)
+        local sample = "{\\fs20}hi{\\fs35}bye"
+        assert(re.sub(sample, pat, "") == compiled:sub(sample, ""))
+        assert(re.sub(sample, pat, function(m) return "[" .. m .. "]" end) ==
+               compiled:sub(sample, function(m) return "[" .. m .. "]" end))
+        assert(#re.find(sample, pat) == #compiled:find(sample))
+        assert(re.match("abc123", "([a-z]+)(\\d+)")[2].str == "abc")
+        assert(#re.split("a,b,,c", ",", true) == 3)
+
+        -- Repeated calls reuse one compiled regex
+        compiles = 0
+        for i = 1, 200 do
+            local out = re.sub("{\\fs20}line " .. i, "\\\\fs\\d+", "")
+            assert(out == "{}line " .. i)
+        end
+        local repeatCompiles = compiles
+
+        -- Flags are keyed separately
+        compiles = 0
+        for _ = 1, 10 do
+            assert(re.find("ABC", "abc") == nil)
+            assert(re.find("ABC", "abc", re.ICASE) ~= nil)
+        end
+        local flagCompiles = compiles
+
+        -- LRU eviction at 64 entries: touching p1 keeps p1 and evicts p2
+        compiles = 0
+        for i = 1, 64 do
+            assert(re.sub("x" .. i, "x" .. i, "y") == "y")
+        end
+        assert(compiles == 64, "expected 64 fills, got " .. compiles)
+        assert(re.sub("x1", "x1", "y") == "y")
+        assert(compiles == 64, "p1 should hit")
+        assert(re.sub("x65", "x65", "y") == "y")
+        assert(compiles == 65, "p65 should miss and evict p2")
+        assert(re.sub("x1", "x1", "y") == "y")
+        assert(compiles == 65, "p1 should still be cached after eviction")
+        assert(re.sub("x2", "x2", "y") == "y")
+        assert(compiles == 66, "p2 should have been evicted")
+
+        -- Empty and invalid patterns still raise and are not cached
+        local okEmpty, errEmpty = pcall(re.sub, "a", "", "b")
+        assert(not okEmpty and tostring(errEmpty):find("must not be empty", 1, true))
+        local okBad1 = pcall(re.sub, "a", "(unclosed", "b")
+        local okBad2 = pcall(re.sub, "a", "(unclosed", "b")
+        assert(not okBad1 and not okBad2)
+
+        -- Active iterator survives cache eviction, and re-entrant re.sub works
+        local seen = {}
+        for m in re.gfind("a1 a2 a3", "a\\d") do
+            seen[#seen + 1] = m
+            for j = 100, 170 do
+                re.sub("z" .. j, "z" .. j, "q")
+            end
+        end
+        assert(table.concat(seen, ",") == "a1,a2,a3")
+        local nested = re.sub("a1 b2", "([a-z]\\d)", function(s)
+            return re.sub(s, "\\d", "X")
+        end)
+        assert(nested == "aX bX")
+
+        aegisub.log("REPEAT=%d FLAGS=%d", repeatCompiles, flagCompiles)
+    end)
+    impl.compile = origCompile
+    assert(ok, err)
+end)
+)lua");
+    }
+
+    auto host = load(scriptPath);
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    ASSERT_TRUE(runToEnd(*host, "Test", 30'000));
+    ASSERT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    const QString summary = run.log.join(QString());
+    int repeatCompiles = -1, flagCompiles = -1;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "REPEAT=%d FLAGS=%d", &repeatCompiles, &flagCompiles), 2)
+        << summary.toStdString();
+    EXPECT_EQ(repeatCompiles, 1);
+    EXPECT_EQ(flagCompiles, 2);
+}
