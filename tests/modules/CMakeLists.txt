@@ -38,7 +38,7 @@ add_test(NAME modules.workflow-paths-violation-rejected
     COMMAND "${CMAKE_COMMAND}" -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/workflow-paths-violation -DUNTRACKED=ON
         -DWORKFLOWS=workflows/ci.yml -P "${CMAKE_CURRENT_SOURCE_DIR}/check_workflow_paths.cmake")
 set_tests_properties(modules.workflow-paths-violation-rejected PROPERTIES
-    PASS_REGULAR_EXPRESSION "never runs that workflow's tests:.*tools/crash/.*docs/types/missing.lua.*cmake/Missing.cmake"
+    PASS_REGULAR_EXPRESSION "never[ \t\r\n]+runs[ \t\r\n]+that[ \t\r\n]+workflow's[ \t\r\n]+tests:.*tools/crash/.*docs/types/missing.lua.*cmake/Missing.cmake"
     FAIL_REGULAR_EXPRESSION "covered.lua|Thirdparty" LABELS "modules;control")
 
 set(qml-idioms_rejection "QML text built the pre-6.12 way:.*Violation.qml")
