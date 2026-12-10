@@ -90,7 +90,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-ubuntu-26.04-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/**') }}
+          key: vcpkg-archives-ubuntu-26.04-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake') }}
           restore-keys: |
             vcpkg-archives-ubuntu-26.04-
 
@@ -216,7 +216,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/**', 'packaging/linux/floor/almalinux9.sh') }}
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
           restore-keys: |
             vcpkg-archives-${{ env.FLOOR_IMAGE }}-
 
@@ -313,7 +313,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/**') }}
+          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
           restore-keys: |
             vcpkg-archives-windows-2025-
 
