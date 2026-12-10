@@ -4,7 +4,11 @@
 
 **Decision:** **GO** — compositing our altqx libass fork over path (b) (`PaintVideoFrame`) via a persistent `Rgba8Premul` overlay texture updated in place with dirty-rect uploads meets frame budgets across 1080p24, 1080p60, and 4K30 even at p99 on heavy typesetting and animated karaoke.
 
-- **Spike code branch (not for merge):** `spike/subtitles-over-video` (`spikes/video/` + `spikes/video/crates/hikari-libass/`, commit `6dbf6b68d`)
+**Tight spot to fix in Phase 1 (1080p60 heavy typesetting):** Under build load, 1080p60 heavy typesetting (91% dirty screen area, up to 140 blurred/clipped `ASS_Image` layers every frame) hits **`frame_total` p99 = 16.35 ms against the 16.67 ms budget** (only 0.32 ms headroom), with **4.63 ms p50 / 6.89 ms p99** spent in the spike's scalar Rust premultiplied blender and ~180–260 MiB of RSS growth in libass's uncapped bitmap cache. Phase 1 fixes are direct:
+1. Port the AVX2/SSE2 premultiplied blender from `src/backends/overlay_blend.cpp` into `rust/bridges/libass` (cuts `ass_blend` from ~4.6 ms to < 0.8 ms, adding ~4–6 ms of p99 headroom at 1080p60) or evaluate our libass fork's `ass_frame_pack_atlas` GPU instanced atlas path to eliminate CPU blending altogether.
+2. Call `ass_set_cache_limits` (e.g. 64–128 MiB bitmap cache cap) to keep RSS flat on long animated typesetting playback.
+
+- **Spike code branch (not for merge):** `spike/subtitles-over-video` (`spikes/video/` + `spikes/video/crates/hikari-libass/`, commit `60f5f694b`)
 - **GPUI patch diff:** shared with #1874 in [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (adds `VideoPixelFormat::Rgba8Premul` and `dirty_rect` sub-rectangle uploads to the existing `PaintVideoFrame` pipeline on both `wgpu` and `D3D11`; zero new pipelines or crates)
 
 ## Platform verdict
