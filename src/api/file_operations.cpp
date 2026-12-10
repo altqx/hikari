@@ -203,9 +203,14 @@ Result filesRead(const Context &context, const Json &params)
                     Json::object({{"reason", Json("media")}}));
     const std::string *staged = context.caller.reviewed && context.host.review ? context.host.review->staged(file->path)
                                                                                 : nullptr;
-    const auto bytes = staged ? std::optional(*staged) : context.host.files->read(file->path, kMaxFileBytes + 1);
-    if (!bytes)
-        return fail(errors::kNotFound, "\"" + file->name + "\" cannot be read.", Json::object({{"file", Json(file->handle)}}));
+    std::optional<std::string> readBytes;
+    const std::string *bytes = staged;
+    if (!bytes) {
+        readBytes = context.host.files->read(file->path, kMaxFileBytes + 1);
+        if (!readBytes)
+            return fail(errors::kNotFound, "\"" + file->name + "\" cannot be read.", Json::object({{"file", Json(file->handle)}}));
+        bytes = &*readBytes;
+    }
     if (bytes->size() > kMaxFileBytes)
         return fail(errors::kRefused, "\"" + file->name + "\" is larger than 16 MiB.",
                     Json::object({{"reason", Json("too_large")}}));
@@ -213,10 +218,17 @@ Result filesRead(const Context &context, const Json &params)
     if (!asBase64 && !isUtf8(*bytes))
         return fail(errors::kRefused, "\"" + file->name + "\" is not UTF-8 text; read it as base64.",
                     Json::object({{"reason", Json("not_text")}}));
-    return Json::object({{"file", Json(file->handle)},
-                         {"size", Json(static_cast<std::int64_t>(bytes->size()))},
-                         {"encoding", Json(asBase64 ? "base64" : "utf8")},
-                         {"data", Json(asBase64 ? base64(*bytes) : *bytes)}});
+    const std::int64_t size = static_cast<std::int64_t>(bytes->size());
+    Json out = Json::object({{"file", Json(file->handle)},
+                             {"size", Json(size)},
+                             {"encoding", Json(asBase64 ? "base64" : "utf8")}});
+    if (asBase64)
+        out["data"] = Json(base64(*bytes));
+    else if (readBytes)
+        out["data"] = Json(std::move(*readBytes));
+    else
+        out["data"] = Json(*bytes);
+    return out;
 }
 
 Result filesWrite(const Context &context, const Json &params)
@@ -230,9 +242,14 @@ Result filesWrite(const Context &context, const Json &params)
         return fail(errors::kNotGranted, "\"" + file->name + "\" was granted for reading only.",
                     Json::object({{"file", Json(file->handle)}}));
     const std::string &data = params.find("data")->asString();
-    const auto bytes = base64Encoding(params) ? fromBase64(data) : std::optional(data);
-    if (!bytes)
-        return fail(errors::kInvalidParams, "Parameter /data: not base64.", Json::object({{"pointer", Json("/data")}}));
+    std::optional<std::string> decoded;
+    const std::string *bytes = &data;
+    if (base64Encoding(params)) {
+        decoded = fromBase64(data);
+        if (!decoded)
+            return fail(errors::kInvalidParams, "Parameter /data: not base64.", Json::object({{"pointer", Json("/data")}}));
+        bytes = &*decoded;
+    }
     if (bytes->size() > kMaxFileBytes)
         return fail(errors::kRefused, "The data is larger than 16 MiB.", Json::object({{"reason", Json("too_large")}}));
     if (context.caller.reviewed && context.host.review) {
