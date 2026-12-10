@@ -189,6 +189,7 @@ dependencies = [
  "hikari-ass",
  "hikari-base64",
  "hikari-helper-framing",
+ "hikari-helper-messages",
  "hikari-icon-cache",
  "hikari-keyframes",
  "hikari-override-tags",
@@ -202,6 +203,10 @@ version = "0.1.0"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "hikari-helper-messages"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-icon-cache"

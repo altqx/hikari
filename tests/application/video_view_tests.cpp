@@ -2,6 +2,7 @@
 #include "hikari/application/edit_session.h"
 #include "hikari/application/script_properties.h"
 #include "hikari/application/video_matrix.h"
+#include "hikari/application/video_panel_fit.h"
 #include "hikari/application/video_snapshot.h"
 #include "hikari/application/visual_view.h"
 #include "hikari/core/ass_load.h"
@@ -527,4 +528,67 @@ TEST(VideoMatrix, ChangesFollowLegacyState)
     sd.open(kBt470bg, kRangeMpeg, 720, 576, "TV.601");
     EXPECT_EQ(sd.set("TV.709"), std::nullopt);
     EXPECT_EQ(sd.applied(), "TV.601");
+}
+
+TEST(VideoPanelFit, WheelStepAndSnapMatchGoldensAndVideoViewHasNoBars)
+{
+    using visual::IntSize;
+    using visual::PanelSnapAxis;
+    using visual::SizeBounds;
+
+    const SizeBounds loose{100, 80, 2000, 1500};
+    constexpr double kWide = 9.0 / 16.0;
+    EXPECT_EQ(visual::wheelStepPanelPicture({640, 360}, kWide, 1.0, PanelSnapAxis::Both, loose), (IntSize{720, 405}));
+    EXPECT_EQ(visual::wheelStepPanelPicture({640, 360}, kWide, -1.0, PanelSnapAxis::Both, loose), (IntSize{560, 315}));
+    EXPECT_EQ(visual::wheelStepPanelPicture({640, 360}, kWide, 2.0, PanelSnapAxis::Both, loose), (IntSize{800, 450}));
+    EXPECT_EQ(visual::wheelStepPanelPicture({640, 360}, kWide, 0.0, PanelSnapAxis::Both, loose), (IntSize{640, 360}));
+    EXPECT_EQ(visual::wheelStepPanelPicture({640, 360}, 0.0, 1.0, PanelSnapAxis::Both, loose), (IntSize{640, 360}));
+
+    const SizeBounds tight{500, 300, 800, 400};
+    const IntSize clampedUp = visual::wheelStepPanelPicture({640, 360}, kWide, 4.0, PanelSnapAxis::Both, tight);
+    EXPECT_EQ(clampedUp, (IntSize{711, 400}));
+    EXPECT_TRUE(visual::stageHasNoBars(clampedUp, kWide));
+
+    const IntSize clampedDown = visual::wheelStepPanelPicture({640, 360}, kWide, -4.0, PanelSnapAxis::Both, tight);
+    EXPECT_EQ(clampedDown, (IntSize{533, 300}));
+    EXPECT_TRUE(visual::stageHasNoBars(clampedDown, kWide));
+
+    const SizeBounds forcedBars{500, 350, 500, 600};
+    const IntSize forced = visual::snapPanelPicture({500, 400}, kWide, PanelSnapAxis::Both, forcedBars);
+    EXPECT_EQ(forced, (IntSize{500, 350}));
+    EXPECT_FALSE(visual::stageHasNoBars(forced, kWide));
+
+    const SizeBounds growOther{300, 350, 800, 600};
+    const IntSize grown = visual::snapPanelPicture({500, 400}, kWide, PanelSnapAxis::Both, growOther);
+    EXPECT_EQ(grown, (IntSize{622, 350}));
+    EXPECT_TRUE(visual::stageHasNoBars(grown, kWide));
+
+    const SourceGeometry sources[] = {
+        {1280, 720, 0, 1},
+        {640, 480, 0, 1},
+        {720, 480, 32, 27},
+    };
+    for (const SourceGeometry &source : sources) {
+        VideoView view;
+        view.open(source);
+        const double aspect = view.aspectRatio();
+        for (const IntSize stage : {IntSize{640, 520}, IntSize{900, 360}}) {
+            const IntSize snapped = visual::snapPanelPicture(stage, aspect, PanelSnapAxis::Both, loose);
+            EXPECT_TRUE(visual::stageHasNoBars(snapped, aspect));
+            view.setClient(snapped.width, snapped.height + 64, 64);
+            EXPECT_EQ(view.videoRect(), view.windowRect());
+        }
+        const IntSize stepped = visual::wheelStepPanelPicture({640, 360}, aspect, 1.0, PanelSnapAxis::Both, loose);
+        view.setClient(stepped.width, stepped.height + 64, 64);
+        EXPECT_EQ(view.videoRect(), view.windowRect());
+    }
+
+    VideoView overridden;
+    overridden.open({1280, 720, 0, 1});
+    overridden.setAspectRatio(1.f / 2.39f);
+    const IntSize wide = visual::snapPanelPicture({800, 500}, overridden.aspectRatio(), PanelSnapAxis::Height, loose);
+    EXPECT_EQ(wide.width, 800);
+    EXPECT_TRUE(visual::stageHasNoBars(wide, overridden.aspectRatio()));
+    overridden.setClient(wide.width, wide.height + 64, 64);
+    EXPECT_EQ(overridden.videoRect(), overridden.windowRect());
 }

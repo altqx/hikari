@@ -13,6 +13,7 @@ libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../crates/ass" }
 hikari-base64 = { path = "../crates/base64" }
 hikari-helper-framing = { path = "../crates/helper-framing" }
+hikari-helper-messages = { path = "../crates/helper-messages" }
 hikari-icon-cache = { path = "../crates/icon-cache" }
 hikari-keyframes = { path = "../crates/keyframes" }
 hikari-override-tags = { path = "../crates/override-tags" }
@@ -59,6 +60,13 @@ bench = false
 [[bin]]
 name = "keyframes"
 path = "fuzz_targets/keyframes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_messages"
+path = "fuzz_targets/helper_messages.rs"
 test = false
 doc = false
 bench = false
