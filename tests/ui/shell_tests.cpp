@@ -33047,6 +33047,13 @@ private:
     {
         return item("visualOverlay")->mapToScene(local).toPoint();
     }
+    void moveAndWaitForFrame(QPoint at, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, modifiers, at);
+        QSignalSpy frame(window, &QQuickWindow::afterAnimating);
+        window->update();
+        QVERIFY(frame.wait());
+    }
     static std::optional<QStringList> moveArguments(const QString &text)
     {
         static const QRegularExpression move(QStringLiteral("\\\\move\\(([^)]*)\\)"));
@@ -33703,7 +33710,7 @@ private slots:
         const QPoint end = start + QPoint(12, 7);
         QQuickItem *pointerArea = item("visualPointer");
         QVERIFY(pointerArea);
-        QTest::mouseMove(window, start);
+        moveAndWaitForFrame(start);
         QCOMPARE(pointerArea->property("cursorShape").toInt(), int(Qt::ArrowCursor));
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
         QTest::mouseMove(window, end);
@@ -33798,13 +33805,13 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(application->video().frame(), 0, 20000);
             QTRY_VERIFY(!tools.warning().isEmpty());
             QTRY_COMPARE(shape(), int(Qt::ArrowCursor));
-            QTest::mouseMove(window, QPoint(b.x(), (a.y() + b.y()) / 2));
+            moveAndWaitForFrame(QPoint(b.x(), (a.y() + b.y()) / 2));
             QCOMPARE(shape(), int(Qt::ArrowCursor));
             QVERIFY(tools.hasArrow());
             tools.setPointerShape(application::visual::PointerShape::SizeNS);
             emit tools.changed();
             QTRY_COMPARE(shape(), int(Qt::SizeVerCursor));
-            QTest::mouseMove(window, QPoint(b.x(), (a.y() + b.y()) / 2 + 1));
+            moveAndWaitForFrame(QPoint(b.x(), (a.y() + b.y()) / 2 + 1));
             QVERIFY(tools.hasArrow());
             QTRY_COMPARE(shape(), int(Qt::ArrowCursor));
             QVERIFY(application->video().showFrameAt(24));
@@ -34968,9 +34975,9 @@ private slots:
                                                view.toLogical(scale->from().y) - 30));
         QTest::mouseMove(window, away);
         QTRY_COMPARE(shape(), int(Qt::ArrowCursor));
-        QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, Qt::ShiftModifier, away + QPoint(1, 0));
+        moveAndWaitForFrame(away + QPoint(1, 0), Qt::ShiftModifier);
         QCOMPARE(shape(), int(Qt::ArrowCursor));
-        QTest::mouseMove(window, away);
+        moveAndWaitForFrame(away);
         QCOMPARE(shape(), int(Qt::ArrowCursor));
         const std::size_t shiftSteps = session->historySize();
         QTest::mousePress(window, Qt::LeftButton, Qt::ShiftModifier, away);
@@ -35397,7 +35404,7 @@ private slots:
         QVERIFY(session->editDraftText(session->document().lines()[0]->id, u8"edited"));
         QVERIFY(application->editor().commit());
         QVERIFY(!tools.tool());
-        QTest::mouseMove(window, p);
+        moveAndWaitForFrame(p);
         QVERIFY(tools.overlay().isEmpty());
         QVERIFY(!tools.hideCursor());
         std::size_t steps = session->historySize();
@@ -35423,7 +35430,7 @@ private slots:
         QVERIFY(session->editDraftText(session->document().lines()[1]->id, u8"typed"));
         QVERIFY(application->editor().commit());
         QVERIFY(!tools.tool());
-        QTest::mouseMove(window, p + QPoint(4, 3));
+        moveAndWaitForFrame(p + QPoint(4, 3));
         QVERIFY(tools.overlay().isEmpty());
         QVERIFY(!tools.hideCursor());
         steps = session->historySize();
