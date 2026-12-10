@@ -3,10 +3,12 @@ use std::hint::black_box;
 use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
-    aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass, tagged_lines,
+    ae_motion_data, aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass,
+    tagged_lines,
 };
 use hikari_helper_framing::{Decoder, LineFramer};
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
+use hikari_motion_data::Track;
 use hikari_subtitle::DocumentParts;
 
 fn loaded_mixed(lines: usize) -> DocumentParts {
@@ -91,6 +93,22 @@ fn override_tags_tokenize(lines: Vec<String>) -> usize {
         total += tokens.len();
     }
     black_box(total)
+}
+
+fn parsed_motion_data(frames: usize) -> Track {
+    hikari_motion_data::parse(&ae_motion_data(frames)).expect("the generated file is a track")
+}
+
+#[library_benchmark]
+#[bench::mocha_10k_frames(args = (10_000), setup = ae_motion_data)]
+fn motion_data_parse(text: Vec<u8>) -> Option<Track> {
+    black_box(hikari_motion_data::parse(black_box(&text)))
+}
+
+#[library_benchmark]
+#[bench::mocha_10k_frames(args = (10_000), setup = parsed_motion_data)]
+fn motion_data_write(track: Track) -> Vec<u8> {
+    black_box(hikari_motion_data::write(black_box(&track)))
 }
 
 fn sample_icon_svg() -> Vec<u8> {
@@ -178,5 +196,18 @@ library_benchmark_group!(
         icon_cache_hit
     ]
 );
+library_benchmark_group!(
+    name = motion_data,
+    benchmarks = [motion_data_parse, motion_data_write]
+);
 
-main!(library_benchmark_groups = [ass, keyframes, helper_framing, override_tags, icon_cache]);
+main!(
+    library_benchmark_groups = [
+        ass,
+        keyframes,
+        helper_framing,
+        override_tags,
+        icon_cache,
+        motion_data
+    ]
+);

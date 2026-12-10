@@ -193,6 +193,7 @@ dependencies = [
  "hikari-icon-cache",
  "hikari-keyframes",
  "hikari-media-protocol",
+ "hikari-motion-data",
  "hikari-override-tags",
  "hikari-settings",
  "libfuzzer-sys",
@@ -230,6 +231,10 @@ dependencies = [
  "hikari-helper-framing",
  "hikari-helper-messages",
 ]
+
+[[package]]
+name = "hikari-motion-data"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-override-tags"
