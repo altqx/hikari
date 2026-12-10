@@ -74,7 +74,7 @@ add_dependencies(hikari_backends_plugin_process_tests hikari_plugin_helper hikar
 # Generated at build time: discovered GoogleTest cases ignore a CTest setup fixture.
 set(HIKARI_MEDIA_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/media-fixtures")
 set(_hikari_media_fixtures "")
-foreach(kind cfr vfr bframes longgop slowseek long longaudio audio tracks unknown color601 color709 color709full colorhd colorhdr audiodelay audioonly sar mkvextract yuv10 keypoint fade)
+foreach(kind cfr vfr bframes longgop slowseek 8k long longaudio audio tracks unknown color601 color709 color709full colorhd colorhdr audiodelay audioonly sar mkvextract yuv10 keypoint fade)
     set(out "${HIKARI_MEDIA_FIXTURE_DIR}/${kind}.mkv")
     add_custom_command(OUTPUT "${out}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${HIKARI_MEDIA_FIXTURE_DIR}"
@@ -118,6 +118,14 @@ foreach(spec "dshow-cfr|avi" "dshow-vfr|wmv" "dshow-mpg|mpg")
     list(APPEND _hikari_media_fixtures "${out}")
 endforeach()
 add_custom_target(hikari_media_fixtures ALL DEPENDS ${_hikari_media_fixtures})
+if(HIKARI_FFMS2_BRIDGE)
+    hikari_add_gtest(hikari_backends_ffms2_bridge_tests SOURCES ffms2_bridge_tests.cpp
+        LIBRARIES hikari_app_rs hikari_rust_headers hikari_media_c LABELS backends rust)
+    target_compile_definitions(hikari_backends_ffms2_bridge_tests PRIVATE
+        HIKARI_MEDIA_FIXTURES="${HIKARI_MEDIA_FIXTURE_DIR}"
+        HIKARI_WEBM_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/webm")
+    add_dependencies(hikari_backends_ffms2_bridge_tests hikari_media_fixtures)
+endif()
 hikari_add_gtest(hikari_backends_indexed_source_tests SOURCES indexed_source_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends)
 target_compile_definitions(hikari_backends_indexed_source_tests PRIVATE
@@ -298,6 +306,11 @@ add_test(NAME media-helper-manifest-control COMMAND "${CMAKE_COMMAND}"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/manifest-control.json"
     -P "${PROJECT_SOURCE_DIR}/cmake/manifest/HelperManifest.cmake")
 set_tests_properties(media-helper-manifest-control PROPERTIES LABELS packaging TIMEOUT 120 WILL_FAIL TRUE)
+add_test(NAME manifest-windows-imports COMMAND "${CMAKE_COMMAND}"
+    "-DCLASSIFIER=${PROJECT_SOURCE_DIR}/cmake/manifest/WindowsImports.cmake"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/windows-imports"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/windows_imports.cmake")
+set_tests_properties(manifest-windows-imports PROPERTIES LABELS packaging TIMEOUT 60)
 
 hikari_add_gtest(hikari_backends_line_audition_tests SOURCES line_audition_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends PROPERTIES RUN_SERIAL TRUE)

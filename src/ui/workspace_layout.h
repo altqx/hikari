@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QPoint>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -168,11 +169,15 @@ public:
     bool modalOpen() const { return m_modalOpen; }
     bool hasBackup() const;
     FileWriteQueue &fileWrites() { return m_writes; }
+    std::uint64_t serialisations() const { return m_serialisations; }
 
     static QByteArray envelope(const QByteArray &payload, const QString &preset = QStringLiteral("Editing"),
                                const QString &layout = {}, bool locked = false);
     static std::optional<QByteArray> payloadOf(const QByteArray &file, QString *problem, QString *preset = nullptr,
                                                QString *layout = nullptr, bool *locked = nullptr);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
     void changed();
@@ -296,8 +301,12 @@ private:
     bool m_menuHasFocus = false;
     bool m_modalOpen = false;
     QTimer m_screenCheck;
+    void watchLayout();
+    QTimer m_settledSave;
+    QSet<const QObject *> m_watched;
     std::optional<QByteArray> m_beforeNodeEffects;
     FileWriteQueue m_writes;
+    mutable std::uint64_t m_serialisations = 0;
 };
 
 }

@@ -35,8 +35,8 @@ double mib(std::int64_t bytes)
 
 FreshResult runFresh(const FreshSpec &spec)
 {
-    if (spec.samples < kMinimumFreshSamples)
-        throw std::invalid_argument(spec.name + ": fresh-process workloads need 20 samples");
+    if (spec.samples < spec.minimumSamples)
+        throw std::invalid_argument(spec.name + ": needs " + std::to_string(spec.minimumSamples) + " samples");
     FreshResult result{spec.name, 0, {}, spec.memoryEvent, {}, {}, {}};
     std::vector<std::vector<double>> spans(spec.spans.size());
     std::vector<double> resident, peak, privateBytes;

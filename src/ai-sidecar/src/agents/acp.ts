@@ -184,13 +184,19 @@ export class AcpSession {
         const prompt = blocks(params.prompt, this.capabilities.promptCapabilities?.image === true);
         const system = this.introduced ? undefined
             : this.deps.skills ? await withSkills(this.params.system, this.deps.skills) : this.params.system;
+        if (turn.cancelled) {
+            if (this.turn === turn)
+                this.finish("cancelled");
+            return;
+        }
         if (system)
             prompt.unshift({ type: "text", text: system });
         this.introduced = true;
         const answer = await this.peer!.request("session/prompt", { sessionId: this.agentSession, prompt });
         const reason = (answer as { stopReason?: unknown } | null)?.stopReason;
         if (this.turn === turn)
-            this.finish(kStopReasons.includes(reason as SessionStopReason) ? reason as SessionStopReason : "end_turn");
+            this.finish(turn.cancelled ? "cancelled"
+                : kStopReasons.includes(reason as SessionStopReason) ? reason as SessionStopReason : "end_turn");
     }
 
     steer(): Promise<SessionSteerResult> {

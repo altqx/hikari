@@ -256,7 +256,7 @@ struct PlaybackPipeline::State {
     bool posted = false;          // a task to take it is on the owner's queue
     std::uint64_t serial = 0;
     bool on = false;
-    std::optional<std::pair<int, int>> screen; // nullopt: the video's size
+    std::optional<ScreenView> screen; // nullopt: the video's size
     std::shared_ptr<const TimeMap> timeMap;
     Counters counters;
     struct AheadRequest {
@@ -333,7 +333,7 @@ void PlaybackPipeline::setSubtitles(std::uint64_t serial, bool on)
     m_state->on = on;
 }
 
-void PlaybackPipeline::setScreenSize(std::optional<std::pair<int, int>> size)
+void PlaybackPipeline::setScreenSize(std::optional<ScreenView> size)
 {
     std::lock_guard lock(m_state->mutex);
     m_state->screen = size;
@@ -366,7 +366,8 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
     Output out;
     out.epoch = input.epoch;
     out.startUs = input.startUs;
-    out.frame = input.make ? input.make(*m_pool) : nullptr;
+    out.still = input.still;
+    out.frame = input.made ? input.made : input.make ? input.make(*m_pool) : nullptr;
     auto ahead = std::exchange(m_state->ahead, {});
     const auto unused = [this, &ahead](bool taken) {
         const std::size_t n = ahead.size() - (taken ? 1 : 0);
@@ -381,7 +382,7 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
     }
     std::uint64_t serial = 0;
     bool on = false;
-    std::optional<std::pair<int, int>> screen;
+    std::optional<ScreenView> screen;
     std::shared_ptr<const TimeMap> timeMap;
     {
         std::lock_guard lock(m_state->mutex);
@@ -400,6 +401,18 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
         return out;
     }
     const OverlaySize size = overlaySizeFor(out.frame->width, out.frame->height, screen);
+    const auto draw = [&](std::int64_t us) {
+        if (auto overlay = renderOverlay(m_renderer, core::DocumentTime(us), size)) {
+            out.overlayBounds = overlayBounds(*overlay);
+            out.overlay = std::make_shared<const OverlayFrame>(std::move(*overlay));
+        }
+    };
+    if (input.still) {
+        unused(false);
+        if (input.subtitleUs)
+            draw(*input.subtitleUs);
+        return out;
+    }
     for (auto &made : ahead)
         if (made.serial == serial && millisecond(made.at.timeUs) == millisecond(input.startUs) && made.at.size == size) {
             out.overlay = std::move(made.overlay);
@@ -410,10 +423,7 @@ PlaybackPipeline::Output PlaybackPipeline::process(Input input)
             return out;
         }
     unused(false);
-    if (auto overlay = renderOverlay(m_renderer, core::DocumentTime(subtitleUs(timeMap, input.startUs)), size)) {
-        out.overlayBounds = overlayBounds(*overlay);
-        out.overlay = std::make_shared<const OverlayFrame>(std::move(*overlay));
-    }
+    draw(subtitleUs(timeMap, input.startUs));
     return out;
 }
 
@@ -456,7 +466,8 @@ void PlaybackPipeline::run()
             continue;
         }
         bool withheld = false;
-        const std::optional<std::int64_t> next = state->pace.next(input->epoch, input->startUs, input->endUs, withheld);
+        const std::optional<std::int64_t> next =
+            input->still ? std::nullopt : state->pace.next(input->epoch, input->startUs, input->endUs, withheld);
         Output out = process(std::move(*input));
         const bool shown = out.frame != nullptr;
         const int width = shown ? out.frame->width : 0, height = shown ? out.frame->height : 0;

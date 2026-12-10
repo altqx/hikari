@@ -5206,6 +5206,7 @@ ApplicationWindow {
         Layout.minimumHeight: topPadding + bottomPadding + 2 * cursorRectangle.height
 
         property bool syncing: false
+        property bool ready: false
         function carriedPrefix(outer, inner) {
             // MUST KILL: 6 * 16384 is a magic cap tied to how much Tags from original carries
             if (outer.length > 6 * 16384 || inner.length > 6 * 16384)
@@ -5271,7 +5272,7 @@ ApplicationWindow {
             syncing = false
         }
         function report() {
-            if (syncing)
+            if (syncing || !ready)
                 return
             if (role === 0)
                 root.editor.textEdited(text, cursorPosition)
@@ -5290,7 +5291,10 @@ ApplicationWindow {
             root.editor.commitTyping()
         }
         onCommitsTypingChanged: if (typingCommit.running) field.commitTyping()
-        Component.onCompleted: sync()
+        Component.onCompleted: {
+            sync()
+            ready = true
+        }
         onTextChanged: {
             if (syncing) {
                 snippetWalk.end()
@@ -9753,12 +9757,6 @@ ApplicationWindow {
         interval: 1000
         running: !root.arrangementSettled && !root.building
         onTriggered: root.settleArrangement()
-    }
-    Timer {
-        interval: 5000
-        running: true
-        repeat: true
-        onTriggered: root.workspaceLayout.save()
     }
 
     header: ColumnLayout {

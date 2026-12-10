@@ -1,0 +1,18 @@
+{
+ "host": {"cpu": "AMD Ryzen 5 5600 6-Core Processor", "logicalCores": 12, "os": "Linux 7.3.6-11-omarchy", "compiler": "gcc 16.2.1 20260810", "fingerprint": "AMD Ryzen 5 5600 6-Core Processor|12|Linux 7.3.6-11-omarchy|gcc 16.2.1 20260810"},
+ "calibrated": false,
+ "note": "uncalibrated host: observations only, not budget passes",
+ "benchmarks": [
+  {"name": "spelling.load.en_TEST", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 1780.2, "p95Us": 1780.2, "p99Us": 1780.2, "maxUs": 1780.2, "meanUs": 1780.2}]},
+  {"name": "spelling.load.ko_TEST", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 282.975, "p95Us": 282.975, "p99Us": 282.975, "maxUs": 282.975, "meanUs": 282.975}]},
+  {"name": "spelling.load.pl_TEST", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 5275.39, "p95Us": 5275.39, "p99Us": 5275.39, "maxUs": 5275.39, "meanUs": 5275.39}]},
+  {"name": "spelling.load.ta_TEST", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 1000.34, "p95Us": 1000.34, "p99Us": 1000.34, "maxUs": 1000.34, "meanUs": 1000.34}]},
+  {"name": "spelling.start", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 191.104, "p95Us": 191.104, "p99Us": 191.104, "maxUs": 191.104, "meanUs": 191.104}]},
+  {"name": "spelling.first_pass_5000", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 93548.2, "p95Us": 93548.2, "p99Us": 93548.2, "maxUs": 93548.2, "meanUs": 93548.2}]},
+  {"name": "spelling.first_pass_waiting_5000", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 68935.9, "p95Us": 68935.9, "p99Us": 68935.9, "maxUs": 68935.9, "meanUs": 68935.9}]},
+  {"name": "spelling.cached_pass_5000", "warmupMs": 0, "p95SpreadPercent": 0, "observations": {}, "runs": [{"operations": 1, "p50Us": 65184.1, "p95Us": 65184.1, "p99Us": 65184.1, "maxUs": 65184.1, "meanUs": 65184.1}]},
+  {"name": "spelling.cached_line", "warmupMs": 10000, "p95SpreadPercent": 0.492854, "observations": {}, "runs": [{"operations": 1000, "p50Us": 9.761, "p95Us": 38.551, "p99Us": 39.051, "maxUs": 42.44, "meanUs": 13.1567}, {"operations": 1000, "p50Us": 9.78, "p95Us": 38.571, "p99Us": 39.191, "maxUs": 42.611, "meanUs": 12.7044}, {"operations": 1000, "p50Us": 9.78, "p95Us": 38.671, "p99Us": 40.421, "maxUs": 57.062, "meanUs": 13.2668}, {"operations": 1000, "p50Us": 9.88, "p95Us": 38.74, "p99Us": 46.821, "maxUs": 72.541, "meanUs": 14.0037}, {"operations": 1000, "p50Us": 9.83, "p95Us": 38.741, "p99Us": 39.741, "maxUs": 53.781, "meanUs": 12.9691}]}
+ ],
+ "fresh": [
+ ]
+}

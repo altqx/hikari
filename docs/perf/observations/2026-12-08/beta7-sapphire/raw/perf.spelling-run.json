@@ -1,0 +1,10 @@
+{
+  "name": "perf.spelling",
+  "binary": "out/build/ph/tests/perf/hikari_spelling_perf",
+  "sha256": "ec740fb27a5d3b74e8162e0135db041d6bd6a312b60142f26132cebe03496cf1",
+  "builtAt": "2026-12-08T11:16:11+07:00",
+  "started": "2026-12-08T12:08:30,895883613+07:00",
+  "ended": "2026-12-08T12:08:41,500307958+07:00",
+  "exitCode": 0,
+  "pid": 1593242
+}

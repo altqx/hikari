@@ -1,0 +1,10 @@
+{
+  "name": "perf.core",
+  "binary": "out/build/ph/tests/perf/hikari_core_perf",
+  "sha256": "6b7f0a19238efb9995e4eea336dbbb8ebc4b0837964716891d186221a1458959",
+  "builtAt": "2026-12-08T11:16:10+07:00",
+  "started": "2026-12-08T12:03:37,036005076+07:00",
+  "ended": "2026-12-08T12:06:32,091417611+07:00",
+  "exitCode": 0,
+  "pid": 1577756
+}

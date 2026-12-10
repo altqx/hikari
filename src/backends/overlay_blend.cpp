@@ -174,6 +174,21 @@ bool cpuHasAvx2()
 #endif
 }
 
+// (c * a + 127) / 255 on four straight-alpha pixels; alpha's factor is 255, so it stays.
+inline __m128i premultiplyFour(__m128i pixels)
+{
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i alphaLanes = _mm_set_epi16(255, 0, 0, 0, 255, 0, 0, 0);
+    const __m128i colourLanes = _mm_set_epi16(0, -1, -1, -1, 0, -1, -1, -1);
+    const auto two = [&](__m128i v) {
+        __m128i a = _mm_shufflehi_epi16(_mm_shufflelo_epi16(v, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+        a = _mm_or_si128(_mm_and_si128(a, colourLanes), alphaLanes);
+        const __m128i t = _mm_add_epi16(_mm_mullo_epi16(v, a), _mm_set1_epi16(127));
+        return _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(t, _mm_set1_epi16(1)), _mm_srli_epi16(t, 8)), 8);
+    };
+    return _mm_packus_epi16(two(_mm_unpacklo_epi8(pixels, zero)), two(_mm_unpackhi_epi8(pixels, zero)));
+}
+
 #endif // HIKARI_BLEND_X86
 
 BlendPath detect()
@@ -263,28 +278,46 @@ bool OverlayBuffers::setSize(int width, int height)
 {
     if (width == m_width && height == m_height)
         return false;
-    m_buffers.clear();
     m_width = width;
     m_height = height;
+    m_shownValid = false;
+    const auto bytes = static_cast<std::size_t>(stride()) * static_cast<std::size_t>(m_height);
+    std::erase_if(m_buffers, [&](const Buffer &b) { return b.bytes->capacity() / 4 > bytes; });
     return true;
 }
 
 OverlayBuffers::Buffer &OverlayBuffers::acquire()
 {
     constexpr std::size_t kKept = 4;
-    const auto it = std::ranges::find_if(m_buffers, [](const Buffer &b) { return b.bytes.use_count() == 1; });
+    m_shownValid = true;
+    const auto bytes = static_cast<std::size_t>(stride()) * static_cast<std::size_t>(m_height);
+    const auto it = std::ranges::find_if(m_buffers, [&](const Buffer &b) {
+        return b.bytes.use_count() == 1 && b.bytes->capacity() >= bytes;
+    });
     if (it != m_buffers.end()) {
         std::atomic_thread_fence(std::memory_order_acquire); // use_count() is a relaxed load
         std::rotate(it, it + 1, m_buffers.end());
         Buffer &b = m_buffers.back();
-        b.drawn.zero(b.bytes->data(), stride());
+        if (b.width == m_width && b.height == m_height) {
+            b.drawn.zero(b.bytes->data(), stride());
+        } else {
+            b.bytes->assign(bytes, 0);
+            b.width = m_width;
+            b.height = m_height;
+        }
         b.drawn.clear();
         return b;
     }
-    if (m_buffers.size() >= kKept)
-        m_buffers.erase(m_buffers.begin());
-    const std::size_t bytes = static_cast<std::size_t>(stride()) * static_cast<std::size_t>(m_height);
-    m_buffers.push_back(Buffer{std::make_shared<application::OverlayPixels::Bytes>(bytes, std::uint8_t{0}), {}});
+    if (m_buffers.size() >= kKept) {
+        const auto unheld = std::ranges::find_if(m_buffers, [](const Buffer &b) { return b.bytes.use_count() == 1; });
+        m_buffers.erase(unheld != m_buffers.end() ? unheld : m_buffers.begin());
+    }
+    const auto blocks = [](int n) { return static_cast<std::size_t>((n + 63) / 64 * 64); };
+    auto made = std::make_shared<application::OverlayPixels::Bytes>();
+    made->reserve(blocks(m_width) * 4 * blocks(m_height));
+    made->assign(bytes, 0);
+    ++m_fresh;
+    m_buffers.push_back(Buffer{std::move(made), {}, m_width, m_height});
     return m_buffers.back();
 }
 
@@ -295,6 +328,25 @@ PixelRect premultiplyStraightAlpha(std::uint8_t *pixels, int width, int height, 
         std::uint8_t *row = pixels + y * stride;
         int rowX0 = width, rowX1 = 0;
         int x = 0;
+#ifdef HIKARI_BLEND_X86
+        const __m128i zero = _mm_setzero_si128();
+        for (; x + 4 <= width; x += 4) {
+            auto *four = reinterpret_cast<__m128i *>(row + x * 4);
+            const __m128i block = _mm_loadu_si128(four);
+            const int clear = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(_mm_srli_epi32(block, 24), zero)));
+            if (clear == 0xf) {
+                if (_mm_movemask_epi8(_mm_cmpeq_epi8(block, zero)) != 0xffff)
+                    _mm_storeu_si128(four, zero);
+                continue;
+            }
+            _mm_storeu_si128(four, premultiplyFour(block));
+            for (int k = 0; k < 4; ++k)
+                if (!(clear & (1 << k))) {
+                    rowX0 = std::min(rowX0, x + k);
+                    rowX1 = x + k + 1;
+                }
+        }
+#endif
         for (; x + 2 <= width; x += 2) {
             std::uint64_t word;
             std::memcpy(&word, row + x * 4, 8);

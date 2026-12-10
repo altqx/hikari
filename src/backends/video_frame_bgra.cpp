@@ -11,6 +11,11 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#define HIKARI_NARROW_SSE2 1
+#endif
+
 namespace hikari::backends {
 
 namespace yuv = application::yuv;
@@ -85,6 +90,52 @@ const std::uint16_t *words(const uchar *p)
     return reinterpret_cast<const std::uint16_t *>(p);
 }
 
+#ifdef HIKARI_NARROW_SSE2
+// narrow() on eight samples: saturating the bias gives the same clamp to 255.
+__m128i narrow8(const std::uint16_t *s, __m128i bias, __m128i shift)
+{
+    return _mm_srl_epi16(_mm_adds_epu16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(s)), bias), shift);
+}
+#endif
+
+void narrowRow(const std::uint16_t *s, std::uint8_t *d, int n, bool highBits)
+{
+    int x = 0;
+#ifdef HIKARI_NARROW_SSE2
+    const __m128i bias = _mm_set1_epi16(static_cast<short>(highBits ? 128 : 2));
+    const __m128i shift = _mm_cvtsi32_si128(highBits ? 8 : 2);
+    for (; x + 16 <= n; x += 16)
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(d + x),
+                         _mm_packus_epi16(narrow8(s + x, bias, shift), narrow8(s + x + 8, bias, shift)));
+#endif
+    for (; x < n; ++x)
+        d[x] = narrow(s[x], highBits);
+}
+
+// Pairs of samples, the first of each to `first`, the second to `second`.
+void narrowPairs(const std::uint16_t *s, std::uint8_t *first, std::uint8_t *second, int pairs, bool highBits)
+{
+    int x = 0;
+#ifdef HIKARI_NARROW_SSE2
+    const __m128i bias = _mm_set1_epi16(static_cast<short>(highBits ? 128 : 2));
+    const __m128i shift = _mm_cvtsi32_si128(highBits ? 8 : 2);
+    const __m128i most = _mm_set1_epi16(255);
+    const __m128i low = _mm_set1_epi32(0xffff);
+    for (; x + 8 <= pairs; x += 8) {
+        const __m128i a = _mm_min_epi16(narrow8(s + 2 * x, bias, shift), most);
+        const __m128i b = _mm_min_epi16(narrow8(s + 2 * x + 8, bias, shift), most);
+        const __m128i firsts = _mm_packs_epi32(_mm_and_si128(a, low), _mm_and_si128(b, low));
+        const __m128i seconds = _mm_packs_epi32(_mm_srli_epi32(a, 16), _mm_srli_epi32(b, 16));
+        _mm_storel_epi64(reinterpret_cast<__m128i *>(first + x), _mm_packus_epi16(firsts, firsts));
+        _mm_storel_epi64(reinterpret_cast<__m128i *>(second + x), _mm_packus_epi16(seconds, seconds));
+    }
+#endif
+    for (; x < pairs; ++x) {
+        first[x] = narrow(s[2 * x], highBits);
+        second[x] = narrow(s[2 * x + 1], highBits);
+    }
+}
+
 bool viaImage(const QVideoFrame &frame, application::IndexedFrame &out)
 {
     QImage image = frame.toImage();
@@ -156,26 +207,22 @@ bool videoFrameToBgra(const QVideoFrame &source, application::IndexedFrame &out,
         const uchar *luma = frame.bits(0) + static_cast<std::ptrdiff_t>(y) * frame.bytesPerLine(0);
         const std::uint8_t *Y = luma;
         if (shape.wide) {
-            const std::uint16_t *s = words(luma);
-            for (int x = 0; x < w; ++x)
-                yRow[static_cast<std::size_t>(x)] = narrow(s[x], shape.highBits);
+            narrowRow(words(luma), yRow.data(), w, shape.highBits);
             Y = yRow.data();
         }
         if (cy != chromaRow) {
             chromaRow = cy;
             if (shape.layout == Layout::SemiPlanar) {
                 const uchar *pairs = frame.bits(1) + static_cast<std::ptrdiff_t>(cy) * frame.bytesPerLine(1);
-                for (int x = 0; x < cw; ++x) {
-                    std::uint8_t a, b;
-                    if (shape.wide) {
-                        a = narrow(words(pairs)[2 * x], shape.highBits);
-                        b = narrow(words(pairs)[2 * x + 1], shape.highBits);
-                    } else {
-                        a = pairs[2 * x];
-                        b = pairs[2 * x + 1];
+                std::uint8_t *a = shape.swapChroma ? vRow.data() : uRow.data();
+                std::uint8_t *b = shape.swapChroma ? uRow.data() : vRow.data();
+                if (shape.wide) {
+                    narrowPairs(words(pairs), a, b, cw, shape.highBits);
+                } else {
+                    for (int x = 0; x < cw; ++x) {
+                        a[x] = pairs[2 * x];
+                        b[x] = pairs[2 * x + 1];
                     }
-                    uRow[static_cast<std::size_t>(x)] = shape.swapChroma ? b : a;
-                    vRow[static_cast<std::size_t>(x)] = shape.swapChroma ? a : b;
                 }
                 u = uRow.data();
                 v = vRow.data();
@@ -185,10 +232,8 @@ bool videoFrameToBgra(const QVideoFrame &source, application::IndexedFrame &out,
                 const uchar *pu = shape.swapChroma ? second : first;
                 const uchar *pv = shape.swapChroma ? first : second;
                 if (shape.wide) {
-                    for (int x = 0; x < cw; ++x) {
-                        uRow[static_cast<std::size_t>(x)] = narrow(words(pu)[x], shape.highBits);
-                        vRow[static_cast<std::size_t>(x)] = narrow(words(pv)[x], shape.highBits);
-                    }
+                    narrowRow(words(pu), uRow.data(), cw, shape.highBits);
+                    narrowRow(words(pv), vRow.data(), cw, shape.highBits);
                 } else {
                     // MUST KILL: copied only because yuv::row reads 8 samples at a time
                     std::memcpy(uRow.data(), pu, static_cast<std::size_t>(cw));
@@ -244,8 +289,7 @@ bool videoFrameToYcbcr(const QVideoFrame &source, application::IndexedFrame &out
         const uchar *luma = frame.bits(0) + static_cast<std::ptrdiff_t>(y) * frame.bytesPerLine(0);
         std::uint8_t *dst = base + p.offset[0] + static_cast<std::size_t>(y) * p.stride[0];
         if (shape.wide)
-            for (int x = 0; x < w; ++x)
-                dst[x] = narrow(words(luma)[x], shape.highBits);
+            narrowRow(words(luma), dst, w, shape.highBits);
         else
             std::memcpy(dst, luma, static_cast<std::size_t>(w));
     }
@@ -257,6 +301,10 @@ bool videoFrameToYcbcr(const QVideoFrame &source, application::IndexedFrame &out
             const uchar *pairs = frame.bits(1) + static_cast<std::ptrdiff_t>(cy) * frame.bytesPerLine(1);
             if (!shape.wide && !shape.swapChroma) {
                 std::memcpy(first, pairs, static_cast<std::size_t>(cw) * 2);
+                continue;
+            }
+            if (shape.wide && !shape.swapChroma) {
+                narrowRow(words(pairs), first, 2 * cw, shape.highBits);
                 continue;
             }
             for (int x = 0; x < cw; ++x) {
@@ -278,10 +326,8 @@ bool videoFrameToYcbcr(const QVideoFrame &source, application::IndexedFrame &out
             const uchar *pu = shape.swapChroma ? b : a;
             const uchar *pv = shape.swapChroma ? a : b;
             if (shape.wide) {
-                for (int x = 0; x < cw; ++x) {
-                    first[x] = narrow(words(pu)[x], shape.highBits);
-                    second[x] = narrow(words(pv)[x], shape.highBits);
-                }
+                narrowRow(words(pu), first, cw, shape.highBits);
+                narrowRow(words(pv), second, cw, shape.highBits);
             } else {
                 std::memcpy(first, pu, static_cast<std::size_t>(cw));
                 std::memcpy(second, pv, static_cast<std::size_t>(cw));

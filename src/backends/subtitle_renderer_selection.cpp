@@ -124,9 +124,16 @@ std::expected<application::OverlayFrame, application::RenderError>
 SubtitleRendererSelection::renderScaled(core::DocumentTime time, int width, int height, int videoWidth,
                                         int videoHeight)
 {
+    return renderWindow(time, width, height, videoWidth, videoHeight, {});
+}
+
+std::expected<application::OverlayFrame, application::RenderError>
+SubtitleRendererSelection::renderWindow(core::DocumentTime time, int width, int height, int videoWidth,
+                                        int videoHeight, application::PixelRect window)
+{
     std::shared_lock lock(m_switch);
     const auto started = std::chrono::steady_clock::now();
-    auto frame = application::renderOverlay(*m_active, time, {width, height, videoWidth, videoHeight});
+    auto frame = application::renderOverlay(*m_active, time, {width, height, videoWidth, videoHeight, window});
     if (frame)
         frame->cost.milliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() -

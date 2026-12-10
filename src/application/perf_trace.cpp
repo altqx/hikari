@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <utility>
 
 namespace hikari::application::perf_trace {
@@ -63,6 +64,16 @@ void mark(std::string_view event, std::string_view detail)
     }
     if (then)
         then();
+}
+
+void markWithWallClock(std::string_view event)
+{
+    if (!enabled())
+        return;
+    const auto wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+    mark(event, "wall=" + std::to_string(wall));
 }
 
 void after(std::string event, std::function<void()> then)
