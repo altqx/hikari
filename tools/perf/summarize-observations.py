@@ -102,11 +102,13 @@ def contention(run_dir, name, pid):
     if os.path.exists(path):
         with open(path) as f:
             samples = [json.loads(line) for line in f if line.strip()]
-    before = json.load(open(os.path.join(run_dir, "raw", f"{name}-before.json")))
-    others = []
-    for s in samples:
-        others.append(sum(p["cpu"] for p in s["busiest"]
-                          if p["pid"] != pid and p["command"] not in ("top",)))
+    with open(os.path.join(run_dir, "raw", f"{name}-before.json")) as f:
+        before = json.load(f)
+
+    def other(p):
+        return not p.get("own") and p["pid"] != pid and p["command"] != "top"
+
+    others = [sum(p["cpu"] for p in s["busiest"] if other(p)) for s in samples]
     loads = [s["load1"] for s in samples] or [before["load1"]]
     temps = [s["cpuTempC"] for s in samples if s.get("cpuTempC") is not None]
     median_other = statistics.median(others) if others else 0.0
@@ -121,7 +123,7 @@ def contention(run_dir, name, pid):
     busiest = {}
     for s in samples:
         for p in s["busiest"]:
-            if p["pid"] != pid and p["command"] != "top":
+            if other(p):
                 busiest[p["command"]] = max(busiest.get(p["command"], 0), p["cpu"])
     return {
         "samples": len(samples),
@@ -238,7 +240,7 @@ def main():
         "contaminationRule": {
             "load1AtStartAbove": LOAD1_START_LIMIT, "otherCpuMedianAbovePercent": OTHER_CPU_MEDIAN_LIMIT,
             "otherCpuPeakAbovePercent": OTHER_CPU_PEAK_LIMIT,
-            "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own pid excluded",
+            "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own process tree (the app it launches and the app's helpers) excluded",
         },
         "idleWaits": idle_waits,
         "workloadRuns": runs,

@@ -68,6 +68,22 @@ def baseline(history, key, cpu):
     return (statistics.median(values) if len(values) >= MIN_NIGHTS else None), len(values)
 
 
+def fill_by_cpu(history):
+    nights = {}
+    for night in history:
+        nights.setdefault(night["cpu"], []).append(night)
+    parts = []
+    for cpu, kept in nights.items():
+        clean = {}
+        for night in kept:
+            for key, m in night["metrics"].items():
+                clean[key] = clean.get(key, 0) + int(not m["contaminated"])
+        ready = sum(1 for n in clean.values() if n >= MIN_NIGHTS)
+        parts.append(f"{cpu}: {len(kept)} night{'s' if len(kept) != 1 else ''}, {ready} of {len(clean)} workloads "
+                     f"with {MIN_NIGHTS}+ clean nights")
+    return "; ".join(parts)
+
+
 def verdict(now, base, contaminated):
     if base is None:
         return "no baseline yet"
@@ -113,8 +129,9 @@ def main():
     history.append({"date": args.date, "sha": args.sha, "runId": args.run_id, "cpu": cpu, "metrics": {
         k: {"p95Ms": m["p95Ms"], "contaminated": m["contaminated"]} for k, m in metrics.items()}})
     os.makedirs(os.path.dirname(os.path.abspath(args.history)), exist_ok=True)
+    history = history[-KEPT_NIGHTS:]
     with open(args.history, "w", encoding="utf-8") as file:
-        for night in history[-KEPT_NIGHTS:]:
+        for night in history:
             file.write(json.dumps(night, ensure_ascii=False) + "\n")
 
     if failed:
@@ -127,7 +144,8 @@ def main():
              f"Runner CPU: {cpu}. Uncalibrated observation on a GitHub-hosted runner, not a bound host. A workload fails "
              f"when its p95 is more than {round((THRESHOLD - 1) * 100)} % above the median of the last "
              f"{BASELINE_NIGHTS} clean nights on the same CPU model (at least {MIN_NIGHTS} nights, and at least "
-             f"{MIN_DELTA_MS * 1000:g} µs more) and tonight's run is not contaminated.", ""]
+             f"{MIN_DELTA_MS * 1000:g} µs more) and tonight's run is not contaminated.", "",
+             f"Clean nights per runner CPU, tonight included: {fill_by_cpu(history)}.", ""]
     if len(failed) > 1:
         lines += ["Also over:", *[f"- {f}" for f in failed[1:]], ""]
     lines += ["| Workload | p95 tonight | Baseline | Change | CPU contention | Verdict | Raw |",

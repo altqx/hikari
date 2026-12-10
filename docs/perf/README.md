@@ -41,6 +41,7 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 
 - Repetitions follow the contract: five runs, at least 1,000 timed operations, 10 s warmup for W, and nearest-rank p95/p99/max per run, never pooled. The harness enforces the minimums.
 - Every run records the load average and the other processes' CPU. It is **contaminated** when the 1-minute load average exceeds 1.5 at its start, or other processes use more than a median 25 % or a peak 100 % of a core while it runs. A contaminated run is still kept, and is labelled as contaminated.
+- "Other processes" means processes outside the workload's own process tree: the app a workload launches and the app's helpers (such as `hikari-media-helper`) don't count. Runs recorded before 2026-12-10 excluded only the workload's own pid, so the app's children counted as contamination in them.
 - A workload that measures only part of an endpoint can make the endpoint **inconclusive**, or **fail** when the part alone exceeds the bound on a clean run. It never makes the endpoint pass.
 - Recorded files name no user, checkout or font folder. `tools/perf/portable-paths.sh` rewrites the source tree to `<worktree>`, the SDK root to `<sdk>`, a font folder under `~/.local/share/fonts` to `<folder>` and the home directory to `~`.
 - Large raw traces stay out of git. Today's raw files are a few hundred kilobytes.
@@ -89,13 +90,13 @@ tools/perf/summarize-observations.py docs/perf/observations/<date> --host-invent
 
 ## Nightly
 
-`.github/workflows/perf-nightly.yml` runs on main at 19:23 UTC on a GitHub-hosted `ubuntu-26.04` runner. It builds only the perf targets, then runs `run-observations.sh` (the default set), `summarize-observations.py` and `tools/perf/compare-nightly.py`. The runner isn't a bound host, so its numbers are observations. The bound hosts keep their own baselines above.
+`.github/workflows/perf-nightly.yml` runs on main at 19:23 UTC on a GitHub-hosted `ubuntu-26.04` runner. It builds only the perf targets, then runs `run-observations.sh` (the default set, after waiting up to 120 s for the build's load to settle; with `--run-if-busy` it runs anyway when it hasn't), `summarize-observations.py` and `tools/perf/compare-nightly.py`. The runner isn't a bound host, so its numbers are observations. The bound hosts keep their own baselines above.
 
 - **Fails only on wall time:** a step named "p95 over 1.25× baseline" fails when a clean night's p95 for a workload is more than 1.25× the median of the last 7 clean nights on the same runner CPU model, and at least 5 µs more (Q1040).
 - **Observe-only** until a workload has 3 clean nights on that CPU model: after the first nights, after a history cache miss, or on a new runner CPU. A contaminated night is reported but never fails.
 - **Keys:** benchmarks are compared by the median of their per-run p95s. Fresh-process workloads use their main span's p95 and need at least 20 samples. Both are keyed by binary and workload (`perf.app:app.startup.warm`, `perf.app.rs:app.startup.warm`).
 - **History:** one JSON line per night (date, commit, run, runner CPU, p95 and contamination per workload), the last 60 nights, kept in the actions cache `perf-nightly-history-*`. A regressed night goes into the history too, so a lasting regression turns into the baseline after about four nights.
-- **Output:** the job summary starts with the verdict. A failure names the workload, tonight's p95, the baseline median and the ratio. Below that is a table with each workload's raw numbers. The raw results and the history are uploaded as an artifact for 30 days.
+- **Output:** the job summary starts with the verdict, then a line with each runner CPU model's nights and how many workloads already have 3 clean nights on it. A failure names the workload, tonight's p95, the baseline median and the ratio. Below that is a table with each workload's raw numbers. The raw results and the history are uploaded as an artifact for 30 days.
 
 `tests/tools/perf_nightly_tests.py` (`ctest -R tools.perf-nightly`) covers the comparison.
 
