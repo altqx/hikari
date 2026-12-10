@@ -158,21 +158,151 @@ return (createASSClass, Functional, LineCollection, Line, logger) ->
     @cache.lastSub = obj
     return util.getScriptInfo obj
 
+  local tagIndexTrie, tagIndexUnindexed, tagIndexMap
+
+  isPrefixByte = (b) ->
+    (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57)
+
+  extractPrefix = (pattern) ->
+    return nil unless pattern\byte(1) == 94 and pattern\byte(2) == 92
+    len, i = #pattern, 3
+    while i <= len
+      b = pattern\byte i
+      break unless isPrefixByte b
+      nextByte = pattern\byte i + 1
+      break if nextByte == 63 or nextByte == 42 or nextByte == 45
+      i += 1
+    return nil if i == 3
+    pattern\sub 3, i - 1
+
+  countCaptures = (pattern) ->
+    count, i, len = 0, 1, #pattern
+    while i <= len
+      b = pattern\byte i
+      if b == 37
+        i += 2
+      elseif b == 40
+        count += 1
+        i += 1
+      else
+        i += 1
+    count
+
+  buildTagIndex = (tagMap) ->
+    trie, unindexed = {}, {}
+    for tagKey, tag in pairs tagMap
+      if tag.signatures
+        for name, sig in pairs tag.signatures
+          if sig.pattern
+            entry = {tag, name, sig.pattern, countCaptures(sig.pattern) > 7, tagKey}
+            prefix = extractPrefix sig.pattern
+            if prefix
+              node = trie
+              for i = 1, #prefix
+                b = prefix\byte i
+                child = node[b]
+                unless child
+                  child = {}
+                  node[b] = child
+                node = child
+              entries = node[0]
+              unless entries
+                entries = {}
+                node[0] = entries
+              entries[#entries + 1] = entry
+            else
+              unindexed[#unindexed + 1] = entry
+    tagIndexTrie, tagIndexUnindexed, tagIndexMap = trie, unindexed, tagMap
+    unless getmetatable tagMap
+      setmetatable tagMap, {
+        __newindex: (t, k, v) ->
+          rawset t, k, v
+          tagIndexTrie = nil
+      }
+
+  matchEntries = (tagMap, str, entries) ->
+    for i = 1, #entries
+      entry = entries[i]
+      if tagMap[entry[5]] != entry[1]
+        tagIndexTrie = nil
+        continue
+      if entry[4]
+        res = {str\find entry[3]}
+        if #res > 0
+          start, end_ = table.remove(res, 1), table.remove(res, 1)
+          tag = entry[1]
+          tag.props.signature = entry[2]
+          return tag.type({raw: res, tagProps: tag.props}), start, end_
+      else
+        start, end_, c1, c2, c3, c4, c5, c6, c7 = str\find entry[3]
+        if start
+          tag = entry[1]
+          tag.props.signature = entry[2]
+          raw = if c1 == nil
+            {}
+          elseif c2 == nil
+            {c1}
+          elseif c3 == nil
+            {c1, c2}
+          elseif c4 == nil
+            {c1, c2, c3}
+          elseif c5 == nil
+            {c1, c2, c3, c4}
+          elseif c6 == nil
+            {c1, c2, c3, c4, c5}
+          elseif c7 == nil
+            {c1, c2, c3, c4, c5, c6}
+          else
+            {c1, c2, c3, c4, c5, c6, c7}
+          return tag.type({raw: raw, tagProps: tag.props}), start, end_
+    return nil
+
+  -- HikariSub (#1706): index tagMap signatures by mandatory literal prefix instead of scanning all 56 patterns per tag.
   ASS.getTagFromString = (str) =>
+    if not tagIndexTrie or tagIndexMap != @tagMap
+      buildTagIndex @tagMap
+
     -- all tags with starting brackets must have at least one closing bracket
     -- for us to be able to freely move them around
-    str = str\gsub "%(([^)]*)%)?", "(%1)"
+    if str\find "(", 1, true
+      str = str\gsub "%(([^)]*)%)?", "(%1)"
 
-    for _, tag in pairs @tagMap
-      for name, sig in pairs tag.signatures
-        if sig.pattern -- TODO: use continue here once Aegisub is on Moonscript v0.4.0+
-          res = {str\find sig.pattern}
-          if #res > 0
-            start, end_ = table.remove(res,1), table.remove(res,1)  -- TODO: optimize the removes away
-            tag.props.signature = name
-            return tag.type({raw: res, tagProps: tag.props}), start, end_
+    if str\byte(1) == 92
+      node = tagIndexTrie
+      depth = 0
+      local m1, m2, m3, m4
+      i, len = 2, #str
+      while i <= len
+        node = node[str\byte i]
+        break unless node
+        entries = node[0]
+        if entries
+          depth += 1
+          if depth == 1 then m1 = entries
+          elseif depth == 2 then m2 = entries
+          elseif depth == 3 then m3 = entries
+          else m4 = entries
+        i += 1
 
-    tagType = @tagMap[str\sub(1,1)=="\\" and "unknown" or "junk"]
+      if depth > 0
+        if m4
+          tag, start, end_ = matchEntries @tagMap, str, m4
+          return tag, start, end_ if tag
+        if m3
+          tag, start, end_ = matchEntries @tagMap, str, m3
+          return tag, start, end_ if tag
+        if m2
+          tag, start, end_ = matchEntries @tagMap, str, m2
+          return tag, start, end_ if tag
+        if m1
+          tag, start, end_ = matchEntries @tagMap, str, m1
+          return tag, start, end_ if tag
+
+    if #tagIndexUnindexed > 0
+      tag, start, end_ = matchEntries @tagMap, str, tagIndexUnindexed
+      return tag, start, end_ if tag
+
+    tagType = @tagMap[str\byte(1) == 92 and "unknown" or "junk"]
     return @.Tag.Unknown({str, tagProps: tagType.props}), 1, #str
 
   ASS.getTagsNamesFromProps = (props) =>

@@ -62,6 +62,9 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   `\org` and clip are worked out for each Line from its own alignment,
   margins and the Document's PlayRes; upstream hands the first Line's to
   every later Line with the same style, across runs and Documents.
+- ASSFoundation's `ASS.getTagFromString` (marked `HikariSub (#1706)`) indexes
+  `tagMap` signatures by mandatory literal prefix and avoids per-miss result
+  tables, rebuilding if `tagMap` changes at run time.
 - `automation/Autoload/skew gradient.lua` (marked `HikariSub (#1706)`) reports
   `aegisub.progress.task` only for lines matching the selected/style/all
   filter instead of every line in the file.
