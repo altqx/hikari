@@ -26374,11 +26374,11 @@ private slots:
         QVERIFY(application->suggestionsOnDoubleClick());
         application->setSpellingOn(false);
         QCOMPARE(application->editorSpellingMarks(0), QVariantList{});
+        QCOMPARE(marks(), QVariantList{});
         application->applySettings({}, true);
         QVERIFY(application->spellingOn());
         QVERIFY(!application->suggestionsOnDoubleClick());
-        QCOMPARE(application->editorSpellingMarks(0), QVariantList{});
-        application->setSpellingOn(true);
+        QCOMPARE(marks(), (QVariantList{0, 4}));
         QCOMPARE(application->editorSpellingMarks(0), (QVariantList{0, 5}));
 
         auto audio = application->audioSettings();
