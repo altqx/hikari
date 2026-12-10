@@ -325,6 +325,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     options.userAutomationDir = userFolder.root();
     options.compileCacheDir = userFolder.cache() + QStringLiteral("/MoonScript");
     QDir().mkpath(userFolder.cache());
+    ui::theme::useSchemeCache(userFolder.cache() + QStringLiteral("/portal-scheme.txt"));
     options.analytics.key = Analytics::compiledKey();
     options.analytics.queueFile = userFolder.cache() + QStringLiteral("/analytics-queue.json");
     options.crashReports.crashRecord = userFolder.cache() + QStringLiteral("/crash-record.txt");

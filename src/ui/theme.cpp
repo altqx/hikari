@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtQml/qqmlengine.h>
@@ -481,16 +482,54 @@ public:
         refresh(true);
     }
 
-    // Qt reports no scheme on Linux desktops other than GNOME and KDE; the XDG settings portal's is used then.
-    Qt::ColorScheme scheme() const
+#ifdef HIKARI_COLOUR_SCHEME_PORTAL
+    static Qt::ColorScheme readCachedScheme(const QString &file)
     {
-        if (forcedScheme)
-            return *forcedScheme;
+        if (file.isEmpty())
+            return Qt::ColorScheme::Unknown;
+        QFile in(file);
+        if (!in.open(QIODevice::ReadOnly))
+            return Qt::ColorScheme::Unknown;
+        const QByteArray text = in.read(32).trimmed();
+        if (text == "dark")
+            return Qt::ColorScheme::Dark;
+        if (text == "light")
+            return Qt::ColorScheme::Light;
+        return Qt::ColorScheme::Unknown;
+    }
+
+    static void writeCachedScheme(const QString &file, Qt::ColorScheme scheme)
+    {
+        if (file.isEmpty() || (scheme != Qt::ColorScheme::Dark && scheme != Qt::ColorScheme::Light))
+            return;
+        const QByteArray text = scheme == Qt::ColorScheme::Dark ? QByteArrayLiteral("dark\n") : QByteArrayLiteral("light\n");
+        QFile existing(file);
+        if (existing.open(QIODevice::ReadOnly) && existing.read(32) == text)
+            return;
+        QSaveFile out(file);
+        if (out.open(QIODevice::WriteOnly) && out.write(text) == text.size())
+            out.commit();
+    }
+#endif
+
+    // Qt reports no scheme on Linux desktops other than GNOME and KDE; the XDG settings portal's is used then.
+    Qt::ColorScheme platformScheme() const
+    {
         const auto *hints = QGuiApplication::styleHints();
         Qt::ColorScheme platform = hints ? hints->colorScheme() : Qt::ColorScheme::Unknown;
 #ifdef HIKARI_COLOUR_SCHEME_PORTAL
         if (platformOverride)
             platform = *platformOverride;
+#endif
+        return platform;
+    }
+
+    Qt::ColorScheme scheme() const
+    {
+        if (forcedScheme)
+            return *forcedScheme;
+        const Qt::ColorScheme platform = platformScheme();
+#ifdef HIKARI_COLOUR_SCHEME_PORTAL
         if (platform == Qt::ColorScheme::Unknown && portal)
             return portal->scheme();
 #endif
@@ -498,6 +537,31 @@ public:
     }
 
 #ifdef HIKARI_COLOUR_SCHEME_PORTAL
+    bool isPortalPlatform() const
+    {
+        if (portalFactory)
+            return true;
+        const QString platform = QGuiApplication::platformName();
+        return platform == QLatin1String("xcb") || platform.startsWith(QLatin1String("wayland"));
+    }
+
+    void ensurePortal()
+    {
+        if (portal || customPortal || !isPortalPlatform())
+            return;
+        const Qt::ColorScheme cached = readCachedScheme(schemeCacheFile);
+        portal = portalFactory ? portalFactory(this, cached)
+                               : new PortalColourScheme(QDBusConnection::sessionBus(), this, cached);
+        if (portal) {
+            connect(portal, &PortalColourScheme::changed, this, [this] {
+                if (portal)
+                    writeCachedScheme(schemeCacheFile, portal->scheme());
+                refresh();
+            });
+            connect(portal, &QObject::destroyed, this, [this] { refresh(); });
+        }
+    }
+
     void followPortal(PortalColourScheme *next)
     {
         if (portal) {
@@ -505,6 +569,7 @@ public:
             if (portal != next && portal->parent() == this)
                 portal->deleteLater();
         }
+        customPortal = next != nullptr;
         portal = next;
         if (next) {
             connect(next, &PortalColourScheme::changed, this, [this] { refresh(); });
@@ -513,8 +578,21 @@ public:
         refresh();
     }
 
+    void setPortalFactory(std::function<PortalColourScheme *(QObject *, Qt::ColorScheme)> factory)
+    {
+        if (portal && portal->parent() == this) {
+            disconnect(portal, nullptr, this, nullptr);
+            portal->deleteLater();
+            portal = nullptr;
+        }
+        portalFactory = std::move(factory);
+    }
+
     QPointer<PortalColourScheme> portal;
     std::optional<Qt::ColorScheme> platformOverride;
+    QString schemeCacheFile;
+    bool customPortal = false;
+    std::function<PortalColourScheme *(QObject *, Qt::ColorScheme)> portalFactory;
 #endif
 
     void refresh(bool force = false)
@@ -535,6 +613,10 @@ public:
         };
         State next;
         next.choice = choiceFrom(value);
+#ifdef HIKARI_COLOUR_SCHEME_PORTAL
+        if (settings && next.choice.followSystem && !forcedScheme && platformScheme() == Qt::ColorScheme::Unknown)
+            ensurePortal();
+#endif
         if (next.choice.followSystem)
             requestScheme(Qt::ColorScheme::Unknown);
         next.id = effective(next.choice, scheme());
@@ -651,13 +733,6 @@ private:
         state.content = content(state.id, state.choice);
         if (auto *hints = QGuiApplication::styleHints())
             connect(hints, &QStyleHints::colorSchemeChanged, this, [this] { refresh(); });
-#ifdef HIKARI_COLOUR_SCHEME_PORTAL
-        const QString platform = QGuiApplication::platformName();
-        if (platform == QLatin1String("xcb") || platform.startsWith(QLatin1String("wayland")))
-            portal = new PortalColourScheme(QDBusConnection::sessionBus(), this);
-        if (portal)
-            connect(portal, &PortalColourScheme::changed, this, [this] { refresh(); });
-#endif
         if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
             connect(app, &QGuiApplication::focusWindowChanged, this, [this](QWindow *window) {
                 if (window)
@@ -733,6 +808,13 @@ void useSettings(SettingsStore *settings)
     Hub::get().use(settings);
 }
 
+void useSchemeCache([[maybe_unused]] const QString &file)
+{
+#ifdef HIKARI_COLOUR_SCHEME_PORTAL
+    Hub::get().schemeCacheFile = file;
+#endif
+}
+
 namespace {
 
 void repaletteAfterLoad()
@@ -781,6 +863,11 @@ void forcePlatformScheme(std::optional<Qt::ColorScheme> scheme)
 {
     Hub::get().platformOverride = scheme;
     Hub::get().refresh();
+}
+
+void setPortalFactory(std::function<PortalColourScheme *(QObject *, Qt::ColorScheme)> factory)
+{
+    Hub::get().setPortalFactory(std::move(factory));
 }
 #endif
 
