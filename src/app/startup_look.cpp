@@ -6,12 +6,14 @@
 
 namespace hikari::app {
 
-QByteArray startupLook(const ui::theme::Roles &roles)
+QByteArray startupLook(const ui::theme::Roles &roles, ui::theme::Type type)
 {
     QByteArray out;
     for (const QColor &colour : {roles.background, roles.text, roles.muted})
         out += colour.name(QColor::HexRgb).toLatin1() + ' ';
-    out.back() = '\n';
+    const std::string_view name = themes::typeName(type);
+    out.append(name.data(), qsizetype(name.size()));
+    out += '\n';
     return out;
 }
 
@@ -19,7 +21,8 @@ void keepStartupLook([[maybe_unused]] QObject *context, [[maybe_unused]] const Q
 {
 #ifdef _WIN32
     const auto write = [file] {
-        const QByteArray look = startupLook(ui::theme::current().roles);
+        const auto &state = ui::theme::current();
+        const QByteArray look = startupLook(state.roles, state.type);
         QFile existing(file);
         if (existing.open(QIODevice::ReadOnly) && existing.readAll() == look)
             return;

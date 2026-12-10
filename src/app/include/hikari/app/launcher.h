@@ -6,6 +6,7 @@
 #include "hikari/application/update_check.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -20,23 +21,28 @@ using Entry = int (*)(int argc, char **argv, Shown shown);
 
 inline constexpr wchar_t kRunningMutex[] = L"Global\\io.github.altqx.HikariSub.Running";
 
+enum class ThemeType { Light, Dark, HighContrastLight, HighContrastDark };
+enum class ArtVariant { Dark, Light };
+
 struct Look {
-    std::uint32_t background;
-    std::uint32_t text;
-    std::uint32_t muted;
+    std::uint32_t background = 0;
+    std::uint32_t text = 0;
+    std::uint32_t muted = 0;
+    std::optional<ThemeType> type;
     bool operator==(const Look &) const = default;
 };
-inline constexpr Look kDarkLook{0x181B20, 0xE4E7EB, 0xA0A8B2};
-inline constexpr Look kLightLook{0xEEF0F3, 0x1E2329, 0x56616C};
-// Under %LOCALAPPDATA%, beside the app's cache: "#background #text #muted".
+inline constexpr Look kDarkLook{0x181B20, 0xE4E7EB, 0xA0A8B2, ThemeType::Dark};
+inline constexpr Look kLightLook{0xEEF0F3, 0x1E2329, 0x56616C, ThemeType::Light};
+// Under %LOCALAPPDATA%, beside the app's cache: "#background #text #muted [type]".
 inline constexpr wchar_t kLookFile[] = L"\\HikariSub\\cache\\startup-look.txt";
 
 inline std::optional<Look> parseLook(std::string_view text)
 {
     std::array<std::uint32_t, 3> colours{};
     std::size_t at = 0;
+    const auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
     for (std::uint32_t &colour : colours) {
-        while (at < text.size() && (text[at] == ' ' || text[at] == '\r' || text[at] == '\n'))
+        while (at < text.size() && isSpace(text[at]))
             ++at;
         if (text.size() - at < 7 || text[at] != '#')
             return std::nullopt;
@@ -52,7 +58,47 @@ inline std::optional<Look> parseLook(std::string_view text)
         }
         at += 7;
     }
-    return Look{colours[0], colours[1], colours[2]};
+    while (at < text.size() && isSpace(text[at]))
+        ++at;
+    std::size_t end = at;
+    while (end < text.size() && !isSpace(text[end]))
+        ++end;
+    const std::string_view token = text.substr(at, end - at);
+    std::optional<ThemeType> type;
+    if (token == "light")
+        type = ThemeType::Light;
+    else if (token == "dark")
+        type = ThemeType::Dark;
+    else if (token == "highContrastLight")
+        type = ThemeType::HighContrastLight;
+    else if (token == "highContrastDark")
+        type = ThemeType::HighContrastDark;
+    return Look{colours[0], colours[1], colours[2], type};
+}
+
+inline double relativeLuminance(std::uint32_t rgb)
+{
+    const auto channel = [](std::uint32_t byte) {
+        const double s = double(byte & 0xFF) / 255.0;
+        return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(rgb >> 16) + 0.7152 * channel(rgb >> 8) + 0.0722 * channel(rgb);
+}
+
+inline std::optional<ArtVariant> artFor(const Look &look)
+{
+    if (look.type) {
+        switch (*look.type) {
+        case ThemeType::Dark:
+            return ArtVariant::Dark;
+        case ThemeType::Light:
+            return ArtVariant::Light;
+        case ThemeType::HighContrastLight:
+        case ThemeType::HighContrastDark:
+            return std::nullopt;
+        }
+    }
+    return relativeLuminance(look.background) < 0.179 ? ArtVariant::Dark : ArtVariant::Light;
 }
 
 // The starts that never show a window: --version, --export-docs, --test-plugin and the update handoff.
