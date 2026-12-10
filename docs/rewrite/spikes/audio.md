@@ -2,14 +2,25 @@
 
 - **Tracker:** `#1886` / card `#1879`
 - **Spike branch (not merged):** `spike/audio` (`499ce2497`, standalone Cargo workspace in `spikes/audio/`)
-- **Verdict:** **Go** on Linux for GPUI waveform/spectrum rendering and the `cpal` + `rubato` playback architecture; **real-device audio drift** awaits an owner audio window; **Windows (WASAPI/D3D11)** and **macOS (CoreAudio/Metal)** await platform verification.
+- **Status:** **Preliminary (under build load, `vx11` readback)** — go/no-go frame-pacing and real-device audio drift numbers await the planned batched quiet/owner window; **Windows (WASAPI/D3D11)** and **macOS (CoreAudio/Metal)** await platform verification.
 
-## Machine, Toolchain, and GPU Adapter
+## Machine, Toolchain, Load, and GPU Adapter
 
 - **Host:** Linux `7.3.6-16-omarchy` x86_64, AMD Ryzen 5 5600 (6 cores / 12 threads), 31 GiB RAM
+- **Load during measurement (under build load):** `uptime` load average `8.73, 8.80, 10.16`; concurrent `hk-*` units active (`hk-n10-host-build`, `hk-ph-gpui-host`, `hk-ui-grid-bench2`, `hk-ui2-wl-probe`, `hk-ssh-master-akari-rvm-dis…`). All numbers below must be rerun in a quiet window before final go/no-go.
 - **Toolchain:** `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1`
 - **Display harness:** `/home/altq/Work/hikari-wt/bin/vx11` (private Xvfb + D-Bus; owner desktop untouched)
-- **`window.gpu_specs()`:** `device_name = "NVIDIA GeForce GTX 1070 Ti"`, `is_software_emulated = false`, `driver_name = "NVIDIA"`, `driver_info = "580.196.11"` (real Vulkan GPU inside `vx11`; Xvfb frame pacing is ~48 ms / 20.8 Hz, so GPU/CPU paint timings below are measured directly around `prepaint` and `paint`)
+- **`window.gpu_specs()`:** `device_name = "NVIDIA GeForce GTX 1070 Ti"`, `is_software_emulated = false`, `driver_name = "NVIDIA"`, `driver_info = "580.196.11"` (real Vulkan GPU inside `vx11`). Because Xvfb lacks DRI3, NVIDIA Vulkan present reads back every frame and caps presentation at `48.0 ms` (~20.8 Hz); frame-interval numbers under `vx11` are **not** go/no-go evidence. Query and paint numbers below measure CPU + GPUI scene submission inside `prepaint`/`paint`.
+
+## Rerunnable Quiet / Owner-Window Command
+
+```bash
+# Batched owner window (all builds paused, real desktop + PipeWire output, silent PCM):
+systemd-run --user --wait --pipe --collect --unit hk-bf-audio-owner -p MemoryMax=4G -p OOMScoreAdjust=800 \
+  "$PWD/out/cargo/bf/release/hikari-spike-audio" --bench --width 1920 --height 322 --duration-secs 1440 --frames 75 --real-device
+```
+
+Passing `--real-device` without `--audible` opens the default PipeWire/WASAPI sink with `gain = 0.0` (silent PCM) to measure real paced DAC latency and cursor drift without emitting sound; add `--audible` only when audible verification is desired. Without `--real-device`, Linux runs strictly open ALSA `null` PCM.
 
 ## What Was Tried
 
@@ -33,9 +44,9 @@
 | Runtime RSS peak (24-min stereo PCM + GPUI + Vulkan + spectrum + `cpal`) | `350.9 – 394.3 MiB` (`0 B` swap) |
 | 24-min 48 kHz stereo `PeakPyramid` build | `22.99 – 25.35 ms` |
 
-### GPUI Waveform and Spectrum Paint Timings (`vx11`, GTX 1070 Ti, `is_software_emulated=false`)
+### GPUI Waveform and Spectrum Paint Timings (`vx11`, under build load, GTX 1070 Ti, `is_software_emulated=false`)
 
-All query and paint times are CPU + GPUI scene submission times per frame (45 frames/phase at `1280x202`, 75 frames/phase at `1920x301`). Xvfb presented at a fixed `48.0 ms` (`p50`) interval across every phase.
+All query and paint times are CPU + GPUI scene submission times per frame (45 frames/phase at `1280x202`, 75 frames/phase at `1920x301`), taken **under build load** (see above). Xvfb Vulkan readback capped frame presentation at `48.0 ms` (`p50`) across every phase; real-GPU frame pacing will be recorded in the batched owner window.
 
 | Phase | Mode | Spectrum | Size | `samples/px` | Pyramid | Query p50 | Paint p50 | Paint p95 | Paint p99 |
 | --- | --- | --- | --- | ---: | :---: | ---: | ---: | ---: | ---: |
