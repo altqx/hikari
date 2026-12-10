@@ -179,6 +179,13 @@ add_test(NAME perf.events_problems
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.events_problems PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
+add_executable(hikari_problems_grants_perf problems_grants_perf.cpp)
+target_link_libraries(hikari_problems_grants_perf PRIVATE hikari_perf_harness hikari_api hikari_application hikari_core)
+add_test(NAME perf.problems_grants
+    COMMAND hikari_problems_grants_perf "${CMAKE_BINARY_DIR}/perf-report-problems-grants.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.problems_grants PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
 add_executable(hikari_overlay_perf overlay_perf.cpp)
 target_link_libraries(hikari_overlay_perf PRIVATE hikari_perf_harness hikari_application hikari_core)
 add_test(NAME perf.overlay

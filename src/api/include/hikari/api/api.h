@@ -4,9 +4,12 @@
 #include "hikari/api/json.h"
 #include "hikari/api/undo_groups.h"
 
+#include <absl/container/flat_hash_map.h>
+
 #include <expected>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,11 +88,14 @@ inline constexpr std::string_view kProjectFolderHandle = "project";
 struct Context {
     const Host &host;
     const Caller &caller;
-    std::vector<GrantedFile> files; // the caller's grants
-    std::vector<GrantedFolder> folders;
+    std::span<const GrantedFile> files; // the caller's grants
+    std::span<const GrantedFolder> folders;
     // Grants the caller a file inside one of its folders and answers the handle.
     std::function<std::string(const std::string &path, bool writable)> grantFile;
     UndoGroups *groups = nullptr;
+    const absl::flat_hash_map<std::string, std::size_t> *fileIndex = nullptr;
+
+    const GrantedFile *findFile(std::string_view handle) const;
 };
 
 // A handler replies exactly once, now or later, on the GUI thread.
@@ -235,14 +241,22 @@ private:
     void publish(const Event &event, std::optional<application::DocumentId> document,
                  const std::function<Event(const Caller &)> &narrowed = {});
 
+    struct CallerGrants {
+        std::vector<GrantedFile> files;
+        absl::flat_hash_map<std::string, std::size_t> fileByPath;
+        absl::flat_hash_map<std::string, std::size_t> fileByHandle;
+        std::vector<GrantedFolder> folders;
+        absl::flat_hash_map<std::string, std::size_t> folderByPath;
+        absl::flat_hash_map<std::string, std::size_t> folderByHandle;
+    };
+
     Host m_host;
     bool m_writing = false;
     std::string m_writingCaller;
     UndoGroups m_groups;
     std::vector<Subscription> m_subscriptions;
     std::uint64_t m_nextSubscription = 1;
-    std::vector<std::pair<std::string, GrantedFile>> m_grants; // by caller id
-    std::vector<std::pair<std::string, GrantedFolder>> m_folders; // by caller id
+    absl::flat_hash_map<std::string, CallerGrants> m_callerGrants;
     std::uint64_t m_nextGrant = 1;
 };
 
