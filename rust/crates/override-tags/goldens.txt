@@ -10,6 +10,10 @@ in: Hello world
 in: Hello 世界 😀
   P:Hello 世界 😀
 
+in: {}
+  O
+  C
+
 in: {}a
   O
   C
