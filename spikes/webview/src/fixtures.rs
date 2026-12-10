@@ -126,6 +126,7 @@ const HOSTILE_HTML: &str = r#"<!doctype html>
   <div id="log">Running probes...</div>
   <script>window.__inlineScriptExecuted = true;</script>
   <img id="remote-img" src="https://example.com/hikari-hostile-tracker.png" alt="blocked">
+  <a id="popup-link" target="_blank" href="https://example.com/popup-link">popup</a>
   <script src="/hostile.js"></script>
 </body>
 </html>
@@ -167,11 +168,13 @@ const HOSTILE_JS: &str = r#"(async function() {
   window.hikari.reportTest('hostile_remote_img_blocked', imgBlocked, `naturalWidth=${img.naturalWidth}`);
   note('img: ' + (imgBlocked ? 'blocked' : 'ALLOWED'));
 
-  // 4. window.open must be denied.
+  // 4. window.open and target="_blank" link must be denied.
   let popup = null;
   try {
     popup = window.open('https://example.com/popup', '_blank');
   } catch (_) {}
+  const popupLink = document.getElementById('popup-link');
+  if (popupLink) popupLink.click();
   const popupBlocked = popup === null || popup === undefined;
   window.hikari.reportTest('hostile_window_open_blocked', popupBlocked, `popup=${String(popup)}`);
   note('window.open: ' + (popupBlocked ? 'blocked' : 'ALLOWED'));

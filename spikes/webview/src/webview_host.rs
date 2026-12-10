@@ -28,6 +28,7 @@ pub struct WebViewHost {
     webview: WebView,
     last_bounds: Option<Bounds<Pixels>>,
     visible: bool,
+    park_offscreen: bool,
     pub blocked_navigations: Arc<AtomicUsize>,
     pub blocked_popups: Arc<AtomicUsize>,
     #[cfg(target_os = "linux")]
@@ -120,6 +121,7 @@ impl WebViewHost {
             webview,
             last_bounds: Some(initial_bounds),
             visible: true,
+            park_offscreen: false,
             blocked_navigations,
             blocked_popups,
             #[cfg(target_os = "linux")]
@@ -127,12 +129,18 @@ impl WebViewHost {
         })
     }
 
+    pub fn set_park_offscreen(&mut self, park: bool) {
+        self.park_offscreen = park;
+    }
+
     pub fn sync_bounds(&mut self, bounds: Bounds<Pixels>) {
         if self.last_bounds == Some(bounds) {
             return;
         }
         self.last_bounds = Some(bounds);
-        let _ = self.webview.set_bounds(to_wry_rect(bounds));
+        if self.visible || !self.park_offscreen {
+            let _ = self.webview.set_bounds(to_wry_rect(bounds));
+        }
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -140,7 +148,24 @@ impl WebViewHost {
             return;
         }
         self.visible = visible;
-        let _ = self.webview.set_visible(visible);
+        if self.park_offscreen {
+            if visible {
+                if let Some(bounds) = self.last_bounds {
+                    let _ = self.webview.set_bounds(to_wry_rect(bounds));
+                }
+            } else {
+                let size = self
+                    .last_bounds
+                    .map(|b| b.size)
+                    .unwrap_or_else(|| gpui::size(gpui::px(360.0), gpui::px(480.0)));
+                let _ = self.webview.set_bounds(to_wry_rect(Bounds {
+                    origin: gpui::point(gpui::px(-20000.0), gpui::px(-20000.0)),
+                    size,
+                }));
+            }
+        } else {
+            let _ = self.webview.set_visible(visible);
+        }
     }
 
     pub fn is_visible(&self) -> bool {

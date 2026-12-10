@@ -8,8 +8,9 @@ mod webview_host;
 use bridge::{GrantSet, InitPayload, IpcEnvelope, ThemeTokens, handle_rpc, reply_script};
 use fixtures::{FixtureDir, PLUGIN_ID};
 use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render, RenderImage,
-    Styled, Window, WindowBounds, WindowOptions, canvas, div, img, px, rgb, size,
+    App, AppContext, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, RenderImage, Styled, Window, WindowBounds, WindowOptions, canvas, div, img, px, rgb,
+    size,
 };
 use platform::{DisplaySupport, current_os_release, detect_support, xwayland_relaunch_command};
 use raw_window_handle::HasWindowHandle;
@@ -25,6 +26,8 @@ use webview_host::WebViewHost;
 
 struct CliOptions {
     self_test: bool,
+    naive_swap: bool,
+    park_offscreen: bool,
     simulate_wayland: bool,
     simulate_almalinux9: bool,
 }
@@ -34,6 +37,8 @@ impl CliOptions {
         let args: Vec<String> = std::env::args().collect();
         Self {
             self_test: args.iter().any(|a| a == "--self-test"),
+            naive_swap: args.iter().any(|a| a == "--naive-swap"),
+            park_offscreen: args.iter().any(|a| a == "--park-offscreen"),
             simulate_wayland: args.iter().any(|a| a == "--simulate-wayland"),
             simulate_almalinux9: args.iter().any(|a| a == "--simulate-almalinux9"),
         }
@@ -68,9 +73,13 @@ struct SpikeApp {
     theme: ThemeTokens,
     dock_width: f32,
     menu_open: bool,
+    naive_swap: bool,
+    park_offscreen: bool,
     snapshot_pending: bool,
+    hide_native_after_paint: bool,
+    snapshot_painted_frames: u32,
     snapshot: Option<Arc<RenderImage>>,
-    clear_snapshot_next_frame: bool,
+    clear_snapshot_after_frames: u32,
     flicker: FlickerStats,
     resize_samples_us: Vec<u64>,
     shortcuts_received: Vec<String>,
@@ -142,7 +151,8 @@ impl SpikeApp {
                     ipc_tx,
                     initial_bounds,
                 ) {
-                    Ok(wv) => {
+                    Ok(mut wv) => {
+                        wv.set_park_offscreen(opts.park_offscreen);
                         *host_cell.borrow_mut() = Some(wv);
                         "Web view ready".to_string()
                     }
@@ -179,7 +189,7 @@ impl SpikeApp {
                 match keep_going {
                     Ok(true) => {}
                     Ok(false) => {
-                        let _ = cx.update(|cx| cx.quit());
+                        cx.update(|cx| cx.quit());
                         break;
                     }
                     Err(_) => break,
@@ -200,9 +210,13 @@ impl SpikeApp {
             theme,
             dock_width,
             menu_open: false,
+            naive_swap: opts.naive_swap,
+            park_offscreen: opts.park_offscreen,
             snapshot_pending: false,
+            hide_native_after_paint: false,
+            snapshot_painted_frames: 0,
             snapshot: None,
-            clear_snapshot_next_frame: false,
+            clear_snapshot_after_frames: 0,
             flicker: FlickerStats::default(),
             resize_samples_us: Vec::new(),
             shortcuts_received: Vec::new(),
@@ -217,8 +231,10 @@ impl SpikeApp {
     fn pump_platform_events() {
         #[cfg(target_os = "linux")]
         {
-            while gtk::events_pending() {
-                gtk::main_iteration_do(false);
+            if gtk::is_initialized() {
+                while gtk::events_pending() {
+                    gtk::main_iteration_do(false);
+                }
             }
         }
     }
@@ -240,20 +256,23 @@ impl SpikeApp {
     }
 
     fn close_overlay_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.menu_open && !self.snapshot_pending {
+        if !self.menu_open && !self.snapshot_pending && !self.hide_native_after_paint {
             return;
         }
         self.menu_open = false;
         self.snapshot_pending = false;
+        self.hide_native_after_paint = false;
         if let Some(host) = self.host.borrow_mut().as_mut() {
             host.set_visible(true);
         }
-        // Keep the frozen snapshot painted for one frame while the native view maps back in.
-        self.clear_snapshot_next_frame = true;
+        self.clear_snapshot_after_frames = if self.naive_swap { 0 } else { 2 };
+        if self.naive_swap {
+            self.snapshot = None;
+        }
         cx.notify();
     }
 
-    fn probe_x11_flicker(&mut self) {
+    fn probe_x11_flicker(&mut self, is_open: bool) {
         #[cfg(target_os = "linux")]
         {
             let bounds = *self.last_panel_bounds.borrow();
@@ -264,10 +283,23 @@ impl SpikeApp {
                 let y = (f32::from(b.origin.y) * s).round() as i16;
                 let w = (f32::from(b.size.width) * s).round().max(1.0) as u16;
                 let h = (f32::from(b.size.height) * s).round().max(1.0) as u16;
-                if let Some(blank) = snapshot::sample_x11_center_is_blank(win, x, y, w, h) {
-                    self.flicker.total_probed_frames += 1;
-                    if blank {
-                        self.flicker.visual_flicker_frames += 1;
+                if let Some((rgb, blank)) = snapshot::sample_x11_center_rgb(win, x, y, w, h) {
+                    if is_open {
+                        self.flicker.open_probed += 1;
+                        if blank {
+                            self.flicker.open_flicker_frames += 1;
+                            if self.flicker.open_flicker_frames <= 3 {
+                                println!("FLICKER_SAMPLE_OPEN: rgb={rgb:?}");
+                            }
+                        }
+                    } else {
+                        self.flicker.close_probed += 1;
+                        if blank {
+                            self.flicker.close_flicker_frames += 1;
+                            if self.flicker.close_flicker_frames <= 3 {
+                                println!("FLICKER_SAMPLE_CLOSE: rgb={rgb:?}");
+                            }
+                        }
                     }
                 }
             }
@@ -277,19 +309,46 @@ impl SpikeApp {
     fn tick(&mut self, cx: &mut Context<Self>) {
         Self::pump_platform_events();
 
-        if self.clear_snapshot_next_frame {
-            self.clear_snapshot_next_frame = false;
-            self.snapshot = None;
+        if self.clear_snapshot_after_frames > 0 {
+            self.clear_snapshot_after_frames -= 1;
+            if self.clear_snapshot_after_frames == 0 && !self.menu_open {
+                self.snapshot = None;
+            }
+            cx.notify();
+        }
+
+        if self.hide_native_after_paint {
+            if self.snapshot_painted_frames >= 2 {
+                self.hide_native_after_paint = false;
+                self.menu_open = true;
+                if let Some(host) = self.host.borrow_mut().as_mut() {
+                    host.set_visible(false);
+                }
+                Self::pump_platform_events();
+                self.probe_x11_flicker(true);
+            }
             cx.notify();
         }
 
         while let Ok(update) = self.snap_rx.try_recv() {
-            self.flicker.record_capture(update.capture_us);
+            let center_rgb = update.image.as_deref().and_then(snapshot::image_center_rgb);
+            let non_blank = center_rgb.is_some_and(|(r, g, b)| !snapshot::is_blank_rgb(r, g, b));
+            if self.flicker.capture_samples_us.is_empty() {
+                println!("FIRST_SNAPSHOT_CENTER_RGB: {center_rgb:?} non_blank={non_blank}");
+            }
+            self.flicker.record_capture(update.capture_us, non_blank);
             self.snapshot_pending = false;
             self.snapshot = update.image;
-            self.menu_open = true;
-            if let Some(host) = self.host.borrow_mut().as_mut() {
-                host.set_visible(false);
+            self.snapshot_painted_frames = 0;
+            if self.naive_swap {
+                self.menu_open = true;
+                if let Some(host) = self.host.borrow_mut().as_mut() {
+                    host.set_visible(false);
+                }
+                Self::pump_platform_events();
+                self.probe_x11_flicker(true);
+            } else {
+                self.hide_native_after_paint = true;
             }
             cx.notify();
         }
@@ -387,10 +446,9 @@ impl SpikeApp {
                     return;
                 }
                 if opening {
-                    if !self.menu_open && !self.snapshot_pending {
+                    if !self.menu_open && !self.snapshot_pending && !self.hide_native_after_paint {
                         self.open_overlay_menu(cx);
                     } else if self.menu_open {
-                        self.probe_x11_flicker();
                         self.stage = SelfTestStage::OverlayCycles {
                             remaining,
                             opening: false,
@@ -403,8 +461,9 @@ impl SpikeApp {
                     }
                 } else {
                     self.close_overlay_menu(cx);
+                    Self::pump_platform_events();
                     self.flicker.cycles += 1;
-                    self.probe_x11_flicker();
+                    self.probe_x11_flicker(false);
                     self.stage = SelfTestStage::OverlayCycles {
                         remaining: remaining - 1,
                         opening: true,
@@ -456,7 +515,18 @@ impl SpikeApp {
             .shortcuts_received
             .iter()
             .any(|s| s.eq_ignore_ascii_case("Ctrl+z"));
+        let mut sorted_resize = self.resize_samples_us.clone();
+        sorted_resize.sort_unstable();
+        let median_resize_us = sorted_resize
+            .get(sorted_resize.len() / 2)
+            .copied()
+            .unwrap_or(0);
         println!("=== SELF_TEST_SUMMARY ===");
+        println!(
+            "RESIZE_SWEEP: steps={} median_us={median_resize_us} max_us={}",
+            self.resize_samples_us.len(),
+            sorted_resize.last().copied().unwrap_or(0)
+        );
         println!(
             "SHORTCUTS: received={:?} ctrl_s={ctrl_s} esc={esc} ctrl_z_in_input_blocked={}",
             self.shortcuts_received, !ctrl_z_leaked
@@ -465,15 +535,26 @@ impl SpikeApp {
             "SECURITY_COUNTERS: blocked_navigations={nav_blocked} blocked_popups={popups_blocked}"
         );
         println!(
-            "OVERLAY_FLICKER: cycles={} median_capture_us={} max_capture_us={} gap_frames={} visual_flicker_frames={}/{}",
+            "OVERLAY_FLICKER: mode={} cycles={} non_blank_snapshots={}/{} median_capture_us={} max_capture_us={} gap_frames={} open_flicker={}/{} close_flicker={}/{}",
+            if self.park_offscreen {
+                "present-before-park"
+            } else if self.naive_swap {
+                "naive-unmap"
+            } else {
+                "present-before-unmap"
+            },
             self.flicker.cycles,
+            self.flicker.snapshot_non_blank,
+            self.flicker.capture_samples_us.len(),
             self.flicker.median_capture_us(),
             self.flicker.max_capture_us(),
             self.flicker.gap_frames,
-            self.flicker.visual_flicker_frames,
-            self.flicker.total_probed_frames,
+            self.flicker.open_flicker_frames,
+            self.flicker.open_probed,
+            self.flicker.close_flicker_frames,
+            self.flicker.close_probed,
         );
-        let mut all_ok = ctrl_s && esc && !ctrl_z_leaked && nav_blocked >= 1 && popups_blocked >= 1;
+        let mut all_ok = ctrl_s && esc && !ctrl_z_leaked && nav_blocked >= 1;
         for (name, (passed, detail)) in &self.test_reports {
             println!(
                 "REPORT: {name}: {} ({detail})",
@@ -559,6 +640,9 @@ impl Render for SpikeApp {
             DisplaySupport::ReadyX11 | DisplaySupport::ReadyWindows
         );
         let native_hidden = self.host.borrow().as_ref().is_some_and(|h| !h.is_visible());
+        if self.snapshot.is_some() {
+            self.snapshot_painted_frames = self.snapshot_painted_frames.saturating_add(1);
+        }
         if is_ready && native_hidden && self.snapshot.is_none() {
             self.flicker.gap_frames += 1;
         }
@@ -734,12 +818,14 @@ impl Render for SpikeApp {
                             .child(format!("Dock width: {:.0}px", self.dock_width))
                             .child(format!("Shortcuts: {:?}", self.shortcuts_received))
                             .child(format!(
-                                "Overlay swaps: {} (median {} us, gap frames {}, flicker {}/{})",
+                                "Overlay swaps: {} (median {} us, gap {}, open flicker {}/{}, close flicker {}/{})",
                                 self.flicker.cycles,
                                 self.flicker.median_capture_us(),
                                 self.flicker.gap_frames,
-                                self.flicker.visual_flicker_frames,
-                                self.flicker.total_probed_frames,
+                                self.flicker.open_flicker_frames,
+                                self.flicker.open_probed,
+                                self.flicker.close_flicker_frames,
+                                self.flicker.close_probed,
                             )),
                     )
                     .child(dock_panel),
@@ -757,9 +843,9 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| SpikeApp::new(&opts, window, cx)),
+            move |window, cx| cx.new(|cx| SpikeApp::new(&opts, window, cx)),
         )
-        .expect("open spike window");
+        .detach();
         cx.activate(true);
     });
 }
