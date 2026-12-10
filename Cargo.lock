@@ -331,6 +331,13 @@ name = "hikari-task-pool"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-theme"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-thread-store"
 version = "0.1.0"
 dependencies = [
