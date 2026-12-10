@@ -1,6 +1,7 @@
 #include "hikari/core/document.h"
 #include "hikari/core/document_core.h"
 
+#include "document_counters.h"
 #include "text_util.h"
 
 #include "hikari-document-bridge/src/lib.rs.h"
@@ -10,6 +11,8 @@
 #include <map>
 
 namespace hikari::core {
+
+std::atomic<std::uint64_t> counters::documentLinesCalls{0};
 
 namespace bridge = hikari::rust::document;
 
@@ -303,6 +306,7 @@ const std::vector<Section> &Document::sections() const
 
 std::vector<const LineRecord *> Document::lines() const
 {
+    counters::documentLinesCalls.fetch_add(1, std::memory_order_relaxed);
     if (m_impl->staging) {
         std::vector<const LineRecord *> out;
         for (const auto &section : m_impl->staging->sections)

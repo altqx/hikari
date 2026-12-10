@@ -140,13 +140,8 @@ std::vector<const core::LineRecord *> shownSelected(const EditSession &s, const 
 
 int rowOf(const core::Document &d, core::LineId id)
 {
-    int row = 0;
-    for (const auto *l : d.lines()) {
-        ++row;
-        if (l->id == id)
-            return row;
-    }
-    return 0;
+    const auto row = d.row(id);
+    return row ? static_cast<int>(*row) + 1 : 0;
 }
 
 int layoutResY(const core::Document &d)

@@ -117,9 +117,8 @@ std::optional<std::pair<core::DocumentTime, core::DocumentTime>> activeLineTimes
     const auto active = session.selection().active;
     if (!active)
         return std::nullopt;
-    for (const auto *line : session.document().lines())
-        if (line->id == *active)
-            return std::pair(line->start.value, line->end.value);
+    if (const auto *line = session.document().line(*active))
+        return std::pair(line->start.value, line->end.value);
     return std::nullopt;
 }
 
@@ -2299,9 +2298,8 @@ void Application::makeViews(WindowViews &v, int shellWindow)
         int role = 0;
         if (const auto *s = windowSession(shellWindow); s && application::translationMode(*s) && s->selection().active) {
             const auto draft = s->draftRecord();
-            for (const auto *line : s->document().lines())
-                if (line->id == *s->selection().active)
-                    role = !((draft && draft->id == line->id) ? draft->translation : line->translation).empty() ? 1 : 0;
+            if (const auto *line = s->document().line(*s->selection().active))
+                role = !((draft && draft->id == line->id) ? draft->translation : line->translation).empty() ? 1 : 0;
         }
         return role;
     };
@@ -5861,10 +5859,8 @@ std::optional<std::u16string> activeLineRaw(const application::EditSession *sess
     std::optional<core::LineRecord> record;
     if (session->draftLine() == active)
         record = session->draftRecord();
-    else
-        for (const auto *line : session->document().lines())
-            if (line->id == active)
-                record = *line;
+    else if (const auto *line = session->document().line(active))
+        record = *line;
     if (!record)
         return std::nullopt;
     return core::toUtf16(role == 1 ? record->translation : record->text);
@@ -6908,9 +6904,8 @@ QString Application::activeLineStyle() const
     auto *session = targetSession();
     if (!session || !session->selection().active)
         return {};
-    for (const auto *line : session->document().lines())
-        if (line->id == *session->selection().active)
-            return QString::fromUtf8(reinterpret_cast<const char *>(line->style.data()), qsizetype(line->style.size()));
+    if (const auto *line = session->document().line(*session->selection().active))
+        return QString::fromUtf8(reinterpret_cast<const char *>(line->style.data()), qsizetype(line->style.size()));
     return {};
 }
 
@@ -7369,9 +7364,8 @@ std::optional<std::pair<core::LineRecord, std::size_t>> Application::lineAtCurso
     const core::LineId active = *session->selection().active;
     std::optional<core::LineRecord> line = session->draftLine() == active ? session->draftRecord() : std::nullopt;
     if (!line)
-        for (const auto *l : session->document().lines())
-            if (l->id == active)
-                line = *l;
+        if (const auto *l = session->document().line(active))
+            line = *l;
     if (!line)
         return std::nullopt;
     const auto raw = core::toUtf16(line->text);

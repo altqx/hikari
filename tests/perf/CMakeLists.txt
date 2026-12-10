@@ -7,6 +7,7 @@ set_tests_properties(perf.core PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRU
 
 add_executable(hikari_ui_perf ui_perf.cpp)
 target_link_libraries(hikari_ui_perf PRIVATE hikari_perf_harness hikari_ui hikari_core Qt6::Gui)
+target_include_directories(hikari_ui_perf PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 add_test(NAME perf.ui
     COMMAND hikari_ui_perf "${CMAKE_BINARY_DIR}/perf-report-ui.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")

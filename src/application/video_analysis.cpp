@@ -360,9 +360,8 @@ std::expected<void, CommandRefusal> replaceTexts(EditSession &session, const std
         session.commitDraft();
     std::set<core::LineId> touches;
     for (const auto &[id, text] : texts)
-        for (const auto *line : session.document().lines())
-            if (line->id == id && line->text != text)
-                touches.insert(id);
+        if (const auto *line = session.document().line(id); line && line->text != text)
+            touches.insert(id);
     if (touches.empty())
         return {};
     const auto selection = session.selection();

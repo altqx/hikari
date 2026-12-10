@@ -686,10 +686,7 @@ Overlay PositionTool::overlay(const VisualHost &host) const
     const int time = static_cast<int>(host.videoTimeMs());
     bool nothingToShow = true;
     for (const Data &pos : m_data) {
-        const core::LineRecord *dial = nullptr;
-        for (const auto *l : session->document().lines())
-            if (l->id == pos.line)
-                dial = l;
+        const core::LineRecord *dial = session->document().line(pos.line);
         if (!dial)
             continue;
         if (time >= startMs(*dial) && time < endMs(*dial)) {
@@ -723,18 +720,15 @@ std::optional<LineWarning> PositionTool::warning(const VisualHost &host) const
         return LineWarning::None;
     const int time = static_cast<int>(host.videoTimeMs());
     for (const Data &pos : m_data)
-        for (const auto *l : session->document().lines())
-            if (l->id == pos.line && time >= startMs(*l) && time < endMs(*l))
-                return LineWarning::None;
+        if (const auto *l = session->document().line(pos.line); l && time >= startMs(*l) && time < endMs(*l))
+            return LineWarning::None;
     bool comment = false;
     if (const auto active = host.activeLine()) {
         const auto draft = session->draftRecord();
         if (draft && draft->id == *active)
             comment = draft->comment;
-        else
-            for (const auto *l : session->document().lines())
-                if (l->id == *active)
-                    comment = l->comment;
+        else if (const auto *l = session->document().line(*active))
+            comment = l->comment;
     }
     return comment ? LineWarning::Comment : LineWarning::NotVisible;
 }

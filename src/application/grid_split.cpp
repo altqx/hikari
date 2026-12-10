@@ -1709,10 +1709,7 @@ std::expected<void, CommandRefusal> splitByText(EditSession &session, SplitText 
     const auto ran = session.run(Command{"Splitting lines", session.revision(), touched, [&](core::Document &d) {
                                              stampScriptResolution(d, scriptResolution(d));
                                              for (const auto &p : plans) {
-                                                 const core::LineRecord *source = nullptr;
-                                                 for (const auto *l : d.lines())
-                                                     if (l->id == p.id)
-                                                         source = l;
+                                                 const core::LineRecord *source = d.line(p.id);
                                                  if (!source)
                                                      return false;
                                                  const core::LineRecord copy = *source;

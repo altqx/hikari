@@ -456,10 +456,7 @@ void keepShapes(core::Document &d, Resolution to, const std::vector<Turned> &tur
     const persp::Reader reader = readerOf(d, to, options.measure);
     persp::StyleCache styles;
     for (const Turned &line : turned) {
-        const core::LineRecord *now = nullptr;
-        for (const auto *l : d.lines())
-            if (l->id == line.id)
-                now = l;
+        const core::LineRecord *now = d.line(line.id);
         const auto after = now ? persp::readLine(reader, *now, styles) : std::nullopt;
         const auto t = after ? keptShape(line.before, *after, rotation) : std::nullopt;
         if (!t) {
