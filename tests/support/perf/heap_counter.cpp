@@ -78,7 +78,8 @@ void recordRealloc(std::size_t oldBytes, std::size_t newBytes) noexcept
 }
 
 // Serves allocations made by dlsym(RTLD_NEXT, ...) while resolving the real allocator symbols.
-alignas(std::max_align_t) unsigned char g_bootstrap[65536];
+constexpr std::size_t kBootstrapBytes = 65536;
+alignas(std::max_align_t) unsigned char g_bootstrap[kBootstrapBytes];
 std::atomic<std::size_t> g_bootstrapOffset{0};
 
 struct BootstrapChunk {
@@ -94,7 +95,7 @@ bool isBootstrap(const void *ptr) noexcept
 {
     const auto addr = reinterpret_cast<std::uintptr_t>(ptr);
     const auto base = reinterpret_cast<std::uintptr_t>(g_bootstrap);
-    return addr >= base && addr < base + sizeof g_bootstrap;
+    return addr >= base && addr < base + kBootstrapBytes;
 }
 
 std::size_t bootstrapUsableSize(const void *ptr) noexcept
@@ -117,7 +118,7 @@ void *bootstrapAlloc(std::size_t size, std::size_t align = alignof(std::max_alig
     std::size_t cur = g_bootstrapOffset.load(std::memory_order_relaxed);
     for (;;) {
         const std::size_t aligned = (cur + align - 1) & ~(align - 1);
-        if (aligned + size > sizeof g_bootstrap)
+        if (aligned + size > kBootstrapBytes)
             return nullptr;
         if (g_bootstrapOffset.compare_exchange_weak(cur, aligned + size, std::memory_order_relaxed)) {
             void *ptr = g_bootstrap + aligned;
@@ -294,7 +295,7 @@ __attribute__((visibility("default"))) void *malloc(std::size_t size) noexcept
 __attribute__((visibility("default"))) void *calloc(std::size_t nmemb, std::size_t size) noexcept
 {
     if (!ensureInit()) {
-        if (nmemb != 0 && size > sizeof g_bootstrap / nmemb)
+        if (nmemb != 0 && size > kBootstrapBytes / nmemb)
             return nullptr;
         return bootstrapAlloc(nmemb * size);
     }
@@ -318,8 +319,8 @@ __attribute__((visibility("default"))) void *realloc(void *ptr, std::size_t size
         void *out = malloc(size);
         if (out && size > 0) {
             const std::size_t known = bootstrapUsableSize(ptr);
-            const auto avail = static_cast<std::size_t>((g_bootstrap + sizeof g_bootstrap) -
-                                                        static_cast<const unsigned char *>(ptr));
+            const auto offset = static_cast<std::size_t>(static_cast<const unsigned char *>(ptr) - g_bootstrap);
+            const std::size_t avail = offset < kBootstrapBytes ? kBootstrapBytes - offset : 0;
             const std::size_t copy = known > 0 && known < avail ? known : avail;
             std::memcpy(out, ptr, size < copy ? size : copy);
         }
