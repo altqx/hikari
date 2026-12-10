@@ -1,10 +1,21 @@
 #![forbid(unsafe_code)]
 
+pub mod assets;
 pub mod colour;
+pub mod gpui_adapter;
+pub mod icons;
 pub mod parse;
 pub mod tokens;
 
+pub use assets::{HikariAssets, IconManifest, IconMetadata, bundled_icon_svg};
 pub use colour::Colour;
+pub use gpui_adapter::{
+    ActiveHikariTheme, HikariTheme, apply_to_gpui, init, to_gpui_component_colors,
+    to_gpui_component_mode, to_semantic_tokens,
+};
+pub use icons::{
+    IconBridge, IconColours, PluginIconTheme, device_icon_size, device_pixel_size, plugin_icon_role,
+};
 pub use parse::{
     accent_from_setting_list, builtin_file, builtin_json, builtin_resolved, check_contrast,
     default_accent, load, parse, picks_from_settings, resolve, user_colours_from_setting_list,

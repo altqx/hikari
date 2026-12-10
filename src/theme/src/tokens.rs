@@ -401,6 +401,16 @@ pub struct ContentColours {
     pub visual_tools: VisualToolColours,
 }
 
+impl ContentColours {
+    pub const fn port(&self, kind: PortKind) -> Colour {
+        self.ports[kind as usize]
+    }
+
+    pub const fn syntax_colour(&self, role: SyntaxRole) -> Option<Colour> {
+        self.syntax[role as usize]
+    }
+}
+
 /// A parsed theme JSON file; omitted optional keys are `None`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThemeFile {
