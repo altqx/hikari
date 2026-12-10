@@ -214,6 +214,14 @@ name = "hikari-base64"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-document"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-ffms2"
 version = "0.1.0"
 dependencies = [

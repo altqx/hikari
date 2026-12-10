@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src/agent-catalog", "src/ass", "src/audio-library", "src/base64", "src/ffms2", "src/helper-endpoint", "src/helper-framing", "src/helper-messages", "src/i18n", "src/icon-cache", "src/keyframes", "src/media-helper", "src/media-protocol", "src/motion-data", "src/override-tags", "src/peak-pyramid", "src/perf", "src/settings", "src/shape", "src/subtitle", "src/task-pool", "src/thread-store", "src/video-panel-fit"]
+members = ["src/agent-catalog", "src/ass", "src/audio-library", "src/base64", "src/document", "src/ffms2", "src/helper-endpoint", "src/helper-framing", "src/helper-messages", "src/i18n", "src/icon-cache", "src/keyframes", "src/media-helper", "src/media-protocol", "src/motion-data", "src/override-tags", "src/peak-pyramid", "src/perf", "src/settings", "src/shape", "src/subtitle", "src/task-pool", "src/thread-store", "src/video-panel-fit"]
 exclude = ["fuzz", "benches", "src/ai-sidecar"]
 
 [workspace.package]
@@ -19,6 +19,7 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
+hikari-ass = { path = "src/ass" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
 hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-messages = { path = "src/helper-messages" }
