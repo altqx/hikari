@@ -1,6 +1,7 @@
 #include "fake_host.h"
 #include "script_client.h"
 
+#include "hikari/api/base64.h"
 #include "hikari/api/nodes.h"
 
 #include <gtest/gtest.h>
@@ -225,6 +226,60 @@ TEST_F(MediaAndFiles, TheEnginesNodesAreCataloguedAndGraphsValidated)
     ASSERT_TRUE(bad);
     EXPECT_EQ(bad->dump(), Json::parse(R"({"valid": false, "problems": [
         {"node": "syl", "port": "unit", "message": "is not one of its choices"}]})")->dump());
+}
+
+TEST_F(MediaAndFiles, FilesReadMovesReadBufferWithoutCopying)
+{
+    struct SpyFileHost final : FileHost {
+        const char *lastBuffer = nullptr;
+        std::optional<std::string> read(const std::string &, std::size_t) const override
+        {
+            std::string data(65536, 'a');
+            const_cast<SpyFileHost *>(this)->lastBuffer = data.data();
+            return data;
+        }
+        bool write(const std::string &, std::string_view) override { return true; }
+    };
+    SpyFileHost spy;
+    Host custom = host.host();
+    custom.files = &spy;
+    Api localApi(custom);
+    ScriptClient localClient(localApi);
+    localApi.grantFile("test.ai", "/big.txt", false);
+    const Result result = localClient.call(aiCaller(), "files.read", *Json::parse(R"({"file": "f1"})"));
+    ASSERT_TRUE(result);
+    ASSERT_NE(spy.lastBuffer, nullptr);
+    EXPECT_EQ(result->find("data")->asString().size(), 65536u);
+    EXPECT_EQ(result->find("data")->asString().data(), spy.lastBuffer);
+}
+
+TEST_F(MediaAndFiles, VideoFrameScaledBase64MatchesOddDimensions)
+{
+    host.media.width = 17;
+    host.media.height = 13;
+    for (const int maxEdge : {5, 7, 11, 17}) {
+        const Result result = client.call(
+            aiCaller(), "video.frame",
+            *Json::parse(R"({"frame": 3, "subtitles": false, "maxEdge": )" + std::to_string(maxEdge) + "}"));
+        ASSERT_TRUE(result) << maxEdge;
+        const int w = int(result->find("width")->asInt());
+        const int h = int(result->find("height")->asInt());
+        const auto decoded = hikari::api::fromBase64(result->find("data")->asString());
+        ASSERT_TRUE(decoded) << maxEdge;
+        ASSERT_EQ(decoded->size(), static_cast<std::size_t>(w * h * 4)) << maxEdge;
+        std::string expected(static_cast<std::size_t>(w * h * 4), '\0');
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const int sx = int((std::int64_t(x) * 2 + 1) * 17 / (std::int64_t(w) * 2));
+                const std::size_t dst = (static_cast<std::size_t>(y) * w + x) * 4;
+                expected[dst + 0] = static_cast<char>(sx);
+                expected[dst + 1] = 0;
+                expected[dst + 2] = 3;
+                expected[dst + 3] = static_cast<char>(255);
+            }
+        }
+        EXPECT_EQ(*decoded, expected) << maxEdge;
+    }
 }
 
 }
