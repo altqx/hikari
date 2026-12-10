@@ -1,8 +1,8 @@
 # Spike `#1879`: Audio Waveform, Spectrum, and Playback in GPUI
 
 - **Tracker:** `#1886` / card `#1879`
-- **Spike branch (not merged):** `spike/audio` (`499ce2497`, standalone Cargo workspace in `spikes/audio/`)
-- **Status:** **Preliminary (under build load, `vx11` readback)** — go/no-go frame-pacing and real-device audio drift numbers await the planned batched quiet/owner window; **Windows (WASAPI/D3D11)** and **macOS (CoreAudio/Metal)** await platform verification.
+- **Spike branch (not merged):** `spike/audio` (`4d8f0726f`, standalone Cargo workspace in `spikes/audio/`, draft Windows MSVC CI PR `#1902` to be closed when this report lands)
+- **Status:** **Preliminary (under build load, `vx11` readback)** — Windows MSVC compile and unit tests passed on CI (`#1902`); Linux go/no-go frame-pacing and real-device PipeWire audio drift await the planned batched quiet/owner window; Windows WASAPI device behavior awaits the Winix VM window; macOS awaits platform verification.
 
 ## Machine, Toolchain, Load, and GPU Adapter
 
@@ -37,7 +37,8 @@ Passing `--real-device` without `--audible` opens the default PipeWire/WASAPI si
 
 | Metric | Value |
 | --- | --- |
-| Cold release build (`spikes/audio`, 667 locked packages) | `380 s` (`6m 19s`), `2.7 GiB` memory peak |
+| Cold release build (`spikes/audio`, 667 locked packages, Linux `-j2`) | `380 s` (`6m 19s`), `2.7 GiB` memory peak |
+| Cold release build (`spikes/audio`, `windows-2025` MSVC `14.52.37025`, PR `#1902`) | `308.9 s` (`0` warnings), `7/7` unit tests pass in `0.02 s` |
 | Incremental release rebuild (1 crate edit) | `10.06 – 11.46 s`, `536 – 836 MiB` peak |
 | Target directory size (`out/cargo/bf`) | `1.6 GiB` |
 | Unit tests (`cargo test --release`, 7 tests) | `7/7` pass in `0.03 s` (`374.9 MiB` peak) |
@@ -102,7 +103,7 @@ Every new audio/DSP crate (and its transitive audio graph) was verified from cra
 | Platform | Rendering (Waveform + Spectrum) | Audio Playback (`cpal` + `rubato`) | Status |
 | --- | --- | --- | --- |
 | **Linux (X11/Wayland, Vulkan)** | **Go** (`0.22 ms` quads, `0.53 ms` with spectrum tiles at 1920 px on GTX 1070 Ti) | **Go (engine)**; **Pending owner window** for real PipeWire/hardware latency & drift | Unblocked for Phase 1 |
-| **Windows (D3D11 + WASAPI)** | **Expected Go** (same GPUI quads + `RenderImage` APIs; no custom shaders needed) | **Pending VM proof** (WASAPI shared-mode timestamps + sample-rate fallback via `rubato`) | Schedule short Winix VM check before shipping |
+| **Windows (D3D11 + WASAPI)** | **Compile + unit tests Go** (`windows-2025` MSVC `14.52.37025` / SDK `10.0.26100.0`, `308.9 s` cold release, `0` warnings, `7/7` tests in `0.02 s`, PR `#1902` run `48598344688`) | **Pending VM proof** (WASAPI shared-mode timestamps + sample-rate fallback via `rubato`) | Schedule short Winix VM check for WASAPI + D3D11 runtime |
 | **macOS (Metal + CoreAudio)** | **Expected Go** | **Pending hardware proof** (CoreAudio `mach_absolute_time` `StreamInstant`) | Verify when macOS CI/host is available |
 
 ## What Phase 1 Should Build
