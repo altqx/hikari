@@ -36,8 +36,18 @@ function partChars(part: Part): number {
     }
 }
 
+export function singleMessageChars(message: Message): number {
+    let sum = 0;
+    for (const part of message.parts)
+        sum += partChars(part);
+    return sum;
+}
+
 export function messageChars(messages: readonly Message[]): number {
-    return messages.reduce((sum, m) => sum + m.parts.reduce((s, p) => s + partChars(p), 0), 0);
+    let sum = 0;
+    for (const message of messages)
+        sum += singleMessageChars(message);
+    return sum;
 }
 
 export function prefixChars(system: string | undefined, tools: readonly ToolDefinition[]): number {
@@ -227,5 +237,11 @@ export function applyCompaction(history: readonly Message[], update: Omit<Compac
     const stubbed = withStubs(history, update.stubs);
     if (update.message === undefined || update.headEnd === undefined || update.keptFrom === undefined)
         return stubbed;
-    return [...stubbed.slice(0, update.headEnd), update.message, ...stubbed.slice(update.keptFrom)];
+    const out: Message[] = [];
+    for (let i = 0; i < update.headEnd; ++i)
+        out.push(stubbed[i]!);
+    out.push(update.message);
+    for (let i = update.keptFrom; i < stubbed.length; ++i)
+        out.push(stubbed[i]!);
+    return out;
 }

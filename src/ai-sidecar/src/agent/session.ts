@@ -1,6 +1,6 @@
 import {
     applyCompaction, clearedResults, kClearedTarget, kCompactAt, kDefaultContextTokens, keptRanges, messageChars,
-    prefixChars, summaryMessage, summaryRequest, TokenCount, withStubs,
+    prefixChars, singleMessageChars, summaryMessage, summaryRequest, TokenCount, withStubs,
 } from "./compaction";
 import {
     type AgentModelInfo,
@@ -71,8 +71,15 @@ const kStopReasons: Record<StopReason, SessionStopReason> = {
     refused: "refusal",
 };
 
+const kDefinitionCache = new WeakMap<Tool, ToolDefinition>();
+
 function definition(tool: Tool): ToolDefinition {
-    return { name: tool.name, description: tool.description, parametersJson: JSON.stringify(tool.inputSchema) };
+    let cached = kDefinitionCache.get(tool);
+    if (!cached) {
+        cached = { name: tool.name, description: tool.description, parametersJson: JSON.stringify(tool.inputSchema) };
+        kDefinitionCache.set(tool, cached);
+    }
+    return cached;
 }
 
 function argumentsOf(call: ToolCall): unknown {
@@ -120,6 +127,13 @@ export class AgentSession {
     private contextTokens: number;
     private autoCompact: boolean;
     private readonly count = new TokenCount();
+    private historyChars: number;
+    private cachedTools?: {
+        definitions: ToolDefinition[];
+        toolsChars: number;
+        kinds: Map<string, ToolCallKind>;
+        allKindsLoaded: boolean;
+    };
     private compactedTo?: number;
     private compacting?: AbortController;
 
@@ -134,6 +148,7 @@ export class AgentSession {
         private readonly skills: Skills = new Skills(),
     ) {
         this.history = [...(params.history ?? [])];
+        this.historyChars = messageChars(this.history);
         this.model = params.model;
         this.webSearch = params.webSearch === true;
         this.contextTokens = params.contextTokens || kDefaultContextTokens;
@@ -157,6 +172,7 @@ export class AgentSession {
         if (params.autoCompact !== undefined)
             this.autoCompact = params.autoCompact;
         this.tools.imageBudget = this.imageBudget(this.model.providerId);
+        this.cachedTools = undefined;
         const turn: Turn = { controller: new AbortController(), steers: [] };
         this.turn = turn;
         try {
@@ -181,6 +197,7 @@ export class AgentSession {
             throw new RpcError(ErrorCode.busy, "A turn is running in this session; compact it once the turn ends");
         const controller = new AbortController();
         this.compacting = controller;
+        this.cachedTools = undefined;
         try {
             this.system ??= await this.instructions();
             if (params.apply === false)
@@ -268,6 +285,8 @@ export class AgentSession {
                 : call.name === kPlanTool.name ? this.plan(args)
                 : call.name === kReadSkillTool.name ? await this.skills.read(args as Record<string, unknown>)
                 : await this.tools.call(call.name, args);
+            if (call.name === "search_tools")
+                this.cachedTools = undefined;
             if (result.searchFailure)
                 this.send({ sessionUpdate: "search_failed", ...result.searchFailure });
             const text = resultText(result);
@@ -300,20 +319,52 @@ export class AgentSession {
         return { content: [{ type: "text", text: "The plan is shown." }] };
     }
 
+    private toolCache() {
+        if (!this.cachedTools) {
+            const listed = this.tools.list();
+            const definitions: ToolDefinition[] = [];
+            const kinds = new Map<string, ToolCallKind>();
+            for (const tool of listed) {
+                definitions.push(definition(tool));
+                kinds.set(tool.name, tool.name === "document_apply" ? "edit" : tool.annotations.readOnlyHint ? "read" : "other");
+            }
+            definitions.push(definition(kPlanTool), definition(kReadSkillTool));
+            kinds.set(kPlanTool.name, "read");
+            kinds.set(kReadSkillTool.name, "read");
+            this.cachedTools = {
+                definitions,
+                toolsChars: prefixChars(undefined, definitions),
+                kinds,
+                allKindsLoaded: false,
+            };
+        }
+        return this.cachedTools;
+    }
+
     private kindOf(name: string): ToolCallKind {
         if (name === "document_apply")
             return "edit";
         if (name === kPlanTool.name || name === kReadSkillTool.name)
             return "read";
-        return this.tools.list(true).find((t) => t.name === name)?.annotations.readOnlyHint ? "read" : "other";
+        const cache = this.toolCache();
+        const hit = cache.kinds.get(name);
+        if (hit !== undefined)
+            return hit;
+        if (!cache.allKindsLoaded) {
+            for (const tool of this.tools.list(true))
+                cache.kinds.set(tool.name, tool.name === "document_apply" ? "edit" : tool.annotations.readOnlyHint ? "read" : "other");
+            cache.allKindsLoaded = true;
+        }
+        return cache.kinds.get(name) ?? "other";
     }
 
     private definitions(): ToolDefinition[] {
-        return [...this.tools.list(), kPlanTool, kReadSkillTool].map(definition);
+        return this.toolCache().definitions;
     }
 
-    private chars(messages: readonly Message[] = this.history): number {
-        return prefixChars(this.system, this.definitions()) + messageChars(messages);
+    private chars(messages?: readonly Message[]): number {
+        const msgChars = messages === undefined || messages === this.history ? this.historyChars : messageChars(messages);
+        return (this.system?.length ?? 0) + this.toolCache().toolsChars + msgChars;
     }
 
     private estimate(messages: readonly Message[] = this.history): number {
@@ -370,7 +421,11 @@ export class AgentSession {
     }
 
     private apply(update: CompactedUpdate): void {
-        this.history.splice(0, this.history.length, ...applyCompaction(this.history, update));
+        const next = applyCompaction(this.history, update);
+        this.history.length = 0;
+        for (const message of next)
+            this.history.push(message);
+        this.historyChars = messageChars(this.history);
         this.send(update);
     }
 
@@ -395,6 +450,7 @@ export class AgentSession {
     private keep(message: Message): void {
         this.flush();
         this.history.push(message);
+        this.historyChars += singleMessageChars(message);
         this.send({ sessionUpdate: "history", message });
     }
 
