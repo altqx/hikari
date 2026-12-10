@@ -192,6 +192,7 @@ dependencies = [
  "hikari-helper-messages",
  "hikari-icon-cache",
  "hikari-keyframes",
+ "hikari-media-protocol",
  "hikari-override-tags",
  "hikari-settings",
  "libfuzzer-sys",
@@ -220,6 +221,13 @@ name = "hikari-keyframes"
 version = "0.1.0"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "hikari-media-protocol"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-messages",
 ]
 
 [[package]]

@@ -1,0 +1,100 @@
+# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
+# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+fixture tracks.mkv <789633 fnv1a:645483a575ae6bb5>
+> Probe path="$FIXTURE"
+< Terminal Ok hasVideo=1 tracks=[2]
+    track=1 hasName=1 name="Main" hasLanguage=1 language="eng" codec="pcm_s16le"
+    track=2 hasName=1 name="Commentary" hasLanguage=1 language="jpn" codec="pcm_s16le"
+> Chapters path="$FIXTURE"
+< Terminal Ok chapters=[2]
+    startUs=0 endUs=1000000 title="Opening"
+    startUs=1000000 endUs=2000000 title="Second"
+> SubtitleTracks path="$FIXTURE"
+< Terminal Ok tracks=[1]
+    track=3 name="" language="eng" codec="srt"
+> Attachments path="$FIXTURE"
+< Terminal Ok count=0
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
+< Progress x5 fnv1a:add05a72164ccfbb last done=789633 total=789633
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=1 audioTracks=[1, 2] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+> Frame index=0
+< Reply bgra=<307200 fnv1a:8399a64385ad0325>
+< Terminal Ok width=320 height=240 stride=1280 pts=0
+> Frame index=24
+< Reply bgra=<307200 fnv1a:2c9b6767d0df4025>
+< Terminal Ok width=320 height=240 stride=1280 pts=1001
+> Frame index=47
+< Reply bgra=<307200 fnv1a:50f8937f87065da5>
+< Terminal Ok width=320 height=240 stride=1280 pts=1960
+> Frame index=48
+< Terminal InvalidInput text="EOF"
+> Frame index=-1
+< Terminal InvalidInput text="EOF"
+> InputMatrix colorSpace=1 colorRange=1
+< Terminal Ok
+> Frame index=0
+< Reply bgra=<307200 fnv1a:8399a64385ad0325>
+< Terminal Ok width=320 height=240 stride=1280 pts=0
+> InputMatrix colorSpace=2 colorRange=0
+< Terminal Ok
+> FrameBatch from=0 to=47 stride=12 maxEdge=160 luma=0 decoders=1 idleMs=60000
+< Reply frame=0 width=160 height=120 pixels=<76800 fnv1a:03b87d6db6c4db25>
+< Reply frame=12 width=160 height=120 pixels=<76800 fnv1a:5536cabd06b249a5>
+< Reply frame=24 width=160 height=120 pixels=<76800 fnv1a:e246d030fb6cfba5>
+< Reply frame=36 width=160 height=120 pixels=<76800 fnv1a:aab9e423a40f31a5>
+< Terminal Ok count=4
+> FrameBatch from=0 to=3 stride=1 maxEdge=96 luma=1 decoders=1 idleMs=60000
+< Reply frame=0 width=96 height=72 pixels=<6912 fnv1a:988ca9561494bf25>
+< Reply frame=1 width=96 height=72 pixels=<6912 fnv1a:ac79116f8a12d30d>
+< Reply frame=2 width=96 height=72 pixels=<6912 fnv1a:8c365191bb66840d>
+< Reply frame=3 width=96 height=72 pixels=<6912 fnv1a:c43f1be72d266bf5>
+< Terminal Ok count=4
+> FrameBatchDecoders
+< Terminal Ok open=1
+> FrameBatch from=48 to=48 stride=1 maxEdge=96 luma=0 decoders=1 idleMs=60000
+< Terminal InvalidInput text="EOF"
+> OpenAudio track=1
+< Terminal Ok track=1 sampleFormat=1 rate=48000 bitsPerSample=16 channels=2 channelLayout=3 sampleCount=96256 originMicroseconds=0
+> Audio start=0 count=1024
+< Terminal Ok start=0 count=1024 samples=<4096 fnv1a:55f3538213ec6fa1>
+> Audio start=95744 count=1024
+< Terminal Ok start=95744 count=512 samples=<2048 fnv1a:0232b7bc176d522f>
+> Audio start=96256 count=1
+< Terminal InvalidInput text="EOF"
+> PcmBegin start=0 count=48000 outRate=48000 outChannels=2
+< Terminal Ok start=0 count=48000 total=48000
+> PcmNext maxFrames=16384
+< Terminal Ok frames=16384 end=0 samples=<131072 fnv1a:bd7dae220cc70185>
+> PcmNext maxFrames=16384
+< Terminal Ok frames=16384 end=0 samples=<131072 fnv1a:82bf86e1027fcf25>
+> PcmNext maxFrames=16384
+< Terminal Ok frames=15232 end=1 samples=<121856 fnv1a:23adda2b7383ab85>
+> PcmBegin start=96256 count=1 outRate=48000 outChannels=2
+< Terminal InvalidInput text="EOF"
+> OpenDisplayAudio path="$FIXTURE" track=1 indexFile=""
+< Progress x4 fnv1a:b02d3716fcab2673 last done=786432 total=789633
+< Terminal Ok track=1 sampleFormat=1 rate=48000 bitsPerSample=16 channels=2 channelLayout=3 sampleCount=96256 originMicroseconds=0 newIndex=1
+> DisplayRead start=0 frames=2048 decode=2048 fresh=1
+< Terminal Ok start=0 frames=2048 samples=<8192 fnv1a:6a435f298be7e92d>
+> DisplayRead start=0 frames=2048 decode=1024 fresh=0
+< Terminal Ok start=0 frames=2048 samples=<8192 fnv1a:29366e5bace4afa1>
+> DisplayRead start=96256 frames=16 decode=16 fresh=1
+< Terminal InvalidInput stage=5 text="EOF"
+> Subtitles path="$FIXTURE" track=3
+< Progress x1 fnv1a:78f107f903745a56 last start=500 total=-9223372036854775808
+< Terminal Ok extradata="" packets=[1]
+    start=500 duration=1000 line="Hello"
+> Subtitles path="$FIXTURE" track=0
+< Terminal InvalidInput text="not a subtitle track"
+> Close
+< Terminal Ok
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Audio start=0 count=1
+< Terminal InvalidInput text="not open"
+> PcmNext maxFrames=1
+< Terminal InvalidInput text="no PCM session"
+> DisplayRead start=0 frames=1 decode=1 fresh=1
+< Terminal InvalidInput stage=5 text="not open"

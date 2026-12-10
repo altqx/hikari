@@ -16,6 +16,7 @@ hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-helper-messages = { path = "../crates/helper-messages" }
 hikari-icon-cache = { path = "../crates/icon-cache" }
 hikari-keyframes = { path = "../crates/keyframes" }
+hikari-media-protocol = { path = "../crates/media-protocol" }
 hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
 
@@ -67,6 +68,13 @@ bench = false
 [[bin]]
 name = "helper_messages"
 path = "fuzz_targets/helper_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_requests"
+path = "fuzz_targets/media_requests.rs"
 test = false
 doc = false
 bench = false
