@@ -1,3 +1,4 @@
+#include "document_counters.h"
 #include "fake_host.h"
 #include "script_client.h"
 
@@ -710,4 +711,21 @@ TEST_F(PluginFeatures, ProblemsListFiltersByLinesSourceSeverityAndDropsStale)
     ASSERT_EQ(kept.size(), 2u);
     EXPECT_EQ(kept[0].find("message")->asString(), "L3 warn");
     EXPECT_EQ(kept[1].find("message")->asString(), "L3 err");
+}
+
+TEST_F(PluginFeatures, ProblemsListDoesNotWalkAllDocumentLines)
+{
+    const auto revision = std::to_string(host.target()->revision());
+    const Caller other{"plugin:example.other", "Other", false};
+    ASSERT_TRUE(call("problems.set",
+                     R"({"revision": )" + revision +
+                         R"(, "problems": [{"line": 2, "severity": "warning", "message": "L2 warn"}]})",
+                     other));
+
+    const std::uint64_t before = core::counters::documentLinesCalls.load(std::memory_order_relaxed);
+    const Result listed = call("problems.list", R"({"lines": [2], "source": "example.other"})", aiCaller());
+    const std::uint64_t calls = core::counters::documentLinesCalls.load(std::memory_order_relaxed) - before;
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->find("problems")->asArray().size(), 1u);
+    EXPECT_EQ(calls, 0u);
 }
