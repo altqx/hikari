@@ -27,6 +27,7 @@ build-crash/
 [Dd]ebug/
 [Dd]ebugPublic/
 [Rr]elease/
+!/tools/release/
 [Rr]eleases/
 [Dd]ebug_dll/
 [Rr]elease_dll/
@@ -256,3 +257,5 @@ __pycache__/
 /out/
 CMakeUserPresets.json
 /target/
+/benches/target/
+/fuzz/target/

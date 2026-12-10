@@ -24,7 +24,7 @@
 
 # The settings goldens are compared byte for byte by the C++ and Rust tests.
 /tests/fixtures/settings/** text eol=lf
-/rust/crates/settings/src/definitions.rs text eol=lf
+/src/settings/src/definitions.rs text eol=lf
 
 /tests/ui/layout-fixtures/** -text
 /.githooks/pre-push text eol=lf
@@ -41,7 +41,7 @@
 /tests/fixtures/motion-data/** -text
 
 # tools/icons/draw_icons.py writes the icons and their manifest with LF; tools.draw-icons compares them byte for byte.
-/src/ui/icons/** text eol=lf
+/assets/icons/** text eol=lf
 
 # PL1: signed fixtures; a converted line ending breaks the signature.
 /tests/minisign/fixtures/** -text

@@ -8,6 +8,13 @@
   "packaging/icons/dawn-peek/txt.svg": "1b7243e3ab5cd5542a4b57c1c7c5d23a6f22e93b49b22b783890ef8c754532b1"
  },
  "outputs": {
+  "assets/windows/HikariLargeIcon.ico": "fc685ee2333ef775da3d977ebc76c0f5f1b8233c18245b37457506dd0bc7b172",
+  "assets/windows/HikariSmallIcon.ico": "1bb05e975f6d5be033b75cce769d6f29e02667fc2a98cc78d7dc014602e7a0f2",
+  "assets/windows/HikariSub_ass.ico": "9a28196ff8e6be5a8dd2dd6c79d3018db9ab8468f5c192511320ded1d1adfccf",
+  "assets/windows/HikariSub_srt.ico": "ec16077f5c16007625c9cdd90c2d79083c4d6b6c6c15030a7929d9ebf91cd6de",
+  "assets/windows/HikariSub_ssa.ico": "57fd2c26fc255d16912e2ada46f2d281191a49b17c06fa1dd774e6de312dd7c4",
+  "assets/windows/HikariSub_sub.ico": "b7c24e71daae94e5ece171225a9bd4fed6c622f648f02177de39f891740bac1b",
+  "assets/windows/HikariSub_txt.ico": "c75bd2770a550362979cc96ca162c1b07965cf77921a20479ed7587dd3bf63b4",
   "packaging/linux/icons/hicolor/128x128/apps/hikarisub.png": "811917379c1961461ca39a34416024ac32cca9745c905ae3dc482d0f52f791ad",
   "packaging/linux/icons/hicolor/128x128/mimetypes/application-x-subrip.png": "87212205c018794a9f1c1b4a8c21e0f8becca6400db176847c2384fdef0b4d27",
   "packaging/linux/icons/hicolor/128x128/mimetypes/text-x-microdvd.png": "921b0c96d0e5ea52d3136e34f515f03bf1cbf496b7faa04568353bb3e9ecb33c",
@@ -35,14 +42,7 @@
   "packaging/linux/icons/hicolor/scalable/apps/hikarisub.svg": "6ce8031f83effc42a4ccbb05bca85cbb4404c19f4daa1408869dd09d6ea87cf0",
   "packaging/linux/icons/hicolor/scalable/mimetypes/application-x-subrip.svg": "acee33a2b276c6839849ab6d48bcbf91de9e51144270f6f580a963c7e3caa7cc",
   "packaging/linux/icons/hicolor/scalable/mimetypes/text-x-microdvd.svg": "1323650123af40853fd206e23b6e45a1d3a1e1e538495632e101fcc632bc408b",
-  "packaging/linux/icons/hicolor/scalable/mimetypes/text-x-ssa.svg": "e6fe66726abef7eebf6b9473082a38a1a8936a1ccc809a82711f66cf5d82849b",
-  "src/app/windows/HikariLargeIcon.ico": "fc685ee2333ef775da3d977ebc76c0f5f1b8233c18245b37457506dd0bc7b172",
-  "src/app/windows/HikariSmallIcon.ico": "1bb05e975f6d5be033b75cce769d6f29e02667fc2a98cc78d7dc014602e7a0f2",
-  "src/app/windows/HikariSub_ass.ico": "9a28196ff8e6be5a8dd2dd6c79d3018db9ab8468f5c192511320ded1d1adfccf",
-  "src/app/windows/HikariSub_srt.ico": "ec16077f5c16007625c9cdd90c2d79083c4d6b6c6c15030a7929d9ebf91cd6de",
-  "src/app/windows/HikariSub_ssa.ico": "57fd2c26fc255d16912e2ada46f2d281191a49b17c06fa1dd774e6de312dd7c4",
-  "src/app/windows/HikariSub_sub.ico": "b7c24e71daae94e5ece171225a9bd4fed6c622f648f02177de39f891740bac1b",
-  "src/app/windows/HikariSub_txt.ico": "c75bd2770a550362979cc96ca162c1b07965cf77921a20479ed7587dd3bf63b4"
+  "packaging/linux/icons/hicolor/scalable/mimetypes/text-x-ssa.svg": "e6fe66726abef7eebf6b9473082a38a1a8936a1ccc809a82711f66cf5d82849b"
  },
- "script": "b88bc0e4c72472bbe4fa02e93db858da05ab16f10d7f048a146cc2b6498776ca"
+ "script": "45c424bc7772bfa2ce8c6654c778fe77643c8d14204cf7e28725cc0390a9e12b"
 }
