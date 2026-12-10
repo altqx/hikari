@@ -12,11 +12,13 @@ use hikari_subtitle::{
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // MUST KILL: "\fD" is a form feed then 'D', as the C++ literal reads, not a backslash
 pub const UNCONFIRMED_EFFECT: &[u8] = b"\x0cD";
 
 const EXCERPT_LIMIT: usize = 80;
+const CANCEL_STRIDE: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
@@ -27,7 +29,23 @@ pub struct Loaded {
 /// Keeps every byte: sections and records in authored order, each with its source span. What it can't
 /// interpret stays opaque with a diagnostic. An unchanged result encodes to exactly `bytes`.
 pub fn load_ass(bytes: &[u8]) -> Loaded {
-    Loader::new(bytes).run()
+    Loader::new(bytes)
+        .run(None, None)
+        .expect("uncancellable ASS load never cancels")
+}
+
+/// Like [`load_ass`], checking `cancel` and publishing byte offsets to `progress` periodically.
+/// Returns `None` when cancelled.
+pub fn load_ass_cancellable(
+    bytes: &[u8],
+    cancel: &AtomicBool,
+    progress: &AtomicU64,
+) -> Option<Loaded> {
+    Loader::new(bytes).run(Some(cancel), Some(progress))
+}
+
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
 fn header_kind(header: &[u8]) -> SectionKind {
@@ -93,7 +111,10 @@ impl Loader {
         }
     }
 
-    fn run(mut self) -> Loaded {
+    fn run(mut self, cancel: Option<&AtomicBool>, progress: Option<&AtomicU64>) -> Option<Loaded> {
+        if is_cancelled(cancel) {
+            return None;
+        }
         let b = Arc::clone(&self.source);
         let mut pos = 0;
         if b.starts_with(&[0xef, 0xbb, 0xbf]) {
@@ -110,9 +131,17 @@ impl Loader {
                 span,
                 inserted: None,
             }));
-            return self.finish();
+            if let Some(p) = progress {
+                p.store(b.len() as u64, Ordering::Relaxed);
+            }
+            return Some(self.finish());
         }
+        let mut scanned = 0usize;
         while pos < b.len() {
+            if scanned.is_multiple_of(CANCEL_STRIDE) && is_cancelled(cancel) {
+                return None;
+            }
+            scanned += 1;
             let end = find_byte(&b[pos..], b'\n').map_or(b.len(), |n| pos + n);
             let mut span = SourceSpan {
                 offset: pos,
@@ -126,13 +155,29 @@ impl Loader {
             self.spans.push(span);
             pos = if end < b.len() { end + 1 } else { end };
         }
+        let mut parsed = 0usize;
         while self.next < self.spans.len() {
             let span = self.spans[self.next];
+            if parsed.is_multiple_of(CANCEL_STRIDE) {
+                if is_cancelled(cancel) {
+                    return None;
+                }
+                if let Some(p) = progress {
+                    p.store(span.offset as u64, Ordering::Relaxed);
+                }
+            }
+            parsed += 1;
             self.next += 1;
             self.line(span);
         }
+        if is_cancelled(cancel) {
+            return None;
+        }
         self.resolve_extra();
-        self.finish()
+        if let Some(p) = progress {
+            p.store(b.len() as u64, Ordering::Relaxed);
+        }
+        Some(self.finish())
     }
 
     fn finish(self) -> Loaded {
