@@ -679,10 +679,7 @@ bool editsTranslation(const core::LineRecord &line)
 
 const core::LineRecord *findLine(const core::Document &document, core::LineId id)
 {
-    for (const auto *line : document.lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
+    return document.line(id);
 }
 
 core::StyleValues lineStyle(const Context &context, std::u8string_view name)

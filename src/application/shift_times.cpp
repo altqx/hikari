@@ -4,6 +4,8 @@
 
 #include "hikari/core/text_projection.h"
 
+#include <absl/container/flat_hash_set.h>
+
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -104,6 +106,116 @@ int zeroIt(int ms)
     return (ms / 10) * 10;
 }
 
+std::size_t utf16Length(std::u8string_view s)
+{
+    std::size_t units = 0;
+    for (std::size_t i = 0; i < s.size();) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        char32_t cp;
+        std::size_t n;
+        if (c < 0x80) {
+            cp = c;
+            n = 1;
+        } else if ((c >> 5) == 0x6) {
+            cp = c & 0x1F;
+            n = 2;
+        } else if ((c >> 4) == 0xE) {
+            cp = c & 0x0F;
+            n = 3;
+        } else {
+            cp = c & 0x07;
+            n = 4;
+        }
+        for (std::size_t k = 1; k < n && i + k < s.size(); ++k)
+            cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+        i += n;
+        units += cp >= 0x10000 ? 2 : 1;
+    }
+    return units;
+}
+
+absl::flat_hash_set<std::u8string_view> splitStyles(std::u8string_view styles)
+{
+    absl::flat_hash_set<std::u8string_view> out;
+    std::size_t pos = 0;
+    while (true) {
+        const std::size_t comma = styles.find(u8',', pos);
+        if (comma == std::u8string_view::npos) {
+            out.insert(styles.substr(pos));
+            break;
+        }
+        out.insert(styles.substr(pos, comma - pos));
+        pos = comma + 1;
+    }
+    return out;
+}
+
+void pickEndInSortedRange(std::vector<int>::const_iterator first, std::vector<int>::const_iterator last, int minKey,
+                          int target, int &endResult)
+{
+    const auto valid = std::upper_bound(first, last, minKey);
+    if (valid == last)
+        return;
+    auto consider = [&](int key) {
+        if (endResult < key && (endResult == -1 || std::abs(endResult - target) > std::abs(key - target)))
+            endResult = key;
+    };
+    const auto above = std::upper_bound(valid, last, target);
+    if (above != valid)
+        consider(*(above - 1));
+    if (above != last)
+        consider(*above);
+}
+
+void snapSortedKeyframes(const std::vector<int> &keyStarts, int oldStart, int oldEnd, const ShiftTimesSettings &s,
+                         int &curStart, int &curEnd, int &startMods, int &endMods, unsigned &rules,
+                         int &startResult, int &endResult)
+{
+    const int curStartBefore = curStart;
+    const int startRange = curStart - s.keyframeBeforeStart;
+    const int startRange1 = oldStart + s.keyframeAfterStart;
+    bool hitOldStart = false;
+    if (startRange <= startRange1) {
+        const auto lo = std::lower_bound(keyStarts.begin(), keyStarts.end(), startRange);
+        const auto hi = std::upper_bound(lo, keyStarts.end(), startRange1);
+        if (lo != hi) {
+            if (oldStart >= startRange && oldStart <= startRange1 && std::binary_search(lo, hi, oldStart)) {
+                hitOldStart = true;
+                curStart = oldStart;
+                --startMods;
+                rules &= ~unsigned(LeadIn);
+                if (oldStart < INT_MAX)
+                    startResult = oldStart;
+            } else if (*lo < INT_MAX) {
+                startResult = *lo;
+            }
+        }
+    }
+
+    const int endRange = oldEnd - s.keyframeBeforeEnd;
+    const int endRange1 = curEnd + s.keyframeAfterEnd;
+    if (endRange <= endRange1) {
+        const auto elo = std::lower_bound(keyStarts.begin(), keyStarts.end(), endRange);
+        const auto ehi = std::upper_bound(elo, keyStarts.end(), endRange1);
+        if (elo != ehi) {
+            if (oldEnd >= endRange && oldEnd <= endRange1 && std::binary_search(elo, ehi, oldEnd)) {
+                curEnd = oldEnd;
+                --endMods;
+                rules &= ~unsigned(LeadOut);
+                const int startAtEnd = (hitOldStart && oldEnd >= oldStart) ? oldStart : curStartBefore;
+                if (oldEnd > startAtEnd && oldEnd > -1)
+                    endResult = oldEnd;
+            } else if (!hitOldStart || curStartBefore == curStart) {
+                pickEndInSortedRange(elo, ehi, curStart, curEnd, endResult);
+            } else {
+                const auto split = std::lower_bound(elo, ehi, oldStart);
+                pickEndInSortedRange(elo, split, curStartBefore, curEnd, endResult);
+                pickEndInSortedRange(split, ehi, curStart, curEnd, endResult);
+            }
+        }
+    }
+}
+
 std::optional<double> microDvdFps(const core::Document &d)
 {
     if (d.format() != core::SubtitleFormat::MicroDvd)
@@ -177,7 +289,8 @@ std::expected<ShiftPlan, ShiftFailure> planShift(const EditSession &session, con
     int whichTimes = std::max(0, s.whichTimes);
     if (s.styles.empty() && whichLines == 5)
         return std::unexpected(Fail{ShiftProblem::NoStylesChosen});
-    const std::u8string styles = u8"," + s.styles + u8",";
+    const std::u8string styles = whichLines == 5 ? u8"," + s.styles + u8"," : std::u8string{};
+    const auto styleSet = whichLines == 5 ? splitStyles(s.styles) : absl::flat_hash_set<std::u8string_view>{};
     if (!s.forward) {
         time = -time;
         frame = -frame;
@@ -186,16 +299,14 @@ std::expected<ShiftPlan, ShiftFailure> planShift(const EditSession &session, con
         whichTimes = 1;
     const auto lines = doc.lines();
     std::optional<std::size_t> firstSelection;
-    for (std::size_t i = 0; i < lines.size() && !firstSelection; ++i)
-        if (session.selection().selected.contains(lines[i]->id))
-            firstSelection = i;
-    if (!firstSelection && whichLines != 0)
-        return std::unexpected(Fail{ShiftProblem::NoLinesSelected});
-    // MUST KILL: `marked` is the active Line, unrelated to Shifted::marked
-    const core::LineRecord *marked = nullptr;
-    for (const auto *l : lines)
-        if (session.selection().active == l->id)
-            marked = l;
+    if (whichLines != 0) {
+        for (std::size_t i = 0; i < lines.size() && !firstSelection; ++i)
+            if (session.selection().selected.contains(lines[i]->id))
+                firstSelection = i;
+        if (!firstSelection)
+            return std::unexpected(Fail{ShiftProblem::NoLinesSelected});
+    }
+    const core::LineRecord *marked = session.selection().active ? doc.line(*session.selection().active) : nullptr;
     if (!marked && !lines.empty())
         marked = lines.front();
     const int difftime = marked ? (s.fromStartTime ? msOf(marked->start.value) : msOf(marked->end.value)) : 0;
@@ -235,6 +346,13 @@ std::expected<ShiftPlan, ShiftFailure> planShift(const EditSession &session, con
         return frameOffsets(timebase, start, end);
     };
     std::vector<Shifted> shifted;
+    if (whichLines == 0 && !visible)
+        shifted.reserve(lines.size());
+    auto styleChosen = [&](const std::u8string &style) {
+        if (style.find(u8',') == std::u8string::npos)
+            return styleSet.contains(style);
+        return styles.find(u8"," + style + u8",") != std::u8string::npos;
+    };
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const auto *line = lines[i];
         if (visible && !visible(line->id))
@@ -243,12 +361,13 @@ std::expected<ShiftPlan, ShiftFailure> planShift(const EditSession &session, con
                             (whichLines == 3 && firsttime <= msOf(line->start.value)) ||
                             (whichLines == 2 && firstSelection && i >= *firstSelection) ||
                             (whichLines == 4 && firsttime >= msOf(line->start.value)) ||
-                            (whichLines == 5 && styles.find(u8"," + line->style + u8",") != std::u8string::npos);
+                            (whichLines == 5 && styleChosen(line->style));
         if (!chosen)
             continue;
         Shifted l{line->id, msOf(line->start.value), msOf(line->end.value),
-                  line->translation.empty() ? line->text : line->translation};
-        l.textLength = core::toUtf16(line->text).size();
+                  s.tagTimes ? (line->translation.empty() ? line->text : line->translation) : std::u8string{}};
+        if (correctEndTimes > 1)
+            l.textLength = utf16Length(line->text);
         l.row = i;
         l.startBefore = l.start;
         l.endBefore = l.end;
@@ -321,14 +440,18 @@ std::expected<ShiftPlan, ShiftFailure> planShift(const EditSession &session, con
     }
     if (pp > 16) {
         std::vector<Shifted *> order;
+        order.reserve(shifted.size());
         for (auto &l : shifted)
             order.push_back(&l);
         std::stable_sort(order.begin(), order.end(), [](const Shifted *a, const Shifted *b) {
             return a->start != b->start ? a->start < b->start : a->end < b->end;
         });
         std::vector<int> keyStarts;
+        keyStarts.reserve(context.keyframes.size());
         for (const int kf : context.keyframes)
             keyStarts.push_back(zeroIt(timebase.startTimeFor(kf)));
+        const bool sortedKeys =
+            std::is_sorted(keyStarts.begin(), keyStarts.end()) && (keyStarts.empty() || keyStarts.front() >= 0);
         int newstarttime = -1;
         bool isPreviousEndGreater = false, isEndGreater = false, previousIsKeyFrame = true, isPreviousEndEdited = false;
         for (std::size_t k = 0; k < order.size(); ++k) {
@@ -355,33 +478,39 @@ std::expected<ShiftPlan, ShiftFailure> planShift(const EditSession &session, con
                 cur.rules |= LeadOut;
             }
             if (pp & 8) {
-                int startRange = cur.start - s.keyframeBeforeStart, startRange1 = oldStart + s.keyframeAfterStart;
-                int endRange = oldEnd - s.keyframeBeforeEnd, endRange1 = cur.end + s.keyframeAfterEnd;
                 int startResult = INT_MAX, endResult = -1;
-                for (const int key : keyStarts) {
-                    if (key >= startRange && key <= startRange1) {
-                        if (oldStart == key) {
-                            startRange = startRange1 = -1;
-                            startResult = INT_MAX;
-                            cur.start = oldStart;
-                            --startMods;
-                            cur.rules &= ~unsigned(LeadIn);
+                if (sortedKeys) {
+                    snapSortedKeyframes(keyStarts, oldStart, oldEnd, s, cur.start, cur.end, startMods, endMods,
+                                        cur.rules, startResult, endResult);
+                } else {
+                    int startRange = cur.start - s.keyframeBeforeStart, startRange1 = oldStart + s.keyframeAfterStart;
+                    int endRange = oldEnd - s.keyframeBeforeEnd, endRange1 = cur.end + s.keyframeAfterEnd;
+                    for (const int key : keyStarts) {
+                        if (key >= startRange && key <= startRange1) {
+                            if (oldStart == key) {
+                                startRange = startRange1 = -1;
+                                startResult = INT_MAX;
+                                cur.start = oldStart;
+                                --startMods;
+                                cur.rules &= ~unsigned(LeadIn);
+                            }
+                            if (startResult > key &&
+                                (startResult == INT_MAX ||
+                                 std::abs(startResult - cur.start) > std::abs(key - cur.start)))
+                                startResult = key;
                         }
-                        if (startResult > key &&
-                            (startResult == INT_MAX || std::abs(startResult - cur.start) > std::abs(key - cur.start)))
-                            startResult = key;
-                    }
-                    if (key >= endRange && key <= endRange1) {
-                        if (oldEnd == key) {
-                            endRange = endRange1 = -1;
-                            endResult = -1;
-                            cur.end = oldEnd;
-                            --endMods;
-                            cur.rules &= ~unsigned(LeadOut);
+                        if (key >= endRange && key <= endRange1) {
+                            if (oldEnd == key) {
+                                endRange = endRange1 = -1;
+                                endResult = -1;
+                                cur.end = oldEnd;
+                                --endMods;
+                                cur.rules &= ~unsigned(LeadOut);
+                            }
+                            if (endResult < key && key > cur.start &&
+                                (endResult == -1 || std::abs(endResult - cur.end) > std::abs(key - cur.end)))
+                                endResult = key;
                         }
-                        if (endResult < key && key > cur.start &&
-                            (endResult == -1 || std::abs(endResult - cur.end) > std::abs(key - cur.end)))
-                            endResult = key;
                     }
                 }
                 if (startResult != INT_MAX) {

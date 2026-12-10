@@ -119,6 +119,8 @@ public:
     Q_INVOKABLE bool resizeInLayout(const QString &uniqueName, int left, int top, int right, int bottom);
     Q_INVOKABLE bool setMinimumSize(const QString &uniqueName, QSize size);
     Q_INVOKABLE QSize minimumSize(const QString &uniqueName) const;
+    /// Builds a closed panel's body now, so anything reading the panel finds it; an open panel's body is already built.
+    Q_INVOKABLE QQuickItem *ensureBody(const QString &uniqueName) const;
     Q_INVOKABLE bool followLayoutMinimum(const QString &mainName);
     /// Width beside the main's view that the window minimum leaves out, because it can shrink (the side bars past their minimum).
     Q_INVOKABLE bool setShrinkableWidth(const QString &mainName, int width);

@@ -92,6 +92,7 @@ std::vector<std::u16string> splitByWrap(std::u16string_view text);
 // A piece per run of text with the blocks before it; trailing blocks join the last piece.
 std::vector<std::u16string> splitByTagBlocks(std::u16string_view text);
 // Three decimals, trailing zeros and point dropped.
+void appendFloatText(std::u8string &out, float value);
 std::u8string floatText(float value);
 // The text with its first \move(...) (or \pos(...)) replaced by \pos(x,y) at
 // `ms`, the move's times absolute (zero times meaning the Line's own).

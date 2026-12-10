@@ -7,6 +7,7 @@
 #include "hikari/app/session_json.h"
 #include "hikari/app/skills_settings.h"
 #include "hikari/api/skill_check.h"
+#include "hikari/backends/audio_box_player.h"
 #include "hikari/backends/desktop_handoff.h"
 #include "hikari/app/style_manager_controller.h"
 #include "hikari/application/owned_file.h"
@@ -24,6 +25,7 @@
 #include "shift_times_controller.h"
 #include "spelling/fake_spelling.h"
 #include "theme.h"
+#include "video_controller.h"
 #include "visual_tools_controller.h"
 #include "workspace_layout.h"
 
@@ -168,6 +170,7 @@ class ProjectWindowsTests : public QObject {
         engine->loadFromModule("Hikari.Ui", "Main");
         QVERIFY(!engine->rootObjects().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildMenus"));
+        QVERIFY(QMetaObject::invokeMethod(engine->rootObjects().first(), "buildPanelBodies"));
         window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(window));
@@ -303,6 +306,8 @@ private slots:
     {
         for (int id = 1; id < 4; ++id)
             closeShell(id);
+        if (application && engine)
+            application->settleIncubation(*engine);
         delete engine;
         engine = nullptr;
         delete forwarded;
@@ -521,7 +526,45 @@ private slots:
 
         QVERIFY(application->moveTab(loose, 0, -1));
         QVERIFY(application->moveTabToNewWindow(loose, QPointF(), false));
+        QTRY_VERIFY(application->workspace().window(application::DocumentId{loose}).value_or(0) != 0);
         QCOMPARE(joined.size(), 1);
+    }
+
+    void mediaSettingsReachEveryWindowNotOnlyTheActiveOne()
+    {
+        start();
+        QVERIFY(application->openFile(writeAss(dir.filePath(QStringLiteral("loose.ass")), "loose")));
+        const int other = application->openFolder(folder("Show S01"), 0).value(QStringLiteral("window")).toInt();
+        QVERIFY(other != 0);
+        QTRY_VERIFY(shell(other) && shell(other)->isVisible());
+        auto &settings = *application->settingsStore();
+        application->activateShellWindow(0);
+        QCOMPARE(application->workspace().activeWindow(), 0);
+        settings.set("audio.playMono", true);
+        settings.set("video.previewSubtitlesAt", 1);
+        QVERIFY(application->audioPlayer().mono());
+        QVERIFY(application->video().subtitlesAtScreenSize());
+        application->activateShellWindow(other);
+        QCOMPARE(application->workspace().activeWindow(), other);
+        QVERIFY(application->audioPlayer().mono());
+        QVERIFY(application->video().subtitlesAtScreenSize());
+
+        application->activateShellWindow(0);
+        const int third = application->openFolder(folder("Show S02"), 0).value(QStringLiteral("window")).toInt();
+        QVERIFY(third != 0 && third != other);
+        QTRY_VERIFY(shell(third) && shell(third)->isVisible());
+        application->activateShellWindow(third);
+        QCOMPARE(application->workspace().activeWindow(), third);
+        QVERIFY(application->audioPlayer().mono());
+        QVERIFY(application->video().subtitlesAtScreenSize());
+
+        settings.reset(QStringLiteral("audio.playMono"));
+        settings.reset(QStringLiteral("video.previewSubtitlesAt"));
+        for (const int window : {0, other, third}) {
+            application->activateShellWindow(window);
+            QVERIFY2(!application->audioPlayer().mono(), qPrintable(QString::number(window)));
+            QVERIFY2(!application->video().subtitlesAtScreenSize(), qPrintable(QString::number(window)));
+        }
     }
 
     void aFileOrAMissingFolderIsNoProject()
@@ -622,6 +665,29 @@ private slots:
         application->finishClose();
         application->openFolder(show, 0);
         QCOMPARE(application->projectLastTabs(0).value(QStringLiteral("count")).toInt(), 1);
+    }
+
+    void aFileForwardedIntoANewWindowIsNotEditedWhileTheWindowIsBuilt()
+    {
+        start();
+        const QString show = folder("show");
+        forwarded->take({{show}, {}, application::WindowRequest::Default});
+        QTRY_COMPARE(application->projectRoot(0), canonical(show));
+        const QString loose =
+            writeAss(dir.filePath(QStringLiteral("loose.ass")), "loose\nDialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,next");
+        forwarded->take({{loose}, {}, application::WindowRequest::New});
+        QTRY_VERIFY(shell(1) && shell(1)->isVisible());
+        QTRY_VERIFY(shell(1)->property("arrangementSettled").toBool());
+        const auto tabs = application->workspace().tabs(1);
+        QCOMPARE(tabs.size(), std::size_t(1));
+        auto *session = application->files().session(tabs.front());
+        QVERIFY(session);
+        QCOMPARE(session->document().lines().size(), std::size_t(2));
+        QVERIFY(!session->draftLine());
+        QVERIFY(!session->isDirty());
+        QVERIFY(session->navigateTo(session->document().lines()[1]->id));
+        QCOMPARE(session->document().lines()[0]->text, std::u8string(u8"loose"));
+        QVERIFY(!session->isDirty());
     }
 
     void aForwardedFolderOpensAsAProject()

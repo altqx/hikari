@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <absl/container/flat_hash_map.h>
+
 #include <algorithm>
 #include <functional>
 
@@ -115,6 +117,15 @@ void ExplorerModel::setFolder(const QString &folder)
     m_currentPath.clear();
     reload();
     emit folderChanged();
+}
+
+void ExplorerModel::setActive(bool active)
+{
+    if (active == m_active)
+        return;
+    m_active = active;
+    reload();
+    emit activeChanged();
 }
 
 void ExplorerModel::setExcludes(const QStringList &excludes)
@@ -326,11 +337,12 @@ QString ExplorerModel::nativePath(const QString &path)
 
 void ExplorerModel::reload()
 {
-    if (const QStringList watched = m_watcher.directories(); !watched.isEmpty())
-        m_watcher.removePaths(watched);
+    if (!m_watched.isEmpty())
+        m_watcher.removePaths(QStringList(m_watched.begin(), m_watched.end()));
+    m_watched.clear();
     m_pending.clear();
     m_tree.reset();
-    if (!m_root.isEmpty() && QFileInfo(m_root).isDir()) {
+    if (m_active && !m_root.isEmpty() && QFileInfo(m_root).isDir()) {
         m_tree = std::make_unique<Node>();
         m_tree->path = m_root;
         m_tree->name = QFileInfo(m_root).fileName();
@@ -346,6 +358,11 @@ void ExplorerModel::load(Node &folder)
     const auto entries =
         dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::NoSort);
     std::vector<std::unique_ptr<Node>> kept;
+    absl::flat_hash_map<QString, std::unique_ptr<Node>> old;
+    old.reserve(folder.children.size());
+    for (auto &child : folder.children)
+        if (child)
+            old.emplace(child->name, std::move(child));
     const bool atRoot = &folder == m_tree.get();
     folder.projectSettings = false;
     for (const QFileInfo &entry : entries) {
@@ -354,10 +371,9 @@ void ExplorerModel::load(Node &folder)
             folder.projectSettings = true;
             continue;
         }
-        auto it = std::ranges::find_if(folder.children, [&](const auto &c) { return c && c->name == name; });
         std::unique_ptr<Node> node;
-        if (it != folder.children.end() && (*it)->folder == entry.isDir()) {
-            node = std::move(*it);
+        if (auto it = old.find(name); it != old.end() && it->second->folder == entry.isDir()) {
+            node = std::move(it->second);
         } else {
             node = std::make_unique<Node>();
             node->name = name;
@@ -374,8 +390,8 @@ void ExplorerModel::load(Node &folder)
     });
     folder.children = std::move(kept);
     folder.loaded = true;
-    if (!m_watcher.directories().contains(folder.path))
-        m_watcher.addPath(folder.path);
+    if (!m_watched.contains(folder.path) && m_watcher.addPath(folder.path))
+        m_watched.insert(folder.path);
 }
 
 ExplorerModel::Node *ExplorerModel::find(const QString &path)
@@ -410,7 +426,7 @@ void ExplorerModel::rescanPending()
     for (const QString &path : QSet<QString>(reloads)) {
         if (QFileInfo(path).isDir())
             continue;
-        if (m_watcher.directories().contains(path))
+        if (m_watched.remove(path))
             m_watcher.removePath(path);
         if (path != m_root)
             reloads.insert(QFileInfo(path).path());

@@ -564,10 +564,7 @@ const core::LineRecord *TemplateEditorController::line(core::LineId id) const
     const auto *doc = document();
     if (!doc)
         return nullptr;
-    for (const auto *l : doc->lines())
-        if (l->id == id)
-            return l;
-    return nullptr;
+    return doc->line(id);
 }
 
 std::optional<core::LineRecord> TemplateEditorController::currentRecord() const
@@ -612,11 +609,10 @@ bool TemplateEditorController::pendingOverwritten() const
     if (!s || !m_pending->base)
         return false;
     const core::LineRecord &was = *m_pending->base;
-    for (const auto *now : s->document().lines())
-        if (now->id == m_pending->line)
-            return (m_pending->text && (now->text != was.text || now->translation != was.translation)) ||
-                   (m_pending->effect && now->effect != was.effect) || (m_pending->style && now->style != was.style) ||
-                   (m_pending->layer && now->layer.value != was.layer.value);
+    if (const auto *now = s->document().line(m_pending->line))
+        return (m_pending->text && (now->text != was.text || now->translation != was.translation)) ||
+               (m_pending->effect && now->effect != was.effect) || (m_pending->style && now->style != was.style) ||
+               (m_pending->layer && now->layer.value != was.layer.value);
     return false;
 }
 
@@ -733,11 +729,7 @@ void TemplateEditorController::updateSource()
     std::optional<core::LineId> source =
         doc ? application::templatePreviewSource(*doc, s->selection().active, m_lastSource) : std::nullopt;
     const auto active = s ? s->selection().active : std::nullopt;
-    const core::LineRecord *activeLine = nullptr;
-    if (active && doc)
-        for (const auto *l : doc->lines())
-            if (l->id == *active)
-                activeLine = l;
+    const core::LineRecord *activeLine = active && doc ? doc->line(*active) : nullptr;
     bool unknown = false;
     if (const auto *l = activeLine;
         l && application::isGeneratedLine(*l) && l->generatedFrom.value == 0) {
@@ -1388,10 +1380,7 @@ void TemplateEditorController::commit()
     auto *s = pendingSession();
     const Pending change = *m_pending;
     const auto lineOf = [&]() -> const core::LineRecord * {
-        for (const auto *l : s->document().lines())
-            if (l->id == change.line)
-                return l;
-        return nullptr;
+        return s->document().line(change.line);
     };
     const auto drop = [&] {
         m_pending.reset();
@@ -2038,10 +2027,7 @@ void TemplateEditorController::runValues(std::uint64_t generation)
         return;
     const core::Document doc = pendingDocument();
     auto snapshot = application::templatePreviewSnapshot(doc, *m_source, pendingTexts());
-    const core::LineRecord *source = nullptr;
-    for (const auto *l : doc.lines())
-        if (l->id == *m_source)
-            source = l;
+    const core::LineRecord *source = doc.line(*m_source);
     if (!snapshot || !source)
         return;
     application::MacroDialogueLine probe;

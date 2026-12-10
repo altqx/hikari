@@ -18,11 +18,12 @@ HelperHost::HelperHost(QString program, QStringList arguments, std::uint32_t pro
     m_process.setReadChannel(QProcess::StandardOutput);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &HelperHost::readOutput);
     connect(&m_process, &QProcess::readyReadStandardError, this, &HelperHost::readDiagnostics);
-    connect(&m_process, &QProcess::finished, this, [this] { fail(); });
+    // QProcess signals these from inside its own notifiers; queued, lost's handlers may delete this host.
+    connect(&m_process, &QProcess::finished, this, [this] { fail(); }, Qt::QueuedConnection);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart || e == QProcess::Crashed)
             fail();
-    });
+    }, Qt::QueuedConnection);
 }
 
 HelperHost::~HelperHost()
@@ -63,8 +64,12 @@ void HelperHost::readPending()
 
 void HelperHost::write(const Frame &frame)
 {
-    const auto bytes = encode(frame);
-    m_outgoing.append(reinterpret_cast<const char *>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+    const auto header = encodeHeader(frame);
+    if (!header)
+        return;
+    m_outgoing.append(reinterpret_cast<const char *>(header->data()), static_cast<qsizetype>(header->size()));
+    m_outgoing.append(reinterpret_cast<const char *>(frame.payload.data()),
+                      static_cast<qsizetype>(frame.payload.size()));
     if (!m_flushQueued) {
         m_flushQueued = true;
         QMetaObject::invokeMethod(this, &HelperHost::flush, Qt::QueuedConnection);
@@ -159,7 +164,7 @@ std::expected<std::uint64_t, HostError> HelperHost::send(Kind kind, std::uint64_
 {
     if (m_state != State::Ready)
         return std::unexpected(HostError::NotReady);
-    if (m_pending.size() >= m_limits.maxOutstanding ||
+    if (m_pending.size() >= m_limits.maxOutstanding || payload.size() > kMaxPayload ||
         m_pendingBytes + payload.size() > m_limits.maxOutstandingBytes)
         return std::unexpected(HostError::Busy);
     const std::uint64_t id = m_nextRequest++;
@@ -181,6 +186,10 @@ bool HelperHost::answer(std::uint64_t request, std::uint64_t call, Outcome outco
     const auto it = m_pending.find(request);
     if (m_state != State::Ready || it == m_pending.end() || it->second.calls.erase(call) == 0)
         return false;
+    if (payload.size() + 8 > kMaxPayload) {
+        outcome = Outcome::Failed;
+        payload = bytesOf("the payload is over the 64 MiB frame limit");
+    }
     Writer w;
     w.i64(static_cast<std::int64_t>(call));
     auto body = w.take();

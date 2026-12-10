@@ -38,7 +38,8 @@ std::expected<Video, std::string> openDecoder(const BatchVideo &video)
     Video source;
     {
         const std::lock_guard lock(openingMutex());
-        source.reset(FFMS_CreateVideoSource(video.path.c_str(), video.track, video.index, 1, FFMS_SEEK_NORMAL, &err));
+        source.reset(FFMS_CreateVideoSource(video.path.c_str(), video.track, video.index, video.threads,
+                                            FFMS_SEEK_NORMAL, &err));
     }
     if (!source || !FFMS_GetFrame(source.get(), 0, &err))
         return std::unexpected(errorText(err));

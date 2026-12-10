@@ -53,6 +53,9 @@ public:
     // libass draws at width x height; a CSRI renderer at the video's size.
     std::expected<application::OverlayFrame, application::RenderError>
     renderScaled(core::DocumentTime time, int width, int height, int videoWidth, int videoHeight) override;
+    std::expected<application::OverlayFrame, application::RenderError>
+    renderWindow(core::DocumentTime time, int width, int height, int videoWidth, int videoHeight,
+                 application::PixelRect window) override;
 
 private:
     std::shared_ptr<CsriRenderers> csriRenderers();

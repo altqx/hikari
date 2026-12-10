@@ -21,7 +21,13 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     @typeCheck {@value}
     return @value
 
+  -- HikariSub (#1706): reuse LineContents' prefix memo instead of rebuilding from section 1 on every query.
   TextSection.getEffectiveTags = (includeDefault, includePrevious = true, copyTags = true) =>
+    if includePrevious and @prevSection and @parent and @parent._getEffectivePrefixTags and @index and @parent.sections[@index] == @
+      prevTagList = @parent\_getEffectivePrefixTags @index - 1, copyTags
+      if prevTagList
+        return includeDefault and @parent\getDefaultTags(nil, copyTags)\merge(prevTagList, false, false, true) or prevTagList
+
     -- previous and default tag lists
     effTags = if includeDefault
       @parent\getDefaultTags nil, copyTags

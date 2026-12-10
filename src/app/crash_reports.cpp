@@ -161,10 +161,11 @@ CrashReports::CrashReports(ui::SettingsStore &settings, Analytics &analytics, ui
     });
 }
 
-void CrashReports::setKnown(std::function<QStringList()> names, std::function<QStringList()> texts)
+void CrashReports::setKnown(std::function<QStringList()> names, std::function<QStringList()> texts,
+                            std::function<report::Scrubber::TextsKey()> textsKey)
 {
     m_scrubber.setKnownNames(std::move(names));
-    m_scrubber.setKnownTexts(std::move(texts));
+    m_scrubber.setKnownTexts(std::move(texts), std::move(textsKey));
 }
 
 report::Report CrashReports::fresh() const

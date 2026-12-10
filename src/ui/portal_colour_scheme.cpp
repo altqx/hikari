@@ -18,7 +18,6 @@ const QString kPath = QStringLiteral("/org/freedesktop/portal/desktop");
 const QString kSettings = QStringLiteral("org.freedesktop.portal.Settings");
 const QString kNamespace = QStringLiteral("org.freedesktop.appearance");
 const QString kKey = QStringLiteral("color-scheme");
-constexpr int kReadTimeoutMs = 1000;
 
 // Read (portal version 1) wraps the value in one more variant than ReadOne.
 QVariant unwrap(QVariant value)
@@ -36,7 +35,8 @@ QVariant unwrap(QVariant value)
 
 }
 
-PortalColourScheme::PortalColourScheme(const QDBusConnection &bus, QObject *parent) : QObject(parent), m_bus(bus)
+PortalColourScheme::PortalColourScheme(const QDBusConnection &bus, QObject *parent, Qt::ColorScheme initial)
+    : QObject(parent), m_bus(bus), m_scheme(initial)
 {
     if (!m_bus.isConnected()) {
         qCDebug(lcPortalScheme) << "no session bus: the portal's colour scheme is not read";
@@ -44,47 +44,51 @@ PortalColourScheme::PortalColourScheme(const QDBusConnection &bus, QObject *pare
     }
     m_bus.connect(kService, kPath, kSettings, QStringLiteral("SettingChanged"), this,
                   SLOT(settingChanged(QString, QString, QDBusVariant)));
-    QString method = QStringLiteral("ReadOne");
-    const auto request = [&method] {
-        auto read = QDBusMessage::createMethodCall(kService, kPath, kSettings, method);
-        read << kNamespace << kKey;
-        return read;
-    };
-    QDBusMessage reply = m_bus.call(request(), QDBus::Block, kReadTimeoutMs);
-    // xdg-desktop-portal before 1.15 has no ReadOne.
-    if (reply.type() == QDBusMessage::ErrorMessage && reply.errorName() == QLatin1String("org.freedesktop.DBus.Error.UnknownMethod")) {
-        method = QStringLiteral("Read");
-        reply = m_bus.call(request(), QDBus::Block, kReadTimeoutMs);
-    }
-    if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-        m_scheme = fromValue(reply.arguments().first());
-        qCDebug(lcPortalScheme) << "portal colour scheme" << m_scheme << "from" << method;
-        return;
-    }
-    qCDebug(lcPortalScheme) << "portal" << method << "failed:" << reply.errorName() << reply.errorMessage();
-    const auto readLate = [this, method] {
-        auto read = QDBusMessage::createMethodCall(kService, kPath, kSettings, method);
-        read << kNamespace << kKey;
-        auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(read), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
-            watcher->deleteLater();
-            const QDBusMessage late = watcher->reply();
-            qCDebug(lcPortalScheme) << "portal answered late:" << late.type() << late.arguments();
-            if (!m_signalled && late.type() == QDBusMessage::ReplyMessage && !late.arguments().isEmpty())
-                set(fromValue(late.arguments().first()));
-        });
-    };
-    if (reply.errorName() == QLatin1String("org.freedesktop.DBus.Error.NoReply")
-        || reply.errorName() == QLatin1String("org.freedesktop.DBus.Error.Timeout")) {
-        readLate();
-        return;
-    }
-    auto *appears = new QDBusServiceWatcher(kService, m_bus, QDBusServiceWatcher::WatchForRegistration, this);
-    connect(appears, &QDBusServiceWatcher::serviceRegistered, this, [appears, readLate] {
-        appears->deleteLater();
+    m_watcher = new QDBusServiceWatcher(kService, m_bus, QDBusServiceWatcher::WatchForRegistration, this);
+    connect(m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
+        if (m_resolved || m_signalled) {
+            stopWatching();
+            return;
+        }
         qCDebug(lcPortalScheme) << "portal took its name: read again";
-        readLate();
+        readAsync(QStringLiteral("ReadOne"));
     });
+    readAsync(QStringLiteral("ReadOne"));
+}
+
+void PortalColourScheme::readAsync(const QString &method)
+{
+    auto read = QDBusMessage::createMethodCall(kService, kPath, kSettings, method);
+    read << kNamespace << kKey;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(read), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, method] {
+        watcher->deleteLater();
+        const QDBusMessage reply = watcher->reply();
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            m_resolved = true;
+            stopWatching();
+            const Qt::ColorScheme scheme = fromValue(reply.arguments().first());
+            qCDebug(lcPortalScheme) << "portal colour scheme" << scheme << "from" << method;
+            if (!m_signalled)
+                set(scheme);
+            return;
+        }
+        // xdg-desktop-portal before 1.15 has no ReadOne.
+        if (method == QLatin1String("ReadOne") && reply.type() == QDBusMessage::ErrorMessage
+            && reply.errorName() == QLatin1String("org.freedesktop.DBus.Error.UnknownMethod")) {
+            readAsync(QStringLiteral("Read"));
+            return;
+        }
+        qCDebug(lcPortalScheme) << "portal" << method << "failed:" << reply.errorName() << reply.errorMessage();
+    });
+}
+
+void PortalColourScheme::stopWatching()
+{
+    if (!m_watcher)
+        return;
+    m_watcher->deleteLater();
+    m_watcher = nullptr;
 }
 
 Qt::ColorScheme PortalColourScheme::fromValue(const QVariant &value)
@@ -108,6 +112,7 @@ void PortalColourScheme::settingChanged(const QString &nameSpace, const QString 
     if (nameSpace != kNamespace || key != kKey)
         return;
     m_signalled = true;
+    stopWatching();
     qCDebug(lcPortalScheme) << "portal colour scheme changed:" << value.variant();
     set(fromValue(value.variant()));
 }

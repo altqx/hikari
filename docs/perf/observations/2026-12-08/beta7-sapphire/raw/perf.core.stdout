@@ -1,0 +1,9 @@
+core.ass_load.50k_lines: p95 per run (us): 70706 69778.6 77181.2 70243.1 70276  spread 10.6086%
+core.edit_session.commit.50k: p95 per run (us): 14.101 14.36 17.91 14.27 14.34  spread 27.0123%
+core.ass_save.50k_lines: p95 per run (us): 562.882 563.242 564.242 569.083 567.603  spread 1.10165%
+core.ass_save.renderer.tlmode.50k_lines: p95 per run (us): 48021.4 47907 47170.2 46811.6 48008.6  spread 2.58434%
+core.frame_lookup.ntsc.x1000: p95 per run (us): 10.361 10.361 10.361 10.361 10.361  spread 0%
+core.edit_session.history.50k: p95 per run (us):  spread 0%  heapMiBAfter100Commits 6.79231  heapMiBAfter20Commits 4.64374  residentMiBAfter100Commits 0.144531  residentMiBAfter20Commits 0.144531
+core.edit_session.commit.50k_fonts: p95 per run (us): 3592.69 3753.61 3585.71 3578.41 3683.34  spread 4.89585%
+core.edit_session.history.50k_fonts: p95 per run (us):  spread 0%  heapMiBAfter20Commits 16.613  residentMiBAfter20Commits 0.398438
+uncalibrated host: observations only

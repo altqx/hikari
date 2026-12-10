@@ -6,6 +6,8 @@
 
 #include <QCoreApplication>
 
+#include <ranges>
+
 namespace hikari::app {
 
 namespace {
@@ -30,10 +32,15 @@ void Application::setUpTranslationControls()
     connect(m_settings.get(), &ui::SettingsStore::changed, this, [this, apply](const QString &id) {
         if (id == QLatin1String(kMoveTags) || id == QLatin1String(kHideOriginal))
             apply();
-        if (id == QLatin1String(kMoveTags))
+        if (id == QLatin1String(kShowOriginal))
+            for (const auto key : m_originalColumns | std::views::keys)
+                if (const auto *session = m_files->session(application::DocumentId{key}))
+                    originalColumns(application::DocumentId{key}).settingChanged(session->document(), m_settings->boolean(kShowOriginal));
+        if (id == QLatin1String(kMoveTags) || id == QLatin1String(kShowOriginal))
             refreshViews();
         if (id == QLatin1String(kHideOriginal))
-            activeMedia().videoRevision.reset();
+            for (auto *media : allMedia())
+                media->videoRevision.reset();
     });
 }
 

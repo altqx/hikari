@@ -21,6 +21,16 @@ add_test(NAME modules.desktop-handoffs-violation-rejected
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check_desktop_handoffs.cmake")
 set_tests_properties(modules.desktop-handoffs-violation-rejected PROPERTIES WILL_FAIL TRUE LABELS "modules;control")
 
+add_test(NAME modules.winix-sync-names
+    COMMAND "${CMAKE_COMMAND}" -DROOT=${PROJECT_SOURCE_DIR} -P "${CMAKE_CURRENT_SOURCE_DIR}/check_winix_sync_names.cmake")
+set_tests_properties(modules.winix-sync-names PROPERTIES SKIP_REGULAR_EXPRESSION "Skipped: " LABELS "modules")
+add_test(NAME modules.winix-sync-names-violation-rejected
+    COMMAND "${CMAKE_COMMAND}" -DLISTING=${CMAKE_CURRENT_SOURCE_DIR}/winix-sync-names-violation/paths.txt
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_winix_sync_names.cmake")
+set_tests_properties(modules.winix-sync-names-violation-rejected PROPERTIES
+    PASS_REGULAR_EXPRESSION "Winix sync drops folders named bin or obj.*src/bin/hikari-perf-app.rs.*tools/win/Obj/Build.cs"
+    FAIL_REGULAR_EXPRESSION "cabin|binary" LABELS "modules;control")
+
 set(qml-idioms_rejection "QML text built the pre-6.12 way:.*Violation.qml")
 set(qml-debug_rejection "reaches CI, tests or packages:.*workflowPresets release uses release")
 set(std-regex_rejection "std::regex is banned.*src/Violation.cpp: #include <regex>.*src/Violation.cpp: return std::regex_search.*tests/Violation.h: using Groups = std::smatch")
@@ -64,7 +74,6 @@ if(UNIX AND NOT APPLE AND CMAKE_NM AND CMAKE_READELF)
         $<TARGET_FILE:hikari_plugin_helper>)
     add_test(NAME modules.binary-math
         COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} -DREADELF=${CMAKE_READELF} "-DBINARIES=${shipped}"
-            "-DRUST_FREE=$<TARGET_FILE:hikari_media_helper>;$<TARGET_FILE:hikari_plugin_helper>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_binary_math.cmake")
     set_tests_properties(modules.binary-math PROPERTIES LABELS "modules;packaging")
     add_test(NAME modules.binary-math-violation-rejected
@@ -73,7 +82,19 @@ if(UNIX AND NOT APPLE AND CMAKE_NM AND CMAKE_READELF)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_binary_math.cmake")
     set_tests_properties(modules.binary-math-violation-rejected PROPERTIES
         PASS_REGULAR_EXPRESSION "hikarisub carries the Rust standard library" LABELS "modules;control")
+    add_test(NAME modules.helper-libraries
+        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM}
+            "-DBINARIES=$<TARGET_FILE:hikari_plugin_helper>;$<TARGET_FILE:hikari_media_helper>"
+            "-DALLOW=hikari::api::(base64|fromBase64)\\[" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
+    set_tests_properties(modules.helper-libraries PROPERTIES LABELS "modules;packaging;rust")
 endif()
+set(violation ${CMAKE_CURRENT_SOURCE_DIR}/helper-libraries-violation)
+add_test(NAME modules.helper-libraries-violation-rejected
+    COMMAND "${CMAKE_COMMAND}" "-DLISTINGS=${violation}/api-helper.nm;${violation}/rust-free-helper.nm"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_helper_libraries.cmake")
+set_tests_properties(modules.helper-libraries-violation-rejected PROPERTIES PASS_REGULAR_EXPRESSION
+    "api-helper.nm defines hikari::api code, e.g. hikari::api::accessName.*rust-free-helper.nm has no Rust"
+    LABELS "modules;control;rust")
 
 if(UNIX AND NOT APPLE)
     add_test(NAME modules.first-start-system-ui-languages

@@ -43,8 +43,17 @@ Q1075, Q780, Q781, Q792. AGENTS.md carries the working copy.
 - The AGENTS.md comment rules, plus a `// SAFETY:` comment on every `unsafe` block.
 - `unsafe` only in bridge crates (`rust/bridges/`). Logic crates have `#![forbid(unsafe_code)]`.
 - Every bridge entry catches panics and turns them into an error that C++ must handle.
-- One Rust static library per final binary, and one in the repo: `hikari-app-rs` re-exports every bridge (2026-12-07). Each static library carries its own copy of Rust's standard library, so two in one binary clash. A helper that would need its own static library would need every bridge its C++ libraries call, so it would become a copy of `hikari-app-rs`. The linker takes only the members a binary uses, so the one library costs nothing in binaries that don't call Rust. ctest `rust.one-staticlib` enforces this.
+- One Rust static library per final binary, and one in the repo: `hikari-app-rs` re-exports every bridge (2026-12-07). Each static library carries its own copy of Rust's standard library, so two in one binary clash. A helper that would need its own static library would need every bridge its C++ libraries call, so it would become a copy of `hikari-app-rs`. The linker takes only the members a binary uses, so the one library costs nothing in binaries that don't call Rust. ctest `rust.one-staticlib` enforces this. The cxx-qt qualification crate is the one exception, and ctest `rust.test-only-staticlib-stays-in-tests` proves that only test binaries that link no other Rust static library reach it.
 - cxx for our Qt-free C++, a plain C interface for C libraries, and cxx-qt for Qt objects and QML models. No autocxx (Q777).
+- **A C library sits behind a C layer of our own, and Rust never reads a foreign struct field** (2026-12-08, [ADR 0039](0039-the-media-helper-is-rust-behind-a-c-layer-over-ffms2.md)).
+  - Only opaque handles, integers, pointer-and-length pairs and our own fixed-width structs cross the layer. Those structs' sizes and offsets are asserted in C and in Rust, so a library bump that moves a field can't break Rust silently.
+  - The C file sits in its bridge's folder, beside the Rust declarations.
+  - Every Rust callback that C calls runs under `catch_unwind`.
+- **A program we ship that runs Rust is a C++ `main` that calls `hikari_app_rs`, never a cargo-built binary** (2026-12-08, ADR 0039).
+  - cargo builds only test and fuzz binaries.
+  - CMake keeps the link line, the vcpkg static libraries, the licence locks, symbol upload and the MSVC runtime.
+  - A cargo-built binary would carry its own standard library, so it couldn't link any C++ library that links `hikari_app_rs`.
+  - The entry is a cxx export from a bridge, so no logic crate needs `unsafe`.
 - A new crate needs the coordinator's sign-off in its PR, and must pass `cargo-deny`: GPL-3.0-compatible licences only, no duplicate versions, crates.io only.
 
 ## What this changes in earlier records

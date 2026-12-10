@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <random>
+#include <tuple>
 #include <vector>
 
 using namespace hikari;
@@ -175,6 +176,27 @@ TEST(OverlayBlend, BuffersAreReusedOnlyWhenNobodyHoldsThem)
     EXPECT_EQ(buffers.acquire().bytes->size(), 16u);
 }
 
+TEST(OverlayBlend, ANearbySizeReusesABufferClearedAndAFarSmallerOneDoesNot)
+{
+    OverlayBuffers buffers;
+    buffers.setSize(100, 50);
+    auto &first = buffers.acquire();
+    const std::uint8_t *firstBytes = first.bytes->data();
+    std::ranges::fill(*first.bytes, std::uint8_t{7});
+    first.drawn.add({0, 0, 100, 50});
+    EXPECT_TRUE(buffers.setSize(98, 51));
+    EXPECT_EQ(buffers.shown(), nullptr);
+    auto &second = buffers.acquire();
+    EXPECT_EQ(second.bytes->data(), firstBytes);
+    EXPECT_EQ(second.bytes->size(), 98u * 4u * 51u);
+    EXPECT_TRUE(std::ranges::all_of(*second.bytes, [](std::uint8_t b) { return b == 0; }));
+    EXPECT_EQ(buffers.fresh(), 1u);
+    EXPECT_TRUE(buffers.setSize(30, 20));
+    EXPECT_EQ(buffers.count(), 0u);
+    EXPECT_EQ(buffers.acquire().bytes->size(), 30u * 4u * 20u);
+    EXPECT_EQ(buffers.fresh(), 2u);
+}
+
 TEST(OverlayBlend, PixelsAreSharedAndCompareByContent)
 {
     const OverlayPixels a{1, 2, 3, 4};
@@ -198,24 +220,27 @@ TEST(OverlayBlend, PixelsAreSharedAndCompareByContent)
 TEST(OverlayBlend, PremultiplyMatchesThePerPixelPassAndBoundsWhatIsDrawn)
 {
     std::mt19937 rng(7);
-    for (const auto [w, h] : {std::pair{37, 9}, std::pair{64, 16}, std::pair{1, 1}, std::pair{2, 3}}) {
+    for (const auto [w, h, dense] : {std::tuple{37, 9, false}, std::tuple{64, 16, false}, std::tuple{1, 1, false},
+                                     std::tuple{2, 3, false}, std::tuple{37, 9, true}, std::tuple{131, 5, true}}) {
         const int stride = w * 4;
         std::vector<std::uint8_t> frame(static_cast<std::size_t>(stride) * h, 0);
-        int x0 = w, y0 = h, x1 = 0, y1 = 0;
-        for (int n = 0; n < (w * h) / 6 + 1; ++n) {
+        for (int n = 0; n < (dense ? w * h * 2 : (w * h) / 6 + 1); ++n) {
             const int x = static_cast<int>(rng() % static_cast<unsigned>(w));
             const int y = static_cast<int>(rng() % static_cast<unsigned>(h));
             std::uint8_t *p = &frame[static_cast<std::size_t>(y * stride + x * 4)];
             for (int c = 0; c < 3; ++c)
                 p[c] = static_cast<std::uint8_t>(rng());
             p[3] = (n % 4 == 0) ? 0 : (n % 5 == 0 ? 255 : static_cast<std::uint8_t>(rng()));
-            if (p[3]) {
-                x0 = std::min(x0, x);
-                y0 = std::min(y0, y);
-                x1 = std::max(x1, x + 1);
-                y1 = std::max(y1, y + 1);
-            }
         }
+        int x0 = w, y0 = h, x1 = 0, y1 = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (frame[static_cast<std::size_t>(y * stride + x * 4 + 3)]) {
+                    x0 = std::min(x0, x);
+                    y0 = std::min(y0, y);
+                    x1 = std::max(x1, x + 1);
+                    y1 = std::max(y1, y + 1);
+                }
         std::vector<std::uint8_t> expected = frame;
         for (std::size_t i = 0; i < expected.size(); i += 4) {
             std::uint8_t *p = &expected[i];

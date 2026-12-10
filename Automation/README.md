@@ -29,7 +29,8 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   implementation individually, because the `pairs` loop upstream uses does not
   survive on LuaJIT.
 - `automation/include/aegisub/re.moon` frees the match result buffer with
-  `ffi.C.free`.
+  `ffi.C.free`, and keeps a 64-entry LRU cache of compiled regexes for the
+  module-level convenience wrappers (`re.sub`, `re.find`, `re.match`, etc.).
 - `automation/include/lyger/LibLyger.moon` declares `has_script_info` local
   before use.
 - The `a-mo/*.moon` modules and `autoload/a-mo.Aegisub-Motion.moon` carry
@@ -62,6 +63,19 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   `\org` and clip are worked out for each Line from its own alignment,
   margins and the Document's PlayRes; upstream hands the first Line's to
   every later Line with the same style, across runs and Documents.
+- ASSFoundation's `ASS.getTagFromString` (marked `HikariSub (#1706)`) indexes
+  `tagMap` signatures by mandatory literal prefix and avoids per-miss result
+  tables, rebuilding if `tagMap` changes at run time.
+- ASSFoundation's `getEffectiveTags` (`LineContents.moon`, `Section/Tag.moon`,
+  `Section/Text.moon`, marked `HikariSub (#1706)`) memoizes prefix tag state
+  per `LineContents` (validated against section and tag identities) and clears
+  `styleDefaultCache` when the subtitles object changes.
+- `automation/Autoload/skew gradient.lua` (marked `HikariSub (#1706)`) reports
+  `aegisub.progress.task` only for lines matching the selected/style/all
+  filter instead of every line in the file.
+- `automation/Autoload/BezierToText.lua` (marked `HikariSub (#1706)`) samples
+  the 10,000-point Bezier curve once per clip and buffers override tag chunks
+  instead of rebuilding the curve arrays on every character.
 - `automation/include/moonscript.lua` is MoonScript 0.7.0, from
   `TypesettingTools/Aegisub` `43af875ea01e` (what Aegisub 3.5 ships). The
   released package's 0.3.0 cannot compile DependencyControl 0.9's Toolbox.

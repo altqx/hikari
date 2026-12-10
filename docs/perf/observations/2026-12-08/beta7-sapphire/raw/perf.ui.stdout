@@ -1,0 +1,4 @@
+ui.grid_paint.50k_lines.1280x720: p95 per run (us): 2133 2122.34 2120.38 2155.18 2139.7  spread 1.64122%
+ui.grid_filter.select_all_toggle.50k_lines: p95 per run (us): 1877.59 2159.14 1964.96 1826.51 1841.37  spread 18.2111%
+ui.grid_filter.run_marks_toggle.50k_lines: p95 per run (us): 273.486 273.136 273.546 273.945 285.166  spread 4.4044%
+ui.grid_model.commit_one_line.50k: p95 per run (us): 24867.7 24356.2 28461.1 26606.6 26043.4  spread 16.8534%

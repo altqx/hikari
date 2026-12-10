@@ -444,9 +444,8 @@ ScriptState scriptState(const VisualHost &host)
         if (draft && draft->id == *active)
             state.active = *draft;
         else
-            for (const auto *line : session->document().lines())
-                if (line->id == *active)
-                    state.active = *line;
+            if (const auto *line = session->document().line(*active))
+                state.active = *line;
     }
     return state;
 }
@@ -457,10 +456,7 @@ const core::LineRecord *scriptLine(const ScriptState &state, core::LineId id)
         return &*state.active;
     if (!state.document)
         return nullptr;
-    for (const auto *line : state.document->lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
+    return state.document->line(id);
 }
 
 bool editsTranslation(const core::LineRecord &line)

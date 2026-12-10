@@ -377,7 +377,6 @@ function process_gradient(subs, styles, meta, rconfig, selected)
 	local selcounter = 1
 
 	while i <= #subs do
-		aegisub.progress.task(string.format("Making gradient, line (%d / %d)", i, #subs))
 		aegisub.progress.set((i - 1) / #subs * 100)
 		if aegisub.progress.is_cancelled() then 
 			aegisub.log("break")
@@ -399,6 +398,8 @@ function process_gradient(subs, styles, meta, rconfig, selected)
 		orgI = orgI + 1
 
 		if line.class == "dialogue" and not line.comment and (isSelected or allLines or (styleLines and line.style == applytoStyle)) then
+			-- HikariSub (#1706): report task progress only for lines actually processed.
+			aegisub.progress.task(string.format("Making gradient, line (%d / %d)", i, #subs))
 		
 			--aegisub.log("go to if")
 			if commentPos < 0 then

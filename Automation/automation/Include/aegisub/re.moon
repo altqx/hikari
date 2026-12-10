@@ -238,9 +238,64 @@ real_compile = (pattern, level, flags, stored_level) ->
 
   RegEx re, stored_level or level + 1
 
+cache_limit = 64
+cache_by_flags = {}
+local cache_head, cache_tail
+cache_size = 0
+
+cache_promote = (node) ->
+  return if node == cache_head
+  p, n = node.prev, node.next
+  p.next = n if p
+  if n
+    n.prev = p
+  else
+    cache_tail = p
+  node.prev = nil
+  node.next = cache_head
+  cache_head.prev = node if cache_head
+  cache_head = node
+
+cache_put = (flags, pattern, value) ->
+  bucket = cache_by_flags[flags]
+  unless bucket
+    bucket = {}
+    cache_by_flags[flags] = bucket
+  node = {
+    flags: flags
+    pattern: pattern
+    value: value
+    prev: nil
+    next: cache_head
+  }
+  if cache_head
+    cache_head.prev = node
+  else
+    cache_tail = node
+  cache_head = node
+  bucket[pattern] = node
+  cache_size += 1
+  if cache_size > cache_limit
+    evict = cache_tail
+    cache_tail = evict.prev
+    if cache_tail
+      cache_tail.next = nil
+    else
+      cache_head = nil
+    cache_by_flags[evict.flags][evict.pattern] = nil
+    cache_size -= 1
+
 -- Compile a pattern then invoke a method on it
 invoke = (str, pattern, fn, flags, ...) ->
-  compiled_regex = real_compile(pattern, 3, flags)
+  bucket = cache_by_flags[flags]
+  node = bucket and bucket[pattern]
+  local compiled_regex
+  if node
+    cache_promote node
+    compiled_regex = node.value
+  else
+    compiled_regex = real_compile(pattern, 3, flags)
+    cache_put flags, pattern, compiled_regex
   compiled_regex[fn](compiled_regex, str, ...)
 
 -- Generate a static version of a method with arg type checking

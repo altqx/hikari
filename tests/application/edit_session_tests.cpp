@@ -6,6 +6,7 @@
 #include <cstring>
 #include <format>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 using namespace hikari;
@@ -81,6 +82,28 @@ TEST_F(SessionTest, UnchangedDraftAddsNoStep)
     session.editDraftText(l1, u8"one");
     EXPECT_FALSE(session.commitDraft());
     EXPECT_EQ(session.historySize(), 1u);
+}
+
+TEST_F(SessionTest, VersionChangesWithEveryDraftDocumentOrHistoryChangeButNotTheSelection)
+{
+    auto changes = [&, version = session.version()](auto &&step) mutable {
+        step();
+        return std::exchange(version, session.version()) != session.version();
+    };
+    EXPECT_TRUE(changes([&] { session.editDraftText(l1, u8"one!"); }));
+    EXPECT_TRUE(changes([&] { session.discardDraft(); }));
+    EXPECT_TRUE(changes([&] { session.editDraftText(l1, u8"one!"); }));
+    EXPECT_TRUE(changes([&] { ASSERT_TRUE(session.commitDraft()); }));
+    EXPECT_FALSE(changes([&] { session.setSelection({l2, {l2}}); }));
+    const ContentId base = session.contentId();
+    EXPECT_TRUE(changes([&] { ASSERT_TRUE(session.run(setText(l2, u8"a"))); }));
+    EXPECT_TRUE(changes([&] { ASSERT_TRUE(session.run(setText(l3, u8"b"))); }));
+    const auto revision = session.revision();
+    EXPECT_TRUE(changes([&] { ASSERT_TRUE(session.foldSteps(base, session.contentId(), "Both")); }));
+    EXPECT_TRUE(changes([&] { session.amendScriptInfo(u8"Title", u8"t"); }));
+    EXPECT_EQ(session.revision(), revision);
+    EXPECT_TRUE(changes([&] { ASSERT_TRUE(session.undo()); }));
+    EXPECT_TRUE(changes([&] { ASSERT_TRUE(session.redo()); }));
 }
 
 TEST_F(SessionTest, CommandOverDraftCommitsDraftFirstAsItsOwnStep)

@@ -30,13 +30,19 @@ StarPrompt::StarPrompt(ui::SettingsStore &settings, Analytics &analytics, Config
         m_config.now = [] { return QDateTime::currentDateTime(); };
     if (!m_config.editing)
         m_config.editing = [] { return QGuiApplication::applicationState() == Qt::ApplicationActive; };
-    m_started = m_lastTick = now();
+    m_started = m_lastTick = m_lastSave = now();
     if (!finished())
         countDay();
     m_timer.setInterval(m_config.tickMs);
     connect(&m_timer, &QTimer::timeout, this, &StarPrompt::tick);
     m_timer.start();
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &StarPrompt::saveEditing);
     QCoreApplication::instance()->installEventFilter(this);
+}
+
+StarPrompt::~StarPrompt()
+{
+    saveEditing();
 }
 
 QDateTime StarPrompt::now() const
@@ -67,7 +73,9 @@ void StarPrompt::tick()
         return;
     countDay();
     if (ms >= 1000 && m_config.editing())
-        m_settings.set(kEditingSeconds, m_settings.integer64(kEditingSeconds) + ms / 1000);
+        m_unsavedSeconds += ms / 1000;
+    if (m_lastSave.secsTo(t) >= m_config.saveEverySeconds)
+        saveEditing();
     if (waiting(false, false, false))
         emit due();
 }
@@ -77,10 +85,23 @@ void StarPrompt::keyPressed()
     m_lastKey = now();
 }
 
+qint64 StarPrompt::editingSeconds() const
+{
+    return m_settings.integer64(kEditingSeconds) + m_unsavedSeconds;
+}
+
+void StarPrompt::saveEditing()
+{
+    m_lastSave = now();
+    if (m_unsavedSeconds == 0)
+        return;
+    m_settings.set(kEditingSeconds, editingSeconds());
+    m_unsavedSeconds = 0;
+}
+
 bool StarPrompt::countersReady() const
 {
-    return m_settings.integer64(kDays) >= m_config.minDays &&
-           m_settings.integer64(kEditingSeconds) >= m_config.minEditingSeconds;
+    return m_settings.integer64(kDays) >= m_config.minDays && editingSeconds() >= m_config.minEditingSeconds;
 }
 
 bool StarPrompt::waiting(bool playing, bool fullScreen, bool dialogOpen) const

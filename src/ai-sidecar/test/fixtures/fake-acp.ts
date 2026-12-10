@@ -4,8 +4,9 @@ import { appendFileSync } from "node:fs";
 
 interface Script {
     reply?: string;
-    calls?: { tool: string; arguments: unknown }[];
+    calls?: { tool: string; arguments: unknown; waitForCancel?: boolean }[];
     askFor?: string;
+    ignoreCancel?: boolean;
 }
 
 interface Server {
@@ -23,6 +24,10 @@ let mcpId = 0;
 let nextId = 1;
 let sessions = 0;
 let cancelled = false;
+let onCancel: (() => void) | undefined;
+const waitCancelled = () => cancelled ? Promise.resolve() : new Promise<void>((resolve) => {
+    onCancel = resolve;
+});
 const waiting = new Map<number, (result: unknown) => void>();
 let model = "fake-large";
 const configOptions = () => process.env.FAKE_ACP_MODELS !== "1" ? undefined : [
@@ -60,7 +65,7 @@ async function run(sessionId: string, script: Script): Promise<string> {
     if (script.calls?.length)
         await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-acp" } });
     for (const [n, call] of (script.calls ?? []).entries()) {
-        if (cancelled)
+        if (cancelled && !script.ignoreCancel)
             return "cancelled";
         const toolCallId = `call-${n}`;
         update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `hikari_${call.tool}`, kind: "other",
@@ -69,8 +74,10 @@ async function run(sessionId: string, script: Script): Promise<string> {
         const failed = answer.error !== undefined || (answer.result as { isError?: boolean }).isError === true;
         update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: failed ? "failed" : "completed",
             content: [{ type: "content", content: { type: "text", text: answer.error?.message ?? "ok" } }] });
+        if (call.waitForCancel)
+            await waitCancelled();
     }
-    if (cancelled)
+    if (cancelled && !script.ignoreCancel)
         return "cancelled";
     if (script.reply)
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: script.reply } });
@@ -106,6 +113,7 @@ process.stdin.on("data", (chunk: Buffer) => {
         }
         case "session/prompt": {
             cancelled = false;
+            onCancel = undefined;
             const prompt = message.params!.prompt as { type: string; text?: string }[];
             const text = prompt[prompt.length - 1]!.text!;
             if (text === "exit")
@@ -120,6 +128,8 @@ process.stdin.on("data", (chunk: Buffer) => {
             break;
         case "session/cancel":
             cancelled = true;
+            onCancel?.();
+            onCancel = undefined;
             break;
         default:
             if (message.id !== undefined)

@@ -23,6 +23,8 @@ inline constexpr const char *kSpawnEvent = "spawn";
 struct FreshSpec {
     std::string name;
     int samples = kMinimumFreshSamples;
+    // A check that reports only how many samples failed, with no distribution, may go lower.
+    int minimumSamples = kMinimumFreshSamples;
     // Unmeasured runs first, for W: caches primed once. They get negative sample numbers.
     int primingRuns = 0;
     // Called once per sample, before "spawn"; anything it prepares stays out of the measurement.
@@ -35,7 +37,7 @@ struct FreshSpec {
     std::string traceFolder;
 };
 
-// Throws std::invalid_argument below kMinimumFreshSamples. A sample that times out, exits non-zero or
+// Throws std::invalid_argument below minimumSamples. A sample that times out, exits non-zero or
 // misses a span's event counts as a failure and adds no numbers; so does a failed priming run.
 FreshResult runFresh(const FreshSpec &spec);
 

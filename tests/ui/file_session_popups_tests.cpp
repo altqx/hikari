@@ -242,6 +242,8 @@ private slots:
         QCOMPARE(named("encodingBarReopen")->property("text").toString(), QStringLiteral("Reopen as Shift-JIS"));
 
         QVERIFY(QMetaObject::invokeMethod(window, "buildMenus"));
+
+        QVERIFY(QMetaObject::invokeMethod(window, "buildPanelBodies"));
         QObject *item = nullptr;
         QTRY_VERIFY((item = named("reopenWithEncodingMenuItem")));
         auto *action = item->property("action").value<QObject *>();

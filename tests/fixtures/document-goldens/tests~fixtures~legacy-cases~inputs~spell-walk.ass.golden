@@ -1,0 +1,213 @@
+== load 9093
+document format=ass encoding=utf8 source-bytes=1583
+section kind=script-info header="[Script Info]" header-span=0+13+1
+  property key="ScriptType" value="v4.00+" span=14+18+1 edited=0 inserted=0
+  opaque span=33+0+1
+section kind=styles header="[V4+ Styles]" header-span=34+12+1
+  format fields=[" Name"," Fontname"," Fontsize"] span=47+32+1
+  style name="Default" fields=[" Default","Arial","20"] span=80+23+1 inserted=0 edited=0
+  style name="Sign" fields=[" Sign","Arial","20"] span=104+20+1 inserted=0 edited=0
+  opaque span=125+0+1
+section kind=events header="[Events]" header-span=126+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=135+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:02.00" end-us=2000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Hello wrold, 42 times" span=215+71+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:02.00" start-us=2000000 end="0:00:03.00" end-us=3000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="wo{\x5ci1}rd ok" span=287+62+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=3 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:03.00" start-us=3000000 end="0:00:04.00" end-us=4000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cp1}m 0 0 l 10 10{\x5cp0}gud" span=350+76+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:04.00" start-us=4000000 end="0:00:05.00" end-us=5000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="good\x5cNbda\x5chgood\x5cnxx" span=427+69+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="go\x5ciod" span=497+56+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:07.00" end-us=7000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="don't dont 3.14 abc123 4ever" span=554+78+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:07.00" start-us=7000000 end="0:00:08.00" end-us=8000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 \xe4\xb8\x96\xe7\x95\x8c g\xc4\x99\xc5\x9bl\xc4\x85" span=633+76+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=8 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:08.00" start-us=8000000 end="0:00:09.00" end-us=9000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="a \xf0\x90\x8c\xb0\xf0\x90\x8c\xb1 b" span=710+62+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:10.00" end-us=10000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="wo{\x5ci1}rd} good\x5cNgud {" span=773+72+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:10.00" start-us=10000000 end="0:00:11.00" end-us=11000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Hello world worlds text texts The the" span=846+87+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:12.00" end-us=12000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="HELLO WORLD Teh hello" span=934+71+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:12.00" start-us=12000000 end="0:00:13.00" end-us=13000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="wrold comment" span=1006+62+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:13.00" start-us=13000000 end="0:00:14.00" end-us=14000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="it's l'amour 'quoted' text's don't." span=1069+85+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.00" start-us=14000000 end="0:00:15.00" end-us=15000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cb1}Hello{\x5cb0} {\x5cfnArial}wrold{\x5cfs20} 12px 2nd" span=1155+97+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=15 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:15.00" start-us=15000000 end="0:00:16.00" end-us=16000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Hello, world! Hello? world... (text) [good] \x22good\x22" span=1253+100+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=16 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:16.00" start-us=16000000 end="0:00:17.00" end-us=17000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="good\xe2\x80\x94good good-good good_good e-mail" span=1354+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=17 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:17.00" start-us=17000000 end="0:00:18.00" end-us=18000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{comment text}gud{\x5ci1\x5cp0} good" span=1443+80+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=18 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:18.00" start-us=18000000 end="0:00:19.00" end-us=19000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Teh{\x5ci1}" span=1524+58+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+
+== renderer input
+== renderer-hidden input
+== hidden input
+== generator 1638
+[Script Info]
+; Script generated by Golden
+; https://example.invalid
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize
+Style: Default,Arial,20
+Style: Sign,Arial,20
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello wrold, 42 times
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,wo{\i1}rd ok
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\p1}m 0 0 l 10 10{\p0}gud
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,good\Nbda\hgood\nxx
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,go\iod
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,don't dont 3.14 abc123 4ever
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,Zażółć 世界 gęślą
+Dialogue: 0,0:00:08.00,0:00:09.00,Default,,0,0,0,,a 𐌰𐌱 b
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,wo{\i1}rd} good\Ngud {
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Hello world worlds text texts The the
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,HELLO WORLD Teh hello
+Comment: 0,0:00:12.00,0:00:13.00,Default,,0,0,0,,wrold comment
+Dialogue: 0,0:00:13.00,0:00:14.00,Default,,0,0,0,,it's l'amour 'quoted' text's don't.
+Dialogue: 0,0:00:14.00,0:00:15.00,Default,,0,0,0,,{\b1}Hello{\b0} {\fnArial}wrold{\fs20} 12px 2nd
+Dialogue: 0,0:00:15.00,0:00:16.00,Default,,0,0,0,,Hello, world! Hello? world... (text) [good] "good"
+Dialogue: 0,0:00:16.00,0:00:17.00,Default,,0,0,0,,good—good good-good good_good e-mail
+Dialogue: 0,0:00:17.00,0:00:18.00,Default,,0,0,0,,{comment text}gud{\i1\p0} good
+Dialogue: 0,0:00:18.00,0:00:19.00,Default,,0,0,0,,Teh{\i1}
+
+== edit-results 413
+setLineText 1
+insertLineAfter 1
+insertLineBefore 1
+setLineUnconfirmed 1
+markLineChanged 1
+editLine 1
+editLine kept 1
+removeLine 1
+moveLine 1
+moveLine end 1
+editLines 1
+removeLinesIf 1
+arrangeLines 1
+setScriptInfo 1
+setScriptInfo new 1
+removeScriptInfo 0
+appendStyle 1
+editStyle 1
+rearrangeStyles 1
+removeStyle 1
+rearrangeScriptInfo 1
+setHikariProperty 1
+setProjectGarbage 1
+removeProjectGarbage 0
+addAttachment 1
+
+== edited 9825
+document format=ass encoding=utf8 source-bytes=1583
+section kind=script-info header="[Script Info]" header-span=0+13+1
+  property key="ScriptType" value="v4.00+" span=14+18+1 edited=0 inserted=0
+  property key="Added" value="1" span=0+0+0 edited=0 inserted=1
+  opaque span=33+0+1
+section kind=unknown header="[Aegisub Project Garbage]"
+  property key="Video File" value="golden.mkv" span=0+0+0 edited=1 inserted=1
+section kind=styles header="[V4+ Styles]" header-span=34+12+1
+  format fields=[" Name"," Fontname"," Fontsize"] span=47+32+1
+  style name="Sign" fields=[" Sign","Arial","20"] span=104+20+1 inserted=0 edited=0
+  style name=" Default" fields=[" Default","Arial","77"] span=80+23+1 inserted=0 edited=1
+  opaque span=125+0+1
+section kind=events header="[Events]" header-span=126+8+1
+  format fields=[" Layer"," Start"," End"," Style"," Name"," MarginL"," MarginR"," MarginV"," Effect"," Text"] span=135+79+1
+  line id=1 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:01.00" start-us=1000000 end="0:00:02.00" end-us=2000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Golden \xc3\xa9dit {\x5ci1}one{\x5ci0}" span=215+71+1 edited=1 inserted=0 translation="" unconfirmed=1 change=1 generated-from=0 extradata-ids=[] extra=[]
+  line id=18 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:18.00" start-us=18000000 end="0:00:19.00" end-us=19000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Teh{\x5ci1}" span=1524+58+1 edited=0 inserted=0 translation="" unconfirmed=0 change=2 generated-from=0 extradata-ids=[] extra=[]
+  line id=20 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=2000000 end="" end-us=3500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted before" span=1524+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=3 generated-from=0 extradata-ids=[] extra=[]
+  line id=17 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:17.00" start-us=17000000 end="0:00:18.00" end-us=18000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{comment text}gud{\x5ci1\x5cp0} good{\x5cb1}" span=1443+80+1 edited=1 inserted=0 translation="" unconfirmed=0 change=4 generated-from=0 extradata-ids=[] extra=[]
+  line id=16 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:16.00" start-us=16000000 end="0:00:17.00" end-us=17000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="good\xe2\x80\x94good good-good good_good e-mail" span=1354+88+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=14 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:14.00" start-us=14000000 end="0:00:15.00" end-us=15000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="{\x5cb1}Hello{\x5cb0} {\x5cfnArial}wrold{\x5cfs20} 12px 2nd" span=1155+97+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=13 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:13.00" start-us=13000000 end="0:00:14.00" end-us=14000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="it's l'amour 'quoted' text's don't." span=1069+85+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=12 comment=1 unparsed=0 layer="0" layer-value=0 start="0:00:12.00" start-us=12000000 end="0:00:13.00" end-us=13000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="wrold comment{\x5cb1}" span=1006+62+1 edited=1 inserted=0 translation="" unconfirmed=0 change=5 generated-from=0 extradata-ids=[] extra=[]
+  line id=21 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=3000000 end="" end-us=4500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Arranged in" span=1069+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=6 generated-from=0 extradata-ids=[] extra=[]
+  line id=11 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:11.00" start-us=11000000 end="0:00:12.00" end-us=12000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="HELLO WORLD Teh hello" span=934+71+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=10 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:10.00" start-us=10000000 end="0:00:11.00" end-us=11000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Hello world worlds text texts The the" span=846+87+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=9 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:09.00" start-us=9000000 end="0:00:10.00" end-us=10000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="wo{\x5ci1}rd} good\x5cNgud {" span=773+72+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=7 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:07.00" start-us=7000000 end="0:00:08.00" end-us=8000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 \xe4\xb8\x96\xe7\x95\x8c g\xc4\x99\xc5\x9bl\xc4\x85{\x5cb1}" span=633+76+1 edited=1 inserted=0 translation="" unconfirmed=0 change=7 generated-from=0 extradata-ids=[] extra=[]
+  line id=6 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:06.00" start-us=6000000 end="0:00:07.00" end-us=7000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="don't dont 3.14 abc123 4ever" span=554+78+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=5 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:05.00" start-us=5000000 end="0:00:06.00" end-us=6000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="go\x5ciod" span=497+56+1 edited=0 inserted=0 translation="" unconfirmed=0 change=0 generated-from=0 extradata-ids=[] extra=[]
+  line id=2 comment=1 unparsed=0 layer="3" layer-value=3 start="0:00:02.00" start-us=61230000 end="0:00:03.00" end-us=3000000 style="Golden" actor="Gate kept" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="12" margin-l-value=12 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="Banner;10" text="wo{\x5ci1}rd ok" span=287+62+1 edited=1 inserted=0 translation="Traduit" unconfirmed=0 change=8 generated-from=0 extradata-ids=[] extra=[]
+  line id=19 comment=0 unparsed=0 layer="" layer-value=0 start="" start-us=1000000 end="" end-us=2500000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="" margin-l-value=0 margin-r="" margin-r-value=0 margin-v="" margin-v-value=0 effect="" text="Inserted after" span=287+0+0 edited=1 inserted=1 translation="" unconfirmed=0 change=9 generated-from=0 extradata-ids=[] extra=[]
+  line id=4 comment=0 unparsed=0 layer="0" layer-value=0 start="0:00:04.00" start-us=4000000 end="0:00:05.00" end-us=5000000 style="Default" actor="" bookmark=0 visibility=visible group=none outer-groups=[] margin-l="0" margin-l-value=0 margin-r="0" margin-r-value=0 margin-v="0" margin-v-value=0 effect="" text="good\x5cNbda\x5chgood\x5cnxx{\x5cb1}" span=427+69+1 edited=1 inserted=0 translation="" unconfirmed=0 change=10 generated-from=0 extradata-ids=[] extra=[]
+section kind=hikari header="[Hikari]"
+  property key="golden" value="1" span=0+0+0 edited=1 inserted=1
+section kind=fonts header="[Fonts]"
+  opaque span=0+0+0 inserted="fontname: golden_0.ttf"
+  opaque span=0+0+0 inserted="!#6+<Z3ZXA-I48+8P/%'+V\x22VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]\x225[8Y3JTP-907+("
+  opaque span=0+0+0 inserted="L.(W'U\x22FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\x5cD>!C>-=:;\x5cY!5K4X3:PO-),6*XH-(G#T\x226?J`%[1YT"
+  opaque span=0+0+0 inserted="7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S\x22&;I_UW@YD3'W3N^Q\x22*ENQF<L@"
+  opaque span=0+0+0 inserted="\x22#F/=ZC^YA=M58;<Q/5+,V2ZHM-"
+
+== edited-save 1959
+[Script Info]
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize
+Style: Sign,Arial,20
+Style:  Default,Arial,77
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:18.00,0:00:19.00,Default,,0,0,0,,Teh{\i1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:17.00,0:00:18.00,Default,,0,0,0,,{comment text}gud{\i1\p0} good{\b1}
+Dialogue: 0,0:00:16.00,0:00:17.00,Default,,0,0,0,,good—good good-good good_good e-mail
+Dialogue: 0,0:00:14.00,0:00:15.00,Default,,0,0,0,,{\b1}Hello{\b0} {\fnArial}wrold{\fs20} 12px 2nd
+Dialogue: 0,0:00:13.00,0:00:14.00,Default,,0,0,0,,it's l'amour 'quoted' text's don't.
+Comment: 0,0:00:12.00,0:00:13.00,Default,,0,0,0,,wrold comment{\b1}
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,HELLO WORLD Teh hello
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Hello world worlds text texts The the
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,wo{\i1}rd} good\Ngud {
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,Zażółć 世界 gęślą{\b1}
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,don't dont 3.14 abc123 4ever
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,go\iod
+Comment: 3,0:01:01.23,0:00:03.00,Golden,Gate kept,12,0,0,Banner;10,wo{\i1}rd ok
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,good\Nbda\hgood\nxx{\b1}
+
+[Hikari]
+golden=1
+
+[Fonts]
+fontname: golden_0.ttf
+!#6+<Z3ZXA-I48+8P/%'+V"VGL`E#3Z4?*X#ZQQR6HOAR?I0.&F_I]DN%D>=A;<,]"5[8Y3JTP-907+(
+L.(W'U"FCK`5_2Z$;)WSV`QB2GO1N>L`*%FOE\D>!C>-=:;\Y!5K4X3:PO-),6*XH-(G#T"6?J`%[1YT
+7(WCR_Q2.FO!J=LP&$F?A[D.]B=]99;LU05;0W3*LN0Y(5*HD,(7_S"&;I_UW@YD3'W3N^Q"*ENQF<L@
+"#F/=ZC^YA=M58;<Q/5+,V2ZHM-
+
+== edited-renderer 1637
+[Script Info]
+ScriptType: v4.00+
+Added: 1
+
+[Aegisub Project Garbage]
+Video File: golden.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize
+Style: Sign,Arial,20
+Style:  Default,Arial,77
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Golden édit {\i1}one{\i0}
+Dialogue: 0,0:00:18.00,0:00:19.00,Default,,0,0,0,,Teh{\i1}
+Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,Inserted before
+Dialogue: 0,0:00:17.00,0:00:18.00,Default,,0,0,0,,{comment text}gud{\i1\p0} good{\b1}
+Dialogue: 0,0:00:16.00,0:00:17.00,Default,,0,0,0,,good—good good-good good_good e-mail
+Dialogue: 0,0:00:14.00,0:00:15.00,Default,,0,0,0,,{\b1}Hello{\b0} {\fnArial}wrold{\fs20} 12px 2nd
+Dialogue: 0,0:00:13.00,0:00:14.00,Default,,0,0,0,,it's l'amour 'quoted' text's don't.
+Comment: 0,0:00:12.00,0:00:13.00,Default,,0,0,0,,wrold comment{\b1}
+Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,Arranged in
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0,0,0,,HELLO WORLD Teh hello
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Hello world worlds text texts The the
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,wo{\i1}rd} good\Ngud {
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,Zażółć 世界 gęślą{\b1}
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,don't dont 3.14 abc123 4ever
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,go\iod
+Comment: 3,0:01:01.23,0:00:03.00,Golden,Gate kept,12,0,0,Banner;10,wo{\i1}rd ok
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Inserted after
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,good\Nbda\hgood\nxx{\b1}
+

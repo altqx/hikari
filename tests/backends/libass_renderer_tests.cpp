@@ -551,6 +551,48 @@ TEST(LibassRenderer, ANewSizeDrawsAsANewRenderer)
     EXPECT_EQ(smaller->pixels.size(), 320u * 180u * 4u);
 }
 
+TEST(LibassRenderer, AWindowHasTheWholeOverlaysBytesThere)
+{
+    const auto font = testFont();
+    const auto snapshot = [&] {
+        return RenderSnapshot{bytesOf(heavyScript()), {FontLease{"Titillium Web", font}}, "Titillium Web", false};
+    };
+    backends::LibassRenderer whole, part;
+    ASSERT_TRUE(whole.prepare(snapshot()));
+    ASSERT_TRUE(part.prepare(snapshot()));
+    struct Case {
+        int width, height;
+        PixelRect window;
+    };
+    const Case cases[] = {
+        {1280, 720, {0, 0, 300, 200}},        {2560, 1440, {1000, 600, 640, 360}}, {2560, 1440, {1000, 600, 640, 360}},
+        {2560, 1440, {1064, 610, 640, 360}},  {2560, 1440, {2300, 1300, 260, 140}}, {1280, 720, {1, 3, 1277, 715}},
+        {1279, 721, {333, 111, 517, 389}},
+    };
+    int drawnPixels = 0;
+    for (const Case &c : cases) {
+        SCOPED_TRACE(::testing::Message() << c.width << "x" << c.height << " at " << c.window.x << "," << c.window.y);
+        const core::DocumentTime t(3'000'000);
+        const auto full = whole.renderScaled(t, c.width, c.height, 640, 360);
+        const auto drawn = part.renderWindow(t, c.width, c.height, 640, 360, c.window);
+        ASSERT_TRUE(full && drawn);
+        EXPECT_EQ((PixelRect{drawn->x, drawn->y, drawn->width, drawn->height}), c.window);
+        EXPECT_EQ(drawn->wholeWidth, c.width);
+        EXPECT_EQ(drawn->wholeHeight, c.height);
+        int differing = 0;
+        for (int y = 0; y < c.window.height; ++y) {
+            const std::uint8_t *got = drawn->pixels.data() + static_cast<std::size_t>(y) * drawn->stride;
+            const std::uint8_t *want =
+                full->pixels.data() + static_cast<std::size_t>(y + c.window.y) * full->stride + c.window.x * 4;
+            differing += std::memcmp(got, want, static_cast<std::size_t>(c.window.width) * 4) != 0;
+            for (int x = 0; x < c.window.width; ++x)
+                drawnPixels += got[x * 4 + 3] != 0;
+        }
+        EXPECT_EQ(differing, 0);
+    }
+    EXPECT_GT(drawnPixels, 0);
+}
+
 TEST(LibassRenderer, DrawsTheScriptsAttachedFonts)
 {
     QFile f(QStringLiteral(HIKARI_ATTACHMENT_FIXTURES "/attached.ass"));

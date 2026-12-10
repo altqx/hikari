@@ -55,6 +55,7 @@ void Application::languageSwitched()
         layout->retranslate();
     for (auto *views : allViews()) {
         views->shell->retranslate();
+        views->editor->retranslate();
         views->statusBar->retranslate();
         views->visualTools->retranslate();
         views->nodeEffects->retranslate();

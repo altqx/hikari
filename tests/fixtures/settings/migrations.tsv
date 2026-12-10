@@ -1,0 +1,128 @@
+table	from	to	extra
+interim	SelectLines/Options	selectLines.options	
+interim	SelectLines/Recent	selectLines.recentSelections	
+interim	Subtitles/SaveWithVideoName	subtitles.saveWithVideoName	
+interim	Video/DontAskForBadResolution	video.dontAskForBadResolution	
+interim	Convert/fps	convert.fps	
+interim	Convert/fpsFromVideo	convert.fpsFromVideo	
+interim	Convert/style	convert.style	
+interim	Convert/styleCatalog	convert.styleCatalog	
+interim	Convert/newEndTimes	convert.newEndTimes	
+interim	Convert/timePerCharacter	convert.timePerCharacter	
+interim	Convert/prefix	convert.assTagsToInsertInLine	
+interim	Convert/resolutionWidth	convert.resolutionWidth	
+interim	Convert/resolutionHeight	convert.resolutionHeight	
+interim	Updates/AutoCheck	updater.autoCheck	
+interim	Updates/StableOnly	updater.checkForStable	
+interim	Updates/NextCheck	updater.nextCheck	
+interim	ShiftTimes/timeMs	shiftTimes.time	
+interim	ShiftTimes/frames	shiftTimes.displayFrames	
+interim	ShiftTimes/whichLines	shiftTimes.whichLines	
+interim	ShiftTimes/whichTimes	shiftTimes.whichTimes	
+interim	ShiftTimes/correctEndTimes	shiftTimes.correctEndTimes	
+interim	ShiftTimes/styles	shiftTimes.styles	
+interim	ShiftTimes/postprocessor	postprocessor.on	
+interim	ShiftTimes/leadIn	postprocessor.leadIn	
+interim	ShiftTimes/leadOut	postprocessor.leadOut	
+interim	ShiftTimes/thresholdStart	postprocessor.thresholdStart	
+interim	ShiftTimes/thresholdEnd	postprocessor.thresholdEnd	
+interim	ShiftTimes/keyframeBeforeStart	postprocessor.keyframeBeforeStart	
+interim	ShiftTimes/keyframeAfterStart	postprocessor.keyframeAfterStart	
+interim	ShiftTimes/keyframeBeforeEnd	postprocessor.keyframeBeforeEnd	
+interim	ShiftTimes/keyframeAfterEnd	postprocessor.keyframeAfterEnd	
+interim	ShiftTimes/Profiles	shiftTimes.profiles	
+interim	ColorPicker/Recent	colourPicker.recentColours	
+interim	ScriptInfo/LinkResolutions	scriptProperties.linkResolutions	
+interim	Grid/FilterBy	grid.filterBy	
+interim	Grid/FilterStyles	grid.filterStyles	
+interim	Grid/FilterInverted	grid.filterInverted	
+interim	Grid/AddToFilter	grid.addToFilter	
+interim	Grid/FilterAfterLoad	grid.filterAfterLoad	
+interim	Grid/IgnoreFiltering	grid.ignoreFiltering	
+interim	Grid/HiddenColumns	grid.hideColumns	
+interim	Grid/CopyColumns	grid.copyColumns	
+interim	Grid/PasteColumns	grid.pasteColumns	
+interim	Editor/TagButtons	editor.tagButtons	
+interim	Editor/TagButton1	editor.tagButton1	
+interim	Editor/TagButton2	editor.tagButton2	
+interim	Editor/TagButton3	editor.tagButton3	
+interim	Editor/TagButton4	editor.tagButton4	
+interim	Editor/TagButton5	editor.tagButton5	
+interim	Editor/TagButton6	editor.tagButton6	
+interim	Editor/TagButton7	editor.tagButton7	
+interim	Editor/TagButton8	editor.tagButton8	
+interim	Editor/TagButton9	editor.tagButton9	
+interim	Editor/TagButton10	editor.tagButton10	
+interim	Editor/TagButton11	editor.tagButton11	
+interim	Editor/TagButton12	editor.tagButton12	
+interim	Editor/TagButton13	editor.tagButton13	
+interim	Editor/TagButton14	editor.tagButton14	
+interim	Editor/TagButton15	editor.tagButton15	
+interim	Editor/TagButton16	editor.tagButton16	
+interim	Editor/TagButton17	editor.tagButton17	
+interim	Editor/TagButton18	editor.tagButton18	
+interim	Editor/TagButton19	editor.tagButton19	
+interim	Editor/TagButton20	editor.tagButton20	
+interim	Recent/Subtitles	recent.subtitles	
+interim	Recovery/Capacity	autosave.maxFiles	
+interimBit	ShiftTimes/forward		1
+interimBit	ShiftTimes/fromStartTime		2
+interimBit	ShiftTimes/moveToVideoTime		4
+interimBit	ShiftTimes/moveToAudioTime		8
+interimBit	ShiftTimes/byFrames		16
+interimBit	ShiftTimes/tagTimes		32
+renamed	automation.trustedFolders	trust.folders	
+folded	appearance.lightAccent	appearance.accents	light
+folded	appearance.darkAccent	appearance.accents	dark
+folded	appearance.highContrastWhite.accent	appearance.colours	highContrastWhite/accent
+folded	appearance.highContrastWhite.text	appearance.colours	highContrastWhite/text
+folded	appearance.highContrastWhite.border	appearance.colours	highContrastWhite/line
+folded	appearance.highContrastBlack.accent	appearance.colours	highContrastBlack/accent
+folded	appearance.highContrastBlack.text	appearance.colours	highContrastBlack/text
+folded	appearance.highContrastBlack.border	appearance.colours	highContrastBlack/line
+retired	audio.spectrumBackground		
+retired	audio.spectrumEcho		
+retired	audio.spectrumInner		
+retired	icons.light.normal		
+retired	icons.light.accent		
+retired	icons.light.active		
+retired	icons.light.disabled		
+retired	icons.dark.normal		
+retired	icons.dark.accent		
+retired	icons.dark.active		
+retired	icons.dark.disabled		
+retired	icons.highContrast.normal		
+retired	icons.highContrast.accent		
+retired	icons.highContrast.active		
+retired	icons.highContrast.disabled		
+retired	workspace.editorOn		
+gridTagsMode	0	none	0
+gridTagsMode	0	str:	0
+gridTagsMode	0	str:*	0
+gridTagsMode	1	none	1
+gridTagsMode	1	str:	2
+gridTagsMode	1	str:*	1
+foldInto	appearance.lightAccent	list0:	list1:light=new
+foldInto	appearance.lightAccent	list1:light=old	list1:light=old
+foldInto	appearance.lightAccent	list1:other=1	list2:other=1,light=new
+foldInto	appearance.darkAccent	list0:	list1:dark=new
+foldInto	appearance.darkAccent	list1:dark=old	list1:dark=old
+foldInto	appearance.darkAccent	list1:other=1	list2:other=1,dark=new
+foldInto	appearance.highContrastWhite.accent	list0:	list1:highContrastWhite/accent=new
+foldInto	appearance.highContrastWhite.accent	list1:highContrastWhite/accent=old	list1:highContrastWhite/accent=old
+foldInto	appearance.highContrastWhite.accent	list1:other=1	list2:other=1,highContrastWhite/accent=new
+foldInto	appearance.highContrastWhite.text	list0:	list1:highContrastWhite/text=new
+foldInto	appearance.highContrastWhite.text	list1:highContrastWhite/text=old	list1:highContrastWhite/text=old
+foldInto	appearance.highContrastWhite.text	list1:other=1	list2:other=1,highContrastWhite/text=new
+foldInto	appearance.highContrastWhite.border	list0:	list1:highContrastWhite/line=new
+foldInto	appearance.highContrastWhite.border	list1:highContrastWhite/line=old	list1:highContrastWhite/line=old
+foldInto	appearance.highContrastWhite.border	list1:other=1	list2:other=1,highContrastWhite/line=new
+foldInto	appearance.highContrastBlack.accent	list0:	list1:highContrastBlack/accent=new
+foldInto	appearance.highContrastBlack.accent	list1:highContrastBlack/accent=old	list1:highContrastBlack/accent=old
+foldInto	appearance.highContrastBlack.accent	list1:other=1	list2:other=1,highContrastBlack/accent=new
+foldInto	appearance.highContrastBlack.text	list0:	list1:highContrastBlack/text=new
+foldInto	appearance.highContrastBlack.text	list1:highContrastBlack/text=old	list1:highContrastBlack/text=old
+foldInto	appearance.highContrastBlack.text	list1:other=1	list2:other=1,highContrastBlack/text=new
+foldInto	appearance.highContrastBlack.border	list0:	list1:highContrastBlack/line=new
+foldInto	appearance.highContrastBlack.border	list1:highContrastBlack/line=old	list1:highContrastBlack/line=old
+foldInto	appearance.highContrastBlack.border	list1:other=1	list2:other=1,highContrastBlack/line=new

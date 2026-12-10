@@ -1,6 +1,8 @@
 #include "hikari/app/composition.h"
 #include "docking.h"
+#include "freed_memory.h"
 #include "theme.h"
+#include "workspace_layout.h"
 
 #include "hikari/app/application.h"
 #include "hikari/app/crash_record.h"
@@ -42,6 +44,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QThread>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 
@@ -322,6 +325,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     options.userAutomationDir = userFolder.root();
     options.compileCacheDir = userFolder.cache() + QStringLiteral("/MoonScript");
     QDir().mkpath(userFolder.cache());
+    ui::theme::useSchemeCache(userFolder.cache() + QStringLiteral("/portal-scheme.txt"));
     options.analytics.key = Analytics::compiledKey();
     options.analytics.queueFile = userFolder.cache() + QStringLiteral("/analytics-queue.json");
     options.crashReports.crashRecord = userFolder.cache() + QStringLiteral("/crash-record.txt");
@@ -416,6 +420,11 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                              markMemory("first_frame");
                          },
                          static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+                 ui::WorkspaceLayoutController &layout = application.workspaceLayout();
+                 QObject::connect(
+                     &layout, &ui::WorkspaceLayoutController::arrangedChanged, window,
+                     [] { application::perf_trace::mark("arrangement_settled"); },
+                     static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
                  QTimer::singleShot(0, &application, [&application] {
                      application.updates().startUp();
                      application.updates().checkOnStartup();
@@ -423,29 +432,37 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                      application.whatsNew().start();
                      application.pluginMarketplace()->start();
                  });
+                 const auto reportStart = [&application, &started, window, portableCopy = folderEnvironment.portable,
+                                           kind = updateEnvironment.package.kind] {
+                     const qint64 elapsed = started.elapsed();
+                     QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
+                         Analytics::StartFacts facts;
+                         facts.package = usagePackage(kind, portableCopy);
+                         facts.screens = int(QGuiApplication::screens().size());
+                         facts.scale = window->devicePixelRatio();
+                         facts.startupMs = elapsed;
+                         facts.layout = application.workspaceLayout().layout().isEmpty()
+                                            ? application.workspaceLayout().preset()
+                                            : QStringLiteral("saved");
+                         application.analytics().appStarted(facts);
+                         application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
+                     });
+                 };
                  QObject::connect(
                      window, &QQuickWindow::frameSwapped, &application,
-                     [&application, &started, window, portableCopy = folderEnvironment.portable,
-                      kind = updateEnvironment.package.kind] {
-                         const qint64 elapsed = started.elapsed();
-                         QTimer::singleShot(0, &application, [&application, window, portableCopy, kind, elapsed] {
-                             Analytics::StartFacts facts;
-                             facts.package = usagePackage(kind, portableCopy);
-                             facts.screens = int(QGuiApplication::screens().size());
-                             facts.scale = window->devicePixelRatio();
-                             facts.startupMs = elapsed;
-                             facts.layout = application.workspaceLayout().layout().isEmpty()
-                                                ? application.workspaceLayout().preset()
-                                                : QStringLiteral("saved");
-                             application.analytics().appStarted(facts);
-                             application.crashReports().started(facts.package, facts.screens, facts.scale, facts.layout);
-                         });
+                     [layout = &layout, &application, reportStart] {
+                         if (layout->arranged())
+                             reportStart();
+                         else
+                             QObject::connect(layout, &ui::WorkspaceLayoutController::arrangedChanged, &application,
+                                              reportStart, Qt::SingleShotConnection);
                      },
                      Qt::SingleShotConnection);
                  whenFirstShown(window, &application,
                                 [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
                                     if (windowShown)
                                         windowShown();
+                                    ui::freed_memory::logArenas();
                                     keepStartupLook(&application, look);
                                     application.automation().autoload();
                                 });
@@ -462,6 +479,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                  mainFailed = true;
                  QTimer::singleShot(0, &app, [] { QCoreApplication::exit(2); });
              }});
+    const auto settle = qScopeGuard([&application, &engine] { application.settleIncubation(engine); });
     incubation.start();
     const int code = app.exec();
     if (mainFailed || mode == StartupMode::ExitAfterWindowCreated)
@@ -496,6 +514,8 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
 
 int run(int argc, char **argv, StartupMode mode, const std::function<void()> &windowShown)
 {
+    if (!qEnvironmentVariableIsSet("MALLOC_ARENA_MAX"))
+        ui::freed_memory::capArenas(2);
     application::setInstalledVersion(HIKARI_VERSION);
     QLoggingCategory::setFilterRules(QStringLiteral("hikari.*.debug=false\nqt.multimedia.ffmpeg.info=false"));
     qtMessageHandler = qInstallMessageHandler(dropOpenTypeFallbackNotes);
