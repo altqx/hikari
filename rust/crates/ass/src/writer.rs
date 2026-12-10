@@ -213,6 +213,46 @@ impl Tl<'_> {
     }
 }
 
+fn estimated_capacity<L: LineFields + Clone>(
+    document: &DocumentParts<L>,
+    options: SaveOptions,
+) -> usize {
+    let mut fonts = false;
+    let mut kept_records = 0usize;
+    for section in &document.sections {
+        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
+        if (options.renderer && fonts) || (options.renderer && section.kind == SectionKind::Hikari)
+        {
+            continue;
+        }
+        kept_records += section.records.len();
+        if kept_records > 256 {
+            return document.source.len() + 64;
+        }
+    }
+    let mut bytes = 256usize;
+    fonts = false;
+    for section in &document.sections {
+        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
+        if (options.renderer && fonts) || (options.renderer && section.kind == SectionKind::Hikari)
+        {
+            continue;
+        }
+        bytes += section.header_span.map_or(section.header.len() + 2, |sp| {
+            sp.length + sp.terminator_length
+        });
+        for record in section.records.iter() {
+            let sp = record_span(record);
+            bytes += if sp.length + sp.terminator_length > 0 {
+                sp.length + sp.terminator_length
+            } else {
+                128
+            };
+        }
+    }
+    bytes
+}
+
 /// Every record whose source span is still valid is copied byte for byte, terminator included. An edited Line is
 /// regenerated and keeps its terminator. An unchanged Document encodes to exactly its input.
 pub fn encode_ass<L: LineFields + Clone>(
@@ -223,11 +263,10 @@ pub fn encode_ass<L: LineFields + Clone>(
         mode: document.script_info(b"TLMode").unwrap_or_default(),
         style: document.script_info(b"TLMode Style").unwrap_or_default(),
     };
-    let source = &document.source;
     let mut w = Writer {
         document,
         options,
-        out: Vec::with_capacity(source.len() + 64),
+        out: Vec::with_capacity(estimated_capacity(document, options)),
         held: Vec::new(),
         to_held: false,
         newlines: Newlines {
