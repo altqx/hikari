@@ -224,6 +224,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-override-tags"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "hikari-perf"
 version = "0.1.0"
 dependencies = [
