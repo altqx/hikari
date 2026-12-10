@@ -78,6 +78,7 @@
 #include <cstring>
 #include <QCollator>
 #include <QGuiApplication>
+#include <QScopedValueRollback>
 #include <QScreen>
 #include <QLocale>
 #include <QCryptographicHash>
@@ -1447,7 +1448,6 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     m_autosaveIntervalOverrideMs = options.autosaveIntervalMs;
     m_spellingText = backends::legacySpellingText(true);
     m_bundledDictionaryDir = options.bundledDictionaryDir;
-    m_spellingOn = m_settings->boolean("editor.spellchecker");
     if (!m_dictionaryDir.isEmpty() && options.spellingBackend) {
         m_spellingFolders.emplace_back(m_dictionaryDir.toStdU16String());
         if (!m_bundledDictionaryDir.isEmpty() && m_bundledDictionaryDir != m_dictionaryDir)
@@ -1533,8 +1533,6 @@ Application::Application(Options options, QObject *parent) : QObject(parent)
     else
         m_audioDevices = std::make_unique<application::NoAudioDevices>();
     m_recentAudio.set(m_settings->settings().list("recent.audio"));
-    if (const int chars = m_settings->integer("program.tabTextMaxChars"); chars > 19)
-        m_tabTextMax = chars;
     m_recentVideo.set(m_settings->settings().list("recent.video"));
     m_recentKeyframes.set(m_settings->settings().list("recent.keyframes"));
     m_recentTimecodes.set(m_settings->settings().list("recent.timecodes"));
@@ -5725,8 +5723,10 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                 m_spellingWaitsForPlugins = true;
             } else if (status != application::SpellChecker::Status::Ready) {
                 slot->failed = true;
-                if (!views(shellWindow).settings->overridden("editor.dictionaryLanguage"))
+                if (!views(shellWindow).settings->overridden("editor.dictionaryLanguage")) {
+                    const QScopedValueRollback failing(m_spellCheckerFailing, true);
                     m_settings->set("editor.spellchecker", false);
+                }
                 const bool noDictionary = status == application::SpellChecker::Status::NoDictionary;
                 const QString message =
                     status == application::SpellChecker::Status::NoDictionary
@@ -5738,7 +5738,7 @@ application::SpellChecker *Application::spellChecker(int shellWindow)
                     m_log->log(QString(message).replace(QLatin1Char('\n'), QLatin1Char(' ')),
                                noDictionary ? ui::LogController::Warning : ui::LogController::Error,
                                QCoreApplication::translate("HikariSub.Spelling", "Spellchecker"));
-                    emit spellingChanged();
+                    spellingRefresh();
                 }, Qt::QueuedConnection);
             }
         }
@@ -5815,12 +5815,6 @@ bool Application::spellingOn() const
     return windowSettings(m_workspace.activeWindow()).boolean("editor.spellchecker");
 }
 
-bool Application::editorSpellingOn() const
-{
-    const int window = m_workspace.activeWindow();
-    return views(window).settings->overridden("editor.spellchecker") ? spellingOn() : m_spellingOn;
-}
-
 QString Application::dictionaryLanguage() const
 {
     return QString::fromStdString(windowSettings(m_workspace.activeWindow()).text("editor.dictionaryLanguage"));
@@ -5833,26 +5827,22 @@ bool Application::suggestionsOnDoubleClick() const
 
 void Application::setSpellingOn(bool on)
 {
-    if (on == m_spellingOn && on == spellingOn())
-        return;
-    m_spellingOn = on;
     m_settings->set("editor.spellchecker", on);
-    spellingRefresh();
 }
 
 void Application::setDictionaryLanguage(const QString &symbol)
 {
-    m_settings->set("editor.dictionaryLanguage", symbol);
+    if (symbol != m_settings->text("editor.dictionaryLanguage")) {
+        m_settings->set("editor.dictionaryLanguage", symbol);
+        return;
+    }
     restartSpellChecker();
     spellingRefresh();
 }
 
 void Application::setSuggestionsOnDoubleClick(bool on)
 {
-    if (on == suggestionsOnDoubleClick())
-        return;
     m_settings->set("editor.suggestionsOnDoubleClick", on);
-    emit spellingChanged();
 }
 
 int Application::spellingRole() const
@@ -5915,7 +5905,7 @@ std::optional<std::u16string> Application::windowLineRaw(int shellWindow, int ro
 QVariantList Application::editorSpellingMarks(int role)
 {
     QVariantList out;
-    if (!editorSpellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
+    if (!spellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
         return out;
     const auto raw = editorRaw(role);
     if (!raw || raw->empty())
@@ -5938,7 +5928,7 @@ QVariantList Application::editorSpellingMarks(int role)
 
 QVariantMap Application::editorMisspellAt(int role, int position)
 {
-    if (!editorSpellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
+    if (!spellingOn() || role != spellingRole() || !core::syntax::spellChecked(editor().syntaxState()))
         return {};
     const auto raw = editorRaw(role);
     auto *checker = spellChecker();
@@ -8009,6 +7999,13 @@ void Application::settingChanged(const QString &id)
 {
     if (id.startsWith(QLatin1String("grammar.")) || id == QLatin1String("editor.spellchecker"))
         applyGrammarSettings();
+    if (id == QLatin1String("editor.dictionaryLanguage"))
+        restartSpellChecker();
+    if (id == QLatin1String("editor.spellchecker") || id == QLatin1String("editor.dictionaryLanguage")) {
+        if (!m_spellCheckerFailing)
+            spellingRefresh();
+    } else if (id == QLatin1String("editor.suggestionsOnDoubleClick"))
+        emit spellingChanged();
     if (id == QLatin1String("trust.folders") && m_projects)
         for (const int window : sessionWindows())
             if (const QString root = m_projects->root(window);
@@ -8024,6 +8021,8 @@ void Application::settingChanged(const QString &id)
         m_audioRouting->refresh();
     if (id == QLatin1String("video.playbackPlayer"))
         choosePlayer();
+    if (id == QLatin1String("program.tabTextMaxChars"))
+        emit tabsChanged();
     if (id == QLatin1String("subtitles.saveWithVideoName"))
         emit saveWithVideoNameChanged();
     else if (id == QLatin1String("grid.markCurrentFrame")) {
@@ -8081,8 +8080,11 @@ void Application::settingChanged(const QString &id)
             views->shell->setTagsMode(gridTagsMode(), m_settings->text("grid.tagsSwapCharacter"));
     else if (id == QLatin1String("program.language"))
         switchLanguage();
-    else if (id == QLatin1String("program.font") || id == QLatin1String("program.fontSize"))
+    else if (id == QLatin1String("program.font") || id == QLatin1String("program.fontSize")) {
         applyProgramFont();
+        if (!m_resettingSettings)
+            destroyDialogs();
+    }
     else if (id == QLatin1String("automation.traceLevel"))
         m_automation->manager().setTraceLevel(m_settings->integer("automation.traceLevel"));
     else if (id == QLatin1String("video.subtitleProvider") &&
@@ -8467,18 +8469,7 @@ void Application::applySettings(const QVariantMap &values, bool resetAll)
         if (list != m_settings->list(AiFeatures::kCustomAgentsSetting))
             m_settings->set(AiFeatures::kCustomAgentsSetting, list);
     }
-    const auto written = application::commitOptionsDialog(m_settings->settings(), m_optionsLists, fromVariant(values));
-    const auto wrote = [&](std::string_view id) { return std::ranges::find(written, id) != written.end(); };
-    if (wrote("editor.spellchecker"))
-        m_spellingOn = m_settings->boolean("editor.spellchecker");
-    if (wrote("editor.dictionaryLanguage"))
-        restartSpellChecker();
-    if (wrote("editor.spellchecker") || wrote("editor.dictionaryLanguage"))
-        spellingRefresh();
-    else if (wrote("editor.suggestionsOnDoubleClick"))
-        emit spellingChanged();
-    if (wrote("program.font") || wrote("program.fontSize"))
-        destroyDialogs();
+    application::commitOptionsDialog(m_settings->settings(), m_optionsLists, fromVariant(values));
     m_hotkeys->commitOptions();
 }
 

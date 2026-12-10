@@ -191,7 +191,7 @@ describe("Codex through its app-server", () => {
         } });
         stop = () => h.session.cancel();
         const result = await h.session.prompt({ sessionId: "t1", prompt: h.script({ calls: [
-            { tool: "lines_find", arguments: { text: "a" } },
+            { tool: "lines_find", arguments: { text: "a" }, waitForInterrupt: true },
             { tool: "document_apply", arguments: { revision: 1, edits: [] } },
         ] }) });
         h.session.close();

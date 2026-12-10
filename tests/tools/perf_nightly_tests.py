@@ -150,6 +150,15 @@ class CompareNightlyTest(unittest.TestCase):
         self.assertEqual(len(stored), 60)
         self.assertEqual(stored[-1]["runId"], "42")
 
+    def test_the_summary_counts_clean_nights_per_runner_cpu(self):
+        other = "AMD EPYC 9V45 96-Core Processor"
+        self.seed(night({"perf.core:x": 10, "perf.core:y": 5}), night({"perf.core:x": 10, "perf.core:y": 5}),
+                  night({"perf.core:x": 10}, contaminated=True), night({"perf.core:x": 10}, cpu=other))
+        result = self.compare(summary([bench("x", [10]), bench("y", [5], contaminated=True)]))
+        line = next(l for l in result.stdout.splitlines() if l.startswith("Clean nights per runner CPU"))
+        self.assertIn(f"{RUNNER}: 4 nights, 1 of 2 workloads with 3+ clean nights", line)
+        self.assertIn(f"{other}: 1 night, 0 of 1 workloads with 3+ clean nights", line)
+
 
 if __name__ == "__main__":
     unittest.main()

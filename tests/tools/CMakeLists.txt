@@ -30,6 +30,9 @@ set_tests_properties(tools.perf-nightly PROPERTIES LABELS "tools" TIMEOUT 60)
 add_test(NAME tools.heap-compare
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/heap_compare_tests.py")
 set_tests_properties(tools.heap-compare PROPERTIES LABELS "tools" TIMEOUT 60)
+add_test(NAME tools.perf-sampler
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/perf_sampler_tests.py")
+set_tests_properties(tools.perf-sampler PROPERTIES LABELS "tools" TIMEOUT 60)
 add_test(NAME tools.callgrind-summary
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/callgrind_summary_tests.py")
 set_tests_properties(tools.callgrind-summary PROPERTIES LABELS "tools" TIMEOUT 60)
