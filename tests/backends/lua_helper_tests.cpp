@@ -1809,27 +1809,44 @@ TEST_F(LuaHelper, DependencyControlLoadsWhileTheScriptLoads)
     QTemporaryDir cache;
     ASSERT_TRUE(cache.isValid());
     compileCache = cache.path();
-    std::vector<double> loadMs;
-    for (const char *pass : {"compiling", "from the compile cache"}) {
+    int compiledOnFirstPass = 0;
+    const auto loadWithPaths = [&](int *decodedCount) {
+        return load(fixture("depctrl-load.lua"),
+                    [&, decodedCount](const hikari::application::HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+                        if (r.service != hikari::application::HostService::DecodePath)
+                            return reply(hikari::application::HostServiceReply::unavailable());
+                        if (decodedCount)
+                            ++(*decodedCount);
+                        hikari::application::HostServiceReply out;
+                        out.strings = {hikari::application::decodeAutomationPath(r.strings.at(0), paths)};
+                        reply(out);
+                    });
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        const char *label = pass == 0 ? "compiling" : "from the compile cache";
         int decodedWhileLoading = 0;
-        auto host = load(fixture("depctrl-load.lua"),
-                         [&](const hikari::application::HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
-                             if (r.service != hikari::application::HostService::DecodePath)
-                                 return reply(hikari::application::HostServiceReply::unavailable());
-                             ++decodedWhileLoading;
-                             hikari::application::HostServiceReply out;
-                             out.strings = {hikari::application::decodeAutomationPath(r.strings.at(0), paths)};
-                             reply(out);
-                         });
-        ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << pass << ": " << host->lastError().toStdString();
-        EXPECT_GT(decodedWhileLoading, 0) << pass;
-        ASSERT_TRUE(runToEnd(*host, "Show")) << pass;
-        EXPECT_EQ(run.log, QStringList{"true,table,"}) << pass;
-        loadMs.push_back(host->loadMs());
-        std::fprintf(stderr, "DependencyControl load %s: %.0f ms\n", pass, host->loadMs());
+        auto host = loadWithPaths(&decodedWhileLoading);
+        ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << label << ": " << host->lastError().toStdString();
+        EXPECT_GT(decodedWhileLoading, 0) << label;
+        ASSERT_TRUE(runToEnd(*host, "Show")) << label;
+        EXPECT_EQ(run.log, QStringList{"true,table,"}) << label;
+        if (pass == 0) {
+            compiledOnFirstPass = host->info().moonCompiled;
+            EXPECT_GT(compiledOnFirstPass, 0);
+            EXPECT_EQ(host->info().moonCacheHits, 0);
+        } else {
+            EXPECT_EQ(host->info().moonCompiled, 0);
+            EXPECT_EQ(host->info().moonCacheHits, compiledOnFirstPass);
+        }
     }
-    EXPECT_FALSE(cacheEntries(cache.path()).isEmpty());
-    EXPECT_LT(loadMs[1], loadMs[0] / 2);
+    const QStringList entries = cacheEntries(cache.path());
+    EXPECT_EQ(entries.size(), compiledOnFirstPass);
+    ASSERT_FALSE(entries.isEmpty());
+    ASSERT_TRUE(QFile::remove(cache.filePath(entries.first())));
+    auto reloaded = loadWithPaths(nullptr);
+    ASSERT_EQ(reloaded->state(), LuaScriptHost::State::Ready) << reloaded->lastError().toStdString();
+    EXPECT_EQ(reloaded->info().moonCompiled, 1);
+    EXPECT_EQ(reloaded->info().moonCacheHits, compiledOnFirstPass - 1);
 }
 
 TEST_F(LuaHelper, DependencyControlConfigSuitsOldScriptsAndOtherWriters)
