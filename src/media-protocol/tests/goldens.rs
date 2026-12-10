@@ -1,8 +1,11 @@
 //! Drives a media helper through every command on the test fixtures and compares each frame it sends with
 //! `goldens/`. `HIKARI_RECORD_GOLDENS=1` rewrites them.
 //!
-//! Needs `HIKARI_MEDIA_HELPER`, `HIKARI_MEDIA_FIXTURES` (the generated fixtures) and `HIKARI_WEBM_FIXTURES`; without
-//! them the test passes unless `HIKARI_REQUIRE_MEDIA_GOLDENS=1`, which `ctest -R rust.media-goldens` sets.
+//! Needs `HIKARI_MEDIA_HELPER`; `HIKARI_MEDIA_FIXTURES` and `HIKARI_WEBM_FIXTURES` are optional (when omitted,
+//! fixtures are generated with the bit-exact Rust generator and `tests/fixtures/webm` is used). Without
+//! `HIKARI_MEDIA_HELPER` the test passes unless `HIKARI_REQUIRE_MEDIA_GOLDENS=1`.
+
+mod media_fixtures;
 
 use hikari_helper_framing::{Decoder, Header};
 use hikari_media_protocol::digest::{Fnv1a, fnv1a};
@@ -560,24 +563,53 @@ struct Paths {
     helper: PathBuf,
     fixtures: Vec<PathBuf>,
     generated: PathBuf,
+    generated_temp: Option<PathBuf>,
     goldens: PathBuf,
 }
 
+impl Drop for Paths {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.generated_temp {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
 fn paths() -> Option<Paths> {
-    let helper = env::var_os("HIKARI_MEDIA_HELPER").map(PathBuf::from);
-    let generated = env::var_os("HIKARI_MEDIA_FIXTURES").map(PathBuf::from);
-    let webm = env::var_os("HIKARI_WEBM_FIXTURES").map(PathBuf::from);
-    let (Some(helper), Some(generated), Some(webm)) = (helper, generated, webm) else {
+    let Some(helper) = env::var_os("HIKARI_MEDIA_HELPER").map(PathBuf::from) else {
         assert!(
             env::var_os("HIKARI_REQUIRE_MEDIA_GOLDENS").is_none(),
-            "HIKARI_REQUIRE_MEDIA_GOLDENS is set, but HIKARI_MEDIA_HELPER, HIKARI_MEDIA_FIXTURES or \
-             HIKARI_WEBM_FIXTURES is not"
+            "HIKARI_REQUIRE_MEDIA_GOLDENS is set, but HIKARI_MEDIA_HELPER is not"
         );
-        eprintln!(
-            "media goldens skipped: no HIKARI_MEDIA_HELPER, HIKARI_MEDIA_FIXTURES and HIKARI_WEBM_FIXTURES"
-        );
+        eprintln!("media goldens skipped: HIKARI_MEDIA_HELPER is not set");
         return None;
     };
+    let (generated, generated_temp) = match env::var_os("HIKARI_MEDIA_FIXTURES").map(PathBuf::from)
+    {
+        Some(dir) => (dir, None),
+        None => {
+            let ffmpeg = media_fixtures::ffmpeg_binary()
+                .expect("HIKARI_MEDIA_FIXTURES is unset and `ffmpeg` was not found on PATH");
+            let temp = env::temp_dir().join(format!(
+                "hikari-media-goldens-fixtures-{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&temp);
+            let out = temp.join("fixtures");
+            let scratch = temp.join("scratch");
+            media_fixtures::generate_all(&ffmpeg, &out, &scratch);
+            (out, Some(temp))
+        }
+    };
+    let webm = env::var_os("HIKARI_WEBM_FIXTURES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .and_then(Path::parent)
+                .expect("repo root")
+                .join("tests/fixtures/webm")
+        });
     let mut fixtures = Vec::new();
     for dir in [&generated, &webm] {
         for entry in fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
@@ -593,6 +625,7 @@ fn paths() -> Option<Paths> {
         helper,
         fixtures,
         generated,
+        generated_temp,
         goldens: Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens"),
     })
 }
@@ -600,7 +633,7 @@ fn paths() -> Option<Paths> {
 fn header() -> String {
     let tree = env::var("HIKARI_VCPKG_TREE").unwrap_or_else(|_| "unknown".to_owned());
     format!(
-        "# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.\n\
+        "# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.\n\
          # FFmpeg and FFMS2 from vcpkg tree {tree}.\n"
     )
 }
