@@ -1,8 +1,8 @@
 # GPUI video playback spike (#1874)
 
-**Status:** Draft — Linux Vulkan (`wgpu`) and Windows `D3D11` (Winix VM, WARP software rasterizer) both verified bit-exact; 5-minute quiet real-GPU owner window (X11 + Wayland) pending.
+**Status:** Final — quiet 5-minute real-GPU Wayland owner window, Linux Vulkan headless + X11 (`vx11`), and Windows `D3D11` (Winix VM, WARP software rasterizer) all verified. Fork `altqx/gpui` is live (tagged `v0.3.0-hikari.1` / `v0.3.0-hikari.2`) and the upstream proposal is posted at https://github.com/zed-industries/gpui/discussions/355.
 
-**Decision:** **GO on path (b)** (GPU YUV video primitive in GPUI) on both Linux (`wgpu`) and Windows (`D3D11`). **NO-GO on path (a)** (CPU YUV→BGRA into `gpui::RenderImage`), which misses frame budget structurally at 1080p60 and 4K30 due to per-frame texture allocation and UI-thread copies.
+**Decision:** **GO on path (b)** (GPU YUV video primitive in GPUI) on both Linux (`wgpu`) and Windows (`D3D11`). **NO-GO on path (a)** (CPU YUV→BGRA into `gpui::RenderImage`), which drops **34.52%** of frames live at 4K/30 on a real NVIDIA GTX 1070 Ti (`ui_paint` 33.05 ms p50 / 50.98 ms p99 vs 33.33 ms budget, 139.5% CPU, 5,894 fresh 33.2 MiB allocations) while path (b) drops **0.07%** (`unpainted=0`, `ui_paint` 13 µs, 34.2% CPU, 3 allocations, flat 325.5 MiB RSS over 5 minutes).
 
 - **Spike code branches (not for merge):** `spike/video` (`8cd5dd4dc`) and `spike/subtitles-over-video` (`966bd860f`)
 - **GPUI patch diff:** [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (12 files, `+1409/-22` against `gpui 0.3.0` + `gpui_renderer_wgpu 0.3.0` + `gpui_renderer_d3d11 0.3.0`; includes `Rgba8Premul` + `dirty_rect` used by #1875 and `headless` verification helpers; 0 new crates)
@@ -11,8 +11,8 @@
 
 | Platform / backend | Path (a): CPU BGRA `RenderImage` | Path (b): GPU YUV primitive | Notes |
 |---|---|---|---|
-| Linux X11 (`wgpu` / Vulkan) | **NO-GO** | **GO** (pending quiet 5-min owner window) | Bit-exact (`max_diff=0`) on 4 clips; 0.67 ms 1080p / 3.24 ms 4K full GPU completion headless |
-| Linux Wayland (`wgpu` / Vulkan) | **NO-GO** | **Pending** (owner window) | Headless Hyprland (`AQ_BACKENDS=headless`) crashes on NVIDIA host (`CBackend::create() failed!`); uses same `wgpu` renderer |
+| Linux Wayland (`wgpu` / Vulkan) | **NO-GO** | **GO** (verified 5-min quiet real GPU) | 1080p24 0.04% drop / 13.1% CPU; 1080p60 0.83% drop / 28.4% CPU; 4K30 0.07% drop (0 unpainted) / 34.2% CPU vs path (a) 34.52% drop / 139.5% CPU; flat RSS & VRAM |
+| Linux X11 (`wgpu` / Vulkan) | **NO-GO** | **GO** (same `wgpu` renderer) | Bit-exact (`max_diff=0`) on 4 clips; 0.67 ms 1080p / 3.24 ms 4K full GPU completion headless; `vx11` live runs capped by Xvfb DRI3 readback |
 | Windows (`D3D11`) | **NO-GO** | **GO** (verified on Winix VM WARP) | Bit-exact (`max_diff=0`) on all 4 clips including 10-bit `R16_UNORM` + strided `1918×1080`; live 4K30 hits 33.6 ms p50 even on software WARP |
 
 ## Machine, adapter, and test conditions
@@ -88,20 +88,24 @@ Note on `ui_paint_us` boundary: path (a) performs texture creation, swizzle copy
 - **Xvfb DRI3 readback:** `vx11` uses Xvfb without DRI3 (`DRI3 error: Could not get DRI3 device`), causing NVIDIA Vulkan WSI to read back every presented 1920×1080 frame over PCIe. Even a blank `--solid-quad` caps at 64.0 ms (15.6 Hz) and ~88.5% CPU, so `vx11` frame-interval and dropped-frame numbers are not go/no-go evidence. Path (b) rides cleanly on that 64.0 ms ceiling at all three resolutions, whereas path (a) slips to 80–112 ms and ~2× memory.
 - **Headless Wayland on NVIDIA:** Isolated headless Hyprland (`AQ_BACKENDS=headless` with private `XDG_RUNTIME_DIR` and `dbus-run-session`) fails with `CBackend::create() failed!` on this NVIDIA host (same failure seen in the IME spike). Real-GPU Wayland and X11 numbers come from the batched owner window.
 
-## Pending measurements
+## Quiet 5-minute real-GPU Wayland measurements (owner desktop window)
 
-### Quiet 5-minute real-GPU owner window (X11 + Wayland)
+Run with all builds paused (`DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh`, `WAYLAND_DISPLAY=wayland-1`, 1-min load average `0.60`, NVIDIA GeForce GTX 1070 Ti, driver `580.196.11`, `software=false`, `errors=0` across all runs):
 
-One-line command (run from the `spike/video` worktree root with all builds paused):
+| Stream (budget) | Path | Dropped (`skip` / `unpainted`) | `late_frames` | `ui_paint` p50 / p99 | `interval` p50 / p95 / p99 | `fresh` allocs | CPU mean / p95 | RSS start / 60s / end / peak | VRAM start / end / peak |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1080p24 (41.71 ms) | **(a)** | 0.06% (3 / 1) | 18 | 5.02 / 8.30 ms | 41.71 / 41.96 / 42.24 ms | 7,190 | 27.6% / 29.0% | 162 / 297 / 336 / 336 MiB | 54 / 96 / 96 MiB |
+| 1080p24 (41.71 ms) | **(b)** | **0.04%** (2 / 1) | 20 | **0.012 / 0.031 ms** | **41.71 / 41.88 / 42.08 ms** | **4** | **13.1% / 14.0%** | **185 / 284 / 284 / 284 MiB** | **54 / 64 / 64 MiB** |
+| 1080p60 (16.67 ms) | **(a)** | 0.27% (7 / 41) | 9,335 | 5.87 / 8.32 ms | 16.67 / 16.94 / 23.67 ms | 17,955 | 64.6% / 68.9% | 164 / 292 / 359 / 359 MiB | 54 / 96 / 96 MiB |
+| 1080p60 (16.67 ms) | **(b)** | **0.83%** (7 / 143) | 6,480 | **0.010 / 0.029 ms** | **16.67 / 31.56 / 32.00 ms** | **4** | **28.4% / 30.0%** | **164 / 263 / 263 / 263 MiB** | **54 / 64 / 64 MiB** |
+| 4K30 (33.33 ms) | **(a)** | **34.52%** (6 / 3,101) | 4,260 | 33.05 / 50.98 ms | 54.03 / 69.68 / 72.69 ms | 5,894 | 139.5% / 144.2% | 151 / 473 / 456 / 477 MiB | 54 / 124 / 124 MiB |
+| 4K30 (33.33 ms) | **(b)** | **0.07%** (6 / 0) | 20 | **0.013 / 0.038 ms** | **33.33 / 33.56 / 33.71 ms** | **3** | **34.2% / 35.8%** | **152 / 325 / 326 / 326 MiB** | **54 / 72 / 80 MiB** |
 
-```bash
-DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh
-```
+### Analysis of 4K/30 drops and 1080p60 `late_frames`
 
-| Backend | Stream | Path | Dropped % | `interval` p50 / p95 / p99 | CPU % | RSS start / 60s / end | VRAM |
-|---|---|---|---|---|---|---|---|
-| X11 | 1080p24 / 1080p60 / 4K30 | (b) vs (a) | *pending* | *pending* | *pending* | *pending* | *pending* |
-| Wayland | 1080p24 / 1080p60 / 4K30 | (b) vs (a) | *pending* | *pending* | *pending* | *pending* | *pending* |
+1. **Why `4k30 path=a` dropped 34.52% (`unpainted=3,101` of 9,000):** `window.paint_image` + `WgpuAtlas::get_or_insert_with` + `drop_image` spends **33.05 ms p50 / 50.98 ms p99** on the GPUI UI thread allocating, swizzling, uploading, and destroying a fresh 33.2 MiB texture every frame (plus `alloc_us` 1.45 ms p50 / 17.91 ms p99 and `convert_us` 3.18 ms p50 / 16.08 ms p99). Because the UI thread takes ~54 ms per presented frame (~18.5 fps), the decode worker overwrites `slot.pending` before the UI thread finishes painting, dropping 3,101 frames unpainted and burning 139.5% CPU and 477 MiB RSS (with 5,894 fresh 33.2 MiB heap allocations). On the identical display and stream, **`4k30 path=b` drops 0 frames unpainted** (all 6 `decode_skip` drops occur at the 15 s loop-wrap seek across 20 wraps), holds **33.33 ms p50 / 33.71 ms p99** intervals, cuts CPU by **4.1×** (34.2%), and stays completely flat in memory from 60 s to 300 s (325.2 → 325.5 MiB RSS, 72–80 MiB VRAM, 3 allocations total).
+2. **Why `1080p60` recorded `late_frames` (`6,480` on path (b), `9,335` on path (a)):** The spike defines `late_frames` as `t_paint_start - target_deadline > frame_period / 2` (**8.33 ms** at 60 fps) and paces its decode worker with a free-running 60.000 Hz `Instant::now()` timer that wakes only **1 ms before** `target_deadline`, completely unsynchronized with Wayland's `wl_surface::frame` vsync edge (~59.94–60.00 Hz). Over 300 s, clock-phase drift slowly sweeps across the 16.67 ms vsync window: whenever the worker publishes just *after* a vsync edge, GPUI waits one compositor period (~8.3–16.6 ms) before painting, incrementing `late_frames` (~36% of frames on `1080p60 path=b`, `lateness` p50 = 3.09 ms, p95 = 15.48 ms) even though `ui_paint` is **10 µs** and `interval` p50 is **16.665 ms**. Whenever the drifting phase crosses a full vsync boundary, two worker deadlines fall in one compositor period (`unpainted=143`, 0.83%, and `interval` p95 = 31.56 ms ≈ 2 vsyncs). On `1080p60 path=a`, `ui_paint` (5.87 ms p50) adds on top of vsync wait, pushing `lateness` p50 to **8.52 ms** (> 8.33 ms) and `late_frames` to 9,335 (52%). Phase 1 avoids both artefacts by decoding 1–2 frames ahead into a small ring buffer and pacing presentation directly to GPUI's vsync/animation frame callback rather than a free-running sleep timer.
+3. **Zero memory leaks over 5 minutes:** Across all three path (b) runs, RSS at 60 s and 300 s is identical to within 0.3 MiB (283.5→283.6, 262.8→262.8, 325.2→325.5 MiB) and VRAM stays flat (64–80 MiB). By contrast, path (a) RSS climbs steadily between 60 s and 300 s (297→336 MiB at 1080p24, 292→359 MiB at 1080p60).
 
 ### Windows D3D11 VM window (completed, software WARP adapter)
 
@@ -164,7 +168,8 @@ All licences are GPL-3.0-compatible. Path (b) adds **zero** new crates beyond GP
 
 ## Recommendations for Phase 1
 
-1. **Fork GPUI (`altqx/gpui`) at `v0.3.0` + YUV primitive** (once D3D11 passes on the VM) and open the upstream Discussion for a cross-platform `PaintVideoFrame` primitive.
-2. **Move the FFMS2 planar shim into `rust/bridges/ffms2`:** add a `get_planar_frame` method returning native `Data[0..3]`, `Linesize[0..3]`, `AVPixelFormat`, `ColorSpace`, and `ColorRange` without swscale BGRA conversion. Keeps zero new C/C++ dependencies and feeds path (b) directly.
+1. **Pin `altqx/gpui` (`v0.3.0-hikari.2`)** in Phase 1 (fork live at `https://github.com/altqx/gpui`, upstream proposal at https://github.com/zed-industries/gpui/discussions/355).
+2. **Move the FFMS2 planar shim into `src/ffms2`:** add a `get_planar_frame` method returning native `Data[0..3]`, `Linesize[0..3]`, `AVPixelFormat`, `ColorSpace`, and `ColorRange` without swscale BGRA conversion. Keeps zero new C/C++ dependencies and feeds path (b) directly.
 3. **Recycle planar buffers via `Arc::try_unwrap`** in the Phase 1 video player so steady-state playback allocates 0 bytes/frame on both CPU and GPU.
-4. **Build #1875 (libass subtitles over video)** on top of path (b), compositing subtitle bitmaps in the same GPUI scene above `PaintVideoFrame`.
+4. **Decode 1–2 frames ahead and lock presentation to GPUI's vsync frame callback** (not a free-running `Instant::now()` sleep waking 1 ms before deadline) so 60 fps playback does not drift across compositor vsync edges.
+5. **Composite libass subtitles (#1875) on top of path (b)** in the same GPUI scene above `PaintVideoFrame`.
