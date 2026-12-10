@@ -90,7 +90,7 @@ tools/perf/summarize-observations.py docs/perf/observations/<date> --host-invent
 
 ## Nightly
 
-`.github/workflows/perf-nightly.yml` runs on main at 19:23 UTC on a GitHub-hosted `ubuntu-26.04` runner. It builds only the perf targets, then runs `run-observations.sh` (the default set, after waiting up to 120 s for the build's load to settle; with `--run-if-busy` it runs anyway when it hasn't), `summarize-observations.py` and `tools/perf/compare-nightly.py`. The runner isn't a bound host, so its numbers are observations. The bound hosts keep their own baselines above.
+`.github/workflows/perf-nightly.yml` runs on main at 19:23 UTC on a GitHub-hosted `ubuntu-26.04` runner. It builds only the perf targets, then runs `run-observations.sh` (the default set, after waiting up to 300 s for the build's load to settle; with `--run-if-busy` it runs anyway when it hasn't), `summarize-observations.py` and `tools/perf/compare-nightly.py`. The runner isn't a bound host, so its numbers are observations. The bound hosts keep their own baselines above.
 
 - **Fails only on wall time:** a step named "p95 over 1.25× baseline" fails when a clean night's p95 for a workload is more than 1.25× the median of the last 7 clean nights on the same runner CPU model, and at least 5 µs more (Q1040).
 - **Observe-only** until a workload has 3 clean nights on that CPU model: after the first nights, after a history cache miss, or on a new runner CPU. A contaminated night is reported but never fails.
