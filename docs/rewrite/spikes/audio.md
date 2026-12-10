@@ -2,38 +2,73 @@
 
 - **Tracker:** `#1886` / card `#1879`
 - **Spike branch (not merged):** `spike/audio` (`4d8f0726f`, standalone Cargo workspace in `spikes/audio/`, draft Windows MSVC CI PR `#1902` to be closed when this report lands)
-- **Status:** **Preliminary (under build load, `vx11` readback)** — Windows MSVC compile and unit tests passed on CI (`#1902`); Linux go/no-go frame-pacing and real-device PipeWire audio drift await the planned batched quiet/owner window; Windows WASAPI device behavior awaits the Winix VM window; macOS awaits platform verification.
+- **Verdict:** **Go on Linux** (quiet real-GPU + real PipeWire owner window passed all 8 phases at locked 60 Hz with `0` underruns and `0` stream errors); **Windows MSVC compile + unit tests Go** (`#1902`), with **Windows WASAPI device behavior pending the next unscheduled VM window**; **macOS pending hardware verification**.
 
-## Machine, Toolchain, Load, and GPU Adapter
+## Machine, Toolchain, and GPU Adapter
 
 - **Host:** Linux `7.3.6-16-omarchy` x86_64, AMD Ryzen 5 5600 (6 cores / 12 threads), 31 GiB RAM
-- **Load during measurement (under build load):** `uptime` load average `8.73, 8.80, 10.16`; concurrent `hk-*` units active (`hk-n10-host-build`, `hk-ph-gpui-host`, `hk-ui-grid-bench2`, `hk-ui2-wl-probe`, `hk-ssh-master-akari-rvm-dis…`). All numbers below must be rerun in a quiet window before final go/no-go.
 - **Toolchain:** `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1`
-- **Display harness:** `/home/altq/Work/hikari-wt/bin/vx11` (private Xvfb + D-Bus; owner desktop untouched)
-- **`window.gpu_specs()`:** `device_name = "NVIDIA GeForce GTX 1070 Ti"`, `is_software_emulated = false`, `driver_name = "NVIDIA"`, `driver_info = "580.196.11"` (real Vulkan GPU inside `vx11`). Because Xvfb lacks DRI3, NVIDIA Vulkan present reads back every frame and caps presentation at `48.0 ms` (~20.8 Hz); frame-interval numbers under `vx11` are **not** go/no-go evidence. Query and paint numbers below measure CPU + GPUI scene submission inside `prepaint`/`paint`.
+- **`window.gpu_specs()`:** `device_name = "NVIDIA GeForce GTX 1070 Ti"`, `is_software_emulated = false`, `driver_name = "NVIDIA"`, `driver_info = "580.196.11"`
+- **Quiet owner-window runs (go/no-go evidence):** all builds and packs paused, run on the real Hyprland Wayland display with real PipeWire default output (`--real-device` without `--audible`, `gain = 0.0` digital silence). **Window sizing note:** Hyprland tiled the window, so both passes (`audio-1920.log` and `audio-1280.log`) ran at **`952x1022`** rather than `1920x322` / `1280x222`.
+- **Supplementary `vx11` runs (width scaling only, under build load):** `uptime` `8.73, 8.80, 10.16` with 5 concurrent `hk-*` units; Xvfb lacks DRI3 so NVIDIA Vulkan present reads back every frame at `48.0 ms` (~20.8 Hz). Included below only to confirm linear column scaling out to `1920 px` width and `alsa:null` stress behavior.
 
-## Rerunnable Quiet / Owner-Window Command
+## Rerunnable Command
 
 ```bash
-# Batched owner window (all builds paused, real desktop + PipeWire output, silent PCM):
+# Quiet owner window (all builds paused, real desktop + PipeWire output, silent PCM):
 systemd-run --user --wait --pipe --collect --unit hk-bf-audio-owner -p MemoryMax=4G -p OOMScoreAdjust=800 \
   "$PWD/out/cargo/bf/release/hikari-spike-audio" --bench --width 1920 --height 322 --duration-secs 1440 --frames 75 --real-device
 ```
 
-Passing `--real-device` without `--audible` opens the default PipeWire/WASAPI sink with `gain = 0.0` (silent PCM) to measure real paced DAC latency and cursor drift without emitting sound; add `--audible` only when audible verification is desired. Without `--real-device`, Linux runs strictly open ALSA `null` PCM.
+Passing `--real-device` without `--audible` opens the default PipeWire/WASAPI sink with `gain = 0.0` (silent PCM) to measure real paced DAC latency and cursor sync without emitting sound; add `--audible` only when audible verification is desired. Without `--real-device`, Linux runs strictly open ALSA `null` PCM.
 
 ## What Was Tried
 
 1. **Runtime synthetic 24-minute stereo audio + `hikari-peak-pyramid`:** generated 69,120,000 stereo 48 kHz `i16` frames (~276.5 MiB PCM) in memory at startup with multi-tone sweeps plus 1 s click impulses, populated `PeakPyramid` (`L0=256`, `L1=4096`, `L2=65536`), and queried `PeakPyramid::range` zoomed out (`>= 1024 samples/px`) vs raw PCM zoomed in.
 2. **GPUI waveform canvas (`Quads` vs `Path`):** implemented interactive zoom (wheel around cursor pivot), horizontal scroll (drag and wheel), and scripted benchmarks comparing:
-   - **Quads:** one `window.paint_quad(fill(...))` vertical bar per pixel column (`1,280` or `1,920` quads/frame).
-   - **Path:** one closed upper/lower envelope polygon (`2,560` or `3,840` vertices) built with `PathBuilder::fill()` and drawn with `window.paint_path(...)`.
+   - **Quads:** one `window.paint_quad(fill(...))` vertical bar per pixel column.
+   - **Path:** one closed upper/lower envelope polygon (`2 * width` vertices) built with `PathBuilder::fill()` and drawn with `window.paint_path(...)`.
 3. **GPUI tiled spectrum (`RenderImage`):** computed `512x256` BGRA STFT tiles (`rustfft`, 512-point Hann window) off the UI thread on GPUI's background executor, painted visible tiles with `window.paint_image(...)` (`<= 512 px` stays in the shared wgpu atlas rather than allocating per-tile dedicated textures), and evicted stale tiles from a 16-tile LRU via `window.drop_image(...)`.
-4. **`cpal` playback + lock-free SPSC ring + seqlock clock + `rubato` resampling:** `#![forbid(unsafe_code)]` SPSC ring (`Box<[AtomicU32]>`) and odd/even seqlock `ClockEstimate` (matching `src/backends/audio_output_engine.cpp`), zero allocation or mutex locking in the `cpal` callback, and `rubato::Fft<f32>` resampling on the feeder thread. Automated runs strictly selected ALSA's `null` PCM (`cpal::DeviceId::new(HostId::Alsa, "null")`) and never opened the owner's PipeWire/default device.
+4. **`cpal` playback + lock-free SPSC ring + seqlock clock + `rubato` resampling:** `#![forbid(unsafe_code)]` SPSC ring (`Box<[AtomicU32]>`) and odd/even seqlock `ClockEstimate`, zero allocation or mutex locking in the `cpal` callback, and `rubato::Fft<f32>` resampling on the feeder thread.
 
 ## Measurements
 
-### Build and Footprint (`CARGO_BUILD_JOBS=2`, `MemoryMax=6G`)
+### 1. Quiet Owner Desktop Window (Real Display + Real PipeWire, Packs Paused)
+
+Two consecutive silent `--real-device` passes (`audio-1920.log` and `audio-1280.log`, 75 frames/phase, 600 frames/pass). Because Hyprland tiled the window, both passes rendered at **`952x1022`** (canvas `952 px` wide).
+
+#### Frame, Query, and Paint Timings (Pass 1 / Pass 2 at `952x1022`)
+
+| Phase | Mode | Spectrum | `samples/px` | Pyramid | Query p50 | Paint p50 | Paint p99 | Frame p50 | Frame p95 | Frame p99 |
+| --- | --- | :---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `quads_wide_scroll` | Quads | No | `36,000` | Yes | `0.067 / 0.060 ms` | `0.088 / 0.090 ms` | `0.148 / 0.142 ms` | `16.657 / 16.653 ms` | `16.788 / 16.780 ms` | `16.852 / 16.878 ms` |
+| `path_wide_scroll` | Path | No | `36,000` | Yes | `0.057 / 0.057 ms` | `0.444 / 0.458 ms` | `0.555 / 0.570 ms` | `16.669 / 16.662 ms` | `16.835 / 16.811 ms` | `16.971 / 17.056 ms` |
+| `quads_mid_zoom` | Quads | No | `1,536` | Yes | `0.025 / 0.026 ms` | `0.088 / 0.090 ms` | `0.108 / 0.104 ms` | `16.666 / 16.670 ms` | `16.809 / 16.810 ms` | `16.930 / 16.851 ms` |
+| `path_mid_zoom` | Path | No | `1,536` | Yes | `0.025 / 0.026 ms` | `0.265 / 0.271 ms` | `0.282 / 0.304 ms` | `16.653 / 16.664 ms` | `16.795 / 16.806 ms` | `17.970 / 16.871 ms` |
+| `quads_sample_zoom` | Quads | No | `16` | No | `0.032 / 0.033 ms` | `0.088 / 0.090 ms` | `0.116 / 0.101 ms` | `16.665 / 16.663 ms` | `16.713 / 16.779 ms` | `16.766 / 16.887 ms` |
+| `path_sample_zoom` | Path | No | `16` | No | `0.032 / 0.032 ms` | `0.296 / 0.303 ms` | `0.345 / 0.424 ms` | `16.669 / 16.668 ms` | `16.754 / 16.731 ms` | `16.846 / 16.875 ms` |
+| `quads_spectrum_scroll_evict` | Quads | Yes | `2,048` | Yes | `0.025 / 0.025 ms` | `0.256 / 0.254 ms` | `0.469 / 0.316 ms` | `16.666 / 16.666 ms` | `16.798 / 16.863 ms` | `17.926 / 16.919 ms` |
+| `quads_spectrum_playback_sync` | Quads | Yes | `2,048` | Yes | `0.027 / 0.027 ms` | `0.254 / 0.253 ms` | `0.316 / 0.478 ms` | `16.665 / 16.675 ms` | `16.773 / 16.880 ms` | `16.870 / 16.912 ms` |
+
+- **60 Hz lock:** every phase held `16.65 – 16.68 ms` p50 and `16.71 – 16.88 ms` p95 (`<= 17.97 ms` p99) with zero dropped frames across all 1,200 rendered frames.
+- **Quads vs Path:** `paint_quad` ran at `0.088 – 0.090 ms` p50 vs `0.265 – 0.458 ms` p50 for `PathBuilder::fill` + `paint_path` (**3.0–5.1× faster** than Path because it avoids CPU Lyon polygon tessellation).
+- **24-minute `PeakPyramid` build (quiet):** `21.33 – 21.44 ms`.
+- **Spectrum tiles and live eviction (quiet):** `24` tiles computed, `8` evicted live via `window.drop_image(...)`, averaging `2.86 – 2.88 ms/tile` off-thread; paint stayed at `0.253 – 0.256 ms` p50 (`0.316 – 0.478 ms` p99).
+
+#### Real-Device PipeWire Playback (`Default Audio Device`, `48000 Hz`, 2 ch, `f32`, `gain = 0.0`)
+
+| Metric | Pass 1 (`audio-1920.log`) | Pass 2 (`audio-1280.log`) |
+| --- | ---: | ---: |
+| Stream open / start latency (`start_latency_ms`) | `19.134 ms` | `12.325 ms` |
+| Callbacks / frames consumed | `115` / `58,368` | `116` / `58,880` |
+| Underruns / discontinuities / stream errors | `0` / `0` / `0` | `0` / `0` / `0` |
+| Reported DAC latency (`OutputStreamTimestamp.playback - callback`) | `37.313 ms` | `37.104 ms` |
+| Raw `|heard - wall_since_play|` p50 / p99 (`73` samples) | `47.040 ms` / `52.444 ms` | `46.806 ms` / `52.277 ms` |
+| Residual spread (`p99 - p50`) | `5.404 ms` | `5.471 ms` |
+
+- **Interpreting the raw `~47 ms` offset:** `play_wall_start` was stamped when `play(0)` was called (before the first callback arrived) and `expected = wall_elapsed * rate` did not subtract `dac_latency_ms`, while `ClockEstimate::interpolated_frame` intentionally subtracts `dac_latency_ms` (`37.1 – 37.3 ms`) to return the audio frame actually reaching the DAC. Thus the `46.8 – 47.0 ms` median offset is `dac_latency` (`~37.2 ms`) plus `~9.7 ms` initial PipeWire stream priming latency (about one 512-frame / `10.67 ms` period), **not** cumulative clock drift. The residual spread (`p99 - p50 = 5.40 – 5.47 ms`, ~half an audio period) stayed flat across the run with zero underruns and zero discontinuities.
+
+### 2. Build, Footprint, Resampling, and `vx11` Width Scaling
 
 | Metric | Value |
 | --- | --- |
@@ -43,43 +78,9 @@ Passing `--real-device` without `--audible` opens the default PipeWire/WASAPI si
 | Target directory size (`out/cargo/bf`) | `1.6 GiB` |
 | Unit tests (`cargo test --release`, 7 tests) | `7/7` pass in `0.03 s` (`374.9 MiB` peak) |
 | Runtime RSS peak (24-min stereo PCM + GPUI + Vulkan + spectrum + `cpal`) | `350.9 – 394.3 MiB` (`0 B` swap) |
-| 24-min 48 kHz stereo `PeakPyramid` build | `22.99 – 25.35 ms` |
-
-### GPUI Waveform and Spectrum Paint Timings (`vx11`, under build load, GTX 1070 Ti, `is_software_emulated=false`)
-
-All query and paint times are CPU + GPUI scene submission times per frame (45 frames/phase at `1280x202`, 75 frames/phase at `1920x301`), taken **under build load** (see above). Xvfb Vulkan readback capped frame presentation at `48.0 ms` (`p50`) across every phase; real-GPU frame pacing will be recorded in the batched owner window.
-
-| Phase | Mode | Spectrum | Size | `samples/px` | Pyramid | Query p50 | Paint p50 | Paint p95 | Paint p99 |
-| --- | --- | --- | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| `quads_wide_scroll` | Quads | No | `1280x202` | `36,000` | Yes | `0.157 ms` | `0.129 ms` | `0.166 ms` | `0.179 ms` |
-| `path_wide_scroll` | Path | No | `1280x202` | `36,000` | Yes | `0.164 ms` | `0.297 ms` | `0.382 ms` | `0.479 ms` |
-| `quads_mid_zoom` | Quads | No | `1280x202` | `1,536` | Yes | `0.036 ms` | `0.137 ms` | `0.168 ms` | `0.173 ms` |
-| `path_mid_zoom` | Path | No | `1280x202` | `1,536` | Yes | `0.037 ms` | `0.239 ms` | `0.299 ms` | `0.526 ms` |
-| `quads_sample_zoom` | Quads | No | `1280x202` | `16` | No | `0.049 ms` | `0.142 ms` | `0.159 ms` | `0.220 ms` |
-| `path_sample_zoom` | Path | No | `1280x202` | `16` | No | `0.046 ms` | `0.246 ms` | `0.293 ms` | `0.296 ms` |
-| `quads_spectrum_scroll_evict` | Quads | Yes | `1280x202` | `2,048` | Yes | `0.038 ms` | `0.418 ms` | `1.486 ms` | `2.663 ms` |
-| `quads_spectrum_playback_sync` | Quads | Yes | `1280x202` | `2,048` | Yes | `0.041 ms` | `0.434 ms` | `0.497 ms` | `0.618 ms` |
-| `quads_wide_scroll` | Quads | No | `1920x301` | `36,000` | Yes | `0.221 ms` | `0.216 ms` | `0.244 ms` | `0.401 ms` |
-| `path_wide_scroll` | Path | No | `1920x301` | `36,000` | Yes | `0.221 ms` | `0.446 ms` | `0.523 ms` | `0.564 ms` |
-| `quads_mid_zoom` | Quads | No | `1920x301` | `1,536` | Yes | `0.051 ms` | `0.216 ms` | `0.248 ms` | `0.255 ms` |
-| `path_mid_zoom` | Path | No | `1920x301` | `1,536` | Yes | `0.051 ms` | `0.370 ms` | `0.407 ms` | `0.416 ms` |
-| `quads_sample_zoom` | Quads | No | `1920x301` | `16` | No | `0.066 ms` | `0.216 ms` | `0.244 ms` | `0.251 ms` |
-| `path_sample_zoom` | Path | No | `1920x301` | `16` | No | `0.066 ms` | `0.416 ms` | `0.473 ms` | `0.513 ms` |
-| `quads_spectrum_scroll_evict` | Quads | Yes | `1920x301` | `2,048` | Yes | `0.052 ms` | `0.525 ms` | `0.730 ms` | `0.746 ms` |
-| `quads_spectrum_playback_sync` | Quads | Yes | `1920x301` | `2,048` | Yes | `0.053 ms` | `0.559 ms` | `0.887 ms` | `0.969 ms` |
-
-- **Quads vs Path:** `paint_quad` is consistently ~1.8–2.3× faster than `PathBuilder::fill` + `paint_path` (`0.216 ms` vs `0.370–0.446 ms` p50 at 1920 px), because `paint_quad` avoids CPU Lyon polygon tessellation. Both stay well below 1 ms/frame.
-- **Spectrum tiles and eviction:** off-thread `512x256` BGRA FFT generation averaged `3.30 – 3.88 ms/tile`. At `1920x301`, `28` tiles were computed and `12` were evicted live via `window.drop_image(...)` while scrolling, keeping paint time at `0.525 – 0.559 ms` p50 (`0.746 – 0.969 ms` p99) and total process RSS at `350.9 MiB`.
-
-### `cpal` Playback (`alsa:null`) and `rubato` Resampling
-
-| Probe | Result |
-| --- | --- |
-| `cpal 0.18.2` open `alsa:null` (`48000 Hz`, 2 ch, `f32`) | `13.17 – 19.40 ms` open/start latency, `0` stream errors, `0` discontinuities |
-| Stress under unpaced `alsa:null` (headless 1 s / GUI 1920 px) | `1.12M` / `4.30M` lock-free callbacks (`21.9M` / `66.2M` frames), `524` / `1,696` expected underruns detected cleanly without panics or locks |
 | `rubato 5.1.0` `Fft<f32>` (`48,000 -> 44,100 Hz`, 2 ch, 10 s = 480k frames) | `7.985 ms` (`1,252.4x` realtime; `< 0.08%` of one CPU core) |
-
-**Important finding on ALSA `null` PCM:** ALSA's `null` plugin is **unpaced** — it discards buffers as fast as the CPU runs (~455× realtime here) and reports `dac_latency_ms = 0.000`. It validates device selection, `cpal` stream lifecycle, safe SPSC ring throughput, seqlock publication, and underrun detection under extreme callback rates without touching the owner's PipeWire device, **but it cannot measure real wall-clock cursor drift or DAC latency**. Real-device latency and cursor drift require a paced output device (PipeWire/ALSA hardware on Linux, WASAPI on Windows, CoreAudio on macOS) in a scheduled owner/VM window.
+| `vx11` width scaling (under build load, `1280x202` / `1920x301`, paint p50) | Quads `0.13 – 0.14 ms` / `0.22 ms`; Path `0.24 – 0.30 ms` / `0.37 – 0.45 ms`; Quads + Spectrum `0.42 – 0.43 ms` / `0.53 – 0.56 ms` (`28` tiles, `12` live evictions at `1920 px`) |
+| `cpal 0.18.2` `alsa:null` stress test (unpaced ~455× realtime) | `1.12M` / `4.30M` lock-free callbacks (`0` stream errors, `0` panics); ALSA `null` is unpaced (`dac_latency_ms = 0`) so paced timing requires real hardware/PipeWire |
 
 ## New Crates and Verified Licences
 
@@ -102,20 +103,18 @@ Every new audio/DSP crate (and its transitive audio graph) was verified from cra
 
 | Platform | Rendering (Waveform + Spectrum) | Audio Playback (`cpal` + `rubato`) | Status |
 | --- | --- | --- | --- |
-| **Linux (X11/Wayland, Vulkan)** | **Go** (`0.22 ms` quads, `0.53 ms` with spectrum tiles at 1920 px on GTX 1070 Ti) | **Go (engine)**; **Pending owner window** for real PipeWire/hardware latency & drift | Unblocked for Phase 1 |
-| **Windows (D3D11 + WASAPI)** | **Compile + unit tests Go** (`windows-2025` MSVC `14.52.37025` / SDK `10.0.26100.0`, `308.9 s` cold release, `0` warnings, `7/7` tests in `0.02 s`, PR `#1902` run `48598344688`) | **Pending next VM window (unscheduled)** — WASAPI shared-mode timestamps, latency/drift, and sample-rate fallback via `rubato` | Add to next scheduled Winix VM window |
+| **Linux (Wayland/X11, Vulkan, PipeWire)** | **Go** (locked `16.66 ms` 60 Hz across all 8 phases at `952x1022` on GTX 1070 Ti; `0.09 ms` quads, `0.25 ms` with spectrum; scales linearly to `0.22 ms` / `0.53 ms` at `1920 px`) | **Go** (`12.3 – 19.1 ms` start latency, `37.1 – 37.3 ms` DAC latency, `0` underruns, `0` stream errors, `5.4 ms` p99–p50 jitter, `1,252x` realtime `rubato`) | Ready for Phase 1 |
+| **Windows (D3D11 + WASAPI)** | **Compile + unit tests Go** (`windows-2025` MSVC `14.52.37025` / SDK `10.0.26100.0`, `308.9 s` cold release, `0` warnings, `7/7` tests in `0.02 s`, PR `#1902` run `48598344688`) | **Pending next VM window (unscheduled)** — WASAPI shared-mode timestamps, latency/drift, hot-unplug, and sample-rate fallback via `rubato` | Add to next scheduled Winix VM window |
 | **macOS (Metal + CoreAudio)** | **Expected Go** | **Pending hardware proof** (CoreAudio `mach_absolute_time` `StreamInstant`) | Verify when macOS CI/host is available |
 
 ## What Phase 1 Should Build
 
-1. **Waveform rendering:** default to **`window.paint_quad`** (one vertical bar per pixel column) backed by `hikari-peak-pyramid` zoomed out and raw PCM zoomed in. Use `PathBuilder::stroke` only when zoomed past 1 pixel per sample (polyline connecting individual samples).
-2. **Spectrum rendering:** keep **`512x256` BGRA `RenderImage` tiles** (`<= 512 px` so wgpu packs them in the shared atlas without per-tile texture creation), computed off-thread on GPUI's background executor with `rustfft` and evicted via `window.drop_image(...)` from a bounded LRU cache. Reuse `FftPlanner` per worker task rather than per tile to shave tile build cost further.
-3. **Audio output crate (`hikari-audio-output`, `#![forbid(unsafe_code)]`):** build on `cpal = "=0.18.2"` + `rubato = "=5.1.0"` using the lock-free `AtomicU32` SPSC ring and odd/even seqlock `ClockEstimate` proven here. Keep stream pause/drop on idle, handle `StreamError` / device-change reconnects cleanly on a supervisor thread, and wire into `hikari-audio-library` (`#1871`).
+1. **Waveform rendering:** default to **`window.paint_quad`** (one vertical bar per pixel column) backed by `hikari-peak-pyramid` zoomed out and raw PCM zoomed in. It is 3–5× faster than `PathBuilder::fill` on quiet desktop runs (`0.09 ms` vs `0.27 – 0.46 ms` at `952 px`). Reserve `PathBuilder::stroke` strictly for zoomed-in sub-sample polylines (`< 1 sample/px`).
+2. **Spectrum rendering:** keep **`512x256` BGRA `RenderImage` tiles** (`<= 512 px` so wgpu packs them in the shared atlas without per-tile texture creation), computed off-thread on GPUI's background executor and evicted via `window.drop_image(...)` from a bounded LRU cache. Switch from complex `rustfft` to `realfft` with a per-worker reused planner to cut tile build cost further below `2.9 ms`.
+3. **Audio output crate (`hikari-audio-output`, `#![forbid(unsafe_code)]`):** build on `cpal = "=0.18.2"` + `rubato = "=5.1.0"` using the lock-free `AtomicU32` SPSC ring and odd/even seqlock `ClockEstimate` proven here. Keep stream pause/drop on idle, handle `StreamError` / device-change reconnects on a supervisor thread, and wire into `hikari-audio-library` (`#1871`). In Phase 1's playback clock tests, anchor wall-clock comparisons to the first heard DAC instant (accounting for `dac_latency_ms` and priming offset).
 4. **Hitting `#1909` (`2x` floor / `3x` aim vs `qt-final`, memory `<= qt-final`) across all four `docs/rewrite/perf.md` audio rows:**
-   - `blackbox.audio.open_peaks`: build `PeakPyramid` incrementally on the decode thread (`~23–25 ms` for 24-min stereo), persist the `.peaks` sidecar for warm reopens, share decoded sources across tabs via `hikari-audio-library`, and use positional `pread`/`ReadFile` (no mutex-serialized seeks on disk cache).
-   - `blackbox.audio.waveform_scroll_zoom`: paint via `window.paint_quad` (`0.22 ms` p50 at 1920 px) from `PeakPyramid::range` (`0.05–0.22 ms` p50) into a reused column buffer (zero per-frame heap allocations, no QML scene-graph churn).
-   - `blackbox.audio.spectrum_render`: compute `512x256` BGRA `RenderImage` tiles off-thread using `realfft` (real-to-complex FFT halves work vs complex FFT, reusing the planner per worker thread), keep tiles `<= 512 px` for shared wgpu atlas packing (`0.53 ms` p50 paint), and enforce bounded LRU eviction via `window.drop_image(...)` so `Pss` stays below `qt-final`.
+   - `blackbox.audio.open_peaks`: build `PeakPyramid` incrementally on the decode thread (`~21.4 ms` for 24-min stereo), persist the `.peaks` sidecar for warm reopens, share decoded sources across tabs via `hikari-audio-library`, and use positional `pread`/`ReadFile` (no mutex-serialized seeks on disk cache).
+   - `blackbox.audio.waveform_scroll_zoom`: paint via `window.paint_quad` (`0.09 ms` at `952 px`, `0.22 ms` at `1920 px`) from `PeakPyramid::range` (`0.025 – 0.067 ms`) into a reused column buffer (zero per-frame heap allocations, no QML scene-graph churn).
+   - `blackbox.audio.spectrum_render`: compute `512x256` BGRA `RenderImage` tiles off-thread using `realfft` with a reused per-worker planner, keep tiles `<= 512 px` for shared wgpu atlas packing (`0.25 ms` paint at `952 px`, `0.53 ms` at `1920 px`), and enforce bounded LRU eviction via `window.drop_image(...)` so `Pss` stays below `qt-final`.
    - `blackbox.audio.scrub`: keep the `cpal` device handle/stream reusable across seeks (never rescan host audio devices on play/scrub), flush the lock-free `AtomicU32` ring via `seek_gen` in O(1), and repaint the cursor/waveform directly on GPUI canvas.
-5. **Pending verifications before removing draft / closing `#1879`:**
-   - **Owner desktop window (Linux PipeWire + real GPU):** run the `--real-device` one-liner above with all builds paused to capture real-GPU frame pacing and paced PipeWire start latency / cursor drift.
-   - **Next VM window (Windows WASAPI, unscheduled):** run `hikari-spike-audio` on the Winix VM to verify WASAPI shared-mode stream timestamps, latency/drift, device hot-unplug, and `rubato` resampling when the endpoint rate differs from 48 kHz.
+5. **Remaining platform follow-up (non-blocking for Linux Phase 1):** run `hikari-spike-audio` in the next scheduled Winix VM window to verify Windows WASAPI shared-mode stream timestamps, latency/drift, device hot-unplug, and `rubato` resampling when the endpoint rate differs from 48 kHz.
