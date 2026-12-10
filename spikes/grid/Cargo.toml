@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "hikari-spike-grid"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+hikari-ass = { path = "../../rust/crates/ass" }
+hikari-subtitle = { path = "../../rust/crates/subtitle" }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
