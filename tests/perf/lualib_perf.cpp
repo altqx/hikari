@@ -1,12 +1,14 @@
 #include "perf_harness.h"
 
 #include "hikari/application/automation.h"
+#include "hikari/application/automation_services.h"
 #include "hikari/application/edit_session.h"
 #include "hikari/application/macro_transaction.h"
 #include "hikari/backends/lua_script_host.h"
 #include "hikari/core/ass_load.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QString>
@@ -17,6 +19,7 @@
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -216,6 +219,134 @@ std::optional<perf::BenchmarkResult> benchSkewGradient(const QString &workDir)
     return r;
 }
 
+std::vector<std::byte> generateAssfAss(int lineCount, bool withTags)
+{
+    std::string s = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+                    "[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                    "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                    "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,"
+                    "2,10,10,10,1\n\n"
+                    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    constexpr std::string_view kTagged =
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\an5\\pos(960,540)\\fnArial\\fs48\\fscx105\\fscy95"
+        "\\fsp1.5\\frz-12.5\\frx3\\fry-2\\fax0.1\\bord2.5\\shad1.5\\blur1.2\\1c&H112233&\\3c&H445566&\\alpha&H10&"
+        "\\fad(100,150)\\clip(10,20,300,400)\\t(0,250,\\fs52)}Sign text\n";
+    constexpr std::string_view kPlain =
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Plain dialogue text without override tags\n";
+    const std::string_view row = withTags ? kTagged : kPlain;
+    s.reserve(s.size() + static_cast<std::size_t>(lineCount) * row.size());
+    for (int i = 0; i < lineCount; ++i)
+        s.append(row);
+    std::vector<std::byte> out(s.size());
+    std::memcpy(out.data(), s.data(), s.size());
+    return out;
+}
+
+std::optional<perf::BenchmarkResult> benchAssfParse(const QString &workDir, bool withTags)
+{
+    constexpr int kLines = 5'000;
+    const QString automation = workDir + QStringLiteral("/Automation");
+    for (const char *sub : {"config", "log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    {
+        QFile cfg(automation + QStringLiteral("/config/l0.DependencyControl.json"));
+        if (!cfg.open(QIODevice::WriteOnly))
+            return std::nullopt;
+        cfg.write(R"({"config": {"updaterEnabled": false}})");
+    }
+    const QString scriptPath = workDir + QStringLiteral("/assf-parse.lua");
+    {
+        QFile f(scriptPath);
+        if (!f.open(QIODevice::WriteOnly))
+            return std::nullopt;
+        f.write("script_name = 'ASSF parse bench'\n"
+                "local LineCollection = require('a-mo.LineCollection')\n"
+                "local ASS = require('l0.ASSFoundation')\n"
+                "aegisub.register_macro('Parse', '', function(subs, sel)\n"
+                "  local parsed = 0\n"
+                "  LineCollection(subs, sel):runCallback(function(_, line)\n"
+                "    ASS:parse(line)\n"
+                "    parsed = parsed + 1\n"
+                "  end)\n"
+                "  aegisub.log('%d', parsed)\n"
+                "end)\n");
+    }
+
+    application::EditSession session(core::loadAss(generateAssfAss(kLines, withTags)).document);
+    std::set<core::LineId> all;
+    for (const auto *line : session.document().lines())
+        all.insert(line->id);
+    session.setSelection(application::Selection{*all.begin(), all});
+    const auto snapshot = application::snapshotForMacro(session);
+    if (!snapshot)
+        return std::nullopt;
+
+    application::AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    LuaScriptHost host(QStringLiteral(HIKARI_LUA_HELPER), scriptPath, QStringLiteral(HIKARI_LUA_INCLUDE));
+    host.setServiceHandler([paths](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service != HostService::DecodePath)
+            return reply(HostServiceReply::unavailable());
+        HostServiceReply out;
+        out.strings = {application::decodeAutomationPath(r.strings.at(0), paths)};
+        reply(out);
+    });
+    std::optional<LuaScriptHost::RunOutcome> outcome;
+    QObject::connect(&host, &LuaScriptHost::finished, [&](LuaScriptHost::RunOutcome o, const QString &) { outcome = o; });
+    host.load();
+    if (!waitFor([&] { return host.state() != LuaScriptHost::State::Loading; }) ||
+        host.state() != LuaScriptHost::State::Ready)
+        return std::nullopt;
+
+    const int index = findMacro(host, "Parse");
+    if (index < 0)
+        return std::nullopt;
+
+    auto runOnce = [&]() -> std::optional<double> {
+        outcome.reset();
+        const auto start = Clock::now();
+        if (!host.run(index, *snapshot) || !waitFor([&] { return outcome.has_value(); }))
+            return std::nullopt;
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (*outcome != LuaScriptHost::RunOutcome::Ok)
+            return std::nullopt;
+        return us;
+    };
+
+    if (!runOnce())
+        return std::nullopt;
+
+    std::vector<double> samples;
+    for (int i = 0; i < 5; ++i) {
+        const auto us = runOnce();
+        if (!us)
+            return std::nullopt;
+        samples.push_back(*us);
+    }
+
+    perf::BenchmarkResult r;
+    r.name = withTags ? "lualib.assf_parse_5k" : "lualib.assf_parse_plain_5k";
+    r.runs.push_back(perf::statsOf(std::move(samples)));
+    r.observations["lines"] = kLines;
+    r.observations["tags_per_line"] = withTags ? 20 : 0;
+    return r;
+}
+
+std::optional<perf::BenchmarkResult> benchAssfParseTagged(const QString &workDir)
+{
+    return benchAssfParse(workDir, true);
+}
+
+std::optional<perf::BenchmarkResult> benchAssfParsePlain(const QString &workDir)
+{
+    return benchAssfParse(workDir, false);
+}
+
 }
 
 int main(int argc, char **argv)
@@ -230,7 +361,7 @@ int main(int argc, char **argv)
         return 1;
 
     std::vector<perf::BenchmarkResult> results;
-    for (auto fn : {benchTaskFlood, benchSkewGradient}) {
+    for (auto fn : {benchTaskFlood, benchSkewGradient, benchAssfParseTagged, benchAssfParsePlain}) {
         auto r = fn(dir.path());
         if (!r)
             return 1;

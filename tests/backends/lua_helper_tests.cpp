@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -2747,4 +2748,177 @@ TEST_F(LuaHelper, ProgressTaskThrottleAndSkewGradient)
     EXPECT_EQ(run.tasks.size(), 1);
     ASSERT_TRUE(skewHost->lastResult());
     EXPECT_GT(skewHost->lastResult()->dialogues.size(), 5000u);
+}
+
+TEST_F(LuaHelper, AssFoundationTagLookupParityAndCost)
+{
+    using namespace hikari::application;
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString automation = work.filePath(QStringLiteral("Automation"));
+    for (const char *sub : {"log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    disableDependencyControlUpdater(automation);
+
+    std::set<std::string> fixtureBlocks;
+    const QString fixturesRoot = QDir(QStringLiteral(HIKARI_LUA_FIXTURES "/../../fixtures")).canonicalPath();
+    ASSERT_FALSE(fixturesRoot.isEmpty());
+    QDirIterator it(fixturesRoot, {QStringLiteral("*.ass")}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        QFile f(it.next());
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray data = f.readAll();
+        const std::string text(data.constData(), static_cast<std::size_t>(data.size()));
+        std::size_t pos = 0;
+        while ((pos = text.find('{', pos)) != std::string::npos) {
+            const std::size_t end = text.find('}', pos + 1);
+            if (end == std::string::npos)
+                break;
+            if (end > pos + 1 && end - pos < 512)
+                fixtureBlocks.insert(text.substr(pos + 1, end - pos - 1));
+            pos = end + 1;
+        }
+    }
+    ASSERT_GT(fixtureBlocks.size(), 20u);
+
+    const QString corpusPath = work.filePath(QStringLiteral("corpus.txt"));
+    {
+        QFile f(corpusPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        for (const std::string &block : fixtureBlocks) {
+            f.write(block.data(), static_cast<qint64>(block.size()));
+            f.write("\n");
+        }
+    }
+
+    const QString scriptPath = work.filePath(QStringLiteral("assf-tag-lookup.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"lua(
+script_name = "ASSF tag lookup test"
+aegisub.register_macro("Test", "", function()
+    local ASS = require("l0.ASSFoundation")
+    local re = require("aegisub.re")
+    local tagMatch = re.compile("\\\\[^\\\\\\(]+(?:\\([^\\)]+\\)?[^\\\\]*)?")
+
+    local function refLookup(raw)
+        local s = raw:gsub("%(([^)]*)%)?", "(%1)")
+        local matches = 0
+        local hitTag, hitSig, hitStart, hitEnd, hitRaw
+        for _, tag in pairs(ASS.tagMap) do
+            for name, sig in pairs(tag.signatures) do
+                if sig.pattern then
+                    local res = {s:find(sig.pattern)}
+                    if #res > 0 then
+                        matches = matches + 1
+                        local st, en = table.remove(res, 1), table.remove(res, 1)
+                        hitTag, hitSig, hitStart, hitEnd, hitRaw = tag, name, st, en, res
+                    end
+                end
+            end
+        end
+        assert(matches <= 1, "pattern overlap on: " .. raw)
+        if hitTag then
+            hitTag.props.signature = hitSig
+            return hitTag.type({raw = hitRaw, tagProps = hitTag.props}), hitStart, hitEnd
+        end
+        local tagType = ASS.tagMap[s:sub(1, 1) == "\\" and "unknown" or "junk"]
+        return ASS.Tag.Unknown({s, tagProps = tagType.props}), 1, #s
+    end
+
+    local cases = {
+        "\\fscx120.5", "\\fscy80", "\\an5", "\\fr15", "\\frz-15.5", "\\fry-10", "\\frx10",
+        "\\bord2.5", "\\xbord1", "\\ybord2", "\\shad3", "\\xshad-1", "\\yshad2",
+        "\\r", "\\rAlt", "\\alpha&H80&", "\\alpha&H80", "\\1a&H80&", "\\2a&H80&", "\\3a&H80&", "\\4a&H80&",
+        "\\1c&H112233&", "\\1c&H00112233", "\\c&H112233&", "\\2c&H112233&", "\\3c&H112233&", "\\4c&H112233&",
+        "\\clip(m 0 0 l 10 0 10 10)", "\\clip(2,m 0 0 l 10 0 10 10)", "\\clip(0,0,10,10)",
+        "\\iclip(m 0 0 l 10 0 10 10)", "\\iclip(2,m 0 0 l 10 0 10 10)", "\\iclip(0,0,10,10)",
+        "\\p1", "\\be2", "\\blur1.5", "\\fax0.2", "\\fay-0.2", "\\b1", "\\b700",
+        "\\i1", "\\i0", "\\u1", "\\s1", "\\fsp2.5", "\\fs36", "\\fnArial",
+        "\\k50", "\\kf50", "\\K50", "\\ko50", "\\pos(100,200)", "\\pos(10,20",
+        "\\move(1,2,3,4)", "\\move(1,2,3,4,5,6)", "\\org(100,200)", "\\q2",
+        "\\fad(100,200)", "\\fade(0,128,255,0,100,200,300)",
+        "\\t(\\fs20)", "\\t(1.5,\\fs20)", "\\t(0,500,\\fs20)", "\\t(0,500,1.5,\\fs20)",
+        "\\fs20junk", "\\be", "\\fs", "\\fr", "\\clip(bad)", "\\t(bad)", "\\foo123", "\\zzz", "plain junk"
+    }
+    local seen = {}
+    for _, c in ipairs(cases) do seen[c] = true end
+    local fh = assert(io.open(aegisub.decode_path("?user") .. "/../corpus.txt", "r"))
+    for block in fh:lines() do
+        for token in tagMatch:gfind(block) do
+            if not seen[token] then
+                seen[token] = true
+                cases[#cases + 1] = token
+            end
+        end
+    end
+    fh:close()
+
+    for _, raw in ipairs(cases) do
+        local rTag, rStart, rEnd = refLookup(raw)
+        local gTag, gStart, gEnd = ASS:getTagFromString(raw)
+        assert(gTag.class == rTag.class, "class mismatch on " .. raw)
+        assert(gTag.__tag.name == rTag.__tag.name, "name mismatch on " .. raw)
+        assert(gTag.__tag.signature == rTag.__tag.signature, "sig mismatch on " .. raw)
+        assert(gStart == rStart and gEnd == rEnd, "span mismatch on " .. raw)
+        assert(gTag:getTagString() == rTag:getTagString(), "string mismatch on " .. raw)
+    end
+
+    local findCalls = 0
+    local origFind = string.find
+    string.find = function(...)
+        findCalls = findCalls + 1
+        return origFind(...)
+    end
+    local ok, err = pcall(function()
+        for _ = 1, 4 do
+            for i = 1, 50 do
+                ASS:getTagFromString(cases[i])
+            end
+        end
+    end)
+    string.find = origFind
+    assert(ok, err)
+
+    ASS.tagMap.custom_test_tag = {
+        overrideName = "\\zcustom",
+        type = ASS.Number,
+        signatures = { default = { pattern = "^\\zcustom([%d%.]+)", format = "\\zcustom%.2N" } },
+        props = { name = "custom_test_tag" }
+    }
+    local cTag, cStart, cEnd = ASS:getTagFromString("\\zcustom42")
+    ASS.tagMap.custom_test_tag = nil
+    local customOk = (cTag.__tag.name == "custom_test_tag" and cTag.value == 42 and cStart == 1 and cEnd == 10) and 1 or 0
+
+    aegisub.log("CASES=%d FIND_CALLS=%d CUSTOM_OK=%d", #cases, findCalls, customOk)
+end)
+)lua");
+    }
+
+    AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    auto host = load(scriptPath, [&](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service != HostService::DecodePath)
+            return reply(HostServiceReply::unavailable());
+        HostServiceReply out;
+        out.strings = {decodeAutomationPath(r.strings.at(0), paths)};
+        reply(out);
+    });
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    ASSERT_TRUE(runToEnd(*host, "Test", 30'000));
+    ASSERT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    const QString summary = run.log.join(QString());
+    int casesCount = 0, findCalls = 0, customOk = 0;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "CASES=%d FIND_CALLS=%d CUSTOM_OK=%d", &casesCount, &findCalls,
+                          &customOk),
+              3)
+        << summary.toStdString();
+    EXPECT_GT(casesCount, 100);
+    EXPECT_EQ(customOk, 1);
+    EXPECT_LE(findCalls, 600);
 }
