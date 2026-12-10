@@ -7,6 +7,11 @@ amends: 0008, 0013, 0015
 
 On 2026-12-05 altqx decided that from 0.1.0-beta.7 on, new code is written in Rust, and old C++ code is rewritten in Rust when it is reworked ([#1311](https://github.com/altqx/hikari/issues/1311), Q1070–Q1084). C++ stays only where it is really needed. The earlier decisions Q775–Q797 on #1311 still hold where this rule doesn't replace them. Q790 stays reversed by Q828: 0.1.0 stable doesn't wait for the whole migration. The research is in [Rust migration research](../research/rust-migration-research.md) and the [Rust migration audit](../research/rust-migration-audit.md). The build is in [build.md › Rust](../build.md#rust-1690-2026-12-05).
 
+**Amended by [ADR 0040](0040-the-app-is-rust-on-gpui.md) (2026-12-10, Q1108–Q1150):** HikariSub is rewritten in Rust on GPUI; our own C++, QML, C++ tests, CMake, Corrosion and Qt are removed in [#1873](https://github.com/altqx/hikari/issues/1873) and the Cargo workspace moves to the repo root under `src/`. The transitional C++/Qt rules below (cxx-qt, `altqx/cxx-qt`, QML, Qt Quick scene-graph items, the CMake/Corrosion build, and `hikari-app-rs` as a single static library linked into a C++ `main`) are retired with the Qt app; our own C++ stays only as thin shims where no Rust binding exists (Q1109). The Rust engineering rules below stay in force, with two dependency-policy amendments:
+
+- **Git dependencies:** `altqx/cxx-qt` is retired. Git dependencies are allowed only from `longbridge/gpui-component` (pinned to an approved `main` commit until a release ships on official GPUI, Q1140) and our own `altqx/gpui` fork if the video or Windows IME spike requires one (Q1138, Q1142). All other crates come from crates.io, pinned by `Cargo.lock`, fetched `--locked` and built `--frozen`.
+- **`cargo-deny` duplicates (Q1143):** `multiple-versions = "deny"` stays in force with a reviewed exception list for GPUI's transitive duplicates only. Every exception names the crate, version and reason.
+
 ## The rule
 
 - **The unit is a module, behind its existing seam** (Q1070). A module moves to Rust when a change adds behaviour or reworks its interface. A small bug fix that changes no interface stays in C++ (Q1082), unless the module is rewritten in the same release.
@@ -54,7 +59,7 @@ Q1075, Q780, Q781, Q792. AGENTS.md carries the working copy.
   - CMake keeps the link line, the vcpkg static libraries, the licence locks, symbol upload and the MSVC runtime.
   - A cargo-built binary would carry its own standard library, so it couldn't link any C++ library that links `hikari_app_rs`.
   - The entry is a cxx export from a bridge, so no logic crate needs `unsafe`.
-- A new crate needs the coordinator's sign-off in its PR, and must pass `cargo-deny`: GPL-3.0-compatible licences only, no duplicate versions, crates.io only.
+- A new crate needs the coordinator's sign-off in its PR, and must pass `cargo-deny`: GPL-3.0-compatible licences only, no duplicate versions (outside the reviewed exception list for GPUI's duplicates, Q1143), and crates.io only (outside the allowed git sources named in the 2026-12-10 amendment above).
 
 ## What this changes in earlier records
 
