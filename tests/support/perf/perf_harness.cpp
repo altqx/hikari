@@ -83,9 +83,10 @@ BenchmarkResult run(const BenchmarkSpec &spec, const PassOptions &pass)
     if (!pass.heapPass)
         return run(spec);
     using clock = std::chrono::steady_clock;
+    const std::size_t operations = spec.heapPassOperations > 0 ? spec.heapPassOperations : kHeapPassOperations;
     std::vector<double> samples;
-    samples.reserve(kHeapPassOperations);
-    for (std::size_t i = 0; i < kHeapPassOperations; ++i) {
+    samples.reserve(operations);
+    for (std::size_t i = 0; i < operations; ++i) {
         if (spec.before)
             spec.before();
         const auto t0 = clock::now();
@@ -262,7 +263,13 @@ bool writeReport(const std::string &path, const HostIdentity &host, bool calibra
                 << ", \"p95Us\": " << s.p95Us << ", \"p99Us\": " << s.p99Us << ", \"maxUs\": " << s.maxUs
                 << ", \"meanUs\": " << s.meanUs << "}";
         }
-        out << "]}" << (b + 1 < results.size() ? "," : "") << "\n";
+        out << "]";
+        if (r.heapPeakBytes) {
+            out << ", \"heapPeakBytes\": " << *r.heapPeakBytes;
+            if (!r.heapPeakScope.empty())
+                out << ", \"heapPeakScope\": \"" << escape(r.heapPeakScope) << "\"";
+        }
+        out << "}" << (b + 1 < results.size() ? "," : "") << "\n";
     }
     out << " ],\n \"fresh\": [\n";
     const auto distribution = [&out](const char *key, const Distribution &d) {

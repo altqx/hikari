@@ -60,6 +60,20 @@ class HeapCompareTest(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[0],
                          "## perf-heap: OBSERVE-ONLY, not a pass: no base peaks to compare with")
 
+    def test_extract_reads_exact_workload_peak_and_rejects_missing_or_zero(self):
+        report = os.path.join(self.work.name, "report.json")
+        with open(report, "w", encoding="utf-8") as file:
+            file.write('{"benchmarks": [{"name": "core.ass_save.50k_lines", "heapPeakBytes": 31457280},'
+                       ' {"name": "zero", "heapPeakBytes": 0}, {"name": "none"}]}')
+        ok = subprocess.run([sys.executable, "-I", SCRIPT, "--extract", report, "core.ass_save.50k_lines"],
+                            capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0)
+        self.assertEqual(ok.stdout.strip(), "31457280")
+        for bad in ("zero", "none", "absent"):
+            fail = subprocess.run([sys.executable, "-I", SCRIPT, "--extract", report, bad],
+                                  capture_output=True, text=True)
+            self.assertNotEqual(fail.returncode, 0, bad)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,9 @@ struct RunStats {
 inline constexpr std::chrono::milliseconds kWarmWarmup{10'000};
 inline constexpr std::size_t kMinimumOperations = 1'000;
 
+// The heap pass gives heaptrack a fixed operation count: one run, no warmup, kHeapPassOperations operations.
+inline constexpr std::size_t kHeapPassOperations = 20;
+
 struct BenchmarkResult {
     std::string name;
     std::chrono::milliseconds warmup{0};
@@ -27,6 +30,8 @@ struct BenchmarkResult {
     double p95SpreadPercent = 0; // (max p95 - min p95) / min p95 across runs
     // One-shot readings, such as resident MiB after N steps; written as "observations".
     std::map<std::string, double> observations;
+    std::optional<std::uint64_t> heapPeakBytes;
+    std::string heapPeakScope;
 };
 
 struct BenchmarkSpec {
@@ -37,6 +42,7 @@ struct BenchmarkSpec {
     std::function<void()> operation;
     // Runs untimed before each operation, warmup included.
     std::function<void()> before = {};
+    std::size_t heapPassOperations = kHeapPassOperations;
 };
 
 // Nearest-rank percentile of sorted samples (p in (0, 100]).
@@ -44,9 +50,6 @@ double nearestRank(const std::vector<double> &sortedSamples, double p);
 
 // Throws std::invalid_argument when the spec is below the contract minimums.
 BenchmarkResult run(const BenchmarkSpec &spec);
-
-// The heap pass gives heaptrack a fixed operation count: one run, no warmup, kHeapPassOperations operations.
-inline constexpr std::size_t kHeapPassOperations = 20;
 
 struct PassOptions {
     bool heapPass = false;

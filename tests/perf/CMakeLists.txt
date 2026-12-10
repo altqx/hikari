@@ -1,5 +1,8 @@
 add_executable(hikari_core_perf core_perf.cpp)
 target_link_libraries(hikari_core_perf PRIVATE hikari_perf_harness hikari_backends hikari_application hikari_core)
+if(TARGET hikari_perf_heap_counter)
+    target_link_libraries(hikari_core_perf PRIVATE hikari_perf_heap_counter)
+endif()
 add_test(NAME perf.core
     COMMAND hikari_core_perf "${CMAKE_BINARY_DIR}/perf-report-core.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
@@ -77,9 +80,22 @@ endforeach()
 
 hikari_add_gtest(hikari_perf_harness_tests SOURCES harness_tests.cpp
     LIBRARIES hikari_perf_fresh LABELS control)
+if(TARGET hikari_perf_heap_counter)
+    target_link_libraries(hikari_perf_harness_tests PRIVATE hikari_perf_heap_counter)
+endif()
 
 add_executable(hikari_spelling_perf spelling_perf.cpp)
 target_link_libraries(hikari_spelling_perf PRIVATE hikari_perf_harness hikari_backends)
+if(TARGET hikari_perf_heap_counter)
+    target_link_libraries(hikari_spelling_perf PRIVATE hikari_perf_heap_counter)
+    if(UNIX AND NOT APPLE AND CMAKE_NM)
+        add_test(NAME perf.heap-counter-exports
+            COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
+                "-DBINARIES=$<TARGET_FILE:hikari_core_perf>;$<TARGET_FILE:hikari_spelling_perf>;$<TARGET_FILE:hikari_perf_harness_tests>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/check_heap_counter_exports.cmake")
+        set_tests_properties(perf.heap-counter-exports PROPERTIES LABELS "control" TIMEOUT 60)
+    endif()
+endif()
 target_compile_definitions(hikari_spelling_perf PRIVATE
     HIKARI_SPELLING_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/spelling")
 add_test(NAME perf.spelling

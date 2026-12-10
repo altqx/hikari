@@ -1,3 +1,4 @@
+#include "heap_counter.h"
 #include "perf_harness.h"
 
 #include "hikari/application/spell_checker.h"
@@ -82,6 +83,8 @@ int main(int argc, char **argv)
                      " [--heap-pass] [--only WORKLOAD]\n";
         return 2;
     }
+    if (pass->heapPass)
+        perf::startHeapCounting();
     const fs::path folder = args.size() > 2 ? fs::path(args[2]) : fs::path(HIKARI_SPELLING_FIXTURES);
     const std::u16string primary = fs::exists(folder / "en_US.dic") ? u"en_US" : u"en_TEST";
     std::vector<perf::BenchmarkResult> results;
@@ -91,10 +94,21 @@ int main(int argc, char **argv)
         if (!pass->wants(name))
             continue;
         const fs::path base = folder / fs::path(symbol);
+        const fs::path aff = fs::path(base).concat(".aff");
+        const fs::path dic = fs::path(base).concat(".dic");
+        const auto mode = perf::heapCounterMode();
+        const bool record = pass->heapPass && mode != perf::HeapCounterMode::Off;
+        if (record)
+            perf::resetHeapPeak();
         const auto start = Clock::now();
-        const auto backend =
-            backends::hunspellSpellingLoader()(fs::path(base).concat(".aff"), fs::path(base).concat(".dic"));
-        results.push_back(once(name, ms(Clock::now() - start)));
+        const auto backend = backends::hunspellSpellingLoader()(aff, dic);
+        const double elapsedMs = ms(Clock::now() - start);
+        const auto peak = record ? std::optional(perf::heapPeakBytes()) : std::nullopt;
+        auto result = once(name, elapsedMs);
+        result.heapPeakBytes = peak;
+        if (peak)
+            result.heapPeakScope = perf::heapPeakScopeName(mode);
+        results.push_back(std::move(result));
     }
 
     std::size_t marks = 0;
@@ -149,6 +163,8 @@ int main(int argc, char **argv)
                                     *pass));
         std::erase_if(results, [&](const perf::BenchmarkResult &r) { return !pass->wants(r.name); });
     }
+    if (pass->heapPass)
+        perf::stopHeapCounting();
     if (results.empty()) {
         std::cerr << "hikari_spelling_perf: no workload named " << pass->only << "\n";
         return 2;
@@ -163,6 +179,11 @@ int main(int argc, char **argv)
         std::cout << r.name << ": p50/p95/max per run (ms):";
         for (const auto &s : r.runs)
             std::cout << ' ' << s.p50Us / 1000 << '/' << s.p95Us / 1000 << '/' << s.maxUs / 1000;
+        if (r.heapPeakBytes) {
+            std::cout << "  heapPeakBytes " << *r.heapPeakBytes;
+            if (r.heapPeakScope == "cpp-only")
+                std::cout << " (cpp-only)";
+        }
         std::cout << "\n";
     }
     std::cout << "marked words, first pass: " << gridMarks << ", waiting: " << firstMarks << ", cached pass: " << marks

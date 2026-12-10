@@ -1,8 +1,9 @@
 name: perf-heap
 
-# heaptrack heap peaks of the non-GUI C++ perf workloads (Q1040, #1675). Each workload runs alone with a fixed
-# operation count, first on the parent with this change's perf sources, then on the change; a peak over 1.10× the
-# parent's (and at least 64 KiB more) fails the job. Only provisioning receives the Qt secret.
+# Workload heap peaks of the non-GUI perf workloads (Q1040, #1675, #1822). Each workload runs alone under heaptrack
+# with a fixed operation count and a counting allocator reset after setup, first on the parent with this change's perf
+# sources, then on the change; a peak over 1.10× the parent's (and at least 64 KiB more) fails the job. Only
+# provisioning receives the Qt secret.
 on:
   pull_request:
     paths:

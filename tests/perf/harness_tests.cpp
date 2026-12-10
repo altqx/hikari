@@ -1,11 +1,20 @@
 #include "fresh_run.h"
+#include "heap_counter.h"
 #include "perf_harness.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <fstream>
+#include <new>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 using namespace hikari;
 
@@ -42,8 +51,194 @@ TEST(PerfHarness, HeapPassRunsAFixedCountWithoutWarmupOrMinimums)
     ASSERT_EQ(result.runs.size(), 1u);
     EXPECT_EQ(result.runs[0].operations, perf::kHeapPassOperations);
     EXPECT_EQ(result.warmup.count(), 0);
+    int customCalls = 0;
+    const auto custom =
+        perf::run({"custom", 5, 199, perf::kWarmWarmup, [&] { ++customCalls; }, {}, 7}, *pass);
+    EXPECT_EQ(customCalls, 7);
+    ASSERT_EQ(custom.runs.size(), 1u);
+    EXPECT_EQ(custom.runs[0].operations, 7u);
     EXPECT_THROW(perf::run({"short", 5, 199, perf::kWarmWarmup, [&] { ++calls; }}, perf::PassOptions{}),
                  std::invalid_argument);
+}
+
+TEST(PerfHarness, HeapPeakResetsAfterSetup)
+{
+    if (perf::heapCounterMode() == perf::HeapCounterMode::Off)
+        GTEST_SKIP() << "heap counter disabled in this build";
+    constexpr std::size_t kMiB = 1024u * 1024u;
+    volatile unsigned char sink = 0;
+    const auto touch = [&](unsigned char *data, std::size_t size, unsigned char value) {
+        data[0] = value;
+        data[size - 1] = value;
+        sink = static_cast<unsigned char>(sink ^ data[0] ^ data[size - 1]);
+    };
+    struct StopGuard {
+        ~StopGuard() { perf::stopHeapCounting(); }
+    } stopGuard;
+
+    perf::startHeapCounting();
+    std::vector<unsigned char> retained(kMiB);
+    touch(retained.data(), retained.size(), 1);
+    {
+        std::vector<unsigned char> setupSpike(8 * kMiB);
+        touch(setupSpike.data(), setupSpike.size(), 2);
+    }
+    const std::uint64_t peakAfterSetup = perf::heapPeakBytes();
+    const std::uint64_t currentAfterSetup = perf::heapCurrentBytes();
+
+    perf::resetHeapPeak();
+    const std::uint64_t peakAfterReset = perf::heapPeakBytes();
+    const std::uint64_t currentAfterReset = perf::heapCurrentBytes();
+
+    {
+        std::vector<unsigned char> workload(2 * kMiB);
+        touch(workload.data(), workload.size(), 3);
+    }
+    const std::uint64_t peakAfterWorkload = perf::heapPeakBytes();
+    const std::uint64_t currentAfterWorkload = perf::heapCurrentBytes();
+    perf::stopHeapCounting();
+
+    EXPECT_GE(peakAfterSetup, 9 * kMiB);
+    EXPECT_GE(currentAfterSetup, kMiB);
+    EXPECT_LT(currentAfterSetup, 4 * kMiB);
+    EXPECT_EQ(peakAfterReset, currentAfterReset);
+    EXPECT_GE(peakAfterReset, kMiB);
+    EXPECT_LT(peakAfterReset, 4 * kMiB);
+    EXPECT_GE(peakAfterWorkload, 3 * kMiB);
+    EXPECT_LT(peakAfterWorkload, 8 * kMiB);
+    EXPECT_GE(currentAfterWorkload, kMiB);
+    EXPECT_LT(currentAfterWorkload, 4 * kMiB);
+
+    const std::string reportPath = testing::TempDir() + "/perf-heap-report.json";
+    perf::BenchmarkResult withPeak{"with_peak", std::chrono::milliseconds(0), {}, 0, {}, std::uint64_t{84'531'200},
+                                   "cpp-only"};
+    perf::BenchmarkResult withoutPeak{"without_peak", std::chrono::milliseconds(0), {}, 0, {}};
+    ASSERT_TRUE(perf::writeReport(reportPath, perf::HostIdentity{"cpu", 4, "os", "cc"}, false, {withPeak, withoutPeak}));
+    std::ifstream in(reportPath);
+    std::stringstream text;
+    text << in.rdbuf();
+    const auto first = text.str().find("\"heapPeakBytes\"");
+    ASSERT_NE(first, std::string::npos);
+    EXPECT_NE(text.str().find("\"heapPeakBytes\": 84531200"), std::string::npos);
+    EXPECT_NE(text.str().find("\"heapPeakScope\": \"cpp-only\""), std::string::npos);
+    EXPECT_EQ(text.str().find("\"heapPeakBytes\"", first + 1), std::string::npos);
+}
+
+TEST(PerfHarness, AlignedAllocReturnsToBaselineOnFree)
+{
+    const auto mode = perf::heapCounterMode();
+    if (mode == perf::HeapCounterMode::Off)
+        GTEST_SKIP() << "heap counter disabled in this build";
+    constexpr std::size_t kMiB = 1024u * 1024u;
+    volatile unsigned char sink = 0;
+    const auto touch = [&](void *ptr, std::size_t size, unsigned char value) {
+        auto *data = static_cast<unsigned char *>(ptr);
+        data[0] = value;
+        data[size - 1] = value;
+        sink = static_cast<unsigned char>(sink ^ data[0] ^ data[size - 1]);
+    };
+    struct StopGuard {
+        ~StopGuard() { perf::stopHeapCounting(); }
+    } stopGuard;
+
+    perf::startHeapCounting();
+    const std::uint64_t baseline = perf::heapCurrentBytes();
+#if defined(__GLIBC__)
+    if (mode == perf::HeapCounterMode::Process) {
+        void *pm = nullptr;
+        ASSERT_EQ(posix_memalign(&pm, 256, 2 * kMiB), 0);
+        ASSERT_NE(pm, nullptr);
+        touch(pm, 2 * kMiB, 1);
+        const std::uint64_t duringPm = perf::heapCurrentBytes();
+        std::free(pm);
+        const std::uint64_t afterPm = perf::heapCurrentBytes();
+
+        void *aa = std::aligned_alloc(4096, 2 * kMiB);
+        ASSERT_NE(aa, nullptr);
+        touch(aa, 2 * kMiB, 2);
+        const std::uint64_t duringAa = perf::heapCurrentBytes();
+        std::free(aa);
+        const std::uint64_t afterAa = perf::heapCurrentBytes();
+
+        void *ma = memalign(512, 2 * kMiB);
+        ASSERT_NE(ma, nullptr);
+        touch(ma, 2 * kMiB, 3);
+        const std::uint64_t duringMa = perf::heapCurrentBytes();
+        std::free(ma);
+        const std::uint64_t afterMa = perf::heapCurrentBytes();
+        const std::uint64_t peak = perf::heapPeakBytes();
+        perf::stopHeapCounting();
+
+        EXPECT_GE(duringPm, baseline + 2 * kMiB);
+        EXPECT_EQ(afterPm, baseline);
+        EXPECT_GE(duringAa, baseline + 2 * kMiB);
+        EXPECT_EQ(afterAa, baseline);
+        EXPECT_GE(duringMa, baseline + 2 * kMiB);
+        EXPECT_EQ(afterMa, baseline);
+        EXPECT_GE(peak, baseline + 2 * kMiB);
+        return;
+    }
+#endif
+    void *aligned = ::operator new(2 * kMiB, std::align_val_t{256});
+    ASSERT_NE(aligned, nullptr);
+    touch(aligned, 2 * kMiB, 4);
+    const std::uint64_t duringAligned = perf::heapCurrentBytes();
+    ::operator delete(aligned, std::align_val_t{256});
+    const std::uint64_t afterAligned = perf::heapCurrentBytes();
+    const std::uint64_t peak = perf::heapPeakBytes();
+    perf::stopHeapCounting();
+
+    EXPECT_GE(duringAligned, baseline + 2 * kMiB);
+    EXPECT_EQ(afterAligned, baseline);
+    EXPECT_GE(peak, baseline + 2 * kMiB);
+}
+
+TEST(PerfHarness, ReallocTracksGrowAndShrink)
+{
+    if (perf::heapCounterMode() != perf::HeapCounterMode::Process)
+        GTEST_SKIP() << "realloc interposition is active on Linux glibc only";
+    constexpr std::size_t kMiB = 1024u * 1024u;
+    volatile unsigned char sink = 0;
+    const auto touch = [&](void *ptr, std::size_t size, unsigned char value) {
+        auto *data = static_cast<unsigned char *>(ptr);
+        data[0] = value;
+        data[size - 1] = value;
+        sink = static_cast<unsigned char>(sink ^ data[0] ^ data[size - 1]);
+    };
+    struct StopGuard {
+        ~StopGuard() { perf::stopHeapCounting(); }
+    } stopGuard;
+
+    perf::startHeapCounting();
+    const std::uint64_t baseline = perf::heapCurrentBytes();
+    void *raw = std::malloc(kMiB);
+    ASSERT_NE(raw, nullptr);
+    touch(raw, kMiB, 1);
+    const std::uint64_t afterAlloc = perf::heapCurrentBytes();
+
+    void *grown = std::realloc(raw, 5 * kMiB);
+    ASSERT_NE(grown, nullptr);
+    touch(grown, 5 * kMiB, 2);
+    const std::uint64_t afterGrow = perf::heapCurrentBytes();
+    const std::uint64_t peakAfterGrow = perf::heapPeakBytes();
+
+    void *shrunk = std::realloc(grown, kMiB);
+    ASSERT_NE(shrunk, nullptr);
+    touch(shrunk, kMiB, 3);
+    const std::uint64_t afterShrink = perf::heapCurrentBytes();
+    const std::uint64_t peakAfterShrink = perf::heapPeakBytes();
+
+    std::free(shrunk);
+    const std::uint64_t afterFree = perf::heapCurrentBytes();
+    perf::stopHeapCounting();
+
+    EXPECT_GE(afterAlloc, baseline + kMiB);
+    EXPECT_GE(afterGrow, baseline + 5 * kMiB);
+    EXPECT_GE(peakAfterGrow, baseline + 5 * kMiB);
+    EXPECT_GE(afterShrink, baseline + kMiB);
+    EXPECT_LT(afterShrink, baseline + 3 * kMiB);
+    EXPECT_EQ(peakAfterShrink, peakAfterGrow);
+    EXPECT_EQ(afterFree, baseline);
 }
 
 TEST(PerfHarness, OnlyPicksOneWorkloadByName)

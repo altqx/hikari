@@ -1,3 +1,4 @@
+#include "heap_counter.h"
 #include "perf_harness.h"
 
 #include "hikari/application/edit_session.h"
@@ -25,6 +26,22 @@ using namespace hikari;
 namespace {
 
 constexpr std::size_t kCommitsBeforeNewHistory = 50;
+constexpr std::size_t kCommitHeapPassOperations = 200;
+
+template <typename Fn>
+perf::BenchmarkResult runWithHeapPeak(const perf::PassOptions &pass, Fn &&fn)
+{
+    const auto mode = perf::heapCounterMode();
+    const bool record = pass.heapPass && mode != perf::HeapCounterMode::Off;
+    if (record)
+        perf::resetHeapPeak();
+    perf::BenchmarkResult result = fn();
+    if (record) {
+        result.heapPeakBytes = perf::heapPeakBytes();
+        result.heapPeakScope = perf::heapPeakScopeName(mode);
+    }
+    return result;
+}
 
 struct ScriptShape {
     bool tlMode = false;
@@ -95,7 +112,8 @@ public:
             std::abort();
     }
 
-    perf::BenchmarkResult timeCommits(std::string name, std::size_t commitsPerSession, const perf::PassOptions &pass)
+    perf::BenchmarkResult timeCommits(std::string name, std::size_t commitsPerSession, const perf::PassOptions &pass,
+                                      std::size_t heapPassOperations = perf::kHeapPassOperations)
     {
         std::optional<application::EditSession> session;
         std::size_t sinceReset = commitsPerSession;
@@ -109,7 +127,8 @@ public:
                                   session.emplace(m_document);
                                   sinceReset = 0;
                               }
-                          }},
+                          },
+                          heapPassOperations},
                          pass);
     }
 
@@ -162,6 +181,8 @@ int main(int argc, char **argv)
                      " [--font-history-commits N] [--heap-pass] [--only WORKLOAD]\n";
         return 2;
     }
+    if (pass->heapPass)
+        perf::startHeapCounting();
     const auto wants = [&](std::initializer_list<std::string_view> workloads) {
         return std::ranges::any_of(workloads, [&](std::string_view w) { return pass->wants(w); });
     };
@@ -172,38 +193,50 @@ int main(int argc, char **argv)
         script = generateScript(50'000);
 
     if (wants({"core.ass_load.50k_lines"}))
-        results.push_back(perf::run({"core.ass_load.50k_lines", 5, 200, perf::kWarmWarmup,
-                                     [&] {
-                                         const auto r = core::loadAss(*script);
-                                         if (r.document.lines().size() != 50'000)
-                                             std::abort();
-                                     }},
-                                    *pass));
+        results.push_back(runWithHeapPeak(*pass, [&] {
+            return perf::run({"core.ass_load.50k_lines", 5, 200, perf::kWarmWarmup,
+                              [&] {
+                                  const auto r = core::loadAss(*script);
+                                  if (r.document.lines().size() != 50'000)
+                                      std::abort();
+                              }},
+                             *pass);
+        }));
 
     std::optional<core::Document> document;
     std::optional<Commits> commits;
+    const std::size_t scriptSize = script ? script->size() : 0;
     if (wants({"core.edit_session.commit.50k", "core.ass_save.50k_lines", "core.edit_session.history.50k"})) {
         document = core::loadAss(*script).document;
-        commits.emplace(*document);
+        script.reset();
+        if (wants({"core.edit_session.commit.50k", "core.edit_session.history.50k"}))
+            commits.emplace(*document);
     }
     if (wants({"core.edit_session.commit.50k"}))
-        results.push_back(commits->timeCommits("core.edit_session.commit.50k", kCommitsBeforeNewHistory, *pass));
+        results.push_back(runWithHeapPeak(*pass, [&] {
+            return commits->timeCommits("core.edit_session.commit.50k", kCommitsBeforeNewHistory, *pass,
+                                        kCommitHeapPassOperations);
+        }));
 
     if (wants({"core.ass_save.50k_lines"}))
-        results.push_back(perf::run({"core.ass_save.50k_lines", 5, 200, perf::kWarmWarmup,
-                                     [&] {
-                                         if (core::encodeAss(*document).size() != script->size())
-                                             std::abort();
-                                     }},
-                                    *pass));
+        results.push_back(runWithHeapPeak(*pass, [&] {
+            return perf::run({"core.ass_save.50k_lines", 5, 200, perf::kWarmWarmup,
+                              [&] {
+                                  if (core::encodeAss(*document).size() != scriptSize)
+                                      std::abort();
+                              }},
+                             *pass);
+        }));
     if (wants({"core.ass_save.renderer.tlmode.50k_lines"})) {
         const core::Document tlMode = core::loadAss(generateScript(50'000, {.tlMode = true})).document;
-        results.push_back(perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 200, perf::kWarmWarmup,
-                                     [&] {
-                                         if (core::encodeAss(tlMode, {.renderer = true}).empty())
-                                             std::abort();
-                                     }},
-                                    *pass));
+        results.push_back(runWithHeapPeak(*pass, [&] {
+            return perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 200, perf::kWarmWarmup,
+                              [&] {
+                                  if (core::encodeAss(tlMode, {.renderer = true}).empty())
+                                      std::abort();
+                              }},
+                             *pass);
+        }));
     }
 
     if (wants({"core.frame_lookup.ntsc.x1000"})) {
@@ -211,28 +244,36 @@ int main(int argc, char **argv)
             core::FrameTimeline::constantRate(*core::FrameRate::make(24000, 1001), core::DocumentTime(0));
         std::int64_t t = 0;
         // One lookup is near the clock's resolution: time batches of 1,000.
-        results.push_back(perf::run({"core.frame_lookup.ntsc.x1000", 5, 200, perf::kWarmWarmup,
-                                     [&] {
-                                         for (int i = 0; i < 1'000; ++i) {
-                                             t = (t + 41'711) % 3'600'000'000;
-                                             if (!timeline.frameAtOrAfter(core::DocumentTime(t)))
-                                                 std::abort();
-                                         }
-                                     }},
-                                    *pass));
+        results.push_back(runWithHeapPeak(*pass, [&] {
+            return perf::run({"core.frame_lookup.ntsc.x1000", 5, 200, perf::kWarmWarmup,
+                              [&] {
+                                  for (int i = 0; i < 1'000; ++i) {
+                                      t = (t + 41'711) % 3'600'000'000;
+                                      if (!timeline.frameAtOrAfter(core::DocumentTime(t)))
+                                          std::abort();
+                                  }
+                              }},
+                             *pass);
+        }));
     }
 
     if (wants({"core.edit_session.history.50k"}))
-        results.push_back(commits->residentHistory("core.edit_session.history.50k", historyCommits));
+        results.push_back(
+            runWithHeapPeak(*pass, [&] { return commits->residentHistory("core.edit_session.history.50k", historyCommits); }));
     if (wants({"core.edit_session.commit.50k_fonts", "core.edit_session.history.50k_fonts"})) {
         const core::Document withFonts =
             core::loadAss(generateScript(50'000, {.fontBytes = 5 * 1024 * 1024})).document;
         Commits fontCommits(withFonts);
         if (wants({"core.edit_session.commit.50k_fonts"}))
-            results.push_back(fontCommits.timeCommits("core.edit_session.commit.50k_fonts", 10, *pass));
+            results.push_back(runWithHeapPeak(
+                *pass, [&] { return fontCommits.timeCommits("core.edit_session.commit.50k_fonts", 10, *pass); }));
         if (wants({"core.edit_session.history.50k_fonts"}))
-            results.push_back(fontCommits.residentHistory("core.edit_session.history.50k_fonts", fontHistoryCommits));
+            results.push_back(runWithHeapPeak(*pass, [&] {
+                return fontCommits.residentHistory("core.edit_session.history.50k_fonts", fontHistoryCommits);
+            }));
     }
+    if (pass->heapPass)
+        perf::stopHeapCounting();
     if (results.empty()) {
         std::cerr << "hikari_core_perf: no workload named " << pass->only << "\n";
         return 2;
@@ -249,6 +290,11 @@ int main(int argc, char **argv)
         std::cout << "  spread " << r.p95SpreadPercent << "%";
         for (const auto &[key, value] : r.observations)
             std::cout << "  " << key << " " << value;
+        if (r.heapPeakBytes) {
+            std::cout << "  heapPeakBytes " << *r.heapPeakBytes;
+            if (r.heapPeakScope == "cpp-only")
+                std::cout << " (cpp-only)";
+        }
         std::cout << "\n";
     }
     std::cout << (calibrated ? "calibrated host\n" : "uncalibrated host: observations only\n");

@@ -1,0 +1,31 @@
+#   cmake -DNM=<nm> "-DBINARIES=<exe1;exe2>" -P check_heap_counter_exports.cmake
+# Guards against linker flags such as -Wl,--exclude-libs,ALL hiding the heap counter from shared libraries like libstdc++.
+cmake_minimum_required(VERSION 3.28)
+if(NOT NM OR NOT BINARIES)
+    message(FATAL_ERROR "NM and BINARIES are required")
+endif()
+
+set(required malloc calloc realloc reallocarray free malloc_usable_size posix_memalign aligned_alloc memalign)
+set(failures "")
+foreach(binary IN LISTS BINARIES)
+    if(NOT EXISTS "${binary}")
+        string(APPEND failures "\n  ${binary}: binary does not exist")
+        continue()
+    endif()
+    execute_process(COMMAND "${NM}" -D --defined-only "${binary}"
+        OUTPUT_VARIABLE syms ERROR_VARIABLE err RESULT_VARIABLE status)
+    if(NOT status EQUAL 0)
+        string(APPEND failures "\n  ${binary}: nm failed: ${err}")
+        continue()
+    endif()
+    foreach(sym IN LISTS required)
+        if(NOT syms MATCHES "(^|\n)[0-9a-fA-F]+ [TW] ${sym}(@[^\n]*)?(\n|$)")
+            string(APPEND failures "\n  ${binary}: missing exported .dynsym ${sym}")
+        endif()
+    endforeach()
+endforeach()
+
+if(failures)
+    message(FATAL_ERROR "Heap counter allocator symbols are not exported in .dynsym (shared libraries like libstdc++ would bypass the counter):${failures}")
+endif()
+message(STATUS "Every heap-counter binary exports the interposed allocator symbols in .dynsym")
