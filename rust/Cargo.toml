@@ -25,6 +25,8 @@ hikari-helper-framing = { path = "crates/helper-framing" }
 hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
 hikari-keyframes = { path = "crates/keyframes" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
+hikari-motion-data = { path = "crates/motion-data" }
+hikari-motion-data-bridge = { path = "bridges/motion-data" }
 hikari-subtitle = { path = "crates/subtitle" }
 hikari-ass = { path = "crates/ass" }
 

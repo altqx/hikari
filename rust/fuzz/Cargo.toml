@@ -13,6 +13,7 @@ libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../crates/ass" }
 hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-keyframes = { path = "../crates/keyframes" }
+hikari-motion-data = { path = "../crates/motion-data" }
 hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
 
@@ -57,6 +58,13 @@ bench = false
 [[bin]]
 name = "override_tags"
 path = "fuzz_targets/override_tags.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "motion_data"
+path = "fuzz_targets/motion_data.rs"
 test = false
 doc = false
 bench = false

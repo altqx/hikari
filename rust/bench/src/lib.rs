@@ -75,6 +75,34 @@ pub fn aegisub_keyframes(frames: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
+/// An After Effects 6.0 keyframe file of `frames` frames, laid out as Mocha exports a 1080p track.
+pub fn ae_motion_data(frames: usize) -> Vec<u8> {
+    let mut s = String::from(
+        "Adobe After Effects 6.0 Keyframe Data\n\n\tUnits Per Second\t23.976\n\tSource Width\t1920\n\
+         \tSource Height\t1080\n\tSource Pixel Aspect Ratio\t1\n\tComp Pixel Aspect Ratio\t1\n\n\
+         Position\n\tFrame\tX pixels\tY pixels\tZ pixels\n",
+    );
+    for frame in 0..frames {
+        let t = frame as f64;
+        s += &format!(
+            "\t{frame}\t{:.3}\t{:.3}\t0\n",
+            960.0 + t * 0.731,
+            540.0 - t * 0.417
+        );
+    }
+    s += "\nScale\n\tFrame\tX percent\tY percent\tZ percent\n";
+    for frame in 0..frames {
+        let percent = 100.0 + frame as f64 * 0.01;
+        s += &format!("\t{frame}\t{percent:.3}\t{percent:.3}\t0\n");
+    }
+    s += "\nRotation\n\tFrame\tDegrees\n";
+    for frame in 0..frames {
+        s += &format!("\t{frame}\t{:.3}\n", frame as f64 * 0.05 - 2.0);
+    }
+    s += "\nEnd of Keyframe Data\n";
+    s.into_bytes()
+}
+
 /// `frames` helper frames back to back, each with a `payload_len`-byte payload.
 pub fn framed_stream(frames: usize, payload_len: usize) -> Vec<u8> {
     let payload: Vec<u8> = (0..payload_len).map(|i| i as u8).collect();

@@ -13,6 +13,7 @@ hikari-helper-framing = { path = "../crates/helper-framing" }
 gungraun = "=0.20.1"
 hikari-ass = { path = "../crates/ass" }
 hikari-keyframes = { path = "../crates/keyframes" }
+hikari-motion-data = { path = "../crates/motion-data" }
 hikari-override-tags = { path = "../crates/override-tags" }
 hikari-subtitle = { path = "../crates/subtitle" }
 

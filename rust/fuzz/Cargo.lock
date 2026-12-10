@@ -57,6 +57,7 @@ dependencies = [
  "hikari-ass",
  "hikari-helper-framing",
  "hikari-keyframes",
+ "hikari-motion-data",
  "hikari-override-tags",
  "hikari-settings",
  "libfuzzer-sys",
@@ -72,6 +73,10 @@ version = "0.1.0"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "hikari-motion-data"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-override-tags"
