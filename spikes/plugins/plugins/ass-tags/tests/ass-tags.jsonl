@@ -1,0 +1,5 @@
+{"complete": {"text": "{\\fad(5}", "offset": 7, "trigger": "("}, "expect": [{"label": "500,500", "insert": "500,500)", "detail": "500 ms in, 500 ms out", "from": 6, "to": 7}, {"label": "500,0", "insert": "500,0)", "detail": "500 ms in, 0 ms out", "from": 6, "to": 7}]}
+{"complete": {"text": "{\\fnAr}", "offset": 6, "trigger": "n"}, "expect": [{"label": "Arial", "insert": "Arial", "detail": "A Style's font", "from": 4, "to": 6}]}
+{"hover": {"text": "{\\b1\\fad(200,300)\\fnNoto Sans}Hi", "offset": 6}, "expect": {"text": "Fade: 200 ms in, 300 ms out", "from": 4, "to": 17}}
+{"hover": {"text": "{\\kf35}", "offset": 2}, "expect": {"text": "Karaoke: 350 ms", "from": 1, "to": 6}}
+{"hover": {"text": "{\\xyz}", "offset": 2}, "expect": null}

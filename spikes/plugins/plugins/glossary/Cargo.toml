@@ -1,0 +1,19 @@
+[package]
+name = "hikari-plugin-glossary"
+description = "Rust/WASM port of hikarisub.glossary"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hikari-plugin-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+{"run": "check"}
+{"call": "problems.list", "params": {"document": 1}, "expect": {"count": 2}}
+{"event": "document.changed", "data": {"document": 1, "revision": 2}}
+{"call": "problems.list", "params": {"document": 1}, "expect": {"count": 2}}

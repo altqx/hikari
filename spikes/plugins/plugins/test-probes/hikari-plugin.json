@@ -1,0 +1,29 @@
+{
+  "id": "com.example.harness",
+  "name": "Harness & Probes",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "hikari_plugin_test_probes.wasm",
+  "authors": ["Ana"],
+  "contributes": {
+    "commands": [
+      { "id": "greet", "title": "Greet" },
+      { "id": "shout", "title": "Shout" },
+      { "id": "ask", "title": "Ask" },
+      { "id": "pick", "title": "Pick" },
+      { "id": "seen", "title": "Seen" },
+      { "id": "spin", "title": "Spin" },
+      { "id": "oom", "title": "OOM" },
+      { "id": "probe_wasi", "title": "Probe WASI" },
+      { "id": "render_widgets", "title": "Render Widgets" },
+      { "id": "ping", "title": "Ping" },
+      { "id": "api_ping", "title": "API Ping" }
+    ],
+    "formats": [
+      { "id": "cues", "title": "Cue list", "extensions": ["cue"], "export": true }
+    ],
+    "providers": {
+      "completion": { "triggers": ["\\"], "fields": ["text"] }
+    }
+  }
+}

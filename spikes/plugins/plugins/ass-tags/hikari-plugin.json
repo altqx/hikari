@@ -1,0 +1,17 @@
+{
+  "id": "hikarisub.ass-tags",
+  "name": "ASS tags",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "hikari_plugin_ass_tags.wasm",
+  "tier": "restricted",
+  "authors": ["altqx"],
+  "summary": "Completes override tag arguments and explains a tag when you hover over it.",
+  "license": "MIT",
+  "contributes": {
+    "providers": {
+      "completion": {"triggers": ["(", "n"], "fields": ["text", "translation"]},
+      "hover": {"fields": ["text", "translation"]}
+    }
+  }
+}
