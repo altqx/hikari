@@ -299,5 +299,7 @@ mod size_tests {
         assert_eq!(size_of::<StyleRecord>(), 80);
         assert_eq!(size_of::<Record<Box<Line>>>(), 48);
         assert_eq!(size_of::<Section<Box<Line>>>(), 96);
+        assert_eq!(size_of::<Record<Arc<Line>>>(), 48);
+        assert_eq!(size_of::<Section<Arc<Line>>>(), 96);
     }
 }
