@@ -163,7 +163,12 @@ fn dpr_sizing_and_icon_bridge_cache_tint_and_mirror() {
         )
         .expect("cached 1x open-subtitles");
     assert!(Arc::ptr_eq(&img_1x, &img_1x_hit));
-    assert_eq!(bridge.stats().renders, 1);
+    let stats_after_hit = bridge.stats();
+    assert_eq!(stats_after_hit.hits, 1);
+    assert_eq!(stats_after_hit.misses, 1);
+    assert_eq!(stats_after_hit.renders, 1);
+    assert_eq!(stats_after_hit.entries, 1);
+    assert_eq!(stats_after_hit.bytes, 16 * 16 * 4);
 
     let img_2x = bridge
         .render_image(
@@ -191,6 +196,73 @@ fn dpr_sizing_and_icon_bridge_cache_tint_and_mirror() {
         )
         .expect("light 1x open-subtitles");
     assert_ne!(img_1x.as_bytes(0), img_light.as_bytes(0));
+
+    let small = IconBridge::new(16 * 16 * 4 * 2);
+    let a = small
+        .render_image(
+            "save",
+            16.0,
+            16.0,
+            1.0,
+            dark.roles.text(),
+            dark.roles.accent(),
+            false,
+        )
+        .expect("a");
+    let _b = small
+        .render_image(
+            "undo",
+            16.0,
+            16.0,
+            1.0,
+            dark.roles.text(),
+            dark.roles.accent(),
+            false,
+        )
+        .expect("b");
+    let a_hit = small
+        .render_image(
+            "save",
+            16.0,
+            16.0,
+            1.0,
+            dark.roles.text(),
+            dark.roles.accent(),
+            false,
+        )
+        .expect("a promoted to MRU");
+    assert!(Arc::ptr_eq(&a, &a_hit));
+    let _c = small
+        .render_image(
+            "redo",
+            16.0,
+            16.0,
+            1.0,
+            dark.roles.text(),
+            dark.roles.accent(),
+            false,
+        )
+        .expect("c evicts b");
+    let small_stats = small.stats();
+    assert_eq!(small_stats.hits, 1);
+    assert_eq!(small_stats.misses, 3);
+    assert_eq!(small_stats.renders, 3);
+    assert_eq!(small_stats.evictions, 1);
+    assert_eq!(small_stats.entries, 2);
+    assert_eq!(small_stats.bytes, 16 * 16 * 4 * 2);
+    let a_still_cached = small
+        .render_image(
+            "save",
+            16.0,
+            16.0,
+            1.0,
+            dark.roles.text(),
+            dark.roles.accent(),
+            false,
+        )
+        .expect("a survived eviction of b");
+    assert!(Arc::ptr_eq(&a, &a_still_cached));
+    assert_eq!(small.stats().hits, 2);
 }
 
 #[test]

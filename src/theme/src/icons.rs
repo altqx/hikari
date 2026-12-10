@@ -1,10 +1,11 @@
-use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::borrow::{Borrow, Cow};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use gpui::{App, Global, Img, Pixels, RenderImage, Styled, Window, img, swap_rgba_pa_to_bgra};
-use hikari_icon_cache::{CacheStats, DEFAULT_MAX_BYTES, IconCache, KeyParams, MAX_ICON_SIDE};
+use hikari_icon_cache::{CacheStats, DEFAULT_MAX_BYTES, KeyParams, MAX_ICON_SIDE, rasterize_svg};
 use image::{Frame, ImageBuffer, Rgba};
 use smallvec::SmallVec;
 
@@ -97,33 +98,188 @@ impl PluginIconState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct RenderKey {
+trait RenderKeyRef {
+    fn generation(&self) -> u64;
+    fn role(&self) -> &str;
+    fn params(&self) -> KeyParams;
+}
+
+impl PartialEq for dyn RenderKeyRef + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.generation() == other.generation()
+            && self.params() == other.params()
+            && self.role() == other.role()
+    }
+}
+
+impl Eq for dyn RenderKeyRef + '_ {}
+
+impl Hash for dyn RenderKeyRef + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.generation().hash(state);
+        self.role().hash(state);
+        self.params().hash(state);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OwnedRenderKey {
     generation: u64,
-    role: String,
+    role: Box<str>,
     params: KeyParams,
 }
 
-#[derive(Default)]
-struct RenderImageCache {
-    entries: HashMap<RenderKey, (Arc<RenderImage>, usize)>,
-    order: VecDeque<RenderKey>,
-    bytes: usize,
+impl RenderKeyRef for OwnedRenderKey {
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn role(&self) -> &str {
+        &self.role
+    }
+
+    fn params(&self) -> KeyParams {
+        self.params
+    }
 }
 
-impl RenderImageCache {
-    fn get(&mut self, key: &RenderKey) -> Option<Arc<RenderImage>> {
-        let image = self.entries.get(key).map(|(img, _)| Arc::clone(img))?;
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
+impl Hash for OwnedRenderKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.generation.hash(state);
+        self.role.as_ref().hash(state);
+        self.params.hash(state);
+    }
+}
+
+impl<'a> Borrow<dyn RenderKeyRef + 'a> for OwnedRenderKey {
+    fn borrow(&self) -> &(dyn RenderKeyRef + 'a) {
+        self
+    }
+}
+
+struct BorrowedRenderKey<'a> {
+    generation: u64,
+    role: &'a str,
+    params: KeyParams,
+}
+
+impl RenderKeyRef for BorrowedRenderKey<'_> {
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn role(&self) -> &str {
+        self.role
+    }
+
+    fn params(&self) -> KeyParams {
+        self.params
+    }
+}
+
+struct Entry {
+    key: OwnedRenderKey,
+    image: Arc<RenderImage>,
+    byte_len: usize,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
+#[derive(Default)]
+struct RenderLru {
+    map: HashMap<OwnedRenderKey, usize>,
+    slots: Vec<Option<Entry>>,
+    free: Vec<usize>,
+    head: Option<usize>,
+    tail: Option<usize>,
+    bytes: usize,
+    hits: u64,
+    misses: u64,
+    renders: u64,
+    evictions: u64,
+}
+
+impl RenderLru {
+    fn detach(&mut self, idx: usize) {
+        let (prev, next) = {
+            let e = self.slots[idx].as_ref().expect("live slot");
+            (e.prev, e.next)
+        };
+        match prev {
+            Some(p) => self.slots[p].as_mut().expect("prev slot").next = next,
+            None => self.head = next,
         }
-        self.order.push_back(key.clone());
-        Some(image)
+        match next {
+            Some(n) => self.slots[n].as_mut().expect("next slot").prev = prev,
+            None => self.tail = prev,
+        }
+        let e = self.slots[idx].as_mut().expect("live slot");
+        e.prev = None;
+        e.next = None;
+    }
+
+    fn push_front(&mut self, idx: usize) {
+        let old_head = self.head;
+        {
+            let e = self.slots[idx].as_mut().expect("live slot");
+            e.prev = None;
+            e.next = old_head;
+        }
+        if let Some(h) = old_head {
+            self.slots[h].as_mut().expect("head slot").prev = Some(idx);
+        } else {
+            self.tail = Some(idx);
+        }
+        self.head = Some(idx);
+    }
+
+    fn touch(&mut self, idx: usize) {
+        if self.head == Some(idx) {
+            return;
+        }
+        self.detach(idx);
+        self.push_front(idx);
+    }
+
+    fn evict_tail(&mut self) -> bool {
+        let Some(idx) = self.tail else {
+            return false;
+        };
+        self.detach(idx);
+        let entry = self.slots[idx].take().expect("tail slot");
+        self.map.remove(&entry.key);
+        self.bytes -= entry.byte_len;
+        self.free.push(idx);
+        self.evictions += 1;
+        true
+    }
+
+    fn lookup(
+        &mut self,
+        generation: u64,
+        role: &str,
+        params: KeyParams,
+    ) -> Option<Arc<RenderImage>> {
+        let lookup = BorrowedRenderKey {
+            generation,
+            role,
+            params,
+        };
+        let key_ref: &dyn RenderKeyRef = &lookup;
+        if let Some(&idx) = self.map.get(key_ref) {
+            self.touch(idx);
+            self.hits += 1;
+            return Some(Arc::clone(
+                &self.slots[idx].as_ref().expect("live slot").image,
+            ));
+        }
+        self.misses += 1;
+        None
     }
 
     fn insert(
         &mut self,
-        key: RenderKey,
+        key: OwnedRenderKey,
         image: Arc<RenderImage>,
         byte_len: usize,
         max_bytes: usize,
@@ -131,36 +287,53 @@ impl RenderImageCache {
         if byte_len > max_bytes {
             return;
         }
-        if let Some((_, old_len)) = self.entries.insert(key.clone(), (image, byte_len)) {
-            self.bytes = self.bytes.saturating_sub(old_len);
-            if let Some(pos) = self.order.iter().position(|k| k == &key) {
-                self.order.remove(pos);
-            }
-        }
-        self.bytes += byte_len;
-        self.order.push_back(key);
-        while self.bytes > max_bytes {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
+        if let Some(&idx) = self.map.get(&key) {
+            let entry = self.slots[idx].as_mut().expect("live slot");
+            let old_len = entry.byte_len;
+            entry.image = image;
+            entry.byte_len = byte_len;
+            self.bytes = self.bytes - old_len + byte_len;
+            self.touch(idx);
+        } else {
+            let entry = Entry {
+                key: key.clone(),
+                image,
+                byte_len,
+                prev: None,
+                next: None,
             };
-            if let Some((_, evicted_len)) = self.entries.remove(&oldest) {
-                self.bytes = self.bytes.saturating_sub(evicted_len);
+            let idx = if let Some(slot) = self.free.pop() {
+                self.slots[slot] = Some(entry);
+                slot
+            } else {
+                self.slots.push(Some(entry));
+                self.slots.len() - 1
+            };
+            self.map.insert(key, idx);
+            self.bytes += byte_len;
+            self.push_front(idx);
+        }
+        while self.bytes > max_bytes {
+            if !self.evict_tail() {
+                break;
             }
         }
     }
 
     fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
+        self.map.clear();
+        self.slots.clear();
+        self.free.clear();
+        self.head = None;
+        self.tail = None;
         self.bytes = 0;
     }
 }
 
-/// DPR-aware tinted icon bridge over [`hikari_icon_cache::IconCache`] producing GPUI
-/// [`RenderImage`] handles.
+/// DPR-aware tinted icon bridge rasterizing via `hikari-icon-cache` into a single bounded LRU
+/// cache of GPUI [`RenderImage`] handles.
 pub struct IconBridge {
-    cache: IconCache,
-    render_images: Mutex<RenderImageCache>,
+    cache: Mutex<RenderLru>,
     plugins: RwLock<PluginIconState>,
     generation: AtomicU64,
     max_bytes: usize,
@@ -171,8 +344,7 @@ impl Global for IconBridge {}
 impl IconBridge {
     pub fn new(max_bytes: usize) -> Self {
         Self {
-            cache: IconCache::new(max_bytes),
-            render_images: Mutex::new(RenderImageCache::default()),
+            cache: Mutex::new(RenderLru::default()),
             plugins: RwLock::new(PluginIconState::default()),
             generation: AtomicU64::new(0),
             max_bytes,
@@ -201,15 +373,19 @@ impl IconBridge {
     }
 
     pub fn clear_cache(&self) {
-        self.cache.clear();
-        self.render_images
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     pub fn stats(&self) -> CacheStats {
-        self.cache.stats()
+        let state = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        CacheStats {
+            hits: state.hits,
+            misses: state.misses,
+            renders: state.renders,
+            evictions: state.evictions,
+            entries: state.map.len(),
+            bytes: state.bytes,
+        }
     }
 
     pub fn install_plugin_theme(&self, theme: PluginIconTheme) {
@@ -291,8 +467,8 @@ impl IconBridge {
         bundled_icon_svg(role).map(Cow::Borrowed)
     }
 
-    /// Returns a DPR-scaled, tinted GPUI [`RenderImage`] for `role`, backed by
-    /// [`hikari_icon_cache::IconCache`] and an LRU [`RenderImage`] handle cache.
+    /// Returns a DPR-scaled, tinted GPUI [`RenderImage`] for `role` from a single bounded LRU
+    /// cache. Cache hits perform zero heap allocations and O(1) LRU promotion.
     #[allow(clippy::too_many_arguments)]
     pub fn render_image(
         &self,
@@ -314,32 +490,29 @@ impl IconBridge {
         };
         let byte_len = params.expected_len()?;
         let generation = self.generation();
-        let render_key = RenderKey {
-            generation,
-            role: role.to_string(),
-            params,
-        };
 
         if let Some(cached) = self
-            .render_images
+            .cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&render_key)
+            .lookup(generation, role, params)
         {
             return Some(cached);
         }
 
-        let mut rgba = vec![0u8; byte_len];
-        if !self.cache.lookup_into(role, params, &mut rgba) {
-            let svg = self.resolve_svg(role)?;
-            if !self
-                .cache
-                .render_and_insert_into(role, params, &svg, &mut rgba)
-            {
-                return None;
-            }
+        let svg = self.resolve_svg(role)?;
+        let mut rgba = rasterize_svg(
+            &svg,
+            params.colour,
+            params.accent,
+            params.width,
+            params.height,
+            params.mirrored,
+        )
+        .ok()?;
+        if rgba.len() != byte_len {
+            return None;
         }
-
         for pixel in rgba.as_chunks_mut::<4>().0 {
             swap_rgba_pa_to_bgra(pixel);
         }
@@ -347,11 +520,15 @@ impl IconBridge {
             ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(u32::from(width), u32::from(height), rgba)?;
         let image = Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buffer), 1)));
 
+        let mut state = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        state.renders += 1;
         if self.generation() == generation {
-            self.render_images
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(render_key, Arc::clone(&image), byte_len, self.max_bytes);
+            let key = OwnedRenderKey {
+                generation,
+                role: role.into(),
+                params,
+            };
+            state.insert(key, Arc::clone(&image), byte_len, self.max_bytes);
         }
         Some(image)
     }
