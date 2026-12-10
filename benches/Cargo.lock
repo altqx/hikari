@@ -302,6 +302,7 @@ version = "0.0.0"
 dependencies = [
  "gungraun",
  "hikari-ass",
+ "hikari-document",
  "hikari-helper-framing",
  "hikari-i18n",
  "hikari-icon-cache",
@@ -309,6 +310,15 @@ dependencies = [
  "hikari-motion-data",
  "hikari-override-tags",
  "hikari-subtitle",
+]
+
+[[package]]
+name = "hikari-document"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-subtitle",
+ "hikari-task-pool",
 ]
 
 [[package]]
@@ -354,6 +364,10 @@ dependencies = [
 
 [[package]]
 name = "hikari-subtitle"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-task-pool"
 version = "0.1.0"
 
 [[package]]

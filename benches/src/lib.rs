@@ -70,6 +70,24 @@ pub fn mixed_ass_with_fonts(lines: usize, font_bytes: usize) -> Vec<u8> {
     out
 }
 
+/// TLMode ASS script matching `tests/perf/core_perf.cpp`'s `generateScript(lines, {.tlMode = true})`.
+pub fn tlmode_ass(lines: usize) -> Vec<u8> {
+    let mut s = String::from(
+        "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: TLMode Original\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..lines {
+        let start = i as u64 * 1_000;
+        let ts_start = timestamp(start);
+        let ts_end = timestamp(start + 900);
+        s += &format!(
+            "Comment: 0,{ts_start},{ts_end},TLMode Original,,0,0,0,,Original {i}\n\
+             Dialogue: 0,{ts_start},{ts_end},Default,,0,0,0,,{{\\i1}}Line {i}{{\\i0}} with some text\n"
+        );
+    }
+    s.into_bytes()
+}
+
 fn timestamp(ms: u64) -> String {
     format!(
         "{}:{:02}:{:02}.{:02}",

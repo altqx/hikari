@@ -4,8 +4,9 @@ use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
     ae_motion_data, aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass,
-    mixed_ass_with_fonts, tagged_lines,
+    mixed_ass_with_fonts, tagged_lines, tlmode_ass,
 };
+use hikari_document::{DocumentSession, LineId};
 use hikari_helper_framing::{Decoder, LineFramer};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
@@ -13,6 +14,34 @@ use hikari_motion_data::Track;
 
 fn loaded_mixed(lines: usize) -> Loaded {
     load_ass(&mixed_ass(lines))
+}
+
+fn loaded_tlmode(lines: usize) -> Loaded {
+    load_ass(&tlmode_ass(lines))
+}
+
+fn session_with_ids(bytes: Vec<u8>) -> (DocumentSession, Vec<LineId>) {
+    let session = DocumentSession::from_loaded(load_ass(&bytes));
+    let ids = session.document().lines().map(|l| l.id).collect();
+    (session, ids)
+}
+
+fn session_mixed(lines: usize) -> (DocumentSession, Vec<LineId>) {
+    session_with_ids(mixed_ass(lines))
+}
+
+fn session_mixed_fonts(lines: usize, font_bytes: usize) -> (DocumentSession, Vec<LineId>) {
+    session_with_ids(mixed_ass_with_fonts(lines, font_bytes))
+}
+
+fn session_with_history(lines: usize, commits: usize) -> DocumentSession {
+    let (mut session, ids) = session_mixed(lines);
+    for i in 0..commits {
+        let id = ids[i * 7_919 % ids.len()];
+        assert!(session.edit_draft_text(id, format!("Edit {i}").into_bytes()));
+        assert!(session.commit_draft());
+    }
+    session
 }
 
 #[library_benchmark]
@@ -43,6 +72,47 @@ fn ass_encode_renderer(loaded: Loaded) -> (Vec<u8>, Loaded) {
         },
     ));
     (out, loaded)
+}
+
+#[library_benchmark]
+#[bench::tlmode_50k_lines(args = (50_000), setup = loaded_tlmode)]
+fn ass_encode_renderer_tlmode(loaded: Loaded) -> (Vec<u8>, Loaded) {
+    let out = black_box(encode_ass(
+        black_box(&loaded.document),
+        SaveOptions {
+            renderer: true,
+            hide_original_on_video: false,
+        },
+    ));
+    (out, loaded)
+}
+
+#[library_benchmark]
+#[bench::mixed_50k_lines(args = (50_000), setup = session_mixed)]
+#[bench::mixed_50k_fonts(args = (50_000, 5 * 1024 * 1024), setup = session_mixed_fonts)]
+fn edit_session_commit(input: (DocumentSession, Vec<LineId>)) -> (u64, DocumentSession) {
+    let (mut session, ids) = input;
+    for i in 0..20usize {
+        let id = ids[i * 7_919 % ids.len()];
+        let _ = session.edit_draft_text(black_box(id), format!("Edit {i}").into_bytes());
+        let _ = session.commit_draft();
+    }
+    let rev = black_box(session.revision());
+    (rev, session)
+}
+
+#[library_benchmark]
+#[bench::step_50k(args = (50_000, 500), setup = session_with_history)]
+fn edit_session_undo_redo(mut session: DocumentSession) -> (u64, DocumentSession) {
+    for i in 0..200usize {
+        if i & 1 == 0 {
+            let _ = session.undo();
+        } else {
+            let _ = session.redo();
+        }
+    }
+    let rev = black_box(session.revision());
+    (rev, session)
 }
 
 #[library_benchmark]
@@ -261,7 +331,16 @@ fn i18n_load_locale(mut i18n: I18n) -> (bool, I18n) {
 
 library_benchmark_group!(
     name = ass,
-    benchmarks = [ass_load, ass_encode, ass_encode_renderer]
+    benchmarks = [
+        ass_load,
+        ass_encode,
+        ass_encode_renderer,
+        ass_encode_renderer_tlmode
+    ]
+);
+library_benchmark_group!(
+    name = document_session,
+    benchmarks = [edit_session_commit, edit_session_undo_redo]
 );
 library_benchmark_group!(name = keyframes, benchmarks = keyframes_parse);
 library_benchmark_group!(
@@ -299,6 +378,7 @@ library_benchmark_group!(
 main!(
     library_benchmark_groups = [
         ass,
+        document_session,
         keyframes,
         helper_framing,
         override_tags,

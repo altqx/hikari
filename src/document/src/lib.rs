@@ -35,6 +35,6 @@ pub use store::{ACTIVE_LINE_KEY, DocumentStore, LAYOUT_KEY, SaveCompletion, Save
 
 pub use hikari_ass::{Loaded, SaveOptions};
 pub use hikari_subtitle::{
-    Document, DocumentParts, DocumentTime, History, Line, LineId, LinesTouched, StepSelection,
-    SubtitleFormat,
+    Document, DocumentParts, DocumentTime, History, Line, LineId, LinesTouched, SharedLine,
+    StepSelection, SubtitleFormat,
 };
