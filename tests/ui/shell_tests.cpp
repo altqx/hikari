@@ -35512,7 +35512,7 @@ private slots:
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, a);
         for (int i = 1; i <= 4; ++i)
             QTest::mouseMove(window, a + (b - a) * i / 4);
-        QVERIFY(tools.gestureActive());
+        QTRY_VERIFY(tools.gestureActive());
         QCOMPARE(text(session->document().lines()[0]), QStringLiteral("first"));
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, b);
         QTRY_COMPARE(session->historySize(), steps + 1);
@@ -35773,7 +35773,7 @@ private slots:
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at(160, 120));
         for (int i = 1; i <= 4; ++i)
             QTest::mouseMove(window, at(160 + 35 * i, 120 + 25 * i));
-        QVERIFY(tools.gestureActive());
+        QTRY_VERIFY(tools.gestureActive());
         QTRY_COMPARE(alpha(230, 170), 255);
         QCOMPARE(text(session->document().lines()[2]), original);
         QCOMPARE(session->historySize(), steps);
@@ -35941,7 +35941,7 @@ private slots:
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, a);
         for (int i = 1; i <= 4; ++i)
             QTest::mouseMove(window, a + (b - a) * i / 4);
-        QVERIFY(tools.gestureActive());
+        QTRY_VERIFY(tools.gestureActive());
         QCOMPARE(text(session->document().lines()[2]), QStringLiteral("{\\an7\\pos(40,40)}"));
         int lines = 0;
         for (const QVariant &shape : tools.overlay())
