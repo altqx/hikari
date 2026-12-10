@@ -23,23 +23,25 @@ fn ass_load(bytes: Vec<u8>) -> Loaded {
 
 #[library_benchmark]
 #[bench::mixed_50k_lines(args = (50_000), setup = loaded_mixed)]
-fn ass_encode(loaded: Loaded) -> Vec<u8> {
-    black_box(encode_ass(
+fn ass_encode(loaded: Loaded) -> (Vec<u8>, Loaded) {
+    let out = black_box(encode_ass(
         black_box(&loaded.document),
         SaveOptions::default(),
-    ))
+    ));
+    (out, loaded)
 }
 
 #[library_benchmark]
 #[bench::mixed_50k_lines_renderer(args = (50_000), setup = loaded_mixed)]
-fn ass_encode_renderer(loaded: Loaded) -> Vec<u8> {
-    black_box(encode_ass(
+fn ass_encode_renderer(loaded: Loaded) -> (Vec<u8>, Loaded) {
+    let out = black_box(encode_ass(
         black_box(&loaded.document),
         SaveOptions {
             renderer: true,
             hide_original_on_video: false,
         },
-    ))
+    ));
+    (out, loaded)
 }
 
 #[library_benchmark]
