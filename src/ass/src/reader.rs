@@ -22,7 +22,7 @@ const CANCEL_STRIDE: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    pub document: DocumentParts<Box<Line>>,
+    pub document: DocumentParts<Arc<Line>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -85,7 +85,7 @@ fn int_field(lexeme: &[u8]) -> IntField {
 struct Loader {
     source: Arc<[u8]>,
     encoding: TextEncoding,
-    sections: Vec<Section<Box<Line>>>,
+    sections: Vec<Section<Arc<Line>>>,
     extradata: Vec<hikari_subtitle::ExtradataEntry>,
     next_line_id: u64,
     diagnostics: Vec<Diagnostic>,
@@ -195,7 +195,7 @@ impl Loader {
         }
     }
 
-    fn current(&mut self) -> &mut Section<Box<Line>> {
+    fn current(&mut self) -> &mut Section<Arc<Line>> {
         if self.sections.is_empty() {
             self.sections.push(Section::default());
         }
@@ -216,8 +216,9 @@ impl Loader {
             .flat_map(|s| s.records.iter_mut())
             .filter_map(|record| match record {
                 Record::Line(line) if !line.extradata_ids.is_empty() => {
+                    let line = Arc::make_mut(line);
                     line.extra = resolve_extradata(table, &line.extradata_ids);
-                    Some(line.as_mut())
+                    Some(line)
                 }
                 _ => None,
             });
@@ -397,7 +398,7 @@ impl Loader {
             return;
         }
         line.id = self.new_line_id();
-        self.current().records.push(Record::Line(Box::new(line)));
+        self.current().records.push(Record::Line(Arc::new(line)));
     }
 
     fn parse_event(&mut self, view: &[u8], span: SourceSpan) -> Line {
@@ -511,12 +512,12 @@ impl Loader {
         merged.unconfirmed = split_all(original_view, b',')
             .get(8)
             .is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
-        self.current().records.push(Record::Line(Box::new(merged)));
+        self.current().records.push(Record::Line(Arc::new(merged)));
         true
     }
 }
 
-fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<Box<Line>> {
+fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<Arc<Line>> {
     Record::Property(Box::new(PropertyRecord {
         key: trim(&view[..separator]).to_vec(),
         value: trim(&view[separator + 1..]).to_vec(),

@@ -6,6 +6,7 @@ members = [
     "src/ass",
     "src/audio-library",
     "src/base64",
+    "src/document",
     "src/ffms2",
     "src/helper-endpoint",
     "src/helper-framing",
@@ -45,6 +46,7 @@ resvg = { version = "=0.51.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 unic-langid = "=0.9.6"
+hikari-ass = { path = "src/ass" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
 hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-messages = { path = "src/helper-messages" }

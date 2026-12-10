@@ -74,6 +74,16 @@ impl LinePayload for Box<Line> {
     }
 }
 
+impl LinePayload for Arc<Line> {
+    fn inserted_as(&self, id: LineId, offset: usize) -> Self {
+        Arc::new(Line::inserted_as(self, id, offset))
+    }
+
+    fn heap_bytes(&self) -> usize {
+        Line::heap_bytes(self)
+    }
+}
+
 /// The Lines a run of mutations added, removed or changed, and whether any Line moved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Touched {

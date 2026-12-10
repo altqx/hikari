@@ -1,0 +1,15 @@
+[package]
+name = "hikari-document"
+description = "Document session: edit history, drafts, transactions, atomic I/O, background load, autosave and shared session state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-ass.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true
