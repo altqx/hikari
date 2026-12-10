@@ -141,7 +141,7 @@ impl Loader {
                 source: self.source,
                 encoding: self.encoding,
                 format: SubtitleFormat::Ass,
-                sections: self.sections,
+                sections: self.sections.into(),
                 extradata: self.extradata,
                 next_line_id: self.next_line_id,
                 frame_rate: None,
