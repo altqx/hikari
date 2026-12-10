@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, DeviceId, HostId, SampleFormat, Stream, StreamConfig};
+#[cfg(target_os = "linux")]
+use cpal::{DeviceId, HostId};
+use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 

@@ -1,0 +1,72 @@
+name: Audio spike (Windows MSVC)
+
+on:
+  pull_request:
+    paths:
+      - spikes/audio/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-audio-win-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 (MSVC, spikes/audio)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+
+      - name: Cargo registry cache (keyed by spikes/audio/Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-spike-audio-${{ runner.os }}-${{ hashFiles('spikes/audio/Cargo.lock') }}
+          restore-keys: |
+            cargo-spike-audio-${{ runner.os }}-
+
+      - name: Rust toolchain and fetch
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\cargo" fetch --locked --manifest-path spikes/audio/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release (MSVC)
+        working-directory: spikes/audio
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          cargo build --release --locked --offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sw.Stop()
+          Write-Host ("MSVC_RELEASE_BUILD_SECS={0:N1}" -f $sw.Elapsed.TotalSeconds)
+
+      - name: Unit tests (MSVC)
+        working-directory: spikes/audio
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --release --locked --offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
