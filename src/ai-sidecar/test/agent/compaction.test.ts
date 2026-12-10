@@ -219,4 +219,47 @@ describe("compaction", () => {
         expect(kept(h.history())).toBe(before);
         expect(JSON.stringify(h.model.summaries[0]!.request.messages)).toContain("User: b");
     });
+
+    test("caches tool definitions across multi-step turns", async () => {
+        const model = new ScriptedModel([
+            { calls: [["lines_find", { query: "a" }]] },
+            { calls: [["lines_find", { query: "b" }]] },
+            { calls: [["lines_find", { query: "c" }]] },
+            { calls: [["lines_find", { query: "d" }]] },
+            { text: "done" },
+        ]);
+        const reads = new BigReads();
+        let listCalls = 0;
+        const tools = new ToolSet(reads);
+        const origList = tools.list.bind(tools);
+        tools.list = (all?: boolean) => {
+            ++listCalls;
+            return origList(all);
+        };
+        const sessions = new AgentSessions(() => tools, model.complete, () => {});
+        sessions.open({ sessionId: "cache", model: { providerId: "p", model: "m" }, system: "Be brief.", autoCompact: true });
+        await sessions.prompt({ sessionId: "cache", prompt: [{ type: "text", text: "go" }], contextTokens: 1_000_000 });
+        expect(listCalls).toBeLessThanOrEqual(2);
+    });
+
+    test("compacting a 70k-message history does not overflow the call stack", async () => {
+        const history: Message[] = [
+            { author: "user", parts: [{ type: "text", text: "start" }] },
+            { author: "assistant", parts: [{ type: "toolCall", id: "c1", name: "lines_find", argumentsJson: "{}" }] },
+            { author: "user", parts: [{ type: "toolResult", callId: "c1", content: "r".repeat(200_000) }] },
+        ];
+        for (let i = 0; i < 70_000; ++i)
+            history.push({ author: "assistant", parts: [{ type: "text", text: "a" }] });
+        history.push({ author: "user", parts: [{ type: "text", text: "recent" }] });
+
+        const model = new ScriptedModel([{ text: "ok" }]);
+        const updates: SessionUpdate[] = [];
+        const sessions = new AgentSessions(() => new ToolSet(new BigReads()), model.complete,
+            (_method, params: SessionUpdateParams) => updates.push(params.update));
+        sessions.open({ sessionId: "huge", model: { providerId: "p", model: "m" }, system: "Be brief.", history, autoCompact: true });
+        await sessions.prompt({ sessionId: "huge", prompt: [{ type: "text", text: "go" }], contextTokens: 75_000 });
+        expect(updates.some((u) => u.sessionUpdate === "compacted" && u.stage === 1)).toBe(true);
+        const after = (sessions.get("huge") as unknown as { history: Message[] }).history;
+        expect(after.length).toBe(history.length + 2);
+    });
 });

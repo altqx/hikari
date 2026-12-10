@@ -97,3 +97,28 @@ test("a 204 has no body", async () => {
     expect(response.status).toBe(204);
     expect(response.body).toBeNull();
 });
+
+test("relayFetch passes a Uint8Array body without copying its backing buffer", async () => {
+    let sentBody: Uint8Array | undefined;
+    const fetchFn = relayFetch({
+        send: async (req) => {
+            sentBody = req.body;
+            return {
+                status: 200,
+                headers: [["content-type", "text/plain"]],
+                body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("ok")); c.close(); } }),
+            };
+        },
+    }, { kind: "provider", id: "p" });
+    const payload = new Uint8Array(64 * 1024).fill(0x61);
+    const res = await fetchFn("https://api.example.com/v1/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: payload,
+    });
+    expect(await res.text()).toBe("ok");
+    expect(sentBody).toBeDefined();
+    expect(sentBody!.buffer).toBe(payload.buffer);
+    expect(sentBody!.byteOffset).toBe(payload.byteOffset);
+    expect(sentBody!.byteLength).toBe(payload.byteLength);
+});
