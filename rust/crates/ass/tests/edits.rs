@@ -429,3 +429,231 @@ fn moves_are_counted_as_the_cpp_diff_counts_them() {
     assert_eq!(current.touched, lines_touched(before, &current.document));
     assert_eq!(current.touched.lines, 2);
 }
+
+fn assert_only_line_matches_remove(doc: &Document, id: LineId) {
+    let fast = doc.only_line(id);
+    let mut legacy = doc.clone();
+    legacy.remove_lines_if(|line| line.id != id);
+    for options in [
+        SaveOptions {
+            hide_original_on_video: false,
+            renderer: false,
+        },
+        SaveOptions {
+            hide_original_on_video: false,
+            renderer: true,
+        },
+        SaveOptions {
+            hide_original_on_video: true,
+            renderer: false,
+        },
+        SaveOptions {
+            hide_original_on_video: true,
+            renderer: true,
+        },
+    ] {
+        assert_eq!(
+            encode_ass(fast.parts(), options),
+            encode_ass(legacy.parts(), options)
+        );
+    }
+}
+
+#[test]
+fn only_line_shares_line_free_sections_and_tracks_header_edits() {
+    let script = "[Script Info]\nScriptType: v4.00+\n\n\
+                  [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+                  Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+                  [Events]\n\
+                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line 0\n\
+                  Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Line 1\n";
+    let mut doc = Document::new(load_ass(script.as_bytes()).document);
+    let target = doc.lines().nth(1).expect("target line").id;
+    let first = doc.only_line(target);
+    assert_eq!(first.parts().sections.len(), 3);
+    assert!(Arc::ptr_eq(
+        &(*first.parts().sections)[0],
+        &(*doc.parts().sections)[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &(*first.parts().sections)[1],
+        &(*doc.parts().sections)[1]
+    ));
+    assert!(!Arc::ptr_eq(
+        &(*first.parts().sections)[2],
+        &(*doc.parts().sections)[2]
+    ));
+
+    assert!(doc.set_script_info(b"ScriptType", b"v4.00+".to_vec()));
+    let after_noop = doc.only_line(target);
+    assert!(Arc::ptr_eq(
+        &(*after_noop.parts().sections)[0],
+        &(*first.parts().sections)[0]
+    ));
+
+    assert!(doc.set_script_info(b"ScriptType", b"v4.00++".to_vec()));
+    let after_edit = doc.only_line(target);
+    assert!(!Arc::ptr_eq(
+        &(*after_edit.parts().sections)[0],
+        &(*first.parts().sections)[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &(*after_edit.parts().sections)[0],
+        &(*doc.parts().sections)[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &(*after_edit.parts().sections)[1],
+        &(*doc.parts().sections)[1]
+    ));
+    assert_eq!(
+        after_edit.script_info(b"ScriptType"),
+        Some(b"v4.00++".as_slice())
+    );
+}
+
+#[test]
+fn only_line_matches_clone_and_remove_across_sections_and_options() {
+    let rich = concat!(
+        "\u{FEFF}[Script Info]\r\n",
+        "; leading comment\r\n",
+        "ScriptType: v4.00+\r\n",
+        "PlayResX: 1920\r\n",
+        "PlayResY: 1080\r\n",
+        "TLMode: Yes\r\n",
+        "TLMode Style: TLMode Original\r\n",
+        "\r\n",
+        "[Aegisub Project Garbage]\r\n",
+        "Last Style Storage: Default\r\n",
+        "\r\n",
+        "[V4+ Styles]\r\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\r\n",
+        "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\r\n",
+        "Style: TLMode Original,Arial,30,&H00FFFF00,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,8,10,10,10,1\r\n",
+        "\r\n",
+        "[Events]\r\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n",
+        "; comment before first line\r\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=0}{\\pos(100,200)}First\r\n",
+        "; comment between lines\r\n",
+        "Dialogue: 0,0:00:02.00,0:00:03.00,TLMode Original,,0,0,0,,Original two\r\n",
+        "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Translated two\r\n",
+        "\r\n",
+        "[Events]\r\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n",
+        "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\k20}Ka{\\k30}ra\r\n",
+        "Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\p1}m 0 0 l 10 0 10 10{\\p0}\r\n",
+        "\r\n",
+        "[Hikari]\r\n",
+        "note=keep\r\n",
+        "\r\n",
+        "[Aegisub Extradata]\r\n",
+        "Data: 0,k,eVal\r\n",
+        "Data: 1,unused,eOther\r\n",
+        "\r\n",
+        "[Fonts]\r\n",
+        "fontname: fake.ttf\r\n",
+        "!!!!\r\n",
+        "[fake-continuation]\r\n",
+        "!!!!\r\n",
+        "\r\n",
+        "[Graphics]\r\n",
+        "filename: fake.png\r\n",
+        "!!!!\r\n",
+    );
+    let doc = Document::new(load_ass(rich.as_bytes()).document);
+    let all = ids(&doc);
+    assert_eq!(all.len(), 4);
+    for id in all {
+        assert_only_line_matches_remove(&doc, id);
+    }
+    assert_only_line_matches_remove(&doc, LineId(99_999));
+}
+
+#[test]
+fn only_line_reflects_header_style_attachment_and_line_mutations() {
+    let mut doc = Document::new(
+        load_ass(
+            concat!(
+                "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\n\n",
+                "[Aegisub Project Garbage]\nLast Style Storage: Default\n\n",
+                "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+                "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line 0\n",
+                "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Line 1\n",
+                "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Line 2\n",
+            )
+            .as_bytes(),
+        )
+        .document,
+    );
+    let all = ids(&doc);
+    let first = all[0];
+    let mid = all[1];
+    assert_only_line_matches_remove(&doc, first);
+    assert_only_line_matches_remove(&doc, mid);
+
+    assert!(doc.set_script_info(b"PlayResX", b"1280".to_vec()));
+    assert_only_line_matches_remove(&doc, mid);
+
+    assert!(doc.set_hikari_property(b"note", b"v1".to_vec()));
+    assert_only_line_matches_remove(&doc, mid);
+    assert!(doc.set_hikari_property(b"note", b"v2".to_vec()));
+    assert_only_line_matches_remove(&doc, mid);
+
+    assert!(doc.set_project_garbage(b"Last Style Storage", b"Custom".to_vec()));
+    assert_only_line_matches_remove(&doc, mid);
+
+    assert!(
+        doc.edit_style(
+            0,
+            [
+                "Default",
+                "Tahoma",
+                "36",
+                "&H00FFFFFF",
+                "&H000000FF",
+                "&H00000000",
+                "&H00000000",
+                "0",
+                "0",
+                "0",
+                "0",
+                "100",
+                "100",
+                "0",
+                "0",
+                "1",
+                "2",
+                "2",
+                "2",
+                "10",
+                "10",
+                "10",
+                "1",
+            ]
+            .into_iter()
+            .map(|s| s.as_bytes().to_vec())
+            .collect(),
+        )
+    );
+    assert_only_line_matches_remove(&doc, mid);
+
+    assert!(edit(&mut doc, mid, None, |line| {
+        line.text = b"Updated middle".to_vec();
+    }));
+    assert_only_line_matches_remove(&doc, mid);
+
+    let mut added = doc.line(mid).expect("mid").clone();
+    added.text = b"Inserted line".to_vec();
+    let inserted = doc.insert_line_after(mid, &added).expect("inserted");
+    assert_only_line_matches_remove(&doc, inserted);
+    assert_only_line_matches_remove(&doc, mid);
+
+    assert!(doc.remove_line(first));
+    assert_only_line_matches_remove(&doc, first);
+    assert_only_line_matches_remove(&doc, inserted);
+
+    assert!(doc.add_attachment(AttachmentKind::Font, b"extra.ttf", b"ABC"));
+    assert_only_line_matches_remove(&doc, inserted);
+}

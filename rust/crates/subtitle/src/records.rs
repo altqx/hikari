@@ -201,9 +201,21 @@ impl<L: Clone> From<Vec<Section<L>>> for Sections<L> {
     }
 }
 
+impl<L: Clone> From<Vec<Arc<Section<L>>>> for Sections<L> {
+    fn from(sections: Vec<Arc<Section<L>>>) -> Self {
+        Self(sections)
+    }
+}
+
 impl<L: Clone> FromIterator<Section<L>> for Sections<L> {
     fn from_iter<I: IntoIterator<Item = Section<L>>>(iter: I) -> Self {
         Self(iter.into_iter().map(Arc::new).collect())
+    }
+}
+
+impl<L: Clone> FromIterator<Arc<Section<L>>> for Sections<L> {
+    fn from_iter<I: IntoIterator<Item = Arc<Section<L>>>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
     }
 }
 
