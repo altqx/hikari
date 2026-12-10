@@ -16,6 +16,46 @@ pub const MAX_PAYLOAD: usize = 64 << 20;
 /// Consumed bytes `feed` leaves in front of a partial frame before moving it to the start of the buffer.
 pub(crate) const COMPACT_AFTER: usize = 1 << 20;
 
+/// A frame's `kind`, as `helper_protocol.h` numbers them.
+pub mod kind {
+    pub const HELLO: u16 = 1;
+    pub const WELCOME: u16 = 2;
+    pub const REFUSE: u16 = 3;
+    pub const REQUEST: u16 = 10;
+    pub const REPLY: u16 = 11;
+    pub const PROGRESS: u16 = 12;
+    pub const CANCEL: u16 = 13;
+    pub const TERMINAL: u16 = 14;
+    pub const SERVICE: u16 = 15;
+    pub const SERVICE_REPLY: u16 = 16;
+    pub const EVENT: u16 = 17;
+}
+
+/// A Terminal frame's `code`: how a request ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u16)]
+pub enum Outcome {
+    Ok = 0,
+    Failed = 1,
+    Cancelled = 2,
+    Unsupported = 3,
+    InvalidInput = 4,
+}
+
+impl Outcome {
+    pub fn from_u16(code: u16) -> Option<Outcome> {
+        [
+            Outcome::Ok,
+            Outcome::Failed,
+            Outcome::Cancelled,
+            Outcome::Unsupported,
+            Outcome::InvalidInput,
+        ]
+        .into_iter()
+        .find(|outcome| *outcome as u16 == code)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Header {
     pub kind: u16,

@@ -4,6 +4,7 @@
 //! field; [`reply`] holds the same layouts as data.
 
 pub mod digest;
+pub mod replies;
 pub mod reply;
 
 use hikari_helper_messages::{Reader, Writer};

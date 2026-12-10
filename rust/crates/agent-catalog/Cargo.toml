@@ -1,0 +1,11 @@
+[package]
+name = "hikari-agent-catalog"
+description = "PATH and version-manager shim discovery for external AI agent CLIs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
