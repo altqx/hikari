@@ -8,7 +8,7 @@ Spike branch: `spike/plugins` at `0affca962` (not merged; temporary Windows CI d
 
 | Area | Platform / Scope | Verdict | Key measured fact |
 |---|---|---|---|
-| Linux x64 host & plugins | Linux 7.3.6, Ryzen 5 5600 | **GO** | 13.07 MiB stripped host; 21/21 unit + 4/4 JSONL pass; Stop trap 28.5 µs; 15 plugins = 33.4 MiB PSS per-plugin vs 8.0 MiB shared (under build load). |
+| Linux x64 host & plugins | Linux 7.3.6, Ryzen 5 5600 (quiet window) | **GO** | 13.07 MiB stripped host; 21/21 unit + 4/4 JSONL pass; Stop trap 11.9 µs; 7 plugins = 20.3 MiB PSS per-plugin vs 6.5 MiB shared (15 = 34.4 vs 8.3 MiB). |
 | Windows x64 host & plugins | `windows-2025`, MSVC 14.52, EPYC 9V45 | **GO** | 12.49 MiB stripped host; 21/21 unit + 4/4 JSONL pass; Stop trap 14.9 µs; 7 plugins = 15.6 MiB private bytes per-plugin vs 9.6 MiB shared. |
 | Sandbox & limits | Linux + Windows | **GO** | WASI p2 empty ctx denies all 5 FS/env/net probes; 16 MiB `ResourceLimiter` traps at 15.06 MiB; flat `widget-tree` enforces all 11 caps. |
 | Plugin ports & harness | `ass-tags`, `glossary`, `test-probes` | **GO** | `.wasm` components are 212–260 KiB; existing `pass.jsonl` (13/13) and `fail.jsonl` (4/4 caught) run unchanged. |
@@ -25,15 +25,15 @@ Spike branch: `spike/plugins` at `0affca962` (not merged; temporary Windows CI d
   - `wit-bindgen = "=0.64.0"` (`default-features = false, features = ["macros", "realloc", "std", "bitflags", "macro-string"]`) — guest SDK (`hikari-plugin-api`) only; zero `tokio` or `wasmtime` dependency.
   - `serde = "=1.0.230"`, `serde_json = "=1.0.157"`.
   - Release profile: `opt-level = "s"`, `lto = "thin"`, `strip = "symbols"`.
-- **Linux host (under build load):**
+- **Linux host (quiet owner window, `2026-12-10T21:09:03Z`):**
   - OS/kernel: `Linux 7.3.6-16-omarchy x86_64`
-  - CPU: `AMD Ryzen 5 5600 6-Core Processor` (12 threads), 31 GiB RAM (17 GiB available during run)
-  - Load during measurement: `load average: 9.19, 7.81, 9.21`; active `hk-*` units: `hk-n10-bench.service`, `hk-ssh-master-akari-rvm-distcc.service`, `hk-ui2-wl-probe.service`.
-  - All Linux timings below are **under build load**. The 7-plugin Linux row was added in `0affca962` after releasing compile slot B and is pending the quiet-window rerun.
+  - CPU: `AMD Ryzen 5 5600 6-Core Processor` (12 threads), 31 GiB RAM (19 GiB available during run)
+  - Load during measurement: `load average: 0.66, 0.74, 1.02`; all pack builds paused; active `hk-*` units: `hk-ssh-master-akari-rvm-distcc.service`, `hk-window-noidle2.service`, `hk-window-rest.service`.
+  - Log: `window-1211/plugins.log` (exit 0).
 - **Windows host (GitHub Actions CI, draft PR #1904, run `48600382777`):**
   - OS: `Microsoft Windows NT 10.0.26100.0` (`windows-2025`, `win25-vs2026`)
   - CPU: `AMD EPYC 9V45 96-Core Processor` (4 vCPUs), MSVC `14.52.37025`
-- **Quiet-window rerunnable command (for the owner desktop window, Linux):**
+- **Rerunnable command (Linux):**
   ```bash
   systemd-run --user --wait --pipe --collect --unit=hk-n10-bench -p MemoryMax=4G -p OOMScoreAdjust=800 --working-directory="$PWD" --setenv=CARGO_TARGET_DIR="$PWD/out/cargo/n10" ./spikes/plugins/bench.sh
   ```
@@ -68,10 +68,10 @@ Both plugins were ported verbatim from `altqx/hikari-official-plugins` (`ass-tag
 
 | Artifact | Linux x64 | Windows x64 (MSVC) |
 |---|---|---|
-| `hikari-plugin-host` (minimal wasmtime 48 + WASI p2) | 13,701,320 B (**13.07 MiB**) | 13,094,912 B (**12.49 MiB**) |
+| `hikari-plugin-host` (minimal wasmtime 48 + WASI p2) | 13,701,336 B (**13.07 MiB**) | 13,094,912 B (**12.49 MiB**) |
 | `hikari-plugin-harness` | 13,440,648 B (**12.82 MiB**) | 12,767,744 B (**12.18 MiB**) |
 | `hikari_plugin_ass_tags.wasm` | 220,899 B (**215.7 KiB**) | 221,704 B (**216.5 KiB**) |
-| `hikari_plugin_glossary.wasm` | 216,526 B (**211.5 KiB**) | 217,323 B (**212.2 KiB**) |
+| `hikari_plugin_glossary.wasm` | 216,518 B (**211.4 KiB**) | 217,323 B (**212.2 KiB**) |
 | `hikari_plugin_test_probes.wasm` | 265,835 B (**259.6 KiB**) | 266,624 B (**260.4 KiB**) |
 | `ass_tags.cwasm` (AOT cache) | 675,488 B (659.7 KiB) | 733,144 B (716.0 KiB) |
 | `glossary.cwasm` (AOT cache) | 709,232 B (692.6 KiB) | 770,984 B (752.9 KiB) |
@@ -98,23 +98,21 @@ Verified identically on both Linux x64 and Windows x64 (`hikari_plugin_test_prob
 |---|---|---|---|
 | WASI p2 ambient FS/env/net (`WasiCtxBuilder::new().build()`) | Read `/etc/passwd`, list `.`, read `HOME` & `PATH`, TCP connect `127.0.0.1:80` | All 5 denied | All 5 denied |
 | Linear memory cap (`ResourceLimiter`, 16 MiB test cap) | Allocate 1 MiB pages in loop touching every 4 KiB page (`oom`) | Trapped cleanly at **15.06 MiB** peak; host intact | Trapped cleanly at **15.06 MiB** peak; host intact |
-| Stop trap (`Config::epoch_interruption(true)`) | Infinite `black_box` spin loop (`spin`), cancelled by another thread calling `engine.increment_epoch()` | Trapped (`HostError::Stopped`) in **28.5 µs** | Trapped (`HostError::Stopped`) in **14.9 µs** |
+| Stop trap (`Config::epoch_interruption(true)`) | Infinite `black_box` spin loop (`spin`), cancelled by another thread calling `engine.increment_epoch()` | Trapped (`HostError::Stopped`) in **11.9 µs** | Trapped (`HostError::Stopped`) in **14.9 µs** |
 | Flat `widget-tree` limits (11 boundary probes) | `2000`/`2001` nodes, `24`/`25` depth, `20000`/`20001` list rows, `10000`/`10001` draw ops, cycle, duplicate id, 5-option `choice` | 11/11 exact | 11/11 exact |
 
 ## 5. Per-plugin host vs shared host (owner decision, Q1131)
 
 Q1131 defaults to **one sandboxed host process per plugin**, switching to a shared host only if measurements call for it. Both modes were measured using the same `hikari-plugin-host --serve` binary over framed stdin/stdout IPC (`hikari-helper-framing`), loading cached `.cwasm` components from the 3-plugin pool (`ass-tags`, `glossary`, `test-probes`) at **1, 5, 7 (today's official set), and 15 plugins**.
 
-### Linux x64 (Ryzen 5 5600, under build load 9.19, `/proc/self/smaps_rollup`)
+### Linux x64 (Ryzen 5 5600, quiet window, load 0.66, `/proc/self/smaps_rollup`)
 
-| Plugins | Per-plugin PSS | Shared PSS | Per-plugin Private Dirty | Shared Private Dirty | Per-plugin Sum RSS (max/proc) | Shared RSS | Per-plugin Start | Shared Start |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 4.31 MiB | 4.29 MiB | 0.97 MiB | 0.96 MiB | 9.94 MiB (9.95 MiB) | 9.95 MiB | 1.82 ms | 1.85 ms |
-| 5 | 15.42 MiB | 5.69 MiB | 4.99 MiB | 1.61 MiB | 49.88 MiB (10.36 MiB) | 13.16 MiB | 9.83 ms | 4.66 ms |
-| 7 | *pending quiet rerun* | *pending quiet rerun* | *pending quiet rerun* | *pending quiet rerun* | *pending quiet rerun* | *pending quiet rerun* | *pending quiet rerun* | *pending quiet rerun* |
-| 15 | **33.42 MiB** | **8.05 MiB** | **15.27 MiB** | **3.39 MiB** | 150.62 MiB (10.34 MiB) | 22.02 MiB | **30.42 ms** | **7.87 ms** |
-
-*(Interpolated 7-plugin Linux estimate before quiet rerun: ~20 MiB PSS / ~7 MiB private dirty / ~14 ms per-plugin vs ~6.3 MiB PSS / ~2.1 MiB private dirty / ~5.5 ms shared. Exact Linux 7-plugin row will be filled in on the quiet-window run.)*
+| Plugins | Per-plugin PSS | Shared PSS | Delta PSS | Per-plugin Private Dirty | Shared Private Dirty | Per-plugin Sum RSS (max/proc) | Shared RSS | Per-plugin Start | Shared Start |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 4.18 MiB | 4.54 MiB | −0.36 MiB | 0.96 MiB | 0.97 MiB | 9.73 MiB (9.74 MiB) | 10.48 MiB | 1.67 ms | 1.53 ms |
+| 5 | 15.96 MiB | 6.01 MiB | +9.95 MiB | 5.00 MiB | 1.61 MiB | 51.74 MiB (10.62 MiB) | 13.88 MiB | 9.02 ms | 2.84 ms |
+| **7** | **20.30 MiB** | **6.53 MiB** | **+13.77 MiB** | **7.07 MiB** | **1.98 MiB** | 73.28 MiB (10.71 MiB) | 15.36 MiB | **12.67 ms** | **3.64 ms** |
+| **15** | **34.40 MiB** | **8.32 MiB** | **+26.08 MiB** | **15.28 MiB** | **3.39 MiB** | 157.11 MiB (10.77 MiB) | 22.37 MiB | **28.30 ms** | **6.66 ms** |
 
 ### Windows x64 (`windows-2025`, EPYC 9V45, `K32GetProcessMemoryInfo`)
 
@@ -138,26 +136,26 @@ Windows reports `PrivateUsage` (Private Bytes — the true non-shared commit cos
 | Hard Stop when guest is blocked inside a host call / uncooperative native call | `SIGKILL` / `TerminateProcess` terminates only that plugin immediately. | Cannot `SIGKILL` without **killing every other plugin**; must wait for cooperative host call return or recycle all plugins. |
 | Epoch Stop trap (`engine.increment_epoch()`) | Dedicated `Engine` per process: incrementing epoch affects only that plugin. | Shared `Engine`: requires per-`Store` epoch deadlines (still works, slightly more bookkeeping) or one `Engine` per plugin inside the process. |
 | OS sandbox hardening (seccomp / Landlock / AppContainer / Restricted Token) | Per-plugin process can drop privileges according to that plugin's manifest tier (`restricted` vs `unrestricted`). | Must hold the union of privileges needed by all loaded plugins (weakest-link privilege boundary). |
-| Startup and steady RAM cost (7 plugins / 15 plugins) | Windows: 15.6 / 33.7 MiB private bytes, 29.9 / 63.8 ms start. Linux: ~20 / 33.4 MiB PSS, ~14 / 30.4 ms start. | Windows: 9.6 / 19.7 MiB private bytes, 7.0 / 10.7 ms start. Linux: ~6.3 / 8.1 MiB PSS, ~5.5 / 7.9 ms start. |
+| Startup and steady RAM cost (7 plugins / 15 plugins) | Windows: 15.6 / 33.7 MiB private bytes, 29.9 / 63.8 ms start. Linux: 20.3 / 34.4 MiB PSS (7.1 / 15.3 MiB private dirty), 12.7 / 28.3 ms start. | Windows: 9.6 / 19.7 MiB private bytes, 7.0 / 10.7 ms start. Linux: 6.5 / 8.3 MiB PSS (2.0 / 3.4 MiB private dirty), 3.6 / 6.7 ms start. |
 
 ## 6. Performance vs `qt-final` target (#1909: 2× floor, 3× aim)
 
 Card #1909 requires every user-visible operation to be at least **2× faster than `qt-final`** (aim **3×**) on the same host, with memory no higher than `qt-final`. No `qt-final` tag or measured Qt plugin-host baselines exist in `tests/perf/` yet (`docs/research/performance-audit/AUTO.md` notes AUTO-7, AUTO-8, and AUTO-12 are uncovered by `tests/perf/`; clean-window `qt-final` baselines are tracked under #1909).
 
-| Operation / Metric | Rust/WASM Linux (under load) | Rust/WASM Windows (CI) | Qt `hikari-plugin-helper` (`qt-final`) equivalent & status |
+| Operation / Metric | Rust/WASM Linux (quiet) | Rust/WASM Windows (CI) | Qt `hikari-plugin-helper` (`qt-final`) equivalent & status |
 |---|---|---|---|
-| Plugin cold compile (`ass-tags` / `glossary` / `probes`) | 278.6 / 305.3 / 352.9 ms | 219.0 / 246.9 / 273.3 ms | One-time per `.wasm` hash on install/update; cached to `.cwasm`. Qt parses Lua source on every start (`src/helpers/plugin/plugin_state.cpp:992`). |
-| Plugin cached start (`.cwasm` deserialize + instantiate) | 0.17 – 1.28 ms | 0.18 – 0.46 ms | **No `qt-final` number yet** (capture in #1909 clean window). |
-| Spawn + load 7 plugins (per-plugin processes) | *pending quiet rerun* (~14 ms est.) | 29.92 ms | **No `qt-final` number yet** (`AUTO-8`: Qt spawns 1 LuaJIT `hikari-plugin-helper` per plugin and parses `main.lua` + preludes on every start). |
-| In-process guest call (`ping`) | 1.19 µs | 0.67 µs | N/A (Qt runs LuaJIT in helper process). |
-| Cross-process IPC roundtrip (`ping` over HKRI pipe) | 13.31 µs | 30.13 µs | **No `qt-final` number yet** (same `HKRI` binary frame format; Qt uses `QProcess` + `Json::parse`/`dump`). |
-| Guest → Host `api.call` (`documents.list`) | 2.53 µs (in-host) | 2.05 µs (in-host) | **No `qt-final` number yet** (`AUTO-7`: Qt serializes/parses JSON + Lua table conversions + schema path allocation on every call). |
-| `ass-tags` `provide-completion` (`{\fa}`) | 1.07 µs | 0.79 µs | **No `qt-final` number yet** (add `ass-tags` completion workload to `docs/rewrite/perf.md` under #1909). |
-| `ass-tags` `provide-hover` (`{\b1\fad(200,300)\fnNoto Sans}Hi`) | 2.76 µs | 2.32 µs | **No `qt-final` number yet** (add `ass-tags` hover workload to `docs/rewrite/perf.md` under #1909). |
-| `glossary` 5,000-line scan (400 problems found + `problems.set`) | 13.96 ms | 10.23 ms | **No `qt-final` number yet** (add `glossary` 5k-line scan to `docs/rewrite/perf.md` under #1909; Rust native compiled WASM vs LuaJIT + table-to-JSON conversion). |
-| 2,000-node flat `widget-tree` render + host validation | 0.83 ms | 0.81 ms | **No `qt-final` number yet** (Qt `src/plugins/surface.cpp` validates recursive `Json` trees from `ui.lua` `tableToJson`). |
-| Stop trap latency (infinite loop cancel) | 28.5 µs (0.028 ms) | 14.9 µs (0.015 ms) | **No `qt-final` number yet** (Qt waits for helper cancel / process kill; `src/helpers/plugin/plugin_helper.cpp:19`). |
-| Memory per plugin (idle loaded, per-plugin process) | 4.31 MiB PSS / 0.97 MiB priv dirty (1 proc); 2.23 MiB avg PSS / 1.02 MiB priv dirty at 15 procs | 2.17 MiB private bytes (1 proc); 2.24 MiB avg private bytes at 15 procs | **No `qt-final` number yet** (capture `hikari-plugin-helper` PSS/Private Bytes in #1909 clean window; Qt defaults `memoryLimit` to 2 GiB in `plugin_state.h:44` vs 64 MiB default cap here). |
+| Plugin cold compile (`ass-tags` / `glossary` / `probes`) | 257.3 / 280.8 / 322.2 ms | 219.0 / 246.9 / 273.3 ms | One-time per `.wasm` hash on install/update; cached to `.cwasm`. Qt parses Lua source on every start (`src/helpers/plugin/plugin_state.cpp:992`). |
+| Plugin cached start (`.cwasm` deserialize + instantiate) | 0.18 – 0.37 ms | 0.18 – 0.46 ms | **No `qt-final` number yet** (capture in #1909 clean window). |
+| Spawn + load 7 plugins (per-plugin processes) | 12.67 ms | 29.92 ms | **No `qt-final` number yet** (`AUTO-8`: Qt spawns 1 LuaJIT `hikari-plugin-helper` per plugin and parses `main.lua` + preludes on every start). |
+| In-process guest call (`ping`) | 0.76 µs | 0.67 µs | N/A (Qt runs LuaJIT in helper process). |
+| Cross-process IPC roundtrip (`ping` over HKRI pipe) | 12.17 µs | 30.13 µs | **No `qt-final` number yet** (same `HKRI` binary frame format; Qt uses `QProcess` + `Json::parse`/`dump`). |
+| Guest → Host `api.call` (`documents.list`) | 2.18 µs (in-host) | 2.05 µs (in-host) | **No `qt-final` number yet** (`AUTO-7`: Qt serializes/parses JSON + Lua table conversions + schema path allocation on every call). |
+| `ass-tags` `provide-completion` (`{\fa}`) | 0.95 µs | 0.79 µs | **No `qt-final` number yet** (add `ass-tags` completion workload to `docs/rewrite/perf.md` under #1909). |
+| `ass-tags` `provide-hover` (`{\b1\fad(200,300)\fnNoto Sans}Hi`) | 2.75 µs | 2.32 µs | **No `qt-final` number yet** (add `ass-tags` hover workload to `docs/rewrite/perf.md` under #1909). |
+| `glossary` 5,000-line scan (400 problems found + `problems.set`) | 12.15 ms | 10.23 ms | **No `qt-final` number yet** (add `glossary` 5k-line scan to `docs/rewrite/perf.md` under #1909; Rust native compiled WASM vs LuaJIT + table-to-JSON conversion). |
+| 2,000-node flat `widget-tree` render + host validation | 0.80 ms | 0.81 ms | **No `qt-final` number yet** (Qt `src/plugins/surface.cpp` validates recursive `Json` trees from `ui.lua` `tableToJson`). |
+| Stop trap latency (infinite loop cancel) | 11.9 µs (0.012 ms) | 14.9 µs (0.015 ms) | **No `qt-final` number yet** (Qt waits for helper cancel / process kill; `src/helpers/plugin/plugin_helper.cpp:19`). |
+| Memory per plugin (idle loaded, per-plugin process) | 4.18 MiB PSS / 0.96 MiB priv dirty (1 proc); 2.29 MiB avg PSS / 1.02 MiB priv dirty at 15 procs | 2.17 MiB private bytes (1 proc); 2.24 MiB avg private bytes at 15 procs | **No `qt-final` number yet** (capture `hikari-plugin-helper` PSS/Private Bytes in #1909 clean window; Qt defaults `memoryLimit` to 2 GiB in `plugin_state.h:44` vs 64 MiB default cap here). |
 
 Note on `hikari.document.edit` (`AUTO-7`): the frozen `api.json` v1 surface (`lines.list` JSON + `document.apply`) keeps JSON serialization at the `api.call` boundary. In Phase 1, keeping `serde_json` direct serialization from Rust `Document` structs (no intermediate DOM tree, zero `Json` deep copies, pre-allocated buffers) plus the Rust WASM guest running compiled machine code is where the 2×–3× gain over Qt's `QProcess` + `Json` DOM + Lua `tableToJson` path comes from. If any `api.call` bulk workload falls short of 2× in #1909's table, Phase 1 can add an optional typed fast-path WIT interface alongside `api.call` without breaking v1.
 
@@ -182,9 +180,9 @@ Note on `hikari.document.edit` (`AUTO-7`): the frozen `api.json` v1 surface (`li
 
 ## 8. Recommendations and Phase 1 blueprint
 
-1. **Verdict: GO on both Linux x64 and Windows x64.** `wasmtime` 48 LTS + Component Model + WASI p2 + WIT `hikari:plugin@1.0.0` compiles cleanly with MSVC 14.52 and Linux GCC/lld, runs both real official plugins and the existing `--test-plugin` JSONL fixtures, and delivers sub-millisecond cached startup and ~15–29 µs Stop traps.
-2. **Host process model (Q1151, owner 12-11):** **Decided — per-plugin sandboxed host processes, started lazily.** Each plugin runs in its own sandboxed `hikari-plugin-host` process, started after the first frame or on first use so app startup never waits on plugins. The shared host is kept only as a fallback if the `#1909` memory check fails. At 7 plugins (today's official set), per-plugin adds only **+6.0 MiB** private bytes and **+22.9 ms** startup on Windows (~14 ms / ~14 MiB PSS on Linux) over a shared host, and at 15 plugins adds **+14.0 MiB** private bytes on Windows (+25.4 MiB PSS on Linux), while preserving OS-level crash, memory-blowup, `SIGKILL`/`TerminateProcess` Stop, and privilege isolation per plugin.
-3. **AOT `.cwasm` cache is mandatory in Phase 1.** Cold Cranelift compilation is 220–353 ms per plugin; `.cwasm` deserialization drops startup to **0.17–1.28 ms** (240×–1600× faster). Cache `.cwasm` files in a user-private cache directory keyed by `(wasmtime version, target triple + CPU feature hash, .wasm SHA-256)` and never deserialize untrusted `.cwasm` from plugin packages (only host-generated cache entries).
+1. **Verdict: GO on both Linux x64 and Windows x64.** `wasmtime` 48 LTS + Component Model + WASI p2 + WIT `hikari:plugin@1.0.0` compiles cleanly with MSVC 14.52 and Linux GCC/lld, runs both real official plugins and the existing `--test-plugin` JSONL fixtures, and delivers sub-millisecond cached startup (0.18–0.46 ms) and 11.9–14.9 µs Stop traps.
+2. **Host process model (Q1151, owner 12-11):** **Decided — per-plugin sandboxed host processes, started lazily.** Each plugin runs in its own sandboxed `hikari-plugin-host` process, started after the first frame or on first use so app startup never waits on plugins. The shared host is kept only as a fallback if the `#1909` memory check fails. At 7 plugins (today's official set), per-plugin adds only **+6.04 MiB** private bytes and **+22.9 ms** startup on Windows (**+13.77 MiB** PSS / **+5.08 MiB** private dirty and **+9.03 ms** on Linux) over a shared host, and at 15 plugins adds **+14.01 MiB** private bytes on Windows (**+26.08 MiB** PSS / **+11.89 MiB** private dirty on Linux), while preserving OS-level crash, memory-blowup, `SIGKILL`/`TerminateProcess` Stop, and privilege isolation per plugin.
+3. **AOT `.cwasm` cache is mandatory in Phase 1.** Cold Cranelift compilation is 219–322 ms per plugin; `.cwasm` deserialization drops startup to **0.18–0.46 ms** (600×–1,480× faster). Cache `.cwasm` files in a user-private cache directory keyed by `(wasmtime version, target triple + CPU feature hash, .wasm SHA-256)` and never deserialize untrusted `.cwasm` from plugin packages (only host-generated cache entries).
 4. **Separate the guest SDK workspace from the app workspace.** Publish/vendor `hikari-plugin-api` (depending only on `wit-bindgen`, `serde`, `serde_json` — zero `tokio`, zero `wasmtime`) with its own `Cargo.lock` so plugin authors compile in <2 s and the app's root `Cargo.lock` avoids the 5 `wasm-tools` version duplicates.
 5. **Phase 1 deliverables:**
    - `hikari-plugin-host` binary (separate executable, linked with minimal `wasmtime` 48 LTS + `wasmtime-wasi` `p2`, speaking `hikari-helper-framing` over stdin/stdout, spawned lazily after the first frame or on first use per Q1151, with out-of-band `CANCEL` frame → `engine.increment_epoch()` plus OS hard-kill timeout fallback).
