@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "hikari-docking-spike"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+anyhow = "1"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f", features = ["test-support"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f", features = ["test-support"] }
