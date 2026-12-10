@@ -16,6 +16,7 @@ impl Drop for DropGuard {
 }
 
 pub fn all_case_names() -> Vec<&'static str> {
+    #[allow(unused_mut)]
     let mut names = vec![
         "direct_lua_errors",
         "metamethod_errors_through_mlua_table",

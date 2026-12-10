@@ -1,12 +1,41 @@
 use std::env;
 use std::path::PathBuf;
 
+fn find_luajit_src_include() -> Option<PathBuf> {
+    let cargo_home = env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+        env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(|h| PathBuf::from(h).join(".cargo"))
+    })?;
+    let reg_src = cargo_home.join("registry").join("src");
+    for index_dir in std::fs::read_dir(reg_src).ok()?.flatten() {
+        for crate_dir in std::fs::read_dir(index_dir.path()).ok()?.flatten() {
+            if crate_dir
+                .file_name()
+                .to_string_lossy()
+                .starts_with("luajit-src-")
+            {
+                let cand = crate_dir.path().join("luajit2").join("src");
+                if cand.join("lua.h").exists() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_lua_include() -> Option<PathBuf> {
     if let Ok(inc) = env::var("LUA_INC") {
         let p = PathBuf::from(inc);
         if p.join("lua.h").exists() {
             return Some(p);
         }
+    }
+    if cfg!(feature = "vendored")
+        && let Some(p) = find_luajit_src_include()
+    {
+        return Some(p);
     }
     if let Ok(lib) = pkg_config::Config::new()
         .cargo_metadata(false)
@@ -38,7 +67,7 @@ fn find_lua_include() -> Option<PathBuf> {
             }
         }
     }
-    None
+    find_luajit_src_include()
 }
 
 fn main() {
