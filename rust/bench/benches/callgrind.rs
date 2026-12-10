@@ -113,6 +113,21 @@ fn warmed_icon_cache() -> (IconCache, KeyParams) {
 }
 
 #[library_benchmark]
+#[bench::save_as_16px(setup = sample_icon_svg)]
+fn icon_rasterize_miss_16px(svg: Vec<u8>) -> usize {
+    let bytes = rasterize_svg(
+        black_box(&svg),
+        Rgb::from_u32(0x1e2329),
+        Rgb::from_u32(0x145c4c),
+        16,
+        16,
+        false,
+    )
+    .expect("valid sample svg");
+    black_box(bytes.len())
+}
+
+#[library_benchmark]
 #[bench::save_as_32px(setup = sample_icon_svg)]
 fn icon_rasterize_miss(svg: Vec<u8>) -> usize {
     let bytes = rasterize_svg(
@@ -157,7 +172,11 @@ library_benchmark_group!(
 library_benchmark_group!(name = override_tags, benchmarks = override_tags_tokenize);
 library_benchmark_group!(
     name = icon_cache,
-    benchmarks = [icon_rasterize_miss, icon_cache_hit]
+    benchmarks = [
+        icon_rasterize_miss_16px,
+        icon_rasterize_miss,
+        icon_cache_hit
+    ]
 );
 
 main!(library_benchmark_groups = [ass, keyframes, helper_framing, override_tags, icon_cache]);
