@@ -427,6 +427,7 @@ dependencies = [
  "hikari-helper-messages-bridge",
  "hikari-icon-cache-bridge",
  "hikari-keyframes-bridge",
+ "hikari-motion-data-bridge",
  "hikari-video-panel-fit-bridge",
 ]
 
@@ -573,6 +574,20 @@ version = "0.1.0"
 dependencies = [
  "hikari-helper-framing",
  "hikari-helper-messages",
+]
+
+[[package]]
+name = "hikari-motion-data"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-motion-data-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-bridge-guard",
+ "hikari-motion-data",
 ]
 
 [[package]]

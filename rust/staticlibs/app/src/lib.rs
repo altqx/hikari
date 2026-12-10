@@ -10,4 +10,5 @@ pub use hikari_helper_framing_bridge;
 pub use hikari_helper_messages_bridge;
 pub use hikari_icon_cache_bridge;
 pub use hikari_keyframes_bridge;
+pub use hikari_motion_data_bridge;
 pub use hikari_video_panel_fit_bridge;

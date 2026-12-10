@@ -22,6 +22,7 @@ hikari-helper-framing-bridge.workspace = true
 hikari-helper-messages-bridge.workspace = true
 hikari-icon-cache-bridge.workspace = true
 hikari-keyframes-bridge.workspace = true
+hikari-motion-data-bridge.workspace = true
 hikari-video-panel-fit-bridge.workspace = true
 
 [features]

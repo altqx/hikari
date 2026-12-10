@@ -1,8 +1,11 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0040
 ---
 
 # Keep native docking behind Hikari's layout adapter
+
+Superseded by [ADR 0040](0040-the-app-is-rust-on-gpui.md) on 2026-12-10 (`gpui-component` dock plus owned floating panels, Q1141).
 
 On 2026-09-27, [altqx approved](https://github.com/altqx/hikari/issues/46#issuecomment-5853318062) KDDockWidgets 2.4.1, QtQuick frontend only, pinned at `c1d28d25ef5ba077915bcb2b6fa9e14df2a361f8`, behind a Hikari-owned WorkspaceLayout service. Its split/tab/floating mechanics fit the accepted workspace while avoiding a custom docking engine or a QWidget shell. Use its GPLv3 option and retain source, patches and notices; no commercial purchase is assumed.
 

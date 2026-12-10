@@ -17,6 +17,7 @@ hikari-helper-messages = { path = "../crates/helper-messages" }
 hikari-icon-cache = { path = "../crates/icon-cache" }
 hikari-keyframes = { path = "../crates/keyframes" }
 hikari-media-protocol = { path = "../crates/media-protocol" }
+hikari-motion-data = { path = "../crates/motion-data" }
 hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
 
@@ -96,6 +97,13 @@ bench = false
 [[bin]]
 name = "icon_svg"
 path = "fuzz_targets/icon_svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "motion_data"
+path = "fuzz_targets/motion_data.rs"
 test = false
 doc = false
 bench = false
