@@ -431,6 +431,9 @@ public:
     // every new revision).
     virtual bool keepsStateAfterCommit() const { return false; }
     virtual void pointer(const Pointer &event, VisualHost &host) = 0;
+    // True while every pointer move counts (a freehand stroke); otherwise the host may pass only the newest move
+    // of a frame.
+    virtual bool wantsEveryMove() const { return false; }
     // True for a key the tool takes ahead of the Video and Global bindings (its
     // nudge's arrows), whatever its state.
     virtual bool takesKey(const Key &event) const

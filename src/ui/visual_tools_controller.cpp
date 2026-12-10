@@ -23,6 +23,7 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRawFont>
 #include <QStringList>
 #include <QVariantMap>
@@ -372,6 +373,7 @@ std::expected<void, application::CommandRefusal> VisualToolsController::commitGe
 
 bool VisualToolsController::escape()
 {
+    applyPendingMoves();
     m_valueScrub = false;
     if (!m_gesture) {
         auto *t = tool();
@@ -423,6 +425,10 @@ int VisualToolsController::labelPixelSize() const
 
 void VisualToolsController::toolChanged()
 {
+    if (m_delivering) {
+        m_toolChangedWhileDelivering = true;
+        return;
+    }
     emit overlayChanged();
     emit changed();
     refreshOptions();
@@ -866,12 +872,64 @@ std::pair<long, long> VisualToolsController::editorSelection() const
     return m_editorSelection ? m_editorSelection() : std::pair<long, long>{0, 0};
 }
 
+void VisualToolsController::setFrameWindow(QQuickWindow *window)
+{
+    if (window == m_frameWindow)
+        return;
+    applyPendingMoves();
+    disconnect(m_frameConnection);
+    m_frameWindow = window;
+    if (window)
+        m_frameConnection = connect(window, &QQuickWindow::afterAnimating, this, [this] { applyPendingMoves(); });
+}
+
 void VisualToolsController::pointer(int kind, qreal x, qreal y, int button, int buttons, int modifiers, int wheelSteps)
 {
+    const PointerInput input{kind, x, y, button, buttons, modifiers, wheelSteps};
+    if (static_cast<Pointer::Kind>(kind) == Pointer::Kind::Move && m_frameWindow && m_frameWindow->isExposed()) {
+        m_pendingMoves.push_back(input);
+        if (m_pendingMoves.size() == 1)
+            m_frameWindow->update();
+        return;
+    }
+    applyPendingMoves();
+    deliver({&input, 1});
+}
+
+void VisualToolsController::applyPendingMoves()
+{
+    if (m_pendingMoves.empty())
+        return;
+    std::vector<PointerInput> moves = std::exchange(m_pendingMoves, {});
+    const auto *t = tool();
+    if (t && t->wantsEveryMove())
+        deliver(moves);
+    else
+        deliver({&moves.back(), 1});
+}
+
+void VisualToolsController::deliver(std::span<const PointerInput> inputs)
+{
+    const bool outer = !std::exchange(m_delivering, true);
+    bool delivered = false;
+    for (const PointerInput &input : inputs)
+        delivered = deliverOne(input) || delivered;
+    if (!outer)
+        return;
+    m_delivering = false;
+    if (std::exchange(m_toolChangedWhileDelivering, false))
+        toolChanged();
+    else if (delivered)
+        emit changed();
+}
+
+bool VisualToolsController::deliverOne(const PointerInput &input)
+{
     Pointer p;
-    p.kind = static_cast<Pointer::Kind>(kind);
-    p.x = m_view.toDevice(x);
-    p.y = m_view.toDevice(y);
+    p.kind = static_cast<Pointer::Kind>(input.kind);
+    p.x = m_view.toDevice(input.x);
+    p.y = m_view.toDevice(input.y);
+    const int button = input.button, buttons = input.buttons, modifiers = input.modifiers;
     switch (button) {
     case Qt::LeftButton:
         p.button = Pointer::Button::Left;
@@ -891,28 +949,26 @@ void VisualToolsController::pointer(int kind, qreal x, qreal y, int button, int 
     p.control = (modifiers & Qt::ControlModifier) != 0;
     p.shift = (modifiers & Qt::ShiftModifier) != 0;
     p.alt = (modifiers & Qt::AltModifier) != 0;
-    p.wheelSteps = wheelSteps;
+    p.wheelSteps = input.wheelSteps;
     if (p.kind == Pointer::Kind::Leave) {
         m_overPicture = false;
         m_lastPointer.reset();
     } else {
         m_overPicture = m_view.onPicture(p.x, p.y);
-        m_lastPointer = QPointF(x, y);
+        m_lastPointer = QPointF(input.x, input.y);
     }
     auto *t = tool();
     if (!t || !m_view.hasVideo())
-        return;
+        return false;
     if (t->warnsOutsideLine() && currentWarning() != LineWarning::None) {
         const PointerShape shape = pointerShape();
         block(*t);
         if (m_gesture && p.kind == Pointer::Kind::Release)
             (void)escape();
-        if (pointerShape() != shape)
-            emit changed();
-        return;
+        return pointerShape() != shape;
     }
     t->pointer(p, *this);
-    emit changed();
+    return true;
 }
 
 namespace {
@@ -931,6 +987,7 @@ Key keyOf(int key, int modifiers)
 
 bool VisualToolsController::key(int key, int modifiers, bool release, bool autoRepeat)
 {
+    applyPendingMoves();
     auto *t = tool();
     if (!t || !m_view.hasVideo())
         return false;
@@ -962,6 +1019,7 @@ bool VisualToolsController::runHotkey(const QString &action)
 
 void VisualToolsController::selectFamily(int family)
 {
+    applyPendingMoves();
     if (!m_railEnabled || family < 0 || family >= kFamilyCount)
         return;
     const Family chosen = static_cast<Family>(family) == m_family ? Family::Crosshair : static_cast<Family>(family);
@@ -998,6 +1056,7 @@ QVariantMap VisualToolsController::scriptPointAt(qreal x, qreal y) const
 
 QString VisualToolsController::copyCoordinatesAtCursor(QQuickItem *area)
 {
+    applyPendingMoves();
     if (m_lastPointer)
         return copyCoordinates(m_lastPointer->x(), m_lastPointer->y());
     if (!area)

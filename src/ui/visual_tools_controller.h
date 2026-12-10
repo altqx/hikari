@@ -19,8 +19,11 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
+#include <vector>
 
 class QQuickItem;
+class QQuickWindow;
 
 namespace hikari::ui {
 
@@ -126,7 +129,10 @@ public:
 
     Q_INVOKABLE void setViewport(qreal width, qreal height, qreal panelHeight, qreal devicePixelRatio);
     // MUST KILL: kind is a magic int (0 enter, 1 leave, 2 move, 3 press, 4 release, 5 wheel, 6 double-click press)
+    // A move waits for the next frame of the window set here, where only the newest one is applied; any other pointer
+    // event, key or tool change applies it first.
     Q_INVOKABLE void pointer(int kind, qreal x, qreal y, int button, int buttons, int modifiers, int wheelSteps = 0);
+    Q_INVOKABLE void setFrameWindow(QQuickWindow *window);
     Q_INVOKABLE bool key(int key, int modifiers, bool release, bool autoRepeat);
     Q_INVOKABLE bool takesKey(int key, int modifiers) const;
     Q_INVOKABLE bool escape();
@@ -211,6 +217,15 @@ signals:
     void tagsEditorChanged();
 
 private:
+    struct PointerInput {
+        int kind = 0;
+        qreal x = 0, y = 0;
+        int button = 0, buttons = 0, modifiers = 0, wheelSteps = 0;
+    };
+    void deliver(std::span<const PointerInput> inputs);
+    bool deliverOne(const PointerInput &input);
+    void applyPendingMoves();
+
     application::EditSession *editingSession() const { return m_session ? m_session() : nullptr; }
     void syncGeometry();
     void resetTool();
@@ -251,6 +266,11 @@ private:
     bool m_railEnabled = true;
     bool m_overPicture = false;
     std::optional<QPointF> m_lastPointer;
+    QPointer<QQuickWindow> m_frameWindow;
+    QMetaObject::Connection m_frameConnection;
+    std::vector<PointerInput> m_pendingMoves;
+    bool m_delivering = false;
+    bool m_toolChangedWhileDelivering = false;
     QFont m_labelFont;
     QString m_copied;
     bool m_valueScrub = false;

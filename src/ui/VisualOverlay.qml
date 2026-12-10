@@ -61,6 +61,7 @@ Item {
     function sync() {
         const dpr = overlayItem.Window.window ? overlayItem.Window.window.devicePixelRatio : Screen.devicePixelRatio
         tools.setViewport(width, height, panelHeight, dpr)
+        tools.setFrameWindow(overlayItem.Window.window)
     }
     onWidthChanged: sync()
     onHeightChanged: sync()
