@@ -7,6 +7,7 @@ use hikari_bench::{
     mixed_ass_with_fonts, tagged_lines,
 };
 use hikari_helper_framing::{Decoder, LineFramer};
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
 use hikari_motion_data::Track;
 
@@ -179,6 +180,85 @@ fn icon_cache_hit(input: (IconCache, KeyParams)) -> usize {
     black_box(hits)
 }
 
+fn i18n_pl() -> I18n {
+    let mut i18n = I18n::bundled();
+    assert!(i18n.set_language("pl"));
+    let _ = i18n.gettext("Search bar");
+    i18n
+}
+
+fn i18n_en() -> I18n {
+    I18n::bundled()
+}
+
+#[library_benchmark]
+#[bench::pl_and_fallback_10k(setup = i18n_pl)]
+fn i18n_lookup_simple(i18n: I18n) -> (usize, I18n) {
+    const IDS: [&str; 4] = [
+        "main-window-file",
+        "audio-horizontal-stretching",
+        "options-language",
+        "styles-copy",
+    ];
+    let mut total = 0usize;
+    for i in 0..10_000 {
+        total += i18n.get(black_box(IDS[i & 3])).len();
+    }
+    (black_box(total), i18n)
+}
+
+#[library_benchmark]
+#[bench::pl_string_arg_10k(setup = i18n_pl)]
+fn i18n_format_args(i18n: I18n) -> (usize, I18n) {
+    let mut args = FluentArgs::with_capacity(2);
+    let mut scratch = String::with_capacity(64);
+    let mut total = 0usize;
+    for i in 0..10_000 {
+        args.set("arg1", if i & 1 == 0 { "Default" } else { "Signs" });
+        i18n.format_into(black_box("styles-copy-of"), &args, &mut scratch);
+        total += scratch.len();
+    }
+    (black_box(total), i18n)
+}
+
+#[library_benchmark]
+#[bench::pl_plural_10k(setup = i18n_pl)]
+fn i18n_format_plural(i18n: I18n) -> (usize, I18n) {
+    const COUNTS: [i64; 6] = [0, 1, 2, 5, 12, 22];
+    let mut args = FluentArgs::with_capacity(2);
+    let mut scratch = String::with_capacity(64);
+    let mut total = 0usize;
+    for i in 0..10_000 {
+        args.set("count", COUNTS[i % COUNTS.len()]);
+        i18n.format_into(black_box("spelling-remove-word-s"), &args, &mut scratch);
+        total += scratch.len();
+    }
+    (black_box(total), i18n)
+}
+
+#[library_benchmark]
+#[bench::pl_gettext_10k(setup = i18n_pl)]
+fn i18n_gettext_lookup(i18n: I18n) -> (usize, I18n) {
+    const KEYS: [&str; 4] = [
+        "Search bar",
+        "&File",
+        "Language (program restart required)",
+        "untranslated automation string",
+    ];
+    let mut total = 0usize;
+    for i in 0..10_000 {
+        total += i18n.gettext(black_box(KEYS[i & 3])).len();
+    }
+    (black_box(total), i18n)
+}
+
+#[library_benchmark]
+#[bench::load_pl(setup = i18n_en)]
+fn i18n_load_locale(mut i18n: I18n) -> (bool, I18n) {
+    let ok = black_box(i18n.set_language(black_box("pl")));
+    (ok, i18n)
+}
+
 library_benchmark_group!(
     name = ass,
     benchmarks = [ass_load, ass_encode, ass_encode_renderer]
@@ -205,6 +285,16 @@ library_benchmark_group!(
     name = motion_data,
     benchmarks = [motion_data_parse, motion_data_write]
 );
+library_benchmark_group!(
+    name = i18n,
+    benchmarks = [
+        i18n_lookup_simple,
+        i18n_format_args,
+        i18n_format_plural,
+        i18n_gettext_lookup,
+        i18n_load_locale
+    ]
+);
 
 main!(
     library_benchmark_groups = [
@@ -213,6 +303,7 @@ main!(
         helper_framing,
         override_tags,
         icon_cache,
-        motion_data
+        motion_data,
+        i18n
     ]
 );
