@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
-use hikari_bridge_guard::{Panicked, guard};
+use std::any::Any;
 use std::collections::VecDeque;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -9,6 +10,26 @@ use std::thread::{self, JoinHandle};
 type Task = Box<dyn FnOnce() + Send + 'static>;
 type ParallelFn = Arc<dyn Fn(usize) + Send + Sync + 'static>;
 type CancelFn = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
+
+struct Panicked {
+    message: String,
+}
+
+fn payload_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        String::from("a panic without a message")
+    }
+}
+
+fn catch_panic<T>(body: impl FnOnce() -> T) -> Result<T, Panicked> {
+    panic::catch_unwind(AssertUnwindSafe(body)).map_err(|payload| Panicked {
+        message: payload_message(payload.as_ref()),
+    })
+}
 
 /// Default worker count: one fewer than available hardware threads, at least one.
 pub fn default_workers() -> usize {
@@ -43,7 +64,7 @@ impl Batch {
             return true;
         }
         if let Some(ref cancelled) = self.cancelled {
-            match guard(|| cancelled()) {
+            match catch_panic(|| cancelled()) {
                 Ok(true) => return true,
                 Ok(false) => {}
                 Err(panicked) => {
@@ -68,7 +89,7 @@ impl Batch {
             if index >= self.count {
                 break;
             }
-            if let Err(panicked) = guard(|| (self.run)(index)) {
+            if let Err(panicked) = catch_panic(|| (self.run)(index)) {
                 self.record_panic(panicked);
                 break;
             }
@@ -158,7 +179,7 @@ fn worker_main(shared: Arc<Shared>) {
             drop(state);
             {
                 let _in_flight = InFlightGuard(&shared);
-                let _ = guard(task);
+                let _ = catch_panic(task);
             }
             state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             continue;
@@ -218,13 +239,13 @@ impl TaskPool {
         F: FnOnce() + Send + 'static,
     {
         if self.threads.is_empty() {
-            let _ = guard(f);
+            let _ = catch_panic(f);
             return;
         }
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.stopping {
             drop(state);
-            let _ = guard(|| drop(f));
+            let _ = catch_panic(|| drop(f));
             return;
         }
         state.tasks.push_back(Box::new(f));
@@ -268,13 +289,13 @@ impl TaskPool {
         if count == 1 || self.threads.is_empty() {
             for index in 0..count {
                 if let Some(ref is_cancelled) = cancelled {
-                    match guard(|| is_cancelled()) {
+                    match catch_panic(|| is_cancelled()) {
                         Ok(true) => return,
                         Ok(false) => {}
                         Err(panicked) => panic!("{}", panicked.message),
                     }
                 }
-                if let Err(panicked) = guard(|| run(index)) {
+                if let Err(panicked) = catch_panic(|| run(index)) {
                     panic!("{}", panicked.message);
                 }
             }
@@ -333,7 +354,7 @@ impl Drop for TaskPool {
         };
         self.shared.wake.notify_all();
         for task in unstarted {
-            let _ = guard(|| drop(task));
+            let _ = catch_panic(|| drop(task));
         }
         for handle in self.threads.drain(..) {
             let _ = handle.join();
@@ -553,31 +574,27 @@ mod tests {
     }
 
     #[test]
-    fn worker_tasks_and_chunks_run_inside_bridge_guard() {
-        let pool = TaskPool::new(2);
-        let submit_guarded = Arc::new(AtomicBool::new(false));
-        let submit_flag = Arc::clone(&submit_guarded);
+    fn panicking_task_is_caught_and_pool_keeps_working() {
+        let pool = TaskPool::new(1);
+        for round in 0..4 {
+            pool.submit(move || panic!("boom {round}"));
+        }
+        let ran = Arc::new(AtomicUsize::new(0));
+        let ran_submit = Arc::clone(&ran);
         pool.submit(move || {
-            submit_flag.store(hikari_bridge_guard::inside_guard(), Ordering::Release);
+            ran_submit.fetch_add(1, Ordering::Relaxed);
         });
         pool.wait_idle();
-        assert!(submit_guarded.load(Ordering::Acquire));
+        assert_eq!(ran.load(Ordering::Acquire), 1);
 
-        let all_guarded = Arc::new(AtomicBool::new(true));
-        let ran = Arc::new(AtomicUsize::new(0));
-        let chunk_flag = Arc::clone(&all_guarded);
-        let ran_count = Arc::clone(&ran);
+        let ran_parallel = Arc::clone(&ran);
         pool.parallel_for(
-            32,
+            16,
             Arc::new(move |_| {
-                ran_count.fetch_add(1, Ordering::Relaxed);
-                if !hikari_bridge_guard::inside_guard() {
-                    chunk_flag.store(false, Ordering::Release);
-                }
+                ran_parallel.fetch_add(1, Ordering::Relaxed);
             }),
         );
-        assert_eq!(ran.load(Ordering::Acquire), 32);
-        assert!(all_guarded.load(Ordering::Acquire));
+        assert_eq!(ran.load(Ordering::Acquire), 17);
     }
 
     #[test]
@@ -598,7 +615,7 @@ mod tests {
         let pool = TaskPool::new(4);
         let in_flight = Arc::new(AtomicUsize::new(0));
         let in_flight_run = Arc::clone(&in_flight);
-        let result = hikari_bridge_guard::guard(|| {
+        let result = catch_panic(|| {
             pool.parallel_for(
                 64,
                 Arc::new(move |i| {

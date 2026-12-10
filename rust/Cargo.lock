@@ -601,9 +601,6 @@ version = "0.1.0"
 [[package]]
 name = "hikari-task-pool"
 version = "0.1.0"
-dependencies = [
- "hikari-bridge-guard",
-]
 
 [[package]]
 name = "hikari-video-panel-fit"
