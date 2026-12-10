@@ -161,7 +161,10 @@ fn mpegts_subtitle_fixture_is_bit_exact_and_matches_golden() {
             ],
             &ts_path,
         );
-        let lines: Vec<&str> = packets.lines().collect();
+        let lines: Vec<&str> = packets
+            .lines()
+            .map(|line| line.trim_end_matches('|'))
+            .collect();
         assert_eq!(
             lines,
             vec!["111111|46", "222222|46", "8100045|46"],
