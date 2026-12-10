@@ -2,6 +2,8 @@
 
 #include "hikari/backends/ai_channel.h"
 
+#include <absl/container/flat_hash_map.h>
+
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QProcess>
@@ -10,6 +12,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -69,10 +72,42 @@ void agentVersion(const QString &path, std::function<void(QString)> done);
 QString findAgentCli(const QString &agent, const QStringList &dirs = {}, QString *unresolvedShim = nullptr);
 /// "mise" or "asdf" for a version manager's shim, else empty.
 QString agentShimManager(const QString &path);
-/// Finds `agent` with findAgentCli and asks it for its version. Nullopt when it isn't there, with findAgentCli's
-/// `unresolvedShim`.
+/// Canonical forward-slash path via hikari-agent-catalog, or empty when missing.
+QString canonicalAgentPath(const QString &path);
+/// Finds `agent` with findAgentCli off the calling thread and asks it for its version. Nullopt when it isn't there,
+/// with findAgentCli's `unresolvedShim`.
 void probeAgentCli(const QString &agent, std::function<void(std::optional<AgentCli>, QString unresolvedShim)> done,
                    const QStringList &dirs = {});
+
+/// Discovers agent CLIs off the GUI thread through hikari-agent-catalog and caches the results.
+class AgentCatalog final : public QObject {
+    Q_OBJECT
+public:
+    struct Entry {
+        QString path;
+        QString realPath;
+        QString unresolvedShim;
+        bool operator==(const Entry &) const = default;
+    };
+
+    explicit AgentCatalog(QObject *parent = nullptr);
+    ~AgentCatalog() override;
+
+    std::optional<Entry> entry(const QString &command) const;
+    QString path(const QString &command) const;
+    QString realPath(const QString &command) const;
+    bool refreshing() const { return m_refreshing; }
+    /// Scans `commands` on `dirs` (or PATH when empty) on a worker thread; emits changed() when answers move.
+    void refresh(const QStringList &commands, const QStringList &dirs = {});
+
+signals:
+    void changed();
+
+private:
+    absl::flat_hash_map<QString, Entry> m_entries;
+    std::uint64_t m_generation = 0;
+    bool m_refreshing = false;
+};
 
 enum class AgentBadge { Current, UpdateAvailable, Unsupported, KnownBroken, Unknown };
 AgentBadge agentBadge(const QString &installed, const QString &latest, const AgentCompat &compat);

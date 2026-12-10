@@ -1252,6 +1252,7 @@ QVariantMap AiSettings::agentRow(const QString &name) const
 
 void AiSettings::checkAgents()
 {
+    m_features.refreshAgents();
     const AiFeatures::Ports &ports = m_features.ports();
     refreshAgentSessions();
     m_acp->check();

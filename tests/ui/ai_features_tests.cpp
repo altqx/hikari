@@ -822,10 +822,11 @@ TEST_F(AiFeaturesTest, AgentDiscoveryIsCachedAcrossRepeatedReads)
 {
     int agentCalls = 0;
     int acpCalls = 0;
+    bool codexInstalled = false;
     app::AiFeatures::Ports p = ports(false);
     p.agentOnPath = [&](const QString &agent) {
         ++agentCalls;
-        return agent == QLatin1String("claude");
+        return agent == QLatin1String("claude") || (codexInstalled && agent == QLatin1String("codex"));
     };
     p.acpCli = [&](const QString &command) {
         ++acpCalls;
@@ -849,6 +850,13 @@ TEST_F(AiFeaturesTest, AgentDiscoveryIsCachedAcrossRepeatedReads)
     }
     EXPECT_EQ(agentCalls, 0);
     EXPECT_EQ(acpCalls, 0);
+
+    int agentSignals = 0;
+    QObject::connect(&features, &app::AiFeatures::agentsChanged, [&] { ++agentSignals; });
+    codexInstalled = true;
+    features.refreshAgents();
+    EXPECT_EQ(agentSignals, 1);
+    EXPECT_TRUE(features.offersAgent(QStringLiteral("codex")));
 }
 
 }
