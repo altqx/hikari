@@ -266,10 +266,12 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 | `rust/bridges/` | The cxx seams to C++ (`cxx-build` in `build.rs`) | Allowed, with a `// SAFETY:` comment on each block (Q780) |
 | `rust/staticlibs/` | `app`, the one static library. It only re-exports bridge crates | Forbidden |
 
-- **One Rust static library per final binary, and one in the repo** ([ADR 0038](adr/0038-new-and-reworked-code-is-rust.md)). Each static library carries its own copy of Rust's standard library, so a binary that linked two would get duplicate symbols or two copies of std. `hikari-app-rs` re-exports every bridge, and every binary with Rust links it, helpers included. The release profile has no LTO, so the archive keeps one member per codegen unit and the linker takes only what a binary references. A binary that calls no Rust gets none. `ctest -R rust.one-staticlib` fails when any other crate declares `crate-type = ["staticlib"]`.
+- **One Rust static library per final binary, and one in the repo** ([ADR 0038](adr/0038-new-and-reworked-code-is-rust.md)). Each static library carries its own copy of Rust's standard library, so a binary that linked two would get duplicate symbols or two copies of std. `hikari-app-rs` re-exports every bridge, and every binary with Rust links it, helpers included. The release profile has no LTO, so the archive keeps one member per codegen unit and the linker takes only what a binary references. A binary that calls no Rust gets none. `ctest -R rust.one-staticlib` fails when any other crate declares `crate-type = ["staticlib"]`, apart from the cxx-qt qualification below (`TEST_ONLY_QML_STATICLIB`), which `rust.test-only-staticlib-stays-in-tests` keeps out of every binary outside `tests/` and every binary that links `hikari-app-rs`, from a list of each binary's link closure written at configure.
 - **Panics never cross into C++** (Q781). Every bridge function runs its body through `hikari_bridge_guard::guard` and returns `Result`, so a panic reaches C++ as a `rust::Error` exception. A panic outside every guard is a crash: `crash::install` sets a panic hook that writes the crash record and aborts ([crash reports](crash-reports.md)).
 - **C++ includes the bridge headers** through the `hikari_rust_headers` target: `#include "<bridge crate>/src/lib.rs.h"`, plus `"rust/cxx.h"` for `rust::Error` and the other cxx types. The bridge's `build.rs` copies them to `<build>/rust/include` when `HIKARI_RUST_INCLUDE_DIR` is set. A library target whose code calls Rust links `PRIVATE hikari_rust_headers` and `PUBLIC hikari_app_rs`, so every executable built on it, the app, helpers and tests alike, gets the static library once. Executables don't name it, except a test that calls a bridge itself.
 - **Corrosion** v0.6.1 is the git submodule `Thirdparty/corrosion`, pinned to its tag. Clone with `--recurse-submodules`, or run `git submodule update --init` in a checkout; configure stops and says so when it is missing. `rust/CMakeLists.txt` imports the static library crates with `--frozen`.
+- **cxx-qt** (Q1071) is our fork [`altqx/cxx-qt`](https://github.com/altqx/cxx-qt), a cargo git dependency pinned by `rev` in `rust/Cargo.toml`. Its README names the upstream base: the commit that fixes cxx-qt #1508, until an upstream release has it. Its CMake functions come from the submodule `Thirdparty/cxx-qt-cmake` (tag 0.10.0). FetchContent adds both submodules from their folders, and Corrosion is declared with `OVERRIDE_FIND_PACKAGE`, so cxx-qt-cmake finds it and nothing is downloaded.
+- **The cxx-qt qualification** (`rust/bridges/qt-qualification`, built only with tests): one QObject, one QML element and one list model in a QML module compiled by qmlcachegen. It is a static library of its own and only `hikari_rust_qt_qualification_tests` links it. Until Qt code moves to Rust, the app links no cxx-qt code.
 
 **Crates come from crates.io, pinned by `rust/Cargo.lock`** (owner, 2026-12-05; this replaces Q779's vendoring). The lock names each crate's version and checksum. Configure runs `cargo fetch --locked` into `CARGO_HOME`, as provisioning downloads vcpkg's sources: offline when the crates are already there, otherwise from crates.io. Everything after configure runs `--frozen`, so a build never fetches. CI caches `~/.cargo/registry` and `~/.cargo/git`, keyed by the lock. To add or update a crate:
 
@@ -277,7 +279,7 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 2. Edit the `Cargo.toml`, run `cargo update -p <crate>` (or `cargo generate-lockfile`) in `rust/`, and commit `Cargo.lock`.
 3. Run the `rust` tests.
 
-**`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib and MPL-2.0, plus Unicode-3.0 for `unicode-ident` alone. It denies a second version of any crate, wildcard versions and any source but crates.io.
+**`cargo-deny`** (`rust/deny.toml`) allows only GPL-3.0-compatible licences: MIT, Apache-2.0, BSD, ISC, Zlib and MPL-2.0, plus Unicode-3.0 for `unicode-ident` alone. It denies a second version of any crate, wildcard versions and any source but crates.io and `altqx/cxx-qt`. The second versions it skips are cxx-qt's build tooling, which is still on syn 2 while cxx is on syn 3; each skip names its version and reason.
 
 **Tests.** ctest label `rust`:
 - `rust.nextest`: `cargo nextest run` over the workspace (Q776);
@@ -285,7 +287,11 @@ New and reworked code is Rust ([#1311](https://github.com/altqx/hikari/issues/13
 - `rust.fmt`: `cargo fmt --check` with rustfmt's defaults;
 - `rust.deny`: licences, bans and sources, offline after configure's fetch;
 - `rust.unsafe-only-in-bridges`: every crate root outside `rust/bridges/` forbids unsafe code;
-- `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic.
+- `rust.qml-cache-reads-current-types`: cxx-qt #1508. It builds a copy of the qualification crate from a clean state, again with one more signal, then as before. qmlcachegen's output must follow each build's `plugin.qmltypes`;
+- `RustBridge.*`: C++ calls through the cxx seam and catches a guarded panic;
+- `hikari_rust_qt_qualification_tests.*`: Qt Quick Test drives the qualification's QML module: a compiled QML function calls a Rust invokable and gets its signal, and rows appended in Rust reach a ListView.
+
+`rust.yml` builds no Qt, so it leaves out `hikari_qt_qualification`. The CTest checks above build every crate, with `QMAKE` set to the build's Qt.
 
 **Fuzzing (Q782).** Every parser that moves to Rust gets a cargo-fuzz target in `rust/fuzz/fuzz_targets/`. `rust/fuzz` is a workspace of its own, with its own `Cargo.lock`, on the nightly that `rust/fuzz/rust-toolchain.toml` pins. The main workspace excludes it.
 - ctest has one `rust.fuzz.<target>` test per target, labelled `fuzz` and not `rust`. Each runs for `HIKARI_FUZZ_SECONDS` (30 by default) through `rust/run_fuzz.cmake`. Run them with `ctest -L fuzz`.

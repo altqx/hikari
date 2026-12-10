@@ -1,3 +1,6 @@
 [submodule "Thirdparty/corrosion"]
 	path = Thirdparty/corrosion
 	url = https://github.com/corrosion-rs/corrosion.git
+[submodule "Thirdparty/cxx-qt-cmake"]
+	path = Thirdparty/cxx-qt-cmake
+	url = https://github.com/KDAB/cxx-qt-cmake.git

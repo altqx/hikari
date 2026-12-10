@@ -1,0 +1,4 @@
+hikarisub|src/app|1|1
+hikari_plugin_helper|src/helpers/plugin|0|1
+hikari_rust_qt_qualification_tests|tests/rust|0|1
+hikari_media_helper|src/helpers/media|1|0
