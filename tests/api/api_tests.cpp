@@ -484,4 +484,27 @@ TEST_F(ApiScripts, DocumentsChangedIsNarrowedWithoutTheGrant)
     api.unsubscribe(p);
 }
 
+TEST_F(ApiScripts, EventDumpIsSharedAcrossSubscribers)
+{
+    std::vector<const std::string *> pointers;
+    std::vector<bool> hadBefore;
+    std::vector<std::uint64_t> subs;
+    for (int i = 0; i < 3; ++i) {
+        Caller caller = aiCaller();
+        caller.id = "plugin:sub-" + std::to_string(i);
+        subs.push_back(api.subscribe(caller, {"document.changed"}, [&](const Event &e) {
+            hadBefore.push_back(e.hasDump());
+            pointers.push_back(&e.dumped());
+        }));
+    }
+    api.documentChanged(hikari::application::DocumentId{1});
+    for (const std::uint64_t id : subs)
+        api.unsubscribe(id);
+
+    ASSERT_EQ(pointers.size(), 3u);
+    EXPECT_EQ(hadBefore, (std::vector<bool>{false, true, true}));
+    EXPECT_EQ(pointers[0], pointers[1]);
+    EXPECT_EQ(pointers[1], pointers[2]);
+}
+
 }

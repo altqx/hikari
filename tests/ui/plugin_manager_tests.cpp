@@ -302,6 +302,65 @@ private slots:
         QVERIFY(!hikari::ui::theme::find(dusk));
     }
 
+    void syncingPluginThemesBatchesAndSkipsUnchanged()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root = temp.path().toStdU16String();
+        QVERIFY(QDir(temp.path()).mkpath(QStringLiteral("themes")));
+        const std::string written =
+            hikari::themes::write(hikari::themes::complete(hikari::ui::theme::find(QStringLiteral("dark"))->file));
+        const QByteArray body(written.data(), qsizetype(written.size()));
+        hikari::plugins::Manifest manifest;
+        manifest.name = "Batch";
+        for (const char *id : {"alpha", "beta", "gamma"}) {
+            const std::string rel = std::string("themes/") + id + ".json";
+            QFile out(temp.filePath(QString::fromStdString(rel)));
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write(body);
+            manifest.themes.push_back({id, id, "dark", rel});
+        }
+        const auto batch = hikari::app::pluginThemesOf("com.example.batch", manifest, root, true);
+
+        QObject guard;
+        int changedCount = 0;
+        hikari::ui::theme::onChanged(&guard, [&] { ++changedCount; });
+
+        QVERIFY(hikari::app::syncPluginThemes(batch).isEmpty());
+        QCOMPARE(changedCount, 1);
+
+        changedCount = 0;
+        QVERIFY(hikari::app::syncPluginThemes(batch).isEmpty());
+        QCOMPARE(changedCount, 0);
+
+        QVERIFY(hikari::app::syncPluginThemes({}).isEmpty());
+    }
+
+    void addPluginIconsLoadsOnlyDeclaredRolesFromFolder()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QVERIFY(QDir(temp.path()).mkpath(QStringLiteral("icons")));
+        const QStringList roles = hikari::ui::icons::roles();
+        QVERIFY(!roles.isEmpty());
+        const QString knownRole = roles.first();
+        const QByteArray svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        for (const QString &name : {knownRole + QStringLiteral(".svg"), QStringLiteral("not-a-role.svg"),
+                                    QStringLiteral("notes.txt")}) {
+            QFile f(temp.filePath(QStringLiteral("icons/") + name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(svg);
+        }
+        hikari::plugins::Manifest manifest;
+        manifest.name = "Icons";
+        manifest.iconThemes.push_back({"clean", "Clean", "icons"});
+        hikari::app::PluginIcons loaded;
+        hikari::app::addPluginIcons(loaded, "com.example.icons", manifest, temp.path().toStdU16String());
+        QCOMPARE(loaded.themes.size(), std::size_t(1));
+        QCOMPARE(loaded.themes[0].icons.size(), 1);
+        QCOMPARE(loaded.themes[0].icons.value(knownRole), svg);
+    }
+
     void rememberedFoldersAreListedAndCanBeForgotten()
     {
         PluginManager manager(folders());
