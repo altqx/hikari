@@ -534,6 +534,7 @@ pub struct ProcMemoryKb {
     pub vm_hwm_kb: u64,
 }
 
+#[cfg(not(windows))]
 pub fn read_proc_memory_kb() -> ProcMemoryKb {
     let mut mem = ProcMemoryKb::default();
     if let Ok(rollup) = std::fs::read_to_string("/proc/self/smaps_rollup") {
@@ -557,6 +558,51 @@ pub fn read_proc_memory_kb() -> ProcMemoryKb {
     mem
 }
 
+#[cfg(windows)]
+pub fn read_proc_memory_kb() -> ProcMemoryKb {
+    #[repr(C)]
+    #[derive(Default)]
+    struct ProcessMemoryCountersEx {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut std::ffi::c_void,
+            ppsmem_counters: *mut ProcessMemoryCountersEx,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut pmc = ProcessMemoryCountersEx {
+        cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `GetCurrentProcess` returns a valid pseudo-handle and `pmc` matches
+    // `PROCESS_MEMORY_COUNTERS_EX` with `cb` initialized to its exact byte size.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) };
+    if ok == 0 {
+        return ProcMemoryKb::default();
+    }
+    ProcMemoryKb {
+        pss_kb: 0,
+        rss_kb: (pmc.working_set_size / 1024) as u64,
+        private_dirty_kb: (pmc.private_usage / 1024) as u64,
+        vm_hwm_kb: (pmc.peak_working_set_size / 1024) as u64,
+    }
+}
+
+#[cfg(not(windows))]
 fn parse_kb_line(line: &str, prefix: &str) -> Option<u64> {
     let rest = line.strip_prefix(prefix)?;
     rest.split_whitespace().next()?.parse::<u64>().ok()

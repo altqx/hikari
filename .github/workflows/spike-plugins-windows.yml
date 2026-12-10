@@ -1,0 +1,124 @@
+name: Plugins spike (Windows x64)
+
+on:
+  pull_request:
+    paths:
+      - spikes/plugins/**
+      - .github/workflows/spike-plugins-windows.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-plugins-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 (latest MSVC)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+
+      - name: Cargo registry cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-spike-plugins-${{ runner.os }}-${{ hashFiles('spikes/plugins/Cargo.lock') }}
+          restore-keys: |
+            cargo-spike-plugins-${{ runner.os }}-
+
+      - name: Rust toolchain and wasm32-wasip2 target
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\rustup" target add wasm32-wasip2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\cargo" fetch --locked --manifest-path spikes/plugins/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build wasm32-wasip2 guest plugins
+        working-directory: spikes/plugins
+        run: |
+          cargo build --frozen --release --target wasm32-wasip2 -p hikari-plugin-ass-tags -p hikari-plugin-glossary -p hikari-plugin-test-probes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build host and harness (release)
+        working-directory: spikes/plugins
+        run: |
+          cargo build --frozen --release -p hikari-plugin-host -p hikari-plugin-harness
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Unit tests
+        working-directory: spikes/plugins
+        run: |
+          cargo test --frozen --release --lib -p hikari-plugin-ass-tags -p hikari-plugin-glossary -p hikari-plugin-host -p hikari-plugin-harness
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: JSONL plugin harness tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $harness = "spikes/plugins/target/release/hikari-plugin-harness.exe"
+          $wasmDir = "spikes/plugins/target/wasm32-wasip2/release"
+
+          & $harness --plugin spikes/plugins/plugins/test-probes --wasm "$wasmDir/hikari_plugin_test_probes.wasm" --document tests/ui/fixtures/plugin-harness/episode.ass --script tests/ui/fixtures/plugin-harness/pass.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $harness --plugin spikes/plugins/plugins/test-probes --wasm "$wasmDir/hikari_plugin_test_probes.wasm" --document tests/ui/fixtures/plugin-harness/episode.ass --script tests/ui/fixtures/plugin-harness/fail.jsonl
+          if ($LASTEXITCODE -eq 0) { throw "fail.jsonl unexpectedly passed" }
+
+          & $harness --plugin spikes/plugins/plugins/ass-tags --wasm "$wasmDir/hikari_plugin_ass_tags.wasm" --document tests/ui/fixtures/plugin-harness/episode.ass --script spikes/plugins/plugins/ass-tags/tests/ass-tags.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          @"
+          [Script Info]
+          ScriptType: v4.00+
+
+          [Events]
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+          Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,sora met konoha at dawn.
+          Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,sora ignored in comment.
+          "@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/glossary-doc.ass"
+
+          & $harness --plugin spikes/plugins/plugins/glossary --wasm "$wasmDir/hikari_plugin_glossary.wasm" --document "$env:RUNNER_TEMP/glossary-doc.ass" --setting 'terms=["sora -> Sora", "konoha -> Konoha"]' --script spikes/plugins/plugins/glossary/tests/glossary.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sizes and benchmark
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "=== Runner Hardware ==="
+          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          [System.Environment]::OSVersion.VersionString
+          Write-Host "=== Binary & Component Sizes (bytes) ==="
+          Get-Item spikes/plugins/target/release/hikari-plugin-host.exe, spikes/plugins/target/release/hikari-plugin-harness.exe, spikes/plugins/target/wasm32-wasip2/release/*.wasm | ForEach-Object { "$($_.Name): $($_.Length)" }
+          Write-Host "=== Benchmark & Isolation Report ==="
+          Push-Location spikes/plugins
+          try {
+            $wasmAbs = (Resolve-Path "target/wasm32-wasip2/release").Path
+            & ".\target\release\hikari-plugin-host.exe" --bench $wasmAbs "$env:RUNNER_TEMP\cwasm-cache"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          Write-Host "=== Cached .cwasm Sizes (bytes) ==="
+          Get-Item "$env:RUNNER_TEMP\cwasm-cache\*.cwasm" | ForEach-Object { "$($_.Name): $($_.Length)" }

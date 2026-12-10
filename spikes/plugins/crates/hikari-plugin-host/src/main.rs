@@ -466,7 +466,7 @@ fn run_bench(wasm_dir: &Path, cache_dir: &Path) -> Result<(), String> {
     let pool_cwasm = [ass_tags_cwasm.clone(), glossary_cwasm.clone(), probes_cwasm.clone()];
     let mut per_plugin_matrix = Vec::new();
     let mut shared_matrix = Vec::new();
-    for n in [1usize, 5, 15] {
+    for n in [1usize, 5, 7, 15] {
         let ws: Vec<PathBuf> = (0..n).map(|i| pool_wasm[i % pool_wasm.len()].clone()).collect();
         let cs: Vec<PathBuf> = (0..n).map(|i| pool_cwasm[i % pool_cwasm.len()].clone()).collect();
         per_plugin_matrix.push(spawn_and_measure_per_plugin(&exe, &ws, &cs)?);
