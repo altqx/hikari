@@ -19,6 +19,7 @@ hikari-keyframes = { path = "../crates/keyframes" }
 hikari-media-protocol = { path = "../crates/media-protocol" }
 hikari-motion-data = { path = "../crates/motion-data" }
 hikari-override-tags = { path = "../crates/override-tags" }
+hikari-peak-pyramid = { path = "../crates/peak-pyramid" }
 hikari-settings = { path = "../crates/settings" }
 
 [workspace]
@@ -104,6 +105,13 @@ bench = false
 [[bin]]
 name = "motion_data"
 path = "fuzz_targets/motion_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "peak_pyramid"
+path = "fuzz_targets/peak_pyramid.rs"
 test = false
 doc = false
 bench = false
