@@ -1639,18 +1639,9 @@ void Application::wireMedia(WindowMedia &media)
     connect(media.video.get(), &ui::VideoController::changed, this, [this, &media] { logVideoFailure(media); });
     connect(media.video.get(), &ui::VideoController::changed, this, [this, &media] { logPlaybackFailure(media); });
     connect(media.video.get(), &ui::VideoController::changed, this, [this, &media] {
-        const auto &video = media.video->session();
-        if (video.state() == application::VideoSession::State::Opening)
+        if (media.video->session().state() == application::VideoSession::State::Opening)
             media.resolutionCheckedVideo.clear();
-        if (&media != &activeMedia() || video.state() != application::VideoSession::State::Ready || !video.lastFrame())
-            return;
-        const QString path = QString::fromStdString(video.path());
-        if (path == media.resolutionCheckedVideo)
-            return;
-        media.resolutionCheckedVideo = path;
-        checkVideoMatrix();
-        checkResolution();
-        checkLayoutResolution();
+        checkShownVideo(media);
     });
     connect(media.video.get(), &ui::VideoController::changed, this, [this, &media] {
         if (&media != &activeMedia() || media.pendingKeyframes.isEmpty()
@@ -6576,6 +6567,20 @@ void Application::replaceFindResults(const QString &replacement)
 {
     finder().replaceChecked(toU8(replacement));
     emit findResultsChanged();
+}
+
+void Application::checkShownVideo(WindowMedia &media)
+{
+    const auto &video = media.video->session();
+    if (&media != &activeMedia() || video.state() != application::VideoSession::State::Ready || !video.lastFrame())
+        return;
+    const QString path = QString::fromStdString(video.path());
+    if (path == media.resolutionCheckedVideo)
+        return;
+    media.resolutionCheckedVideo = path;
+    checkVideoMatrix();
+    checkResolution();
+    checkLayoutResolution();
 }
 
 void Application::checkResolution()

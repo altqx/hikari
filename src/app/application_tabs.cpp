@@ -161,6 +161,7 @@ void Application::activateShellWindow(int shellWindow)
         refreshViews();
         if (m_agent)
             m_agent->projectChanged();
+        checkShownVideo(activeMedia());
     }
 }
 

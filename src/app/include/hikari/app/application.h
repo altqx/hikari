@@ -1701,6 +1701,7 @@ private:
     std::optional<core::ConversionResult> convertedToAss(const application::EditSession &session) const;
     bool convertToAss(application::DocumentId document);
     bool m_askVideoProperties = false;
+    void checkShownVideo(WindowMedia &media);
     void checkResolution();
     std::optional<QVariantMap> resolutionQuestion() const;
     bool missingLayoutAsks() const;
