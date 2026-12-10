@@ -10,7 +10,7 @@ Spiked 2026-12-10. Sections 1–6 record facts, primary-source findings, and mea
 |---|---|---|
 | Linux X11 | **GO** | Built and run on hardware NVIDIA Vulkan via `vx11` (4/4 scripted passes + 6/6 `#[gpui::test]` passes). Live entity tear-out, dock-back, `subscribe_in` window migration, exact floating bounds, and layout save/restore all work. |
 | Linux Wayland | **GO (source audit; compositor gate in Phase 1)** | `WindowKind::Floating` creates an `xdg_toplevel` with `set_parent` to the active window (`wayland/window.rs:270-271`). Size restores; origin is compositor-chosen, matching [ADR 0017](../../adr/0017-owned-native-docking.md). Not run live on Hyprland/KWin/mutter yet. |
-| Windows | **PENDING VM WINDOW (conditional GO by audit)** | `x86_64-pc-windows-msvc` resolves cleanly to single `gpui 0.3.0` + `gpui_renderer_d3d11`. Audit found one gap: `gpui_platform_windows` ignores `WindowKind::Floating` (independent top-level `HWND`, no owner z-order); a 4-line GPUI patch is proposed in §5. Live D3D11 two-window verification waits for the next Windows VM window. |
+| Windows | **GO** | Built with MSVC on Windows 11 `10.0.26200.0` (6/6 `#[gpui::test]` passed in 0.16s; 3/3 unpatched + 1/1 patched `--scripted` passes on **software/WARP** D3D11). Live desktop checks confirmed UIA tear-out, drag, dock-back, OS close auto-dock-back, and remembered bounds, and verified the 4-line GPUI `WindowKind::Floating` owner-z-order patch (`owned: true`, stays above focused main window, single taskbar icon, main window stays interactive). |
 
 ## 1. Sources, pins, and crates
 
@@ -76,6 +76,36 @@ Direct crates added in `spikes/docking/Cargo.toml`:
 
 - Peak RSS across two live Vulkan GPUI windows: **403.4 MiB** (initial run; 85.0 MiB in steady loop).
 
+### Windows 11 VM (`software/WARP`)
+
+- **Guest:** `Microsoft Windows NT 10.0.26200.0` `x86_64` (Winix `dev` VM, 6 vCPUs, 12 GiB RAM, 1 active display `1280×800` 96 DPI scale 1).
+- **GPU adapter (`window.gpu_specs()`, both main and floating windows):** `GpuSpecs { is_software_emulated: false, device_name: "Microsoft Basic Render Driver", driver_name: "Unknown Vendor (ID: 0x1414)", driver_info: "10.0.26100.9818" }` — **software/WARP** (note: GPUI 0.3.0's D3D11 backend reports `is_software_emulated: false` for WARP vendor `0x1414`).
+- **MSVC build and unit tests:**
+  - `cargo test --locked` (`job-21602bc1e91d4f2894b008e8079168ed`): 5m 36s, **6/6 tests passed in 0.16s**, zero warnings.
+  - `cargo build --locked --bin hikari-docking-spike` (`job-f5719a230bf44520b05cd47cdf96d56f`): 1m 36s, zero warnings.
+  - Incremental rebuild with patched `gpui_platform_windows 0.3.0` (`job-5f9bbe612a704b63ab4db08738e0aa47`): 38s.
+- **Scripted real-window Windows runs (`hikari-docking-spike.exe --scripted`, debug binary, software/WARP):**
+
+| Metric (software/WARP) | Unpatched 1 | Unpatched 2 | Unpatched 3 | Patched (`owner_hwnd`) |
+|---|---|---|---|---|
+| `tear_out` (`remove_panel` + `open_window`) | 53.19 ms | 47.78 ms | 49.00 ms | 34.01 ms |
+| `dock_back` (`add_panel_view` + defer close) | 1.09 ms | 1.69 ms | 0.77 ms | 0.86 ms |
+| `restore_envelope` (`load` + reopen floating) | 50.89 ms | 60.86 ms | 58.81 ms | 33.54 ms |
+| `tab_swaps` (identical skip + TL preset swap) | 38.18 ms | 31.22 ms | 38.40 ms | 30.23 ms |
+| Floating `window_bounds()` | `160,120 480×360` | `160,120 480×360` | `160,120 480×360` | `160,120 480×360` |
+| Live `EntityId` + `subscribe_in` migration | pass | pass | pass | pass |
+
+- **Interactive Windows desktop checks (Winix UIA + hypervisor drag):**
+  - **UIA discoverability:** GPUI 0.3.0 + AccessKit UIA exposed every toolbar and floating-header button (`Left SB`, `Right SB`, `Swap SB`, `Float QC`, `Save`, `Restore`, `Dock back`) as named `Button` nodes with exact bounds.
+  - **Unpatched GPUI 0.3.0 (PID `4264`):** clicking `"Float QC"` opened `"HikariSub — QC notes"` (`hwnd 1245738`) at `152,101 496×399` with `"owner": null, "owned": false`, confirming the audit finding. Clicking `"Dock back"` closed the floating window and returned cleanly to 1 window.
+  - **Patched GPUI 0.3.0 (PID `5104`, 4-line `owner_hwnd` + `WS_EX_TOOLWINDOW` patch):**
+    - Clicking `"Float QC"` opened `"HikariSub — QC notes"` (`hwnd 917654`) with `"owner": 1966258, "owned": true` and a tool-window caption bar (no separate taskbar button).
+    - Dragging the native title bar (`292,115 → 532,241`) moved the floating window to `368,215 496×399`.
+    - Focusing the main window and clicking `"Swap SB"` succeeded (non-modal; side bars swapped cleanly) while `"HikariSub — QC notes"` stayed above the main window in Z-order (confirmed both by `ui windows` order and visually by screenshot).
+    - Closing the floating window via OS Close (`ui close`) triggered `on_window_should_close` and automatically docked the panel back (returning to 1 window).
+    - Tearing out `"Float QC"` a second time opened `hwnd 983190` (`owned: true`) at the exact remembered bounds `368,215 496×399`; clicking `"Dock back"` returned to 1 window cleanly.
+  - **Small window-placement note:** `Bounds::centered` with `size(1280, 800)` on a `1280×800` screen placed the main window's Win32 title bar slightly above `y = 0` (`y = -19`); Phase 1 should clamp initial window bounds to display `visible_bounds()` (`workingArea`).
+
 ## 4. Technical findings from implementation
 
 1. **GPUI re-entrant window borrow:** While a window callback executes (`window: &mut Window`), GPUI temporarily removes that window from `App::windows`. Calling `main_window.update(cx, ...)` from inside a `main_window` button or tab click fails with `Err("window not found")`. Operations invoked from `main_window` (`tear_out`, `switch_tab`, `dock_back_in_window`) must take `&mut Window` directly (or `cx.defer`), whereas actions invoked from a *floating* window ("Dock back", `on_window_should_close`) safely call `main_window.update(cx, ...)`.
@@ -94,7 +124,7 @@ Direct crates added in `spikes/docking/Cargo.toml`:
 - **Windows (`gpui_platform_windows/src/window.rs:473-516` and `events.rs:341-346`):**
   - `WindowBounds` saves and restores exact desktop coordinates via `GetWindowPlacement` (`window.rs:218-246`).
   - **Gap:** `window.rs:473` only resolves `parent_hwnd` for `WindowKind::Dialog` (where it also calls `EnableWindow(parent_window, false)` for modality and `events.rs:341` re-enables on destroy). `WindowKind::Floating` falls through to `WindowKind::Normal` with `parent_hwnd = None` and `WS_EX_APPWINDOW`, so floating panels do not stay above their owner window and appear as separate taskbar entries.
-  - **Proposed GPUI patch (4 logic lines in `crates/gpui_platform_windows/src/window.rs`):** keep `parent_hwnd` for modal `Dialog` re-enable in `events.rs`, pass `owner_hwnd` to `CreateWindowExW` for both `Dialog` and `Floating` (giving Win32 owner z-order without disabling the owner), and use `WS_EX_TOOLWINDOW` for `Floating`:
+  - **Verified GPUI patch (4 logic lines in `crates/gpui_platform_windows/src/window.rs`):** keep `parent_hwnd` for modal `Dialog` re-enable in `events.rs`, pass `owner_hwnd` to `CreateWindowExW` for both `Dialog` and `Floating` (giving Win32 owner z-order without disabling the owner), and use `WS_EX_TOOLWINDOW` for `Floating` (verified live on Windows 11 in §3 above):
 
 ```rust
 let owner_hwnd = matches!(params.kind, WindowKind::Dialog | WindowKind::Floating)
@@ -107,15 +137,15 @@ if let Some(parent) = parent_hwnd {
 // Pass `owner_hwnd` to `CreateWindowExW` (line 568) and use `WS_EX_TOOLWINDOW` for `WindowKind::Floating`.
 ```
 
-  This is small enough to offer upstream to `zed-industries/gpui` (and carry in `altqx/gpui` only if we already fork for video or IME). Without it, floating panels still work on Windows as independent top-level windows.
+  This patch compiled cleanly in 38s, passed `--scripted`, and verified owned non-modal z-order + single taskbar icon on Windows 11. It is small enough to offer upstream to `zed-industries/gpui` (and carry in `altqx/gpui` only if we already fork for video or IME). Without it, floating panels still work on Windows as independent top-level windows.
 
 ## 6. Not checked
 
-- **Windows live run:** pending the next Windows VM window (will sync `spike/docking`, build with MSVC, run `cargo test` and `--scripted`, and update §3 and Summary).
+- **Multi-monitor Windows:** the running Winix `dev` guest had 1 active display (`1280×800`, 96 DPI; no `vm up/down` permitted during the shared window). Multi-monitor placement, mixed-DPI floating-window clamping, and monitor-unplug recovery belong to the Phase 1 Windows gate.
 - **Live Wayland compositors:** Hyprland, KWin, and mutter were not run (audit only, per coordinator instruction).
 - **Multi-group floating windows:** the spike floated a single panel per window; multi-panel floating groups (hosting a nested `DockArea` inside a floating window) were sized from `gpui-base::dock` but not coded.
-- **Drag-to-dock back across windows:** tested button/menu/close dock-back; live drag from a floating header onto a main window drop zone was not coded.
-- **Screen-reader announcements on tabs/floating windows:** tracked under #1881.
+- **Drag-to-dock back across windows:** tested native titlebar drag, button/menu dock-back, and OS close auto-dock-back; live drag from a floating header onto a main window drop zone was not coded.
+- **Screen-reader announcements on tabs/floating windows:** tracked under #1881 (though Windows UIA button discovery was verified in §3).
 
 ## 7. Recommendations and Phase 1 sizing
 
