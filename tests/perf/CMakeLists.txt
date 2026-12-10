@@ -141,6 +141,23 @@ add_test(NAME perf.tools
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.tools PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
+add_executable(hikari_api_perf api_perf.cpp)
+target_link_libraries(hikari_api_perf PRIVATE hikari_perf_harness hikari_api hikari_plugins hikari_application hikari_core)
+add_test(NAME perf.api
+    COMMAND hikari_api_perf "${CMAKE_BINARY_DIR}/perf-report-api.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.api PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_ai_perf ai_perf.cpp)
+target_link_libraries(hikari_ai_perf PRIVATE hikari_perf_harness hikari_composition
+    hikari_test_url_recorder hikari_test_desktop_routes Qt6::Core Qt6::Gui)
+target_compile_definitions(hikari_ai_perf PRIVATE HIKARI_FAKE_AI_SIDECAR="$<TARGET_FILE:hikari_fake_ai_sidecar>")
+add_dependencies(hikari_ai_perf hikari_fake_ai_sidecar)
+add_test(NAME perf.ai
+    COMMAND hikari_ai_perf "${CMAKE_BINARY_DIR}/perf-report-ai.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.ai PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(hikari_fx_perf fx_perf.cpp)
 target_link_libraries(hikari_fx_perf PRIVATE hikari_perf_harness hikari_ui hikari_application hikari_core Qt6::Gui)
 add_test(NAME perf.fx

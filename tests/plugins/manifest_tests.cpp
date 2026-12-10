@@ -1,8 +1,13 @@
 #include "hikari/api/schema.h"
 #include "hikari/plugins/manifest.h"
+#include "hikari/plugins/manifest_text.h"
+#include "hikari/plugins/text.h"
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <tuple>
 
 using namespace hikari::plugins;
@@ -1022,4 +1027,62 @@ TEST(PluginManifest, KeysAndConditionsFollowTheSchema)
     Json json = withCommands();
     json["contributes"]["commands"] = *Json::parse(R"([{"id": "count", "title": "Count", "when": ["lines"]}])");
     EXPECT_EQ(problem(json).kind, Kind::Schema);
+}
+
+TEST(PluginManifest, CatalogInAndLocalizeInRespectSizesAndFallbacks)
+{
+    namespace fs = std::filesystem;
+    const fs::path root =
+        fs::temp_directory_path() /
+        ("hikari-manifest-catalog-" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+    fs::remove_all(root);
+    fs::create_directories(root / "i18n");
+    const auto cleanup = [&](void *) { fs::remove_all(root); };
+    const std::unique_ptr<void, decltype(cleanup)> guard(reinterpret_cast<void *>(1), cleanup);
+
+    const auto write = [](const fs::path &path, std::string_view text) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    };
+
+    write(root / "i18n" / "en.json", R"({"name": "Hello", "desc": "English desc", "tool": "English tool"})");
+    write(root / "i18n" / "pl.json", R"({"name": "Czesc"})");
+    write(root / "i18n" / "pl_PL.json", R"({"desc": "Polski opis", "tool": "Polskie narzedzie"})");
+
+    const auto catEn = catalogIn(root, "");
+    ASSERT_TRUE(catEn);
+    EXPECT_EQ(*catEn->find("name"), Json("Hello"));
+
+    const auto catPl = catalogIn(root, "pl_PL");
+    ASSERT_TRUE(catPl);
+    EXPECT_EQ(*catPl->find("name"), Json("Czesc"));
+    EXPECT_EQ(*catPl->find("desc"), Json("Polski opis"));
+
+    Json raw = minimal();
+    raw["name"] = "%name%";
+    raw["description"] = "%desc%";
+    raw["contributes"] = *Json::parse(R"({"commands": [{"id": "t", "title": "%name%"}],
+        "aiTools": [{"command": "t", "description": "%tool%", "mark": "read",
+            "parameters": {"type": "object", "additionalProperties": false}}]})");
+    auto localizedPl = parse(raw);
+    ASSERT_TRUE(localizedPl);
+    localizeIn(*localizedPl, root, "pl_PL");
+    EXPECT_EQ(localizedPl->name, "Czesc");
+    EXPECT_EQ(localizedPl->englishName, "Hello");
+    EXPECT_EQ(localizedPl->description, "Polski opis");
+    ASSERT_EQ(localizedPl->aiTools.size(), 1u);
+    EXPECT_EQ(localizedPl->aiTools[0].description, "English tool");
+
+    auto localizedEn = parse(raw);
+    ASSERT_TRUE(localizedEn);
+    localizeIn(*localizedEn, root, "en");
+    EXPECT_EQ(localizedEn->name, "Hello");
+    EXPECT_EQ(localizedEn->englishName, "Hello");
+    EXPECT_EQ(localizedEn->description, "English desc");
+
+    std::string overLimit = R"({"big": ")";
+    overLimit.append(kMaxCatalogBytes + 32, 'a');
+    overLimit += R"("})";
+    write(root / "i18n" / "de.json", overLimit);
+    EXPECT_FALSE(catalogIn(root, "de"));
 }
