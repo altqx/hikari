@@ -12,6 +12,7 @@ hikari-helper-framing = { path = "../src/helper-framing" }
 [dev-dependencies]
 gungraun = "=0.20.1"
 hikari-ass = { path = "../src/ass" }
+hikari-document = { path = "../src/document" }
 hikari-i18n = { path = "../src/i18n" }
 hikari-icon-cache = { path = "../src/icon-cache" }
 hikari-keyframes = { path = "../src/keyframes" }

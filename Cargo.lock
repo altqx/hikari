@@ -2327,6 +2327,7 @@ name = "hikari-document"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-perf",
  "hikari-subtitle",
  "hikari-task-pool",
 ]

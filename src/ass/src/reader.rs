@@ -7,8 +7,8 @@ use crate::text::{
 };
 use hikari_subtitle::{
     Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line,
-    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan,
-    StyleRecord, SubtitleFormat, TextEncoding, TimeField,
+    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SharedLine,
+    SourceSpan, StyleRecord, SubtitleFormat, TextEncoding, TimeField,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ const CANCEL_STRIDE: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    pub document: DocumentParts<Arc<Line>>,
+    pub document: DocumentParts<SharedLine>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -85,7 +85,7 @@ fn int_field(lexeme: &[u8]) -> IntField {
 struct Loader {
     source: Arc<[u8]>,
     encoding: TextEncoding,
-    sections: Vec<Section<Arc<Line>>>,
+    sections: Vec<Section<SharedLine>>,
     extradata: Vec<hikari_subtitle::ExtradataEntry>,
     next_line_id: u64,
     diagnostics: Vec<Diagnostic>,
@@ -195,7 +195,7 @@ impl Loader {
         }
     }
 
-    fn current(&mut self) -> &mut Section<Arc<Line>> {
+    fn current(&mut self) -> &mut Section<SharedLine> {
         if self.sections.is_empty() {
             self.sections.push(Section::default());
         }
@@ -210,19 +210,32 @@ impl Loader {
 
     fn resolve_extra(&mut self) {
         let table = &self.extradata;
+        let mut touched = Vec::new();
+        for (s_idx, section) in self.sections.iter_mut().enumerate() {
+            for (r_idx, record) in section.records.iter_mut().enumerate() {
+                if let Record::Line(line) = record
+                    && !line.extradata_ids.is_empty()
+                {
+                    let inner = line.make_mut();
+                    inner.extra = resolve_extradata(table, &inner.extradata_ids);
+                    touched.push((s_idx, r_idx));
+                }
+            }
+        }
         let lines = self
             .sections
             .iter_mut()
             .flat_map(|s| s.records.iter_mut())
             .filter_map(|record| match record {
-                Record::Line(line) if !line.extradata_ids.is_empty() => {
-                    let line = Arc::make_mut(line);
-                    line.extra = resolve_extradata(table, &line.extradata_ids);
-                    Some(line)
-                }
+                Record::Line(line) if !line.extradata_ids.is_empty() => Some(line.make_mut()),
                 _ => None,
             });
         link_generated_lines(lines);
+        for (s_idx, r_idx) in touched {
+            if let Some(Record::Line(line)) = self.sections[s_idx].records.get_mut(r_idx) {
+                line.refresh_meta();
+            }
+        }
     }
 
     fn diagnose(
@@ -398,7 +411,9 @@ impl Loader {
             return;
         }
         line.id = self.new_line_id();
-        self.current().records.push(Record::Line(Arc::new(line)));
+        self.current()
+            .records
+            .push(Record::Line(SharedLine::new(line)));
     }
 
     fn parse_event(&mut self, view: &[u8], span: SourceSpan) -> Line {
@@ -512,12 +527,14 @@ impl Loader {
         merged.unconfirmed = split_all(original_view, b',')
             .get(8)
             .is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
-        self.current().records.push(Record::Line(Arc::new(merged)));
+        self.current()
+            .records
+            .push(Record::Line(SharedLine::new(merged)));
         true
     }
 }
 
-fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<Arc<Line>> {
+fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<SharedLine> {
     Record::Property(Box::new(PropertyRecord {
         key: trim(&view[..separator]).to_vec(),
         value: trim(&view[separator + 1..]).to_vec(),

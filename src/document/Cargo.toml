@@ -12,5 +12,12 @@ hikari-ass.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
 
+[dev-dependencies]
+hikari-perf = { path = "../perf" }
+
+[[bench]]
+name = "document_perf"
+harness = false
+
 [lints]
 workspace = true

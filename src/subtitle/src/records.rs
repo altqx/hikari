@@ -288,6 +288,7 @@ pub enum SubtitleFormat {
 #[cfg(all(test, target_pointer_width = "64"))]
 mod size_tests {
     use super::*;
+    use crate::line::SharedLine;
     use std::mem::size_of;
 
     #[test]
@@ -301,5 +302,8 @@ mod size_tests {
         assert_eq!(size_of::<Section<Box<Line>>>(), 96);
         assert_eq!(size_of::<Record<Arc<Line>>>(), 48);
         assert_eq!(size_of::<Section<Arc<Line>>>(), 96);
+        assert_eq!(size_of::<SharedLine>(), 40);
+        assert_eq!(size_of::<Record<SharedLine>>(), 48);
+        assert_eq!(size_of::<Section<SharedLine>>(), 96);
     }
 }

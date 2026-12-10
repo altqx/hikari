@@ -1,6 +1,6 @@
 use crate::draft::{
-    DraftChange, DraftProblem, InvalidCommitPolicy, apply, clamp_margins, merge, problem_of,
-    same_line_fields, unmark,
+    DraftChange, DraftProblem, InvalidCommitPolicy, apply, apply_owned, clamp_margins, merge,
+    problem_of, problem_of_change, same_line_fields, unmark,
 };
 use crate::groups::group_breaks;
 use crate::state::{
@@ -9,14 +9,14 @@ use crate::state::{
 };
 use hikari_ass::{Loaded, load_ass};
 use hikari_subtitle::{
-    Document, DocumentParts, DocumentTime, History, Jump, Line, LineId, LinesTouched, STEP_CAPACITY,
+    Document, DocumentParts, DocumentTime, History, Jump, Line, LineId, LinesTouched,
+    STEP_CAPACITY, SharedLine,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A subtitle `Document` sharing every line payload through `Arc<Line>`.
-pub type SubtitleDocument = Document<Arc<Line>>;
+/// A subtitle `Document` sharing every line payload through [`SharedLine`].
+pub type SubtitleDocument = Document<SharedLine>;
 
 /// Callback adjusting companion translation fields when committing a draft across multiple selected lines.
 pub type Companion<'a> = &'a mut dyn FnMut(&Line, &mut Line);
@@ -74,7 +74,7 @@ pub struct HistoryStep {
 /// Immutable O(1)-cloned snapshot prepared for background or synchronous saving.
 #[derive(Debug, Clone)]
 pub struct SaveSnapshot {
-    pub parts: DocumentParts<Arc<Line>>,
+    pub parts: DocumentParts<SharedLine>,
     pub content: ContentId,
     pub revision: u64,
     pub active: Option<LineId>,
@@ -120,10 +120,10 @@ struct Transaction {
     base_selection: Selection,
 }
 
-/// Document editing session wrapping `hikari-subtitle`'s `History<Arc<Line>>`.
+/// Document editing session wrapping `hikari-subtitle`'s `History<SharedLine>`.
 pub struct DocumentSession {
     serial: SessionSerial,
-    history: History<Arc<Line>>,
+    history: History<SharedLine>,
     shared: SharedSessionState,
     revision: u64,
     version: u64,
@@ -195,7 +195,7 @@ impl DocumentSession {
         self.history.document()
     }
 
-    pub fn parts(&self) -> &DocumentParts<Arc<Line>> {
+    pub fn parts(&self) -> &DocumentParts<SharedLine> {
         self.document().parts()
     }
 
@@ -368,13 +368,53 @@ impl DocumentSession {
     }
 
     pub fn edit_draft_text(&mut self, line: LineId, text: Vec<u8>) -> bool {
-        self.edit_draft(
-            line,
-            &DraftChange {
-                text: Some(text),
-                ..DraftChange::default()
-            },
-        )
+        if self.protected || self.read_only || self.document().line(line).is_none() {
+            return false;
+        }
+        if let Some(ref draft) = self.draft
+            && draft.line != line
+        {
+            if self.draft_problem().is_some() && self.policy == InvalidCommitPolicy::Block {
+                return false;
+            }
+            self.commit_inner(true, b"Edit Line".to_vec(), None);
+        }
+        let was_dirty = self.is_dirty();
+        match self.draft {
+            Some(ref mut draft) => {
+                if draft.change.text.as_deref() != Some(text.as_slice()) {
+                    draft.own.text = None;
+                }
+                draft.change.text = Some(text);
+            }
+            None => {
+                self.draft = Some(Draft {
+                    line,
+                    change: DraftChange {
+                        text: Some(text),
+                        ..DraftChange::default()
+                    },
+                    own: DraftChange::default(),
+                });
+            }
+        }
+        self.version += 1;
+        let draft_gen = self.shared.bump_draft();
+        self.push_event(SessionEvent::DraftChanged {
+            line: Some(line),
+            generation: draft_gen,
+        });
+        if self.shared.set_active_line(Some(line)) {
+            let sel_gen = self.shared.generations().selection;
+            self.push_event(SessionEvent::SelectionChanged {
+                active: Some(line),
+                generation: sel_gen,
+            });
+        }
+        if !was_dirty {
+            self.notify_save_state(None);
+        }
+        true
     }
 
     pub fn draft_line(&self) -> Option<LineId> {
@@ -408,7 +448,9 @@ impl DocumentSession {
     }
 
     pub fn draft_problem(&self) -> Option<DraftProblem> {
-        self.draft_record().and_then(|record| problem_of(&record))
+        let draft = self.draft.as_ref()?;
+        let line = self.document().line(draft.line)?;
+        problem_of_change(line, &draft.change)
     }
 
     pub fn keep_draft_fields_to_its_line(&mut self, fields: &DraftChange) {
@@ -559,7 +601,7 @@ impl DocumentSession {
             changed = true;
             updated.edited = true;
             updated.change_version = self.take_change_version();
-            next.replace_line(Arc::new(updated));
+            next.replace_line(SharedLine::new(updated));
         }
         if !changed {
             if was_dirty != self.is_dirty() {
@@ -962,21 +1004,16 @@ impl DocumentSession {
             return false;
         };
         let id = draft.line;
-        let Some(mut record) = self.draft_record() else {
+        let Some(current) = self.document().line(id) else {
             self.discard_draft();
             return false;
         };
-        if problem_of(&record).is_some() {
-            if self.policy == InvalidCommitPolicy::Block {
-                return false;
-            }
-            clamp_margins(&mut record);
-            if leaving && record.end.value < record.start.value {
-                record.end.value = record.start.value;
-            }
+        let has_problem = problem_of_change(current, &draft.change).is_some();
+        if has_problem && self.policy == InvalidCommitPolicy::Block {
+            return false;
         }
         let was_dirty = self.is_dirty();
-        self.draft = None;
+        let taken = self.draft.take().expect("draft checked above");
         self.version += 1;
         let draft_gen = self.shared.bump_draft();
         self.push_event(SessionEvent::DraftChanged {
@@ -990,6 +1027,14 @@ impl DocumentSession {
             }
             return false;
         };
+        let mut record = (**current).clone();
+        apply_owned(&mut record, taken.change);
+        if has_problem {
+            clamp_margins(&mut record);
+            if leaving && record.end.value < record.start.value {
+                record.end.value = record.start.value;
+            }
+        }
         if same_line_fields(current, &record) {
             if was_dirty != self.is_dirty() {
                 self.notify_save_state(None);
@@ -999,7 +1044,7 @@ impl DocumentSession {
         record.edited = true;
         record.change_version = self.take_change_version();
         let mut next = self.document().clone();
-        next.replace_line(Arc::new(record));
+        next.replace_line(SharedLine::new(record));
         self.push_state(next, name, amending, was_dirty);
         true
     }

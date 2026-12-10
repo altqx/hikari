@@ -1,8 +1,8 @@
 use crate::extradata::{extradata_line, extradata_prefix_text, plan_extradata};
 use crate::reader::UNCONFIRMED_EFFECT;
 use hikari_subtitle::{
-    DocumentParts, DocumentTime, GroupMarker, LineFields, LineView, LineVisibility, Record,
-    Section, SectionKind, SourceSpan, TextEncoding,
+    DocumentParts, GroupMarker, LineFields, LineView, LineVisibility, Record, Section, SectionKind,
+    SourceSpan, TextEncoding,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -35,8 +35,49 @@ fn group_marker_text(marker: GroupMarker) -> &'static [u8] {
     }
 }
 
-fn time_text(time: DocumentTime) -> String {
-    ass_time_text(time.microseconds() / 1000)
+fn push_u64(out: &mut Vec<u8>, mut value: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
+fn push_i64(out: &mut Vec<u8>, value: i64) {
+    if value < 0 {
+        out.push(b'-');
+    }
+    push_u64(out, value.unsigned_abs());
+}
+
+fn push_two_digits(out: &mut Vec<u8>, value: u8) {
+    out.push(b'0' + value / 10);
+    out.push(b'0' + value % 10);
+}
+
+fn push_ass_time(out: &mut Vec<u8>, milliseconds: i64) {
+    if milliseconds < 0 {
+        out.extend_from_slice(ass_time_text(milliseconds).as_bytes());
+        return;
+    }
+    let ms = milliseconds as u64;
+    let csec = (ms / 10) % 100;
+    let sec = (ms / 1000) % 60;
+    let min = (ms / 60_000) % 60;
+    let hours = ms / 3_600_000;
+    push_u64(out, hours);
+    out.push(b':');
+    push_two_digits(out, min as u8);
+    out.push(b':');
+    push_two_digits(out, sec as u8);
+    out.push(b'.');
+    push_two_digits(out, csec as u8);
 }
 
 /// One event line without its terminator, from `v` (the Line's fields, possibly swapped). `text_prefix` goes before
@@ -52,9 +93,12 @@ pub fn ass_line_text<L: LineFields + Clone>(
     } else {
         b"Dialogue: "
     });
-    out.extend_from_slice(
-        format!("{},{},{},", v.layer, time_text(v.start), time_text(v.end)).as_bytes(),
-    );
+    push_i64(out, v.layer);
+    out.push(b',');
+    push_ass_time(out, v.start.microseconds() / 1000);
+    out.push(b',');
+    push_ass_time(out, v.end.microseconds() / 1000);
+    out.push(b',');
     out.extend_from_slice(v.style);
     out.push(b',');
     if v.group == GroupMarker::None {
@@ -73,13 +117,13 @@ pub fn ass_line_text<L: LineFields + Clone>(
         out.extend_from_slice(b"[bookmark]");
     }
     out.extend_from_slice(v.actor);
-    out.extend_from_slice(
-        format!(
-            ",{},{},{},",
-            v.margin_left, v.margin_right, v.margin_vertical
-        )
-        .as_bytes(),
-    );
+    out.push(b',');
+    push_i64(out, v.margin_left);
+    out.push(b',');
+    push_i64(out, v.margin_right);
+    out.push(b',');
+    push_i64(out, v.margin_vertical);
+    out.push(b',');
     out.extend_from_slice(v.effect);
     out.push(b',');
     out.extend_from_slice(text_prefix);
@@ -135,11 +179,32 @@ struct Writer<'a, L: Clone> {
     out: Vec<u8>,
     held: Vec<u8>,
     to_held: bool,
+    pending_copy: Option<(usize, usize)>,
     newlines: Newlines,
 }
 
 impl<L: LineFields + Clone> Writer<'_, L> {
+    fn flush_copy(&mut self) {
+        if let Some((from, count)) = self.pending_copy.take() {
+            let source = &self.document.source;
+            let sink = if self.to_held {
+                &mut self.held
+            } else {
+                &mut self.out
+            };
+            sink.extend_from_slice(&source[from..from + count]);
+        }
+    }
+
+    fn set_to_held(&mut self, to_held: bool) {
+        if self.to_held != to_held {
+            self.flush_copy();
+            self.to_held = to_held;
+        }
+    }
+
     fn sink(&mut self) -> &mut Vec<u8> {
+        self.flush_copy();
         if self.to_held {
             &mut self.held
         } else {
@@ -152,13 +217,17 @@ impl<L: LineFields + Clone> Writer<'_, L> {
     }
 
     fn copy(&mut self, from: usize, count: usize) {
-        let source = &self.document.source;
-        let sink = if self.to_held {
-            &mut self.held
-        } else {
-            &mut self.out
-        };
-        sink.extend_from_slice(&source[from..from + count]);
+        if count == 0 {
+            return;
+        }
+        if let Some((start, len)) = self.pending_copy
+            && start + len == from
+        {
+            self.pending_copy = Some((start, len + count));
+            return;
+        }
+        self.flush_copy();
+        self.pending_copy = Some((from, count));
     }
 
     fn copy_terminator(&mut self, span: &SourceSpan) {
@@ -177,6 +246,7 @@ impl<L: LineFields + Clone> Writer<'_, L> {
     }
 
     fn flush_held(&mut self) {
+        self.flush_copy();
         if self.held.is_empty() {
             return;
         }
@@ -189,6 +259,7 @@ impl<L: LineFields + Clone> Writer<'_, L> {
     }
 
     fn start_appended_section(&mut self) {
+        self.flush_copy();
         if self.newlines.open_end {
             self.append(self.newlines.newline);
         }
@@ -249,12 +320,56 @@ fn estimated_capacity<L: LineFields + Clone>(
     bytes
 }
 
+fn verbatim_source<L: LineFields + Clone>(
+    document: &DocumentParts<L>,
+    options: SaveOptions,
+) -> bool {
+    if options.renderer || options.hide_original_on_video {
+        return false;
+    }
+    let mut cursor = match document.encoding {
+        TextEncoding::Utf8 => 0,
+        TextEncoding::Utf8WithBom => 3,
+    };
+    if document.source.len() < cursor {
+        return false;
+    }
+    for section in &document.sections {
+        if let Some(h) = section.header_span {
+            if h.offset != cursor {
+                return false;
+            }
+            cursor = h.full_end();
+        } else if !section.header.is_empty() {
+            return false;
+        }
+        for record in section.records.iter() {
+            let span = match record {
+                Record::Line(line) if line.is_plain() => line.span(),
+                Record::Style(s) if !s.inserted && !s.edited => s.span,
+                Record::Property(p) if !p.inserted && !p.edited => p.span,
+                Record::Format(f) => f.span,
+                Record::Opaque(o) if o.inserted.is_none() => o.span,
+                _ => return false,
+            };
+            if span.offset != cursor {
+                return false;
+            }
+            cursor = span.full_end();
+        }
+    }
+    cursor == document.source.len()
+}
+
 /// Every record whose source span is still valid is copied byte for byte, terminator included. An edited Line is
 /// regenerated and keeps its terminator. An unchanged Document encodes to exactly its input.
 pub fn encode_ass<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     options: SaveOptions,
 ) -> Vec<u8> {
+    if verbatim_source(document, options) {
+        return document.source.to_vec();
+    }
     let tl = Tl {
         mode: document.script_info(b"TLMode").unwrap_or_default(),
         style: document.script_info(b"TLMode Style").unwrap_or_default(),
@@ -265,6 +380,7 @@ pub fn encode_ass<L: LineFields + Clone>(
         out: Vec::with_capacity(estimated_capacity(document, options)),
         held: Vec::new(),
         to_held: false,
+        pending_copy: None,
         newlines: Newlines {
             newline: b"\n",
             open_end: false,
@@ -373,7 +489,7 @@ pub fn encode_ass<L: LineFields + Clone>(
             let hold = options.renderer && line.is_some() && (!in_events || holds_own);
             let open_before = w.newlines.open_end;
             if hold {
-                w.to_held = true;
+                w.set_to_held(true);
                 w.newlines.open_end = false;
             }
             let finish = write_record(&mut w, &tl, section, record, &event_text);
@@ -381,10 +497,11 @@ pub fn encode_ass<L: LineFields + Clone>(
                 write_added_extradata(&mut w);
             }
             if hold {
+                w.flush_copy();
                 if w.held.last().is_some_and(|&c| c != b'\n') {
                     w.append(w.newlines.newline);
                 }
-                w.to_held = false;
+                w.set_to_held(false);
                 w.newlines.open_end = open_before;
             } else if takes_held && format {
                 w.flush_held();
@@ -414,6 +531,7 @@ pub fn encode_ass<L: LineFields + Clone>(
         w.newlines.open_end = false;
         w.flush_held();
     }
+    w.flush_copy();
     w.out
 }
 
@@ -514,29 +632,52 @@ fn write_record<L: LineFields + Clone>(
             has_translation
         };
         if options.renderer && renderer_pair {
-            let mut lines = Vec::new();
-            if tl.yes() && has_translation {
-                if !options.hide_original_on_video {
-                    let mut original = v;
-                    if !tl.style.is_empty() {
-                        original.style = tl.style;
-                        if v.unconfirmed {
-                            original.effect = UNCONFIRMED_EFFECT;
-                        }
-                    }
-                    ass_line_text(line, &original, &[], &mut lines);
-                    lines.extend_from_slice(w.newlines.newline);
-                }
-                ass_line_text(line, &translated(&v), &[], &mut lines);
-            } else {
-                ass_line_text(line, &v, &[], &mut lines);
-            }
+            let newline = w.newlines.newline;
             if v.inserted {
-                w.wrap(&lines);
+                let open_end = w.newlines.open_end;
+                let sink = w.sink();
+                if open_end {
+                    sink.extend_from_slice(newline);
+                }
+                if tl.yes() && has_translation {
+                    if !options.hide_original_on_video {
+                        let mut original = v;
+                        if !tl.style.is_empty() {
+                            original.style = tl.style;
+                            if v.unconfirmed {
+                                original.effect = UNCONFIRMED_EFFECT;
+                            }
+                        }
+                        ass_line_text(line, &original, &[], sink);
+                        sink.extend_from_slice(newline);
+                    }
+                    ass_line_text(line, &translated(&v), &[], sink);
+                } else {
+                    ass_line_text(line, &v, &[], sink);
+                }
+                if !open_end {
+                    sink.extend_from_slice(newline);
+                }
                 w.newlines.open_end = false;
             } else {
                 w.newlines.see(&span);
-                w.append(&lines);
+                let sink = w.sink();
+                if tl.yes() && has_translation {
+                    if !options.hide_original_on_video {
+                        let mut original = v;
+                        if !tl.style.is_empty() {
+                            original.style = tl.style;
+                            if v.unconfirmed {
+                                original.effect = UNCONFIRMED_EFFECT;
+                            }
+                        }
+                        ass_line_text(line, &original, &[], sink);
+                        sink.extend_from_slice(newline);
+                    }
+                    ass_line_text(line, &translated(&v), &[], sink);
+                } else {
+                    ass_line_text(line, &v, &[], sink);
+                }
                 w.copy_terminator(&span);
             }
             return Finish::Early;
@@ -624,4 +765,41 @@ fn write_record<L: LineFields + Clone>(
         _ => w.copy(span.offset, span.full_len()),
     }
     Finish::Full
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_ass_time_matches_ass_time_text_for_edge_values() {
+        for ms in [
+            -3_661_230,
+            -10,
+            0,
+            9,
+            10,
+            999,
+            1_000,
+            59_999,
+            60_000,
+            3_599_999,
+            3_600_000,
+            35_999_990,
+            360_000_000,
+        ] {
+            let mut out = Vec::new();
+            push_ass_time(&mut out, ms);
+            assert_eq!(out, ass_time_text(ms).as_bytes(), "ms={ms}");
+        }
+    }
+
+    #[test]
+    fn push_i64_matches_display_for_edge_values() {
+        for value in [i64::MIN, -9999, -1, 0, 1, 42, 9999, i64::MAX] {
+            let mut out = Vec::new();
+            push_i64(&mut out, value);
+            assert_eq!(out, value.to_string().as_bytes(), "value={value}");
+        }
+    }
 }
