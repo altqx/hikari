@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           cmake --preset ubuntu-x64-release
           cmake --build --preset ubuntu-x64-release --target hikari_core_perf hikari_spelling_perf
-          bash tools/perf/heap-pass.sh "$BUILD_DIR" "$HEAP/pr"
+          bash tools/perf/heap-pass.sh "$BUILD_DIR" "$HEAP/head"
 
       - name: Heap peak over +10 %
         env:
@@ -113,7 +113,7 @@ jobs:
           set -uo pipefail
           args=(--base-note "$BASE_NOTE")
           [ -n "$BASE_PEAKS" ] && args+=(--base "$BASE_PEAKS")
-          python3 -I tools/perf/heap-compare.py "$HEAP/pr/peaks.tsv" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I tools/perf/heap-compare.py "$HEAP/head/peaks.tsv" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

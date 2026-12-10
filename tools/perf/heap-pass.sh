@@ -2,13 +2,13 @@
 # Runs each heap-gated workload alone under heaptrack in --heap-pass mode and writes "<workload>\t<peak bytes>"
 # lines (tools/perf/heap-compare.py reads them).
 #
-#   tools/perf/heap-pass.sh BUILD_DIR OUT_DIR
+#   tools/perf/heap-pass.sh BUILD_DIR OUT_DIR    (from the checkout root; CI runs a copy of it on the base tree)
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="$1"
 OUT="$2"
-HOSTS="$ROOT/tests/perf/reference-hosts.json"
+HOSTS="$PWD/tests/perf/reference-hosts.json"
+[[ -f "$HOSTS" ]] || { echo "run from the checkout root: no $HOSTS" >&2; exit 1; }
 WORKLOADS=(
     hikari_core_perf:core.ass_load.50k_lines
     hikari_spelling_perf:spelling.load.en_TEST
