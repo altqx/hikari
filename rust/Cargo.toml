@@ -18,6 +18,9 @@ cxx-qt-build = { git = "https://github.com/altqx/cxx-qt", rev = "55327057eaa7337
 cxx-qt-lib = { git = "https://github.com/altqx/cxx-qt", rev = "55327057eaa733757af82b4dd7e3e23d470eb14d" }
 memchr = "=2.8.4"
 resvg = { version = "=0.51.0", default-features = false }
+hikari-ass = { path = "crates/ass" }
+hikari-base64 = { path = "crates/base64" }
+hikari-base64-bridge = { path = "bridges/base64" }
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-document-bridge = { path = "bridges/document" }
 hikari-ffms2-bridge = { path = "bridges/ffms2" }
@@ -29,7 +32,6 @@ hikari-icon-cache-bridge = { path = "bridges/icon-cache" }
 hikari-keyframes = { path = "crates/keyframes" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
 hikari-subtitle = { path = "crates/subtitle" }
-hikari-ass = { path = "crates/ass" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
