@@ -511,3 +511,177 @@ TEST(Postprocessor, ThePlanNamesTheRuleThatMovedEachTime)
     EXPECT_EQ(plan->lines[0].start, 980);
     EXPECT_EQ(plan->lines[0].rules, unsigned(SnappedStart | SnappedEnd));
 }
+
+TEST_F(Shift, PlanSkipsUnchangedTextCopyAndHandlesStylesAndUtf16Lengths)
+{
+    ShiftTimesSettings s;
+    s.timeMs = 100;
+    auto plan = planShift(session, s, {});
+    ASSERT_TRUE(plan);
+    ASSERT_EQ(plan->lines.size(), 3u);
+    for (const auto &l : plan->lines) {
+        EXPECT_FALSE(l.textChanged);
+        EXPECT_TRUE(l.text.empty());
+    }
+
+    EditSession utf8{load(
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.50,0:00:00.90,Default,,0,0,0,,head\n"
+        "Dialogue: 0,0:00:01.00,0:00:01.10,Default,,0,0,0,,a\xC3\xA9\xE3\x81\x82\xF0\x9F\x98\x80\n"
+        "Dialogue: 0,0:00:10.00,0:00:11.00,Default2,,0,0,0,,tail\n"
+        "Dialogue: 0,0:00:12.00,0:00:13.00,Sign,,0,0,0,,sign\n")};
+    const auto utf8Lines = utf8.document().lines();
+    utf8.setSelection(Selection{utf8Lines[0]->id, {utf8Lines[0]->id}, utf8Lines[0]->id, {}});
+    const auto tb = timebase();
+    ShiftContext c;
+    c.timebase = &tb;
+    ShiftTimesSettings endCorr;
+    endCorr.correctEndTimes = 2;
+    endCorr.timePerCharacter = 300;
+    plan = planShift(utf8, endCorr, c);
+    ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->lines[1].end, 1000 + 1500);
+
+    ShiftTimesSettings byStyle;
+    byStyle.whichLines = 5;
+    byStyle.styles = u8"Default,Sign";
+    byStyle.timeMs = 100;
+    plan = planShift(utf8, byStyle, {});
+    ASSERT_TRUE(plan);
+    ASSERT_EQ(plan->lines.size(), 3u);
+    EXPECT_EQ(plan->lines[0].row, 0u);
+    EXPECT_EQ(plan->lines[1].row, 1u);
+    EXPECT_EQ(plan->lines[2].row, 3u);
+}
+
+TEST(Postprocessor, KeyframeSnapMatchesReferenceOnEdgesAndLargeKeyTables)
+{
+    std::vector<int> frameTimes;
+    frameTimes.reserve(60000);
+    for (int i = 0; i < 60000; ++i)
+        frameTimes.push_back(i * 40);
+    const LegacyTimebase tb(std::move(frameTimes), 25.0);
+
+    auto referenceSnap = [](const std::vector<int> &keyStarts, int oldStart, int oldEnd, int &curStart, int &curEnd,
+                            int &startMods, int &endMods, unsigned &rules, const ShiftTimesSettings &s) {
+        int startRange = curStart - s.keyframeBeforeStart, startRange1 = oldStart + s.keyframeAfterStart;
+        int endRange = oldEnd - s.keyframeBeforeEnd, endRange1 = curEnd + s.keyframeAfterEnd;
+        int startResult = INT_MAX, endResult = -1;
+        for (const int key : keyStarts) {
+            if (key >= startRange && key <= startRange1) {
+                if (oldStart == key) {
+                    startRange = startRange1 = -1;
+                    startResult = INT_MAX;
+                    curStart = oldStart;
+                    --startMods;
+                    rules &= ~unsigned(LeadIn);
+                }
+                if (startResult > key &&
+                    (startResult == INT_MAX || std::abs(startResult - curStart) > std::abs(key - curStart)))
+                    startResult = key;
+            }
+            if (key >= endRange && key <= endRange1) {
+                if (oldEnd == key) {
+                    endRange = endRange1 = -1;
+                    endResult = -1;
+                    curEnd = oldEnd;
+                    --endMods;
+                    rules &= ~unsigned(LeadOut);
+                }
+                if (endResult < key && key > curStart &&
+                    (endResult == -1 || std::abs(endResult - curEnd) > std::abs(key - curEnd)))
+                    endResult = key;
+            }
+        }
+        if (startResult != INT_MAX) {
+            const int checkEnd = endResult != -1 ? endResult : curEnd;
+            if (curStart != startResult && checkEnd - startResult > 600) {
+                curStart = startResult;
+                ++startMods;
+                rules = (rules & ~unsigned(LeadIn)) | SnappedStart;
+            }
+        }
+        if (endResult != -1) {
+            if (curEnd != endResult && endResult - curStart > 600) {
+                curEnd = endResult;
+                ++endMods;
+                rules = (rules & ~unsigned(LeadOut)) | SnappedEnd;
+            }
+        }
+    };
+
+    auto buildDoc = [](const std::vector<std::pair<int, int>> &ranges) {
+        std::string ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+        auto fmt = [](int ms) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%d:%02d:%02d.%02d", ms / 3600000, (ms / 60000) % 60, (ms / 1000) % 60,
+                          (ms / 10) % 100);
+            return std::string(buf);
+        };
+        for (std::size_t i = 0; i < ranges.size(); ++i)
+            ass += "Dialogue: 0," + fmt(ranges[i].first) + "," + fmt(ranges[i].second) + ",Default,,0,0,0,,L" +
+                   std::to_string(i) + "\n";
+        return EditSession{load(ass)};
+    };
+
+    std::vector<int> keyframes;
+    keyframes.reserve(3005);
+    for (int i = 0; i < 3000; ++i)
+        keyframes.push_back(i * 15 + 5);
+    keyframes.push_back(25);
+    keyframes.push_back(25);
+    keyframes.push_back(50);
+    std::sort(keyframes.begin(), keyframes.end());
+
+    std::vector<int> keyStarts;
+    keyStarts.reserve(keyframes.size());
+    for (int kf : keyframes)
+        keyStarts.push_back((tb.startTimeFor(kf) / 10) * 10);
+
+    std::vector<std::pair<int, int>> ranges;
+    for (int i = 0; i < 120; ++i) {
+        const int base = (i + 1) * 3000;
+        const int start = i % 5 == 0 ? keyStarts[std::size_t(i) * 5 % keyStarts.size()] : base + (i % 7) * 30;
+        const int end = i % 6 == 0 ? keyStarts[(std::size_t(i) * 5 + 3) % keyStarts.size()]
+                                   : start + 500 + (i % 4) * 400;
+        if (end > start)
+            ranges.emplace_back(start, end);
+    }
+
+    ShiftTimesSettings s;
+    s.postprocessor = 16 | 1 | 2 | 8;
+    s.leadIn = 120;
+    s.leadOut = 160;
+    s.keyframeBeforeStart = 200;
+    s.keyframeAfterStart = 200;
+    s.keyframeBeforeEnd = 200;
+    s.keyframeAfterEnd = 200;
+
+    ShiftContext c;
+    c.timebase = &tb;
+    c.keyframes = keyframes;
+
+    auto doc = buildDoc(ranges);
+    const auto plan = planShift(doc, s, c);
+    ASSERT_TRUE(plan);
+    ASSERT_EQ(plan->lines.size(), ranges.size());
+
+    for (std::size_t i = 0; i < ranges.size(); ++i) {
+        const int oldStart = ranges[i].first, oldEnd = ranges[i].second;
+        int curStart = std::max(0, oldStart - s.leadIn);
+        int curEnd = std::max(0, oldEnd + s.leadOut);
+        int startMods = 1, endMods = 1;
+        unsigned rules = LeadIn | LeadOut;
+        referenceSnap(keyStarts, oldStart, oldEnd, curStart, curEnd, startMods, endMods, rules, s);
+        EXPECT_EQ(plan->lines[i].start, curStart) << "line " << i;
+        EXPECT_EQ(plan->lines[i].end, curEnd) << "line " << i;
+        EXPECT_EQ(plan->lines[i].rules, rules) << "line " << i;
+    }
+
+    ShiftContext unsorted = c;
+    unsorted.keyframes = {100, 25, 50, 10};
+    auto small = buildDoc({{1000, 2000}, {3800, 4800}});
+    const auto unsortedPlan = planShift(small, s, unsorted);
+    ASSERT_TRUE(unsortedPlan);
+    EXPECT_EQ(unsortedPlan->lines.size(), 2u);
+}

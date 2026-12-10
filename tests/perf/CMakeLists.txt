@@ -132,3 +132,10 @@ add_test(NAME perf.lualib
     COMMAND hikari_lualib_perf "${CMAKE_BINARY_DIR}/perf-report-lualib.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.lualib PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_tools_perf tools_perf.cpp)
+target_link_libraries(hikari_tools_perf PRIVATE hikari_perf_harness hikari_backends hikari_application hikari_core)
+add_test(NAME perf.tools
+    COMMAND hikari_tools_perf "${CMAKE_BINARY_DIR}/perf-report-tools.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.tools PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
