@@ -9,12 +9,20 @@ pub struct SourceSpan {
     pub offset: usize,
     pub length: usize,
     /// 0 for the last line, 1 for LF or CR, 2 for CRLF.
-    pub terminator_length: usize,
+    pub terminator_length: u8,
 }
 
 impl SourceSpan {
     pub const fn end(&self) -> usize {
         self.offset + self.length
+    }
+
+    pub const fn full_len(&self) -> usize {
+        self.length + self.terminator_length as usize
+    }
+
+    pub const fn full_end(&self) -> usize {
+        self.offset + self.full_len()
     }
 }
 
@@ -68,16 +76,16 @@ pub struct FormatRecord {
 pub struct OpaqueRecord {
     pub span: SourceSpan,
     /// Added in the editor: written as this line.
-    pub inserted: Option<Vec<u8>>,
+    pub inserted: Option<Box<[u8]>>,
 }
 
 /// One record of a section. `L` is the Line payload: [`Line`] in Rust, a C++ handle behind the bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record<L = Line> {
     Line(L),
-    Style(StyleRecord),
-    Property(PropertyRecord),
-    Format(FormatRecord),
+    Style(Box<StyleRecord>),
+    Property(Box<PropertyRecord>),
+    Format(Box<FormatRecord>),
     Opaque(OpaqueRecord),
 }
 
@@ -275,4 +283,21 @@ pub enum SubtitleFormat {
     TmPlayer = 3,
     MicroDvd = 4,
     Mpl2 = 5,
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod size_tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn record_sizes_stay_compact() {
+        assert_eq!(size_of::<SourceSpan>(), 24);
+        assert_eq!(size_of::<OpaqueRecord>(), 40);
+        assert_eq!(size_of::<FormatRecord>(), 48);
+        assert_eq!(size_of::<PropertyRecord>(), 80);
+        assert_eq!(size_of::<StyleRecord>(), 80);
+        assert_eq!(size_of::<Record<Box<Line>>>(), 48);
+        assert_eq!(size_of::<Section<Box<Line>>>(), 96);
+    }
 }

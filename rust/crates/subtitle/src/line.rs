@@ -140,6 +140,7 @@ pub trait LineFields {
 }
 
 impl LineFields for Line {
+    #[inline]
     fn view(&self) -> LineView<'_> {
         LineView {
             id: self.id,
@@ -169,6 +170,27 @@ impl LineFields for Line {
         }
     }
 
+    #[inline]
+    fn id(&self) -> LineId {
+        self.id
+    }
+
+    #[inline]
+    fn span(&self) -> SourceSpan {
+        self.span
+    }
+
+    #[inline]
+    fn is_plain(&self) -> bool {
+        !self.edited
+            && !self.inserted
+            && self.original_span.is_none()
+            && self.translation.is_empty()
+            && !self.unconfirmed
+            && self.extradata_ids.is_empty()
+            && self.extra.is_empty()
+    }
+
     fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
         self.outer_groups.iter().copied()
     }
@@ -177,6 +199,38 @@ impl LineFields for Line {
         self.extra
             .iter()
             .map(|e| (e.key.as_slice(), e.value.as_slice()))
+    }
+}
+
+impl LineFields for Box<Line> {
+    #[inline]
+    fn view(&self) -> LineView<'_> {
+        Line::view(self)
+    }
+
+    #[inline]
+    fn id(&self) -> LineId {
+        self.id
+    }
+
+    #[inline]
+    fn span(&self) -> SourceSpan {
+        self.span
+    }
+
+    #[inline]
+    fn is_plain(&self) -> bool {
+        Line::is_plain(self)
+    }
+
+    #[inline]
+    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
+        Line::outer_groups(self)
+    }
+
+    #[inline]
+    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        Line::extra(self)
     }
 }
 
