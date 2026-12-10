@@ -244,13 +244,18 @@ TEST_F(MediaAndFiles, FilesReadMovesReadBufferWithoutCopying)
     Host custom = host.host();
     custom.files = &spy;
     Api localApi(custom);
-    ScriptClient localClient(localApi);
     localApi.grantFile("test.ai", "/big.txt", false);
-    const Result result = localClient.call(aiCaller(), "files.read", *Json::parse(R"({"file": "f1"})"));
-    ASSERT_TRUE(result);
+    const char *returnedBuffer = nullptr;
+    std::size_t returnedSize = 0;
+    localApi.call(aiCaller(), "files.read", *Json::parse(R"({"file": "f1"})"), [&](Result result) {
+        ASSERT_TRUE(result);
+        const std::string &text = result->find("data")->asString();
+        returnedBuffer = text.data();
+        returnedSize = text.size();
+    });
     ASSERT_NE(spy.lastBuffer, nullptr);
-    EXPECT_EQ(result->find("data")->asString().size(), 65536u);
-    EXPECT_EQ(result->find("data")->asString().data(), spy.lastBuffer);
+    EXPECT_EQ(returnedSize, 65536u);
+    EXPECT_EQ(returnedBuffer, spy.lastBuffer);
 }
 
 TEST_F(MediaAndFiles, VideoFrameScaledBase64MatchesOddDimensions)
