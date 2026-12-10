@@ -1,6 +1,31 @@
 [workspace]
 resolver = "3"
-members = ["src/agent-catalog", "src/ass", "src/audio-library", "src/base64", "src/ffms2", "src/helper-endpoint", "src/helper-framing", "src/helper-messages", "src/i18n", "src/icon-cache", "src/keyframes", "src/media-helper", "src/media-protocol", "src/motion-data", "src/override-tags", "src/peak-pyramid", "src/perf", "src/settings", "src/shape", "src/subtitle", "src/task-pool", "src/thread-store", "src/video-panel-fit"]
+members = [
+    "src/agent-catalog",
+    "src/app",
+    "src/ass",
+    "src/audio-library",
+    "src/base64",
+    "src/ffms2",
+    "src/helper-endpoint",
+    "src/helper-framing",
+    "src/helper-messages",
+    "src/i18n",
+    "src/icon-cache",
+    "src/keyframes",
+    "src/media-helper",
+    "src/media-protocol",
+    "src/motion-data",
+    "src/override-tags",
+    "src/peak-pyramid",
+    "src/perf",
+    "src/settings",
+    "src/shape",
+    "src/subtitle",
+    "src/task-pool",
+    "src/thread-store",
+    "src/video-panel-fit",
+]
 exclude = ["fuzz", "benches", "src/ai-sidecar"]
 
 [workspace.package]
@@ -13,6 +38,8 @@ publish = false
 [workspace.dependencies]
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
 memchr = "=2.8.4"
 resvg = { version = "=0.51.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -24,6 +51,16 @@ hikari-helper-messages = { path = "src/helper-messages" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-subtitle = { path = "src/subtitle" }
+
+[patch.crates-io]
+gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
+gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
+gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
+gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
+gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
+
+[profile.release]
+panic = "unwind"
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

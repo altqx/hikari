@@ -45,12 +45,21 @@ jobs:
   linux:
     name: Linux x64
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           submodules: false
+
+      - name: GPUI Linux build and smoke-run prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
+            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
 
       - name: Cargo registry cache (keyed by Cargo.lock)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -78,11 +87,29 @@ jobs:
       - name: Unsafe only in FFI crates
         run: python3 tools/rust/check-unsafe.py
 
+      - name: Crate layer boundaries
+        run: |
+          set -euo pipefail
+          python3 tools/rust/check-layers.py --self-test
+          python3 tools/rust/check-layers.py
+
       - name: clippy
         run: cargo clippy --workspace --all-targets --frozen -- -D warnings
 
       - name: nextest
         run: '"$NEXTEST" nextest run --workspace --frozen --no-fail-fast'
+
+      - name: Build and smoke-run hikarisub
+        run: |
+          set -euo pipefail
+          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub
+          trace="$RUNNER_TEMP/hikarisub-trace.log"
+          rm -f "$trace"
+          timeout 60s xvfb-run -a dbus-run-session -- \
+            env HIKARISUB_PERF_TRACE="$trace" target/release/hikarisub --quit-after-first-frame
+          cat "$trace"
+          grep -q '^process_start ' "$trace"
+          grep -q '^first_frame ' "$trace"
 
       - name: Licences, bans and sources
         run: |
@@ -104,10 +131,65 @@ jobs:
       - name: Advisories (fetches the RustSec database)
         run: '"$CARGO_DENY" --locked check advisories'
 
+  linux-floor:
+    name: Linux x64 floor (AlmaLinux 9, glibc 2.34)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    container:
+      image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
+    timeout-minutes: 45
+    steps:
+      - name: Floor build prerequisites
+        run: |
+          set -euo pipefail
+          dnf -y -q install dnf-plugins-core epel-release
+          dnf config-manager --set-enabled crb
+          dnf -y -q install \
+            gcc-toolset-14-gcc gcc-toolset-14-gcc-c++ gcc-toolset-14-binutils \
+            pkgconf-pkg-config git binutils tar gzip \
+            libxcb-devel libX11-devel libxkbcommon-devel libxkbcommon-x11-devel \
+            wayland-devel mesa-libEGL-devel mesa-libGL-devel fontconfig-devel freetype-devel
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Cargo registry cache (keyed by Cargo.lock)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          restore-keys: |
+            cargo-Linux-
+
+      - name: Build hikarisub offline and check glibc/libstdc++ floor
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /opt/rh/gcc-toolset-14/enable
+          rust_bin=$(tools/rust/install-rustup.sh)
+          export PATH="$rust_bin:$PATH"
+          cargo fetch --locked
+          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub
+          ldd target/release/hikarisub
+          ver_info=$(readelf -V target/release/hikarisub)
+          if grep -q 'GLIBCXX_' <<< "$ver_info"; then
+            echo "::error::hikarisub depends on GLIBCXX_ symbols"
+            exit 1
+          fi
+          bad=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$ver_info" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)')
+          if [ -n "$bad" ]; then
+            echo "::error::hikarisub requires glibc newer than 2.34: $bad"
+            exit 1
+          fi
+
   windows:
     name: Windows x64 (latest MSVC)
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -157,6 +239,26 @@ jobs:
         run: |
           & $env:NEXTEST nextest run --workspace --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and smoke-run hikarisub
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CARGO_NET_OFFLINE = 'true'
+          cargo build --release --frozen --bin hikarisub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $trace = Join-Path $env:RUNNER_TEMP 'hikarisub-trace.log'
+          if (Test-Path $trace) { Remove-Item $trace }
+          $env:HIKARISUB_PERF_TRACE = $trace
+          $proc = Start-Process -FilePath 'target\release\hikarisub.exe' -ArgumentList '--quit-after-first-frame' -NoNewWindow -PassThru
+          if (-not $proc.WaitForExit(60000)) {
+            $proc.Kill()
+            throw 'hikarisub.exe timed out during smoke run'
+          }
+          if ($proc.ExitCode -ne 0) { throw "hikarisub.exe exited with $($proc.ExitCode)" }
+          $content = Get-Content -Raw $trace
+          Write-Host $content
+          if ($content -notmatch '(?m)^process_start ') { throw 'missing process_start in trace' }
+          if ($content -notmatch '(?m)^first_frame ') { throw 'missing first_frame in trace' }
 
   fuzz:
     name: Fuzz (Linux x64, nightly)
