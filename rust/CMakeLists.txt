@@ -73,8 +73,18 @@ add_test(NAME rust.fmt
 add_test(NAME rust.deny
     COMMAND "${HIKARI_CARGO_DENY}" --manifest-path "${workspace}/Cargo.toml" --frozen check licenses bans sources
     WORKING_DIRECTORY "${workspace}")
+add_test(NAME rust.deny-dev-violation-rejected
+    COMMAND "${HIKARI_CARGO_DENY}" --color never --config "${workspace}/deny.toml"
+        --manifest-path "${PROJECT_SOURCE_DIR}/tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml"
+        --frozen check licenses bans sources
+    WORKING_DIRECTORY "${workspace}")
 add_test(NAME rust.bench-deny
     COMMAND "${HIKARI_CARGO_DENY}" --manifest-path "${workspace}/bench/Cargo.toml" --locked check licenses bans sources
+    WORKING_DIRECTORY "${workspace}/bench")
+add_test(NAME rust.bench-deny-dev-violation-rejected
+    COMMAND "${HIKARI_CARGO_DENY}" --color never --config "${workspace}/bench/deny.toml"
+        --manifest-path "${PROJECT_SOURCE_DIR}/tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml"
+        --frozen check licenses bans sources
     WORKING_DIRECTORY "${workspace}/bench")
 add_test(NAME rust.unsafe-only-in-bridges
     COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${workspace}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_unsafe.cmake")
@@ -83,16 +93,21 @@ add_test(NAME rust.one-staticlib
 add_test(NAME rust.one-staticlib-violation-rejected
     COMMAND "${CMAKE_COMMAND}" "-DWORKSPACE=${PROJECT_SOURCE_DIR}/tests/rust/fixtures/two-staticlibs"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check_one_staticlib.cmake")
+set_tests_properties(rust.deny-dev-violation-rejected rust.bench-deny-dev-violation-rejected PROPERTIES
+    PASS_REGULAR_EXPRESSION "bans FAILED, licenses FAILED")
 set_tests_properties(rust.one-staticlib-violation-rejected PROPERTIES
     PASS_REGULAR_EXPRESSION "Rust static libraries: staticlibs/app, staticlibs/helpers\\.")
-set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.bench-deny PROPERTIES
+set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.deny-dev-violation-rejected
+    rust.bench-deny rust.bench-deny-dev-violation-rejected PROPERTIES
     ENVIRONMENT_MODIFICATION "${cargo_environment}")
 set_tests_properties(rust.nextest rust.clippy PROPERTIES RESOURCE_LOCK rust-test-target TIMEOUT 600)
-set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.bench-deny rust.unsafe-only-in-bridges
+set_tests_properties(rust.nextest rust.clippy rust.fmt rust.deny rust.deny-dev-violation-rejected
+    rust.bench-deny rust.bench-deny-dev-violation-rejected rust.unsafe-only-in-bridges
     rust.one-staticlib rust.one-staticlib-violation-rejected PROPERTIES LABELS rust)
 # MUST KILL: rust.bench-deny may fetch crates (--locked, not --frozen); the full build never fetches rust/bench's.
 set_tests_properties(rust.bench-deny PROPERTIES TIMEOUT 300)
-set_tests_properties(rust.fmt rust.deny rust.unsafe-only-in-bridges rust.one-staticlib rust.one-staticlib-violation-rejected
+set_tests_properties(rust.fmt rust.deny rust.deny-dev-violation-rejected rust.bench-deny-dev-violation-rejected
+    rust.unsafe-only-in-bridges rust.one-staticlib rust.one-staticlib-violation-rejected
     PROPERTIES TIMEOUT 60)
 
 set(HIKARI_FUZZ_SECONDS 30 CACHE STRING "Seconds each cargo-fuzz target runs under ctest -L fuzz")
