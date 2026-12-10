@@ -330,6 +330,63 @@ fn translations_of_collects_distinct_non_english_translations() {
 }
 
 #[test]
+fn fast_path_matches_fluent_bundle_for_all_locales_and_counts() {
+    use fluent_bundle::{FluentBundle, FluentResource};
+    use unic_langid::LanguageIdentifier;
+
+    let ftl = "\
+plural =
+    { $count ->
+        [0] exact-zero
+        [one] one { $count }
+        [few] few { $count }
+        [many] many { $count }
+       *[other] other { $count }
+    }
+";
+    let dir = TempDir::new("fast-path-parity");
+    for locale in hikari_i18n::LOCALES {
+        dir.write(&format!("{locale}/main.ftl"), ftl);
+    }
+
+    let mut i18n = I18n::from_dir(&dir.0).expect("load fixture");
+    let mut args = FluentArgs::with_capacity(1);
+    let mut actual = String::with_capacity(64);
+
+    for &locale in hikari_i18n::LOCALES {
+        assert!(i18n.set_language(locale));
+        let lang: LanguageIdentifier = locale.parse().expect("valid locale");
+        let mut reference = FluentBundle::new(vec![lang]);
+        reference.set_use_isolating(false);
+        reference
+            .add_resource(FluentResource::try_new(ftl.to_string()).expect("parse ftl"))
+            .expect("add ftl");
+        let pat = reference
+            .get_message("plural")
+            .and_then(|m| m.value())
+            .expect("plural pattern");
+
+        for count in -5_i64..=250 {
+            args.set("count", count);
+            assert!(i18n.format_into("plural", &args, &mut actual));
+            let mut errs = Vec::new();
+            let expected = reference.format_pattern(pat, Some(&args), &mut errs);
+            assert!(errs.is_empty(), "{locale} {count}: {errs:?}");
+            assert_eq!(actual, expected.as_ref(), "locale={locale} count={count}");
+        }
+
+        for frac in [0.5_f64, 1.5, -2.25] {
+            args.set("count", frac);
+            assert!(i18n.format_into("plural", &args, &mut actual));
+            let mut errs = Vec::new();
+            let expected = reference.format_pattern(pat, Some(&args), &mut errs);
+            assert!(errs.is_empty(), "{locale} {frac}: {errs:?}");
+            assert_eq!(actual, expected.as_ref(), "locale={locale} count={frac}");
+        }
+    }
+}
+
+#[test]
 #[ignore]
 fn bench_wall_time() {
     use std::hint::black_box;

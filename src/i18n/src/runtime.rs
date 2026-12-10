@@ -1,12 +1,16 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::fs;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
 
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
-use fluent_syntax::ast::{Entry, Pattern, PatternElement};
+use fluent_bundle::types::FluentNumberType;
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
+use fluent_syntax::ast::{
+    Entry, Expression, InlineExpression, Pattern, PatternElement, VariantKey,
+};
 use unic_langid::LanguageIdentifier;
 
 use crate::pseudo::{Pseudo, apply_pseudo, apply_pseudo_into};
@@ -71,10 +75,80 @@ enum CatalogSource {
     Directory(PathBuf),
 }
 
+type DeterministicMap<K, V> = HashMap<K, V, BuildHasherDefault<Fnv1aHasher>>;
+
+struct Fnv1aHasher(u64);
+
+impl Default for Fnv1aHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for Fnv1aHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CardinalRule {
+    OneOther,
+    Polish,
+    OtherOnly,
+}
+
+impl CardinalRule {
+    fn for_locale(tag: &str) -> Option<Self> {
+        let lang = language_part(tag);
+        if lang.eq_ignore_ascii_case("en") || lang.eq_ignore_ascii_case("ta") {
+            Some(Self::OneOther)
+        } else if lang.eq_ignore_ascii_case("pl") {
+            Some(Self::Polish)
+        } else if lang.eq_ignore_ascii_case("ko") || lang.eq_ignore_ascii_case("th") {
+            Some(Self::OtherOnly)
+        } else {
+            None
+        }
+    }
+
+    fn select(self, abs: u64) -> &'static str {
+        match self {
+            Self::OneOther => {
+                if abs == 1 {
+                    "one"
+                } else {
+                    "other"
+                }
+            }
+            Self::Polish => {
+                let mod10 = abs % 10;
+                let mod100 = abs % 100;
+                if abs == 1 {
+                    "one"
+                } else if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
+                    "few"
+                } else {
+                    "many"
+                }
+            }
+            Self::OtherOnly => "other",
+        }
+    }
+}
+
 struct LocaleSlot {
     tag: String,
+    cardinal: Option<CardinalRule>,
     bundle: OnceCell<FluentBundle<FluentResource>>,
-    gettext: OnceCell<HashMap<String, String>>,
+    gettext: OnceCell<DeterministicMap<String, String>>,
 }
 
 /// UI-thread Fluent localisation runtime with one cached [`FluentBundle`] per locale.
@@ -87,7 +161,7 @@ pub struct I18n {
     available: Vec<String>,
     en: FluentBundle<FluentResource>,
     locales: Vec<LocaleSlot>,
-    en_gettext: OnceCell<HashMap<String, String>>,
+    en_gettext: OnceCell<DeterministicMap<String, String>>,
     active: Option<usize>,
     pseudo: Pseudo,
     right_to_left: bool,
@@ -107,6 +181,7 @@ impl I18n {
         let locales = available
             .iter()
             .map(|tag| LocaleSlot {
+                cardinal: CardinalRule::for_locale(tag),
                 tag: tag.clone(),
                 bundle: OnceCell::new(),
                 gettext: OnceCell::new(),
@@ -165,6 +240,7 @@ impl I18n {
         let locales = available
             .iter()
             .map(|tag| LocaleSlot {
+                cardinal: CardinalRule::for_locale(tag),
                 tag: tag.clone(),
                 bundle: OnceCell::new(),
                 gettext: OnceCell::new(),
@@ -319,7 +395,13 @@ impl I18n {
             let mut raw = String::new();
             let found = match self.en.get_message(id).and_then(|m| m.value()) {
                 Some(pat) => {
-                    write_pattern_into(&self.en, pat, Some(args), &mut raw);
+                    write_pattern_into(
+                        &self.en,
+                        Some(CardinalRule::OneOther),
+                        pat,
+                        Some(args),
+                        &mut raw,
+                    );
                     true
                 }
                 None => {
@@ -346,7 +428,7 @@ impl I18n {
     /// Returns `source` unchanged for English, empty input, strings containing NUL, or missing
     /// translations.
     pub fn gettext<'a>(&'a self, source: &'a str) -> Cow<'a, str> {
-        if source.is_empty() || source.contains('\0') {
+        if source.is_empty() {
             return Cow::Borrowed(source);
         }
         let Some(idx) = self.active else {
@@ -416,11 +498,18 @@ impl I18n {
     }
 
     fn format_raw_into(&self, id: &str, args: Option<&FluentArgs<'_>>, out: &mut String) -> bool {
-        let Some((bundle, pat)) = self.resolve_message(id) else {
+        if let Some(idx) = self.active
+            && let Some(bundle) = self.locales[idx].bundle.get()
+            && let Some(pat) = bundle.get_message(id).and_then(|m| m.value())
+        {
+            write_pattern_into(bundle, self.locales[idx].cardinal, pat, args, out);
+            return true;
+        }
+        let Some(pat) = self.en.get_message(id).and_then(|m| m.value()) else {
             out.push_str(id);
             return false;
         };
-        write_pattern_into(bundle, pat, args, out);
+        write_pattern_into(&self.en, Some(CardinalRule::OneOther), pat, args, out);
         true
     }
 
@@ -443,17 +532,21 @@ impl I18n {
         Ok(slot.bundle.get_or_init(|| bundle))
     }
 
-    fn gettext_map(&self, idx: usize) -> &HashMap<String, String> {
+    fn gettext_map(&self, idx: usize) -> &DeterministicMap<String, String> {
         let slot = &self.locales[idx];
         slot.gettext.get_or_init(|| {
             let en_by_id = self
                 .en_gettext
                 .get_or_init(|| self.load_gettext_by_id("en").unwrap_or_default());
             let locale_by_id = self.load_gettext_by_id(&slot.tag).unwrap_or_default();
-            let mut map = HashMap::with_capacity(locale_by_id.len());
+            let mut map = DeterministicMap::with_capacity_and_hasher(
+                locale_by_id.len(),
+                BuildHasherDefault::default(),
+            );
             for (id, translated) in locale_by_id {
                 if let Some(source) = en_by_id.get(&id)
                     && !translated.is_empty()
+                    && !source.contains('\0')
                 {
                     map.insert(source.clone(), translated);
                 }
@@ -462,7 +555,7 @@ impl I18n {
         })
     }
 
-    fn load_gettext_by_id(&self, locale: &str) -> Option<HashMap<String, String>> {
+    fn load_gettext_by_id(&self, locale: &str) -> Option<DeterministicMap<String, String>> {
         let source = match &self.source {
             CatalogSource::Bundled => BUNDLED_GETTEXT
                 .iter()
@@ -484,7 +577,8 @@ impl I18n {
             .collect();
         bundle.add_resource(res).ok()?;
 
-        let mut map = HashMap::with_capacity(ids.len());
+        let mut map =
+            DeterministicMap::with_capacity_and_hasher(ids.len(), BuildHasherDefault::default());
         for id in ids {
             if let Some(pat) = bundle.get_message(&id).and_then(|m| m.value()) {
                 let text = format_simple(&bundle, pat).into_owned();
@@ -561,6 +655,7 @@ pub fn native_name(tag: &str) -> Option<&'static str> {
 
 fn write_pattern_into(
     bundle: &FluentBundle<FluentResource>,
+    cardinal: Option<CardinalRule>,
     pat: &Pattern<&str>,
     args: Option<&FluentArgs<'_>>,
     out: &mut String,
@@ -571,8 +666,108 @@ fn write_pattern_into(
         out.push_str(value);
         return;
     }
+    let start = out.len();
+    if try_write_fast(pat, cardinal, args, out) {
+        return;
+    }
+    out.truncate(start);
     let mut errors = Vec::new();
     let _ = bundle.write_pattern(out, pat, args, &mut errors);
+}
+
+fn exact_i64(value: f64) -> Option<i64> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        return None;
+    }
+    if value == 0.0 && value.is_sign_negative() {
+        return None;
+    }
+    const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
+    if value.abs() > MAX_EXACT {
+        return None;
+    }
+    Some(value as i64)
+}
+
+fn try_write_fast(
+    pat: &Pattern<&str>,
+    cardinal: Option<CardinalRule>,
+    args: Option<&FluentArgs<'_>>,
+    out: &mut String,
+) -> bool {
+    for elem in &pat.elements {
+        match elem {
+            PatternElement::TextElement { value } => out.push_str(value),
+            PatternElement::Placeable { expression } => match expression {
+                Expression::Inline(InlineExpression::VariableReference { id }) => {
+                    let Some(val) = args.and_then(|a| a.get(id.name)) else {
+                        return false;
+                    };
+                    match val {
+                        FluentValue::String(s) => out.push_str(s),
+                        FluentValue::Number(n)
+                            if n.options.minimum_fraction_digits.is_none()
+                                && n.options.r#type == FluentNumberType::Cardinal =>
+                        {
+                            let Some(k) = exact_i64(n.value) else {
+                                return false;
+                            };
+                            let _ = write!(out, "{k}");
+                        }
+                        _ => return false,
+                    }
+                }
+                Expression::Select {
+                    selector: InlineExpression::VariableReference { id },
+                    variants,
+                } => {
+                    let Some(rule) = cardinal else {
+                        return false;
+                    };
+                    let Some(FluentValue::Number(n)) = args.and_then(|a| a.get(id.name)) else {
+                        return false;
+                    };
+                    if n.options.minimum_fraction_digits.is_some()
+                        || n.options.r#type != FluentNumberType::Cardinal
+                    {
+                        return false;
+                    }
+                    let Some(k) = exact_i64(n.value) else {
+                        return false;
+                    };
+                    let cat = rule.select(k.unsigned_abs());
+                    let mut chosen = None;
+                    let mut default = None;
+                    for variant in variants {
+                        if variant.default {
+                            default = Some(variant);
+                        }
+                        let matched = match variant.key {
+                            VariantKey::Identifier { name } => name == cat,
+                            VariantKey::NumberLiteral { value } => {
+                                if value.contains('.') {
+                                    return false;
+                                }
+                                value.parse::<i64>().ok() == Some(k)
+                            }
+                        };
+                        if matched {
+                            chosen = Some(variant);
+                            break;
+                        }
+                    }
+                    let Some(variant) = chosen.or(default) else {
+                        return false;
+                    };
+                    if !try_write_fast(&variant.value, cardinal, args, out) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            },
+        }
+    }
+    true
 }
 
 fn format_simple<'bundle>(
