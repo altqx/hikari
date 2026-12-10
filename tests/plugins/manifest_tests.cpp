@@ -1061,7 +1061,9 @@ TEST(PluginManifest, CatalogInAndLocalizeInRespectSizesAndFallbacks)
     Json raw = minimal();
     raw["name"] = "%name%";
     raw["description"] = "%desc%";
-    raw["contributes"] = *Json::parse(R"({"aiTools": [{"id": "t", "description": "%tool%", "access": "read"}]})");
+    raw["contributes"] = *Json::parse(R"({"commands": [{"id": "t", "title": "%name%"}],
+        "aiTools": [{"command": "t", "description": "%tool%", "mark": "read",
+            "parameters": {"type": "object", "additionalProperties": false}}]})");
     auto localizedPl = parse(raw);
     ASSERT_TRUE(localizedPl);
     localizeIn(*localizedPl, root, "pl_PL");
