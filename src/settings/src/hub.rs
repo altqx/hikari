@@ -109,6 +109,44 @@ impl Hub {
         self.layers.value(setting, window)
     }
 
+    pub fn value_by_id(&self, id: &str, window: WindowId) -> SettingValue {
+        match find_setting(id) {
+            Some(setting) => self.layers.value(setting, window),
+            None => SettingValue::Bool(false),
+        }
+    }
+
+    pub fn boolean(&self, id: &str, window: WindowId) -> bool {
+        matches!(
+            convert(&self.value_by_id(id, window), crate::SettingType::Bool),
+            SettingValue::Bool(true)
+        )
+    }
+
+    pub fn integer(&self, id: &str, window: WindowId) -> i64 {
+        match convert(&self.value_by_id(id, window), crate::SettingType::Int) {
+            SettingValue::Int(i) => i,
+            _ => 0,
+        }
+    }
+
+    pub fn text(&self, id: &str, window: WindowId) -> String {
+        match convert(&self.value_by_id(id, window), crate::SettingType::String) {
+            SettingValue::Text(s) => s,
+            _ => String::new(),
+        }
+    }
+
+    pub fn list(&self, id: &str, window: WindowId) -> Vec<String> {
+        match convert(
+            &self.value_by_id(id, window),
+            crate::SettingType::StringList,
+        ) {
+            SettingValue::List(l) => l,
+            _ => Vec::new(),
+        }
+    }
+
     pub fn user(&self) -> &MemoryStorage {
         &self.layers.user
     }
