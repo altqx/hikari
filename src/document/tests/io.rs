@@ -1,0 +1,395 @@
+use hikari_ass::{SaveOptions, encode_ass};
+use hikari_document::{
+    ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, DocumentStore, DraftChange, LAYOUT_KEY,
+    LoadCompletion, LoadError, LoadPhase, RecoveryContent, RecoveryStore, SaveError, SaveRefusal,
+    Selection, WriteOutcome, atomic_write, load_ass_file_sync, start_background_autosave,
+    start_background_load,
+};
+use hikari_task_pool::TaskPool;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("hikari-doc-{prefix}-{}-{seq}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn generate_ass(lines: usize) -> Vec<u8> {
+    let mut s = String::from(
+        "[Script Info]\nScriptType: v4.00+\n\n\
+         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..lines {
+        s.push_str(&format!(
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line {i}\n"
+        ));
+    }
+    s.into_bytes()
+}
+
+#[test]
+fn atomic_write_creates_replaces_and_leaves_no_temp_files() {
+    let dir = TempDir::new("atomic");
+    let nested = dir.path().join("sub/script.ass");
+
+    let first = atomic_write(&nested, b"version 1", None).expect("initial write");
+    assert!(first.published());
+    assert_eq!(fs::read(&nested).unwrap(), b"version 1");
+
+    let second = atomic_write(&nested, b"version 2 longer", None).expect("replace write");
+    assert!(second.published());
+    assert_eq!(fs::read(&nested).unwrap(), b"version 2 longer");
+
+    let entries: Vec<_> = fs::read_dir(nested.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0], "script.ass");
+}
+
+#[test]
+fn background_load_reports_progress_wakes_and_round_trips() {
+    let dir = TempDir::new("bg-load");
+    let path = dir.path().join("big.ass");
+    let original = generate_ass(8_000);
+    fs::write(&path, &original).unwrap();
+
+    let pool = TaskPool::new(2);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let (handle, rx) = start_background_load(
+        &pool,
+        path.clone(),
+        None,
+        Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::Relaxed);
+        })),
+    );
+
+    let completion = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("load result");
+    let staged = match completion {
+        LoadCompletion::Loaded(staged) => staged,
+        other => panic!("expected Loaded, got {other:?}"),
+    };
+    let progress = handle.progress();
+    assert_eq!(progress.phase, LoadPhase::Done);
+    assert_eq!(progress.bytes_processed, original.len() as u64);
+    assert_eq!(progress.total_bytes, original.len() as u64);
+    assert_eq!(progress.fraction(), 1.0);
+    assert!(wakes.load(Ordering::Relaxed) >= 1);
+    assert_eq!(
+        encode_ass(&staged.loaded.document, SaveOptions::default()),
+        original
+    );
+}
+
+#[test]
+fn background_load_handles_missing_file_and_cancellation() {
+    let dir = TempDir::new("bg-cancel");
+    let pool = TaskPool::new(2);
+
+    let missing = dir.path().join("nope.ass");
+    let (handle, rx) = start_background_load(&pool, missing, None, None);
+    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Failed { error, .. } => assert_eq!(error, LoadError::NotFound),
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+    assert_eq!(handle.progress().phase, LoadPhase::Failed);
+
+    let large = dir.path().join("large.ass");
+    fs::write(&large, generate_ass(50_000)).unwrap();
+    let (cancel_handle, cancel_rx) = start_background_load(&pool, large, None, None);
+    cancel_handle.cancel();
+    match cancel_rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        LoadCompletion::Cancelled { .. } => {
+            assert_eq!(cancel_handle.progress().phase, LoadPhase::Cancelled);
+        }
+        LoadCompletion::Loaded(_) => {
+            assert_eq!(cancel_handle.progress().phase, LoadPhase::Done);
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+}
+
+#[test]
+fn document_store_save_save_as_external_change_and_edits_during_write() {
+    let dir = TempDir::new("store");
+    let path_a = dir.path().join("a.ass");
+    let path_b = dir.path().join("b.ass");
+    fs::write(&path_a, generate_ass(3)).unwrap();
+
+    let mut store = DocumentStore::new();
+    store.set_generator_version(Some(b"0.1.0-beta.7".to_vec()));
+    let staged = load_ass_file_sync(&path_a, None).unwrap();
+    let doc_a = store.activate(staged).unwrap();
+    let ids: Vec<_> = store
+        .session(doc_a)
+        .unwrap()
+        .document()
+        .lines()
+        .map(|l| l.id)
+        .collect();
+    store
+        .session_mut(doc_a)
+        .unwrap()
+        .set_selection(Selection::single(ids[1]));
+    store
+        .session_mut(doc_a)
+        .unwrap()
+        .edit_draft_text(ids[1], b"Edited during write test".to_vec());
+
+    let pool = TaskPool::new(2);
+    let plan = store
+        .prepare_save(doc_a, None, Some(b"v1-layout".to_vec()))
+        .unwrap();
+    let (_permit, rx) = store.start_save(&pool, plan, false, None).unwrap();
+
+    let second_plan = store.prepare_save(doc_a, None, None).unwrap();
+    assert_eq!(
+        store.start_save(&pool, second_plan, false, None).err(),
+        Some(SaveRefusal::WriteInProgress)
+    );
+
+    store
+        .session_mut(doc_a)
+        .unwrap()
+        .edit_draft_text(ids[2], b"Newer edit".to_vec());
+    store.session_mut(doc_a).unwrap().commit_draft();
+
+    let completion = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(completion.outcome.published());
+    store.apply_save_completion(completion);
+    assert!(store.session(doc_a).unwrap().is_dirty());
+    assert_eq!(
+        store
+            .session(doc_a)
+            .unwrap()
+            .document()
+            .parts()
+            .script_info(ACTIVE_LINE_KEY),
+        Some(b"1".as_slice())
+    );
+    let saved_bytes = fs::read(&path_a).unwrap();
+    let saved_text = String::from_utf8_lossy(&saved_bytes);
+    assert!(saved_text.contains("Active Line: 1"));
+    assert!(saved_text.contains("layout=v1-layout"));
+    assert!(saved_text.contains("HikariSub v0.1.0-beta.7"));
+
+    fs::write(&path_a, generate_ass(1)).unwrap();
+    assert_eq!(
+        store.save_sync(doc_a, None, None, false),
+        Err(SaveError::Refused(SaveRefusal::ExternalChange))
+    );
+    store.accept_external_change(doc_a).unwrap();
+    assert!(
+        store
+            .save_sync(doc_a, None, None, false)
+            .unwrap()
+            .published()
+    );
+    assert!(!store.session(doc_a).unwrap().is_dirty());
+
+    fs::write(&path_b, generate_ass(2)).unwrap();
+    let doc_b = store
+        .activate(load_ass_file_sync(&path_b, None).unwrap())
+        .unwrap();
+    let plan_collide = store
+        .prepare_save(doc_a, Some(path_b.clone()), None)
+        .unwrap();
+    assert_eq!(
+        store.start_save(&pool, plan_collide, false, None).err(),
+        Some(SaveRefusal::DestinationOwnedByOtherDocument)
+    );
+    assert!(store.close(doc_b));
+    let outcome = store
+        .save_sync(doc_a, Some(path_b.clone()), None, false)
+        .unwrap();
+    assert_eq!(outcome, WriteOutcome::Written);
+    assert_eq!(store.destination(doc_a), Some(path_b.as_path()));
+    assert_eq!(
+        store
+            .session(doc_a)
+            .unwrap()
+            .document()
+            .parts()
+            .sections
+            .iter()
+            .find(|s| s.kind == hikari_subtitle::SectionKind::Hikari)
+            .and_then(|s| s.records.iter().find_map(|r| match r {
+                hikari_subtitle::Record::Property(p) if p.key == LAYOUT_KEY =>
+                    Some(p.value.as_slice()),
+                _ => None,
+            })),
+        Some(b"v1-layout".as_slice())
+    );
+}
+
+#[test]
+fn stale_reload_is_rejected_on_activate() {
+    let dir = TempDir::new("reload");
+    let path = dir.path().join("r.ass");
+    fs::write(&path, generate_ass(2)).unwrap();
+
+    let mut store = DocumentStore::new();
+    let doc = store
+        .activate(load_ass_file_sync(&path, None).unwrap())
+        .unwrap();
+    let pool = TaskPool::new(1);
+    let (_handle, rx) = store.start_reload(&pool, doc, None).unwrap();
+    let staged = match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Loaded(staged) => staged,
+        other => panic!("expected Loaded, got {other:?}"),
+    };
+
+    let line_id = store
+        .session(doc)
+        .unwrap()
+        .document()
+        .lines()
+        .next()
+        .unwrap()
+        .id;
+    store
+        .session_mut(doc)
+        .unwrap()
+        .edit_draft_text(line_id, b"Mutated before activate".to_vec());
+    store.session_mut(doc).unwrap().commit_draft();
+
+    assert_eq!(store.activate(staged), Err(LoadError::StaleTarget));
+}
+
+#[test]
+fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
+    let dir = TempDir::new("recovery");
+    let store = Arc::new(RecoveryStore::new(
+        dir.path().to_path_buf(),
+        String::from("session-1"),
+        2,
+    ));
+
+    let mut docs = DocumentStore::new();
+    let doc = docs.create_new();
+    let line_id = docs
+        .session(doc)
+        .unwrap()
+        .document()
+        .lines()
+        .next()
+        .unwrap()
+        .id;
+    docs.session_mut(doc).unwrap().edit_draft(
+        line_id,
+        &DraftChange {
+            text: Some(b"Unsaved draft line".to_vec()),
+            layer: Some(3),
+            ..DraftChange::default()
+        },
+    );
+
+    let session = docs.session(doc).unwrap();
+    let version = session.version();
+    assert!(
+        AutosaveRequest::capture(
+            session,
+            "doc-1",
+            "Untitled",
+            "",
+            SaveOptions::default(),
+            Some(version)
+        )
+        .is_none()
+    );
+    let req = AutosaveRequest::capture(
+        session,
+        "doc-1",
+        "Untitled",
+        "",
+        SaveOptions::default(),
+        None,
+    )
+    .expect("dirty version captures request");
+
+    let pool = TaskPool::new(1);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let rx = start_background_autosave(
+        &pool,
+        Arc::clone(&store),
+        req,
+        Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::Relaxed);
+        })),
+    );
+    let res = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(res.key, "doc-1");
+    assert_eq!(res.status, AutosaveStatus::Written { generation: 1 });
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+    let loaded = store.read("doc-1", 1).expect("read generation 1");
+    assert_eq!(loaded.draft_row, Some(0));
+    let draft = loaded.draft.expect("draft restored");
+    assert_eq!(
+        draft.text.as_deref(),
+        Some(b"Unsaved draft line".as_slice())
+    );
+    assert_eq!(draft.layer, Some(3));
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for written_ms in [1000u64, now_ms] {
+        let content = RecoveryContent {
+            extension: String::from("ass"),
+            title: String::from("Untitled"),
+            original_path: String::new(),
+            written_ms,
+            bytes: generate_ass(1),
+            draft_row: None,
+            draft: None,
+            frame_rate: Some((24000, 1001)),
+        };
+        store.write("doc-1", &content).unwrap();
+    }
+    let bundles = store.list();
+    assert_eq!(bundles.len(), 1);
+    assert_eq!(bundles[0].generations, vec![2, 3]);
+    assert!(store.read("doc-1", 1).is_none());
+
+    let corrupt_path = dir.path().join("doc-1/3.sub");
+    let mut bytes = fs::read(&corrupt_path).unwrap();
+    bytes[0] ^= 0xff;
+    fs::write(&corrupt_path, bytes).unwrap();
+    assert!(store.read("doc-1", 3).is_none());
+
+    store.prune(SystemTime::now(), Duration::from_secs(60));
+    assert!(store.list().is_empty());
+}

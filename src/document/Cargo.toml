@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 hikari-ass.workspace = true
 hikari-subtitle.workspace = true
+hikari-task-pool.workspace = true
 
 [lints]
 workspace = true
