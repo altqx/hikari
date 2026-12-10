@@ -65,6 +65,10 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
 - ASSFoundation's `ASS.getTagFromString` (marked `HikariSub (#1706)`) indexes
   `tagMap` signatures by mandatory literal prefix and avoids per-miss result
   tables, rebuilding if `tagMap` changes at run time.
+- ASSFoundation's `getEffectiveTags` (`LineContents.moon`, `Section/Tag.moon`,
+  `Section/Text.moon`, marked `HikariSub (#1706)`) memoizes prefix tag state
+  per `LineContents` (validated against section and tag identities) and clears
+  `styleDefaultCache` when the subtitles object changes.
 - `automation/Autoload/skew gradient.lua` (marked `HikariSub (#1706)`) reports
   `aegisub.progress.task` only for lines matching the selected/style/all
   filter instead of every line in the file.

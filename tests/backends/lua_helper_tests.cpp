@@ -2922,3 +2922,182 @@ end)
     EXPECT_EQ(customOk, 1);
     EXPECT_LE(findCalls, 600);
 }
+
+TEST_F(LuaHelper, AssFoundationEffectiveTagsMemo)
+{
+    using namespace hikari::application;
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString automation = work.filePath(QStringLiteral("Automation"));
+    for (const char *sub : {"log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    disableDependencyControlUpdater(automation);
+
+    const QString scriptPath = work.filePath(QStringLiteral("assf-eff-tags.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"lua(
+script_name = "ASSF effective tags memo test"
+aegisub.register_macro("Test", "", function(subs, sel)
+    local LineCollection = require("a-mo.LineCollection")
+    local Line = require("a-mo.Line")
+    local ASS = require("l0.ASSFoundation")
+    local lines = LineCollection(subs, sel)
+
+    local function tagListKey(tl)
+        local parts = {}
+        for k, v in pairs(tl.tags) do
+            parts[#parts + 1] = k .. "=" .. v:getTagString()
+        end
+        table.sort(parts)
+        local tparts = {}
+        for i = 1, #tl.transforms do
+            tparts[i] = tl.transforms[i]:getTagString()
+        end
+        local mparts = {}
+        for i = 1, #tl.multiTags do
+            mparts[i] = tl.multiTags[i]:getTagString()
+        end
+        local r = tl.reset and tl.reset:getTagString() or ""
+        return table.concat(parts, ";") .. "|T:" .. table.concat(tparts, ";") .. "|M:" .. table.concat(mparts, ";") .. "|R:" .. r
+    end
+
+    local function checkParity(data, label)
+        local rawText = data:getString()
+        local freshLine = Line(data.line, data.line.parentCollection, { text = rawText })
+        for i = 1, #data.sections do
+            for _, incDef in ipairs({false, true}) do
+                for _, incPrev in ipairs({false, true}) do
+                    for _, copyTags in ipairs({false, true}) do
+                        local got = data:getEffectiveTags(i, incDef, incPrev, copyTags)
+                        local refData = ASS:parse(freshLine)
+                        local exp = refData:getEffectiveTags(i, incDef, incPrev, copyTags)
+                        assert(tagListKey(got) == tagListKey(exp),
+                            string.format("%s sec=%d def=%s prev=%s copy=%s\ngot: %s\nexp: %s",
+                                label, i, tostring(incDef), tostring(incPrev), tostring(copyTags),
+                                tagListKey(got), tagListKey(exp)))
+                    end
+                end
+            end
+        end
+    end
+
+    local mergeCalls = 0
+    lines:runCallback(function(_, line)
+        if line.actor == "parity" then
+            local data = ASS:parse(line)
+            checkParity(data, "initial")
+
+            -- Caller mutating returned TagList with copyTags=false must not corrupt memo
+            local tl = data:getEffectiveTags(-1, false, true, false)
+            local beforeKey = tagListKey(tl)
+            tl.tags.fontsize = nil
+            tl:filterTags("bold")
+            assert(tagListKey(data:getEffectiveTags(-1, false, true, false)) == beforeKey, "caller mutated memo")
+
+            -- Direct section.tags mutation
+            data.sections[1].tags[1] = ASS:createTag("fontsize", 77)
+            checkParity(data, "direct-replace")
+            table.insert(data.sections[1].tags, ASS:createTag("blur", 3.5))
+            checkParity(data, "direct-insert")
+            table.remove(data.sections[1].tags)
+            checkParity(data, "direct-remove")
+
+            -- In-place alpha master value change when child \1a is in same section
+            local alphaTag = data.sections[3].tags[1]
+            alphaTag.value = 0x80
+            checkParity(data, "alpha-equal")
+            alphaTag.value = 0x40
+            checkParity(data, "alpha-diff")
+
+            -- Direct transform inner tags mutation
+            local tr = data.sections[5].tags[1]
+            table.insert(tr.tags.tags, ASS:createTag("outline", 9))
+            checkParity(data, "direct-transform")
+
+            -- Standard ASSFoundation mutations
+            data:insertTags(ASS:createTag("italic", 1), 1)
+            checkParity(data, "insertTags")
+            data:removeTags("blur")
+            checkParity(data, "removeTags")
+        else
+            local data = ASS:parse(line)
+            local origMerge = ASS.TagList.merge
+            ASS.TagList.merge = function(...)
+                mergeCalls = mergeCalls + 1
+                return origMerge(...)
+            end
+            local ok, err = pcall(function()
+                data:getTextExtents()
+                data:getDefaultTags()
+                data:getEffectiveTags(-1, true, true, false)
+            end)
+            ASS.TagList.merge = origMerge
+            assert(ok, err)
+        end
+    end)
+
+    aegisub.log("MERGE_CALLS=%d", mergeCalls)
+end)
+)lua");
+    }
+
+    std::string ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+                      "[V4+ Styles]\n"
+                      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                      "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                      "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                      "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,"
+                      "2,10,10,10,1\n"
+                      "Style: Alt,Arial,32,&H0000FFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,1,"
+                      "8,10,10,10,1\n\n"
+                      "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                      "Dialogue: 0,0:00:00.00,0:00:05.00,Default,parity,0,0,0,,{\\fs30\\an7\\pos(100,200)\\clip(m 0 0 l 10 10)}a"
+                      "{\\alpha&H40&\\1a&H80&\\k20}b"
+                      "{\\t(0,500,\\fs60\\1c&H112233&)}c"
+                      "{\\fs50\\rAlt\\bord3}d\n"
+                      "Dialogue: 0,0:00:00.00,0:00:05.00,Default,perf,0,0,0,,";
+    for (int s = 0; s < 20; ++s)
+        ass += "{\\fs" + std::to_string(20 + s) + "\\bord" + std::to_string(1 + (s % 4)) + "}w" + std::to_string(s);
+    ass += "\n";
+
+    std::vector<std::byte> bytes(ass.size());
+    std::memcpy(bytes.data(), ass.data(), ass.size());
+    EditSession session(hikari::core::loadAss(bytes).document);
+    const auto lines = session.document().lines();
+    ASSERT_EQ(lines.size(), 2u);
+    session.setSelection(Selection{lines[0]->id, {lines[0]->id, lines[1]->id}});
+
+    AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    auto host = load(scriptPath, [&](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service == HostService::DecodePath) {
+            HostServiceReply out;
+            out.strings = {decodeAutomationPath(r.strings.at(0), paths)};
+            reply(out);
+            return;
+        }
+        if (r.service == HostService::TextExtents) {
+            HostServiceReply out;
+            out.numbers = {static_cast<double>(r.strings.at(0).size()) * 20.0, 48.0, 10.0, 0.0};
+            reply(out);
+            return;
+        }
+        reply(HostServiceReply::unavailable());
+    });
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    run = {};
+    const auto snapshot = snapshotForMacro(session);
+    ASSERT_TRUE(snapshot);
+    ASSERT_TRUE(host->run(macro(*host, "Test"), *snapshot));
+    ASSERT_TRUE(waitFor([&] { return run.outcome.has_value(); }, 30'000));
+    ASSERT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    const QString summary = run.log.join(QString());
+    int mergeCalls = -1;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "MERGE_CALLS=%d", &mergeCalls), 1) << summary.toStdString();
+    EXPECT_LE(mergeCalls, 40);
+}

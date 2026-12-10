@@ -347,6 +347,128 @@ std::optional<perf::BenchmarkResult> benchAssfParsePlain(const QString &workDir)
     return benchAssfParse(workDir, false);
 }
 
+std::optional<perf::BenchmarkResult> benchAssfEffectiveTags(const QString &workDir)
+{
+    constexpr int kLines = 500;
+    constexpr int kTagSections = 20;
+    const QString automation = workDir + QStringLiteral("/Automation");
+    for (const char *sub : {"config", "log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    {
+        QFile cfg(automation + QStringLiteral("/config/l0.DependencyControl.json"));
+        if (!cfg.open(QIODevice::WriteOnly))
+            return std::nullopt;
+        cfg.write(R"({"config": {"updaterEnabled": false}})");
+    }
+    const QString scriptPath = workDir + QStringLiteral("/assf-eff-tags-bench.lua");
+    {
+        QFile f(scriptPath);
+        if (!f.open(QIODevice::WriteOnly))
+            return std::nullopt;
+        f.write("script_name = 'ASSF effective tags bench'\n"
+                "local LineCollection = require('a-mo.LineCollection')\n"
+                "local ASS = require('l0.ASSFoundation')\n"
+                "aegisub.register_macro('EffTags', '', function(subs, sel)\n"
+                "  local totalW = 0\n"
+                "  LineCollection(subs, sel):runCallback(function(_, line)\n"
+                "    local data = ASS:parse(line)\n"
+                "    local w = data:getTextExtents()\n"
+                "    data:getDefaultTags()\n"
+                "    totalW = totalW + w\n"
+                "  end)\n"
+                "  aegisub.log('%g', totalW)\n"
+                "end)\n");
+    }
+
+    std::string ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+                      "[V4+ Styles]\n"
+                      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                      "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                      "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                      "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,"
+                      "2,10,10,10,1\n\n"
+                      "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    std::string row = "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,";
+    for (int s = 0; s < kTagSections; ++s)
+        row += "{\\fs" + std::to_string(24 + s) + "\\bord" + std::to_string(1 + (s % 4)) + "}t" + std::to_string(s);
+    row += '\n';
+    ass.reserve(ass.size() + static_cast<std::size_t>(kLines) * row.size());
+    for (int i = 0; i < kLines; ++i)
+        ass.append(row);
+    std::vector<std::byte> bytes(ass.size());
+    std::memcpy(bytes.data(), ass.data(), ass.size());
+
+    application::EditSession session(core::loadAss(bytes).document);
+    std::set<core::LineId> all;
+    for (const auto *line : session.document().lines())
+        all.insert(line->id);
+    session.setSelection(application::Selection{*all.begin(), all});
+    const auto snapshot = application::snapshotForMacro(session);
+    if (!snapshot)
+        return std::nullopt;
+
+    application::AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    LuaScriptHost host(QStringLiteral(HIKARI_LUA_HELPER), scriptPath, QStringLiteral(HIKARI_LUA_INCLUDE));
+    host.setServiceHandler([paths](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service == HostService::DecodePath) {
+            HostServiceReply out;
+            out.strings = {application::decodeAutomationPath(r.strings.at(0), paths)};
+            reply(out);
+            return;
+        }
+        if (r.service == HostService::TextExtents) {
+            HostServiceReply out;
+            out.numbers = {static_cast<double>(r.strings.at(0).size()) * 20.0, 48.0, 10.0, 0.0};
+            reply(out);
+            return;
+        }
+        reply(HostServiceReply::unavailable());
+    });
+    std::optional<LuaScriptHost::RunOutcome> outcome;
+    QObject::connect(&host, &LuaScriptHost::finished, [&](LuaScriptHost::RunOutcome o, const QString &) { outcome = o; });
+    host.load();
+    if (!waitFor([&] { return host.state() != LuaScriptHost::State::Loading; }) ||
+        host.state() != LuaScriptHost::State::Ready)
+        return std::nullopt;
+
+    const int index = findMacro(host, "EffTags");
+    if (index < 0)
+        return std::nullopt;
+
+    auto runOnce = [&]() -> std::optional<double> {
+        outcome.reset();
+        const auto start = Clock::now();
+        if (!host.run(index, *snapshot) || !waitFor([&] { return outcome.has_value(); }))
+            return std::nullopt;
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (*outcome != LuaScriptHost::RunOutcome::Ok)
+            return std::nullopt;
+        return us;
+    };
+
+    if (!runOnce())
+        return std::nullopt;
+
+    std::vector<double> samples;
+    for (int i = 0; i < 5; ++i) {
+        const auto us = runOnce();
+        if (!us)
+            return std::nullopt;
+        samples.push_back(*us);
+    }
+
+    perf::BenchmarkResult r;
+    r.name = "lualib.assf_effective_tags";
+    r.runs.push_back(perf::statsOf(std::move(samples)));
+    r.observations["lines"] = kLines;
+    r.observations["tag_sections"] = kTagSections;
+    return r;
+}
+
 }
 
 int main(int argc, char **argv)
@@ -361,7 +483,8 @@ int main(int argc, char **argv)
         return 1;
 
     std::vector<perf::BenchmarkResult> results;
-    for (auto fn : {benchTaskFlood, benchSkewGradient, benchAssfParseTagged, benchAssfParsePlain}) {
+    for (auto fn :
+         {benchTaskFlood, benchSkewGradient, benchAssfParseTagged, benchAssfParsePlain, benchAssfEffectiveTags}) {
         auto r = fn(dir.path());
         if (!r)
             return 1;

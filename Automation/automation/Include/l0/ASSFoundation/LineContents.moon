@@ -72,6 +72,61 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
 
     else return getmetatable(tbl)[key]
 
+  -- HikariSub (#1706): clear styleDefaultCache across runs and memoize prefix effective tags per LineContents.
+  styleDefaultCache = {}
+
+  snapshotTagSection = (section) ->
+    tags = section.tags
+    n = #tags
+    snap = {n: n}
+    hasAlphaMaster = false
+    for i = 1, n
+      tag = tags[i]
+      snap[i] = tag
+      if tag.instanceOf[ASS.Tag.Transform]
+        tTags = tag.tags.tags
+        tn = #tTags
+        tSnap = {n: tn}
+        for j = 1, tn
+          tSnap[j] = tTags[j]
+        snap.t or= {}
+        snap.t[i] = tSnap
+      elseif tag.__tag and tag.__tag.name == "alpha"
+        hasAlphaMaster = true
+    if hasAlphaMaster
+      vals = {}
+      for i = 1, n
+        tag = tags[i]
+        props = tag.__tag
+        if props and (props.name == "alpha" or props.master == "alpha")
+          vals[i] = tag.value
+      snap.vals = vals
+    snap
+
+  tagSectionMatches = (section, snap) ->
+    tags = section.tags
+    n = #tags
+    return false if n != snap.n
+    for i = 1, n
+      return false if tags[i] != snap[i]
+    if snap.t
+      for i, tSnap in pairs snap.t
+        tTags = tags[i].tags.tags
+        tn = #tTags
+        return false if tn != tSnap.n
+        for j = 1, tn
+          return false if tTags[j] != tSnap[j]
+    if snap.vals
+      for i, v in pairs snap.vals
+        return false if tags[i].value != v
+    true
+
+  shallowCloneTagList = (tl) ->
+    out = ASS.TagList tl
+    for j = 1, #out.transforms
+      out.transforms[j] = ASS.Tag.Transform{out.transforms[j]}
+    out
+
   LineContents.new = (line, sections, copyAndCheckSections = true) =>
     sections = @getArgs({sections})[1] if sections
     logger\assert line and line.__class == Line, msgs.new.badLine, @typeName, @typeName, type line
@@ -87,6 +142,7 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
       @sub, @styles = line.parentCollection.sub, line.parentCollection.styles
       if @sub and ASSFInst.cache.lastSub != @sub
         ASSFInst.cache.lastSub = @sub
+        styleDefaultCache = {}
         logger\trace msgs.new.refreshingSubCache, @sub
 
       @scriptInfo = line.parentCollection.meta
@@ -101,6 +157,7 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
 
   LineContents.updateRefs = (prevCnt) =>
     if prevCnt != #@sections -- TODO: is is really safe to do this?
+      @_effMemo = nil
       for i, section in ipairs @sections
         section.prevSection = @sections[i-1]
         section.parent = @
@@ -108,6 +165,50 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
 
       return true
     else return false
+
+  LineContents._getEffectivePrefixTags = (targetIdx, copyTags) =>
+    return nil if targetIdx < 1 or targetIdx > #@sections
+    sections = @sections
+    memo = @_effMemo
+    unless memo
+      memo = {sections: {}, snaps: {}, lists: {}, len: 0}
+      @_effMemo = memo
+
+    validEnd = min memo.len, targetIdx
+    for i = 1, validEnd
+      s = sections[i]
+      if memo.sections[i] != s or s.prevSection != sections[i - 1]
+        validEnd = i - 1
+        break
+      snap = memo.snaps[i]
+      if snap and not tagSectionMatches s, snap
+        validEnd = i - 1
+        break
+
+    if validEnd < memo.len
+      for i = validEnd + 1, memo.len
+        memo.sections[i], memo.snaps[i], memo.lists[i] = nil, nil, nil
+      memo.len = validEnd
+
+    for i = validEnd + 1, targetIdx
+      s = sections[i]
+      return nil if s.prevSection != sections[i - 1]
+      prev = i > 1 and memo.lists[i - 1] or nil
+      memo.sections[i] = s
+      if s.class == ASS.Section.Tag
+        memo.snaps[i] = snapshotTagSection s
+        cur = ASS.TagList s
+        memo.lists[i] = if prev
+          shallowCloneTagList(prev)\merge cur, false, false, false
+        else
+          cur
+      else
+        memo.snaps[i] = nil
+        memo.lists[i] = prev or ASS.TagList nil, @
+      memo.len = i
+
+    res = memo.lists[targetIdx]
+    return copyTags and res\copy! or shallowCloneTagList res
 
   LineContents.getString = (includeEmptySections = true, currDrawingState, predicate, predicateLookAhead = true, a1, a2, a3) =>
     defDrawingState = ASS\createTag "drawing", 0
@@ -629,7 +730,6 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     return pos, align, org or ASS\createTag "origin", pos
 
   -- TODO: make all caches members of ASSFoundation
-  styleDefaultCache = {}
   decomposeAlpha = (tag, style) -> style[tag]\sub 3,4
   decomposeColor = (tag, style) -> style[tag]\sub(5,6), style[tag]\sub(7,8), style[tag]\sub(9,10)
 
