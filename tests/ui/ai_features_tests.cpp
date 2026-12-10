@@ -818,4 +818,37 @@ TEST_F(AiFeaturesTest, ThePanelFindsAnAgentWhereExternalAgentsFindsIt)
 }
 #endif
 
+TEST_F(AiFeaturesTest, AgentDiscoveryIsCachedAcrossRepeatedReads)
+{
+    int agentCalls = 0;
+    int acpCalls = 0;
+    app::AiFeatures::Ports p = ports(false);
+    p.agentOnPath = [&](const QString &agent) {
+        ++agentCalls;
+        return agent == QLatin1String("claude");
+    };
+    p.acpCli = [&](const QString &command) {
+        ++acpCalls;
+        return command == QLatin1String("opencode") ? QStringLiteral("/opt/opencode") : QString();
+    };
+    app::AiFeatures features(settings, std::move(p));
+    features.setCustomAgents({{.id = QStringLiteral("custom-1"), .name = QStringLiteral("Mine"),
+                               .command = QStringLiteral("mine")}});
+
+    EXPECT_TRUE(features.offersAgent(QStringLiteral("claude")));
+    EXPECT_FALSE(features.offersAgent(QStringLiteral("codex")));
+    ASSERT_EQ(features.acpAgents().size(), 1u);
+
+    agentCalls = 0;
+    acpCalls = 0;
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_TRUE(features.offersAgent(QStringLiteral("claude")));
+        EXPECT_FALSE(features.offersAgent(QStringLiteral("codex")));
+        EXPECT_EQ(features.acpAgents().size(), 1u);
+        EXPECT_EQ(features.agentRefusal(QStringLiteral("acp:custom-1")), QString());
+    }
+    EXPECT_EQ(agentCalls, 0);
+    EXPECT_EQ(acpCalls, 0);
+}
+
 }
