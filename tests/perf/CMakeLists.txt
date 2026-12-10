@@ -157,3 +157,10 @@ add_test(NAME perf.ai
     COMMAND hikari_ai_perf "${CMAKE_BINARY_DIR}/perf-report-ai.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.ai PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(hikari_base64_perf base64_perf.cpp ../api/legacy_base64.cpp)
+target_link_libraries(hikari_base64_perf PRIVATE hikari_perf_harness hikari_api hikari_backends hikari_application hikari_core)
+add_test(NAME perf.base64
+    COMMAND hikari_base64_perf "${CMAKE_BINARY_DIR}/perf-report-base64.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.base64 PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
