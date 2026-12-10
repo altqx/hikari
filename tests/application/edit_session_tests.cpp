@@ -668,3 +668,18 @@ TEST(EditSessionTouched, SortingCountsTheFewestLinesThatMoved)
     EXPECT_EQ(session.history().back().touchedLines, 6u);
     EXPECT_EQ(session.history().back().touchedRow, 0u);
 }
+
+TEST(EditSessionHistory, StepNameMatchesHistoryWithoutCopying)
+{
+    EditSession session{load("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\n")};
+    const core::LineId l1 = session.document().lines().front()->id;
+    ASSERT_TRUE(session.editDraftText(l1, u8"two"));
+    ASSERT_TRUE(session.commitDraftAs("First change"));
+    ASSERT_TRUE(session.editDraftText(l1, u8"three"));
+    ASSERT_TRUE(session.commitDraftAs("Second change"));
+    const auto steps = session.history();
+    ASSERT_EQ(steps.size(), 3u);
+    for (std::size_t i = 0; i < steps.size(); ++i)
+        EXPECT_EQ(session.stepName(i), steps[i].name);
+    EXPECT_TRUE(session.stepName(steps.size()).empty());
+}
