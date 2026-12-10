@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QString>
+#include <QTemporaryDir>
 #include <gtest/gtest.h>
 
 #include <cstring>
@@ -252,6 +253,110 @@ TEST_F(BundledMacros, FspCancelLeavesTheDocument)
     ASSERT_TRUE(host.run(0, *snapshot));
     ASSERT_TRUE(waitFor([&] { return outcome.has_value(); }));
     EXPECT_EQ(*outcome, LuaScriptHost::RunOutcome::Cancelled);
+}
+
+TEST_F(BundledMacros, BezierSixtyCharParityAndSingleCurveBuild)
+{
+    const std::string document =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 50 900 b 200 100 1700 100 1850 900)}"
+        "The quick brown fox jumps over the lazy dog near the river!!\n"
+        "Dialogue: 0,0:00:05.00,0:00:10.00,Default,,0,0,0,,{\\c&H0000FF&\\bord3\\shad1}Second line sharing the curve\n";
+
+    const std::string output = applied(document, bundled("BezierToText.lua"), kBezier);
+    EXPECT_EQ(output, applied(document, corpus("BezierToText-1.0.lua"), kBezier));
+
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString probePath = work.filePath(QStringLiteral("bezier-probe.lua"));
+    {
+        QFile f(probePath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        const QByteArray scriptUtf8 = bundled("BezierToText.lua").toUtf8();
+        f.write("local real_register = aegisub.register_macro\n"
+                "local captured_fn\n"
+                "aegisub.register_macro = function(name, desc, fn, ...)\n"
+                "  captured_fn = fn\n"
+                "end\n"
+                "local fh = assert(io.open([=[");
+        f.write(scriptUtf8);
+        f.write("]=], 'r'))\n"
+                "local src = fh:read('*a')\n"
+                "fh:close()\n"
+                "assert(loadstring(src))()\n"
+                "aegisub.register_macro = real_register\n"
+                "aegisub.register_macro('Probe', '', function(subs, sel)\n"
+                "  jit.off()\n"
+                "  local ticks = 0\n"
+                "  debug.sethook(function() ticks = ticks + 1 end, '', 1000)\n"
+                "  local ok, err = pcall(captured_fn, subs, sel)\n"
+                "  debug.sethook()\n"
+                "  jit.on()\n"
+                "  assert(ok, err)\n"
+                "  aegisub.log('TICKS=%d', ticks)\n"
+                "end)\n");
+    }
+
+    const std::string secondDoc =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 100 700 b 400 200 1400 200 1750 700)}"
+        "Different{\\c&H00FF00&} clip run\n";
+    const std::string expectedSecond = applied(secondDoc, corpus("BezierToText-1.0.lua"), kBezier);
+
+    auto runOn = [](LuaScriptHost &host, const std::string &doc, int index, QStringList &runLog) -> std::string {
+        hikari::application::EditSession session(hikari::core::loadAss(bytesOf(doc)).document);
+        std::set<hikari::core::LineId> dialogue;
+        for (const auto *line : session.document().lines())
+            if (!line->comment)
+                dialogue.insert(line->id);
+        session.setSelection(hikari::application::Selection{*dialogue.begin(), dialogue});
+        std::optional<LuaScriptHost::RunOutcome> outcome;
+        runLog.clear();
+        const auto c1 = QObject::connect(&host, &LuaScriptHost::logged, [&](const QString &t) { runLog << t; });
+        const auto c2 =
+            QObject::connect(&host, &LuaScriptHost::finished, [&](LuaScriptHost::RunOutcome o, const QString &) {
+                outcome = o;
+            });
+        const auto snapshot = hikari::application::snapshotForMacro(session);
+        const bool ok = snapshot && host.run(index, *snapshot) && waitFor([&] { return outcome.has_value(); });
+        QObject::disconnect(c1);
+        QObject::disconnect(c2);
+        if (!ok || *outcome != LuaScriptHost::RunOutcome::Ok || !host.lastResult())
+            return {};
+        if (!hikari::application::applyMacroResult(session, *snapshot, *host.lastResult(), "Probe"))
+            return {};
+        const auto saved = hikari::core::encodeAss(session.document());
+        return std::string(reinterpret_cast<const char *>(saved.data()), saved.size());
+    };
+
+    LuaScriptHost host(QStringLiteral(HIKARI_LUA_HELPER), probePath, QStringLiteral(HIKARI_LUA_INCLUDE));
+    host.setServiceHandler([](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        reply(r.service == HostService::TextExtents ? textExtents(r) : HostServiceReply::unavailable());
+    });
+    host.load();
+    ASSERT_TRUE(waitFor([&] { return host.state() != LuaScriptHost::State::Loading; }));
+    ASSERT_EQ(host.state(), LuaScriptHost::State::Ready) << host.lastError().toStdString();
+
+    QStringList runLog;
+    EXPECT_EQ(runOn(host, document, 0, runLog), output);
+    const QString summary = runLog.join(QString());
+    int ticks = -1;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "TICKS=%d", &ticks), 1) << summary.toStdString();
+    EXPECT_LE(ticks, 2500);
+
+    EXPECT_EQ(runOn(host, secondDoc, 0, runLog), expectedSecond);
 }
 
 }
