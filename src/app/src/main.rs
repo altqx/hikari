@@ -295,4 +295,20 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn empty_window_renders_offscreen_background_pixels() {
+        let result = hikari_test_support::run_headless(|session| async move {
+            let win = session
+                .open_window(hikari_test_support::viewport(64, 48), |_, cx| {
+                    cx.new(|_| EmptyWindow)
+                })
+                .await?;
+            let frame = session.capture_frame(win)?;
+            assert_eq!((frame.width, frame.height), (64, 48));
+            hikari_test_support::assert_pixel_near(frame.pixel(4, 4), [0x18, 0x18, 0x1b, 0xff], 2);
+            Ok(())
+        });
+        result.expect("empty window renders offscreen");
+    }
 }

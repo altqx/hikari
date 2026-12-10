@@ -259,6 +259,7 @@ mod tests {
         folder
     }
 
+    // parity: PerfFresh.RejectsFewerThanTwentySamples
     #[test]
     fn rejects_fewer_than_twenty_samples() {
         let mut spec = FreshSpec {
@@ -303,6 +304,7 @@ mod tests {
         assert_eq!(trace::first(&events, SPAWN_EVENT).map(|e| e.ns), Some(10));
     }
 
+    // parity: PerfFresh.CountsFailedExitsAndMissingEventsWithoutNumbers
     #[cfg(unix)]
     #[test]
     fn counts_failed_exits_and_missing_events_without_numbers() {
@@ -335,6 +337,7 @@ mod tests {
         assert_eq!(result.spans[0].ms.samples, 0);
     }
 
+    // parity: PerfFresh.MeasuresFromSpawnToTheChildsEvent
     #[cfg(unix)]
     #[test]
     fn measures_from_spawn_to_the_childs_event() {

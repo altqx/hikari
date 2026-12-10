@@ -24,6 +24,7 @@ members = [
     "src/shape",
     "src/subtitle",
     "src/task-pool",
+    "src/test-support",
     "src/theme",
     "src/thread-store",
     "src/video-panel-fit",
@@ -40,9 +41,13 @@ publish = false
 [workspace.dependencies]
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
+futures = "=0.3.34"
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
+gpui_renderer_d3d11 = "=0.3.0"
+gpui_renderer_wgpu = "=0.3.0"
 memchr = "=2.8.4"
+raw-window-handle = "=0.6.2"
 resvg = { version = "=0.51.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
@@ -54,8 +59,10 @@ hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-messages = { path = "src/helper-messages" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
+hikari-perf = { path = "src/perf" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
+hikari-test-support = { path = "src/test-support" }
 
 [patch.crates-io]
 gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }

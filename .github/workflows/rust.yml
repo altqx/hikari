@@ -93,6 +93,19 @@ jobs:
           python3 tools/rust/check-layers.py --self-test
           python3 tools/rust/check-layers.py
 
+      - name: Headless feature isolation
+        run: |
+          set -euo pipefail
+          python3 tools/rust/check-headless-feature.py --self-test
+          python3 tools/rust/check-headless-feature.py
+
+      - name: Headless feature isolation
+        run: |
+          python tools/rust/check-headless-feature.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/rust/check-headless-feature.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: clippy
         run: cargo clippy --workspace --all-targets --frozen -- -D warnings
 
@@ -240,6 +253,13 @@ jobs:
           "NEXTEST=$($tools[0])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           & "$bin\cargo" fetch --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
+      - name: Headless feature isolation
+        run: |
+          python tools/rust/check-headless-feature.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/rust/check-headless-feature.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: clippy
         run: |

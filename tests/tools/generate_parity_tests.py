@@ -237,6 +237,50 @@ QTEST_MAIN(BTests)
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check"]), 0)
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--gate"]), 0)
 
+    def test_sync_rust_discovers_parity_tags_and_rejects_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out = root / "docs" / "rewrite" / "parity.md"
+            write(
+                root / "tests" / "core" / "a_tests.cpp",
+                "TEST(Alpha, One) {}\nTEST(Alpha, Two) {}\nTEST(Alpha, Three) {}\n",
+            )
+            write(
+                root / "src" / "alpha" / "Cargo.toml",
+                '[package]\nname = "hikari-alpha"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            write(
+                root / "src" / "alpha" / "src" / "parser.rs",
+                """
+#[cfg(test)]
+mod tests {
+    // parity: Alpha.One
+    // parity: Alpha.Two
+    #[test]
+    fn handles_one_and_two() {}
+}
+""",
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--write", "--sync-rust"]), 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("`Alpha.One` | Alpha.One | `tests/core/a_tests.cpp:1` |  | `hikari-alpha::parser::tests::handles_one_and_two` |", text)
+            self.assertIn("`Alpha.Two` | Alpha.Two | `tests/core/a_tests.cpp:2` |  | `hikari-alpha::parser::tests::handles_one_and_two` |", text)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check", "--sync-rust"]), 0)
+
+            write(
+                root / "src" / "alpha" / "src" / "bad.rs",
+                "// parity: Alpha.DoesNotExist\n#[test]\nfn bad() {}\n",
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check", "--sync-rust"]), 1)
+            (root / "src" / "alpha" / "src" / "bad.rs").unlink()
+
+            dropped = text.replace(
+                "| `Alpha.One` | Alpha.One | `tests/core/a_tests.cpp:1` |  | `hikari-alpha::parser::tests::handles_one_and_two` |",
+                "| `Alpha.One` | Alpha.One | `tests/core/a_tests.cpp:1` |  | DROP (owner approved) |",
+            )
+            out.write_text(dropped, encoding="utf-8")
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check", "--sync-rust"]), 1)
+
     def test_checked_in_parity_checklist_matches_tests(self) -> None:
         cmd = [sys.executable, "-B", str(SCRIPT), "--check"]
         if not (TREE / "tests" / "core").is_dir():
@@ -247,7 +291,7 @@ QTEST_MAIN(BTests)
             )
             if tag.returncode != 0:
                 return
-            cmd = [sys.executable, "-B", str(SCRIPT), "--git-ref", "qt-final", "--check"]
+            cmd = [sys.executable, "-B", str(SCRIPT), "--git-ref", "qt-final", "--check", "--sync-rust"]
         run = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 

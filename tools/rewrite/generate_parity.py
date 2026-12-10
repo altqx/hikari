@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from pathlib import Path
 
 ACRONYMS = {
@@ -844,6 +845,190 @@ def run_gate(parity_path: Path) -> int:
     return 0
 
 
+_PARITY_TAG_RE = re.compile(r"^\s*///?\s*parity:\s*(.+?)\s*$")
+_RUST_MOD_OPEN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+_RUST_FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_RUST_TEST_ATTR_RE = re.compile(r"^\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\b|\s*\()")
+
+
+def _strip_rust_strings_and_line_comment(line: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    in_str = False
+    while i < n:
+        ch = line[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _file_module_segments(crate_dir: Path, rs_file: Path) -> list[str]:
+    rel = rs_file.relative_to(crate_dir)
+    parts = list(rel.parts)
+    if parts and parts[0] == "src":
+        parts = parts[1:]
+    elif parts and parts[0] == "tests":
+        parts = parts[1:]
+    if not parts:
+        return []
+    stem = Path(parts[-1]).stem
+    if stem in ("lib", "main", "mod"):
+        return parts[:-1]
+    return [*parts[:-1], stem]
+
+
+def discover_rust_parity_tags(repo_root: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Scan src/* Rust crates for `// parity: <TestId>` tags above `#[test]` functions.
+
+    Returns (mapping of TestId -> sorted unique Rust test paths, list of syntax/placement errors).
+    """
+    src_dir = repo_root / "src"
+    found: dict[str, list[str]] = collections.defaultdict(list)
+    errors: list[str] = []
+    if not src_dir.is_dir():
+        return {}, errors
+
+    for manifest in sorted(src_dir.glob("*/Cargo.toml")):
+        crate_dir = manifest.parent
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            errors.append(f"{manifest.relative_to(repo_root)}: invalid Cargo.toml ({exc})")
+            continue
+        crate_name = data.get("package", {}).get("name")
+        if not crate_name:
+            continue
+
+        rs_files = sorted(
+            [p for p in (crate_dir / "src").rglob("*.rs")] if (crate_dir / "src").is_dir() else []
+        )
+        if (crate_dir / "tests").is_dir():
+            rs_files.extend(sorted((crate_dir / "tests").rglob("*.rs")))
+
+        for rs_file in rs_files:
+            rel_file = rs_file.relative_to(repo_root).as_posix()
+            base_segs = _file_module_segments(crate_dir, rs_file)
+            brace_depth = 0
+            mod_stack: list[tuple[str, int]] = []
+            pending_tags: list[tuple[int, str]] = []
+            saw_test_attr = False
+
+            for line_no, raw_line in enumerate(
+                rs_file.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+            ):
+                stripped = raw_line.strip()
+                tm = _PARITY_TAG_RE.match(raw_line)
+                if tm:
+                    raw_ids = [tok.strip() for tok in re.split(r"[,\s]+", tm.group(1)) if tok.strip()]
+                    for tid in raw_ids:
+                        pending_tags.append((line_no, tid))
+                    continue
+
+                if _RUST_TEST_ATTR_RE.match(raw_line):
+                    saw_test_attr = True
+                elif stripped.startswith("#[") or stripped.startswith("//") or not stripped:
+                    pass
+                else:
+                    fm = _RUST_FN_RE.match(raw_line)
+                    if fm and pending_tags:
+                        if not saw_test_attr:
+                            errors.append(
+                                f"{rel_file}:{pending_tags[0][0]}: `// parity:` must annotate a #[test] function"
+                            )
+                        else:
+                            fn_name = fm.group(1)
+                            mod_segs = [m for m, _ in mod_stack]
+                            rust_path = "::".join([crate_name, *base_segs, *mod_segs, fn_name])
+                            for _, tid in pending_tags:
+                                found[tid].append(rust_path)
+                        pending_tags = []
+                        saw_test_attr = False
+                    else:
+                        if pending_tags:
+                            errors.append(
+                                f"{rel_file}:{pending_tags[0][0]}: `// parity:` not followed by a #[test] fn"
+                            )
+                            pending_tags = []
+                        saw_test_attr = False
+
+                code = _strip_rust_strings_and_line_comment(raw_line)
+                mm = _RUST_MOD_OPEN_RE.match(code)
+                opens = code.count("{")
+                closes = code.count("}")
+                if mm:
+                    mod_stack.append((mm.group(1), brace_depth + 1))
+                brace_depth = max(0, brace_depth + opens - closes)
+                while mod_stack and brace_depth < mod_stack[-1][1]:
+                    mod_stack.pop()
+
+            if pending_tags:
+                errors.append(
+                    f"{rel_file}:{pending_tags[0][0]}: dangling `// parity:` at end of file"
+                )
+
+    deduped = {tid: sorted(set(paths)) for tid, paths in found.items()}
+    return deduped, errors
+
+
+def merge_rust_parity_tags(
+    rows: list[TestRow],
+    existing: dict[tuple[str, str], str],
+    rust_tags: dict[str, list[str]],
+) -> tuple[dict[tuple[str, str], str], list[str], int]:
+    """Validate and merge discovered Rust parity tags into existing mappings."""
+    by_name: dict[str, list[TestRow]] = collections.defaultdict(list)
+    for r in rows:
+        by_name[r.test_name].append(r)
+
+    merged = dict(existing)
+    errors: list[str] = []
+    synced = 0
+
+    for tid, rust_paths in sorted(rust_tags.items()):
+        source_filter: str | None = None
+        lookup_name = tid
+        if "#" in tid:
+            source_filter, lookup_name = tid.split("#", 1)
+        candidates = by_name.get(lookup_name, [])
+        if source_filter is not None:
+            candidates = [r for r in candidates if r.source_file == source_filter]
+        if not candidates:
+            errors.append(f"unknown parity test ID `{tid}` (not present in parity.md)")
+            continue
+        if len(candidates) > 1:
+            files = ", ".join(r.source_file for r in candidates)
+            errors.append(f"ambiguous parity test ID `{tid}` (matches {files}; qualify with file#Test)")
+            continue
+
+        row = candidates[0]
+        key = (row.source_file, row.test_name)
+        prev = merged.get(key, "").strip()
+        if prev.upper().startswith("DROP"):
+            errors.append(
+                f"parity conflict for `{tid}`: marked `{prev}` in parity.md and tagged by {', '.join(rust_paths)}"
+            )
+            continue
+        merged[key] = ", ".join(f"`{p}`" for p in rust_paths)
+        synced += 1
+
+    return merged, errors, synced
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -852,6 +1037,11 @@ def main(argv: list[str] | None = None) -> int:
         "--git-ref",
         default=None,
         help="Read tests/ and docs/fixtures/ from a git ref (e.g. qt-final) instead of the working tree.",
+    )
+    parser.add_argument(
+        "--sync-rust",
+        action="store_true",
+        help="Scan src/* crates for `// parity: <TestId>` tags and sync them into `Rust test / Drop`.",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="Write docs/rewrite/parity.md (default).")
@@ -878,14 +1068,24 @@ def main(argv: list[str] | None = None) -> int:
     else:
         rows, shots, data_inventory, perf_benches = collect_all(repo_root)
     existing, existing_shots = load_existing_mappings(parity_path)
+    synced_rust = 0
+    if args.sync_rust:
+        rust_tags, tag_errors = discover_rust_parity_tags(repo_root)
+        existing, merge_errors, synced_rust = merge_rust_parity_tags(rows, existing, rust_tags)
+        all_errors = [*tag_errors, *merge_errors]
+        if all_errors:
+            for err in all_errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1
     rendered = render_markdown(rows, shots, data_inventory, perf_benches, existing, existing_shots)
 
     if args.stats:
         by_kind = collections.Counter(r.kind for r in rows)
+        extra = f", rust_tags={synced_rust}" if args.sync_rust else ""
         print(
             f"rows={len(rows)} (gtest={by_kind['gtest']}, qttest={by_kind['qttest']}, "
             f"spix={by_kind['spix']}, smoke={by_kind['smoke']}), "
-            f"screenshots={len(shots)}, data_assets={len(data_inventory)}, perf_benches={len(perf_benches)}"
+            f"screenshots={len(shots)}, data_assets={len(data_inventory)}, perf_benches={len(perf_benches)}{extra}"
         )
         return 0
 
@@ -909,17 +1109,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"... ({len(diff) - 80} more diff lines)", file=sys.stderr)
             return 1
         by_kind = collections.Counter(r.kind for r in rows)
+        extra = f", {synced_rust} Rust parity tags" if args.sync_rust else ""
         print(
             f"OK: {parity_path.relative_to(repo_root)} matches tests/ "
             f"({len(rows)} rows: {by_kind['gtest']} gtest, {by_kind['qttest']} qttest, "
             f"{by_kind['spix']} spix, {by_kind['smoke']} smoke; {len(shots)} screenshots; "
-            f"{len(data_inventory)} data assets; {len(perf_benches)} benches)"
+            f"{len(data_inventory)} data assets; {len(perf_benches)} benches{extra})"
         )
         return 0
 
     parity_path.parent.mkdir(parents=True, exist_ok=True)
     parity_path.write_text(rendered, encoding="utf-8")
-    print(f"Wrote {parity_path} ({len(rows)} rows, {len(shots)} screenshots, {len(data_inventory)} data assets)")
+    extra = f", {synced_rust} synced from Rust tags" if args.sync_rust else ""
+    print(f"Wrote {parity_path} ({len(rows)} rows, {len(shots)} screenshots, {len(data_inventory)} data assets{extra})")
     return 0
 
 

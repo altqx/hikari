@@ -150,6 +150,69 @@ void runAll() {
             out_md.write_text("\n".join(all_done) + "\n", encoding="utf-8")
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--gate"]), 0)
 
+    def test_apply_rust_updates_results_status_and_summary_table(self) -> None:
+        import io
+        import json
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_md = root / "docs" / "rewrite" / "perf.md"
+            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_core_perf core_perf.cpp)\n")
+            write(
+                root / "tests" / "perf" / "core_perf.cpp",
+                'perf::run({"core.ass_load.50k_lines", 5, 200});\n'
+                'perf::run({"core.ass_save.50k_lines", 5, 200});\n'
+                'residentHistory("core.edit_session.history.50k", 100);\n',
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
+            text = out_md.read_text(encoding="utf-8")
+            text = text.replace(
+                "| `core.ass_load.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:1` |  | ½ × Qt | ⅓ × Qt |  |  |",
+                "| `core.ass_load.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:1` | 60000.00 µs | ≤ 30000.00 µs | ≤ 20000.00 µs |  |  |",
+            )
+            text = text.replace(
+                "| `core.ass_save.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:2` |  | ½ × Qt | ⅓ × Qt |  |  |",
+                "| `core.ass_save.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:2` | 600.00 µs | ≤ 300.00 µs | ≤ 200.00 µs |  |  |",
+            )
+            text = text.replace(
+                "| `core.edit_session.history.50k` | memory (MiB) | `tests/perf/core_perf.cpp:3` |  | ≤ 1.0× Qt | lower |  |  |",
+                "| `core.edit_session.history.50k` | memory (MiB) | `tests/perf/core_perf.cpp:3` | 6.00 MiB | ≤ 6.00 MiB | < 6.00 MiB |  |  |",
+            )
+            out_md.write_text(text, encoding="utf-8")
+
+            report = root / "rust-report.json"
+            report.write_text(
+                json.dumps({
+                    "benchmarks": [
+                        {"name": "core.ass_load.50k_lines", "unit": "µs", "p50": 14000.0, "p95": 15000.0},
+                        {"name": "core.ass_save.50k_lines", "unit": "µs", "p50": 240.0, "p95": 250.0},
+                        {"name": "core.edit_session.history.50k", "unit": "MiB", "p50": 4.5, "p95": 4.5},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = GP.main([
+                    "--root", str(root), "--output", str(out_md),
+                    "--apply-rust", str(report), "--summary-table",
+                ])
+            self.assertEqual(rc, 0)
+            summary = buf.getvalue()
+            self.assertIn("pass (aim, 4.00× faster)", summary)
+            self.assertIn("pass (floor, 2.40× faster)", summary)
+            self.assertIn("pass (0.75× Qt)", summary)
+
+            self.assertEqual(
+                GP.main(["--root", str(root), "--output", str(out_md), "--apply-rust", str(report), "--write"]),
+                0,
+            )
+            updated = out_md.read_text(encoding="utf-8")
+            self.assertIn("15000.00 µs (p50 14000.00 µs) | pass (aim, 4.00× faster)", updated)
+            self.assertIn("250.00 µs (p50 240.00 µs) | pass (floor, 2.40× faster)", updated)
+            self.assertIn("4.50 MiB | pass (0.75× Qt)", updated)
+
     def test_real_repo_perf_table_matches_and_covers_all_twenty_suites(self) -> None:
         perf_files = sorted((TREE / "tests" / "perf").glob("*_perf.cpp"))
         if not perf_files:
