@@ -12,22 +12,40 @@ use hikari_subtitle::{
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // MUST KILL: "\fD" is a form feed then 'D', as the C++ literal reads, not a backslash
 pub const UNCONFIRMED_EFFECT: &[u8] = b"\x0cD";
 
 const EXCERPT_LIMIT: usize = 80;
+const CANCEL_STRIDE: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    pub document: DocumentParts,
+    pub document: DocumentParts<Box<Line>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Keeps every byte: sections and records in authored order, each with its source span. What it can't
 /// interpret stays opaque with a diagnostic. An unchanged result encodes to exactly `bytes`.
 pub fn load_ass(bytes: &[u8]) -> Loaded {
-    Loader::new(bytes).run()
+    Loader::new(bytes)
+        .run(None, None)
+        .expect("uncancellable ASS load never cancels")
+}
+
+/// Like [`load_ass`], checking `cancel` and publishing byte offsets to `progress` periodically.
+/// Returns `None` when cancelled.
+pub fn load_ass_cancellable(
+    bytes: &[u8],
+    cancel: &AtomicBool,
+    progress: &AtomicU64,
+) -> Option<Loaded> {
+    Loader::new(bytes).run(Some(cancel), Some(progress))
+}
+
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
 fn header_kind(header: &[u8]) -> SectionKind {
@@ -67,7 +85,7 @@ fn int_field(lexeme: &[u8]) -> IntField {
 struct Loader {
     source: Arc<[u8]>,
     encoding: TextEncoding,
-    sections: Vec<Section>,
+    sections: Vec<Section<Box<Line>>>,
     extradata: Vec<hikari_subtitle::ExtradataEntry>,
     next_line_id: u64,
     diagnostics: Vec<Diagnostic>,
@@ -93,7 +111,10 @@ impl Loader {
         }
     }
 
-    fn run(mut self) -> Loaded {
+    fn run(mut self, cancel: Option<&AtomicBool>, progress: Option<&AtomicU64>) -> Option<Loaded> {
+        if is_cancelled(cancel) {
+            return None;
+        }
         let b = Arc::clone(&self.source);
         let mut pos = 0;
         if b.starts_with(&[0xef, 0xbb, 0xbf]) {
@@ -110,14 +131,22 @@ impl Loader {
                 span,
                 inserted: None,
             }));
-            return self.finish();
+            if let Some(p) = progress {
+                p.store(b.len() as u64, Ordering::Relaxed);
+            }
+            return Some(self.finish());
         }
+        let mut scanned = 0usize;
         while pos < b.len() {
+            if scanned.is_multiple_of(CANCEL_STRIDE) && is_cancelled(cancel) {
+                return None;
+            }
+            scanned += 1;
             let end = find_byte(&b[pos..], b'\n').map_or(b.len(), |n| pos + n);
             let mut span = SourceSpan {
                 offset: pos,
                 length: end - pos,
-                terminator_length: usize::from(end < b.len()),
+                terminator_length: u8::from(end < b.len()),
             };
             if span.terminator_length == 1 && span.length > 0 && b[end - 1] == b'\r' {
                 span.length -= 1;
@@ -126,13 +155,29 @@ impl Loader {
             self.spans.push(span);
             pos = if end < b.len() { end + 1 } else { end };
         }
+        let mut parsed = 0usize;
         while self.next < self.spans.len() {
             let span = self.spans[self.next];
+            if parsed.is_multiple_of(CANCEL_STRIDE) {
+                if is_cancelled(cancel) {
+                    return None;
+                }
+                if let Some(p) = progress {
+                    p.store(span.offset as u64, Ordering::Relaxed);
+                }
+            }
+            parsed += 1;
             self.next += 1;
             self.line(span);
         }
+        if is_cancelled(cancel) {
+            return None;
+        }
         self.resolve_extra();
-        self.finish()
+        if let Some(p) = progress {
+            p.store(b.len() as u64, Ordering::Relaxed);
+        }
+        Some(self.finish())
     }
 
     fn finish(self) -> Loaded {
@@ -150,7 +195,7 @@ impl Loader {
         }
     }
 
-    fn current(&mut self) -> &mut Section {
+    fn current(&mut self) -> &mut Section<Box<Line>> {
         if self.sections.is_empty() {
             self.sections.push(Section::default());
         }
@@ -172,7 +217,7 @@ impl Loader {
             .filter_map(|record| match record {
                 Record::Line(line) if !line.extradata_ids.is_empty() => {
                     line.extra = resolve_extradata(table, &line.extradata_ids);
-                    Some(line)
+                    Some(line.as_mut())
                 }
                 _ => None,
             });
@@ -247,10 +292,10 @@ impl Loader {
                 find_byte(view, b'=').map(|equals| property(view, equals, span))
             }
             SectionKind::Styles | SectionKind::SsaStyles if view.starts_with(b"Format:") => {
-                Some(Record::Format(FormatRecord {
+                Some(Record::Format(Box::new(FormatRecord {
                     fields: fields(&view[7..]),
                     span,
-                }))
+                })))
             }
             SectionKind::Styles | SectionKind::SsaStyles if view.starts_with(b"Style:") => {
                 let parts = fields(&view[6..]);
@@ -258,19 +303,19 @@ impl Loader {
                     .first()
                     .map(|first| trim(first).to_vec())
                     .unwrap_or_default();
-                Some(Record::Style(StyleRecord {
+                Some(Record::Style(Box::new(StyleRecord {
                     name,
                     fields: parts,
                     span,
                     inserted: false,
                     edited: false,
-                }))
+                })))
             }
             SectionKind::Events if view.starts_with(b"Format:") => {
-                Some(Record::Format(FormatRecord {
+                Some(Record::Format(Box::new(FormatRecord {
                     fields: fields(&view[7..]),
                     span,
-                }))
+                })))
             }
             SectionKind::AegisubExtradata => {
                 if let Some(entry) = parse_extradata_line(view) {
@@ -352,7 +397,7 @@ impl Loader {
             return;
         }
         line.id = self.new_line_id();
-        self.current().records.push(Record::Line(line));
+        self.current().records.push(Record::Line(Box::new(line)));
     }
 
     fn parse_event(&mut self, view: &[u8], span: SourceSpan) -> Line {
@@ -466,17 +511,17 @@ impl Loader {
         merged.unconfirmed = split_all(original_view, b',')
             .get(8)
             .is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
-        self.current().records.push(Record::Line(merged));
+        self.current().records.push(Record::Line(Box::new(merged)));
         true
     }
 }
 
-fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record {
-    Record::Property(PropertyRecord {
+fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<Box<Line>> {
+    Record::Property(Box::new(PropertyRecord {
         key: trim(&view[..separator]).to_vec(),
         value: trim(&view[separator + 1..]).to_vec(),
         span,
         edited: false,
         inserted: false,
-    })
+    }))
 }

@@ -1,0 +1,11 @@
+[package]
+name = "hikari-task-pool"
+description = "Shared worker thread pool with caller-participating parallel_for"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

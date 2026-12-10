@@ -34,19 +34,46 @@ const kNoBody = new Set([101, 103, 204, 205, 304]);
  */
 export function relayFetch(relay: Relay, target: RelayTarget): typeof fetch {
     const relayed = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-        const request = input instanceof Request ? new Request(input, init) : new Request(input.toString(), init);
-        const signal = init?.signal ?? request.signal;
-        const body = request.body ? new Uint8Array(await request.arrayBuffer()) : undefined;
+        let method: string;
+        let url: string;
+        let headers: [string, string][];
+        let signal: AbortSignal;
+        let body: Uint8Array | undefined;
+        const rawBody = init?.body;
+        if (!(input instanceof Request) &&
+            (rawBody === undefined || rawBody === null || typeof rawBody === "string" ||
+                rawBody instanceof Uint8Array || rawBody instanceof ArrayBuffer)) {
+            method = (init?.method ?? "GET").toUpperCase();
+            url = new URL(input.toString()).href;
+            const normalized = new Headers(init?.headers);
+            if (typeof rawBody === "string") {
+                if (!normalized.has("content-type"))
+                    normalized.set("content-type", "text/plain;charset=UTF-8");
+                body = Buffer.from(rawBody, "utf8");
+            } else if (rawBody instanceof Uint8Array) {
+                body = rawBody;
+            } else if (rawBody instanceof ArrayBuffer) {
+                body = new Uint8Array(rawBody);
+            }
+            headers = [...normalized];
+            signal = init?.signal ?? new AbortController().signal;
+        } else {
+            const request = input instanceof Request ? new Request(input, init) : new Request(input.toString(), init);
+            method = request.method;
+            url = request.url;
+            headers = [...request.headers];
+            signal = init?.signal ?? request.signal;
+            body = request.body ? new Uint8Array(await request.arrayBuffer()) : undefined;
+        }
         let response: RelayResponse;
         try {
-            response = await relay.send({ target, method: request.method, url: request.url,
-                headers: [...request.headers], body }, signal);
+            response = await relay.send({ target, method, url, headers, body }, signal);
         } catch (error) {
             if (signal.aborted)
                 throw signal.reason ?? error;
             throw error;
         }
-        const out = new Response(kNoBody.has(response.status) || request.method === "HEAD" ? null : response.body,
+        const out = new Response(kNoBody.has(response.status) || method === "HEAD" ? null : response.body,
             { status: response.status, headers: response.headers });
         if (response.status >= 300) {
             const text = await out.text().catch(() => "");
@@ -126,7 +153,9 @@ export class LinkRelay implements Relay {
             });
             const params: HttpRequestParams = {
                 stream, target: request.target, method: request.method, url: request.url, headers: request.headers,
-                ...(request.body?.length ? { body: Buffer.from(request.body).toString("base64") } : {}),
+                ...(request.body?.length
+                    ? { body: Buffer.from(request.body.buffer, request.body.byteOffset, request.body.byteLength).toString("base64") }
+                    : {}),
             };
             this.peer.request(Method.httpRequest, params, cancel.signal).then(
                 () => {

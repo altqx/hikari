@@ -123,7 +123,7 @@ impl Newlines {
             1 => self.newline = b"\n",
             _ => {}
         }
-        if span.length + span.terminator_length > 0 {
+        if span.full_len() > 0 {
             self.open_end = span.terminator_length == 0;
         }
     }
@@ -162,7 +162,7 @@ impl<L: LineFields + Clone> Writer<'_, L> {
     }
 
     fn copy_terminator(&mut self, span: &SourceSpan) {
-        self.copy(span.end(), span.terminator_length);
+        self.copy(span.end(), usize::from(span.terminator_length));
     }
 
     fn wrap(&mut self, body: &[u8]) {
@@ -213,6 +213,42 @@ impl Tl<'_> {
     }
 }
 
+fn estimated_capacity<L: LineFields + Clone>(
+    document: &DocumentParts<L>,
+    options: SaveOptions,
+) -> usize {
+    let mut fonts = false;
+    let mut kept_records = 0usize;
+    for section in &document.sections {
+        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
+        if (options.renderer && fonts) || (options.renderer && section.kind == SectionKind::Hikari)
+        {
+            continue;
+        }
+        kept_records += section.records.len();
+        if kept_records > 256 {
+            return document.source.len() + 64;
+        }
+    }
+    let mut bytes = 256usize;
+    fonts = false;
+    for section in &document.sections {
+        fonts = section.kind == SectionKind::Fonts || (fonts && section.continues_attachment());
+        if (options.renderer && fonts) || (options.renderer && section.kind == SectionKind::Hikari)
+        {
+            continue;
+        }
+        bytes += section
+            .header_span
+            .map_or(section.header.len() + 2, |sp| sp.full_len());
+        for record in section.records.iter() {
+            let full_len = record_span(record).full_len();
+            bytes += if full_len > 0 { full_len } else { 128 };
+        }
+    }
+    bytes
+}
+
 /// Every record whose source span is still valid is copied byte for byte, terminator included. An edited Line is
 /// regenerated and keeps its terminator. An unchanged Document encodes to exactly its input.
 pub fn encode_ass<L: LineFields + Clone>(
@@ -223,11 +259,10 @@ pub fn encode_ass<L: LineFields + Clone>(
         mode: document.script_info(b"TLMode").unwrap_or_default(),
         style: document.script_info(b"TLMode Style").unwrap_or_default(),
     };
-    let source = &document.source;
     let mut w = Writer {
         document,
         options,
-        out: Vec::with_capacity(source.len() + 64),
+        out: Vec::with_capacity(estimated_capacity(document, options)),
         held: Vec::new(),
         to_held: false,
         newlines: Newlines {
@@ -384,10 +419,7 @@ pub fn encode_ass<L: LineFields + Clone>(
 
 fn write_header<L: LineFields + Clone>(w: &mut Writer<'_, L>, section: &Section<L>, added: bool) {
     if let Some(header_span) = &section.header_span {
-        w.copy(
-            header_span.offset,
-            header_span.length + header_span.terminator_length,
-        );
+        w.copy(header_span.offset, header_span.full_len());
         w.newlines.see(header_span);
     } else if added
         && matches!(
@@ -440,7 +472,7 @@ fn write_record<L: LineFields + Clone>(
     let span = record_span(record);
     if matches!(record, Record::Line(line) if line.is_plain()) {
         w.newlines.see(&span);
-        w.copy(span.offset, span.length + span.terminator_length);
+        w.copy(span.offset, span.full_len());
         return Finish::Full;
     }
     let generated: Option<Vec<u8>> = match record {
@@ -455,7 +487,7 @@ fn write_record<L: LineFields + Clone>(
         Record::Style(s) if s.inserted || s.edited => {
             Some([b"Style: ".as_slice(), &s.fields.join(&b","[..])].concat())
         }
-        Record::Opaque(o) => o.inserted.clone(),
+        Record::Opaque(o) => o.inserted.as_deref().map(<[u8]>::to_vec),
         _ => None,
     };
     let inserted = match record {
@@ -587,9 +619,9 @@ fn write_record<L: LineFields + Clone>(
             ass_line_text(line, &tl_original(&v, tl.style, true), &[], &mut original);
             w.append(&original);
             let from = original_span.end();
-            w.copy(from, span.end() + span.terminator_length - from);
+            w.copy(from, span.full_end() - from);
         }
-        _ => w.copy(span.offset, span.length + span.terminator_length),
+        _ => w.copy(span.offset, span.full_len()),
     }
     Finish::Full
 }

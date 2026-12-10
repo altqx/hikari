@@ -153,6 +153,26 @@ impl<T: Clone> Chunked<T> {
             .flat_map(|chunk| Arc::make_mut(chunk).iter_mut())
     }
 
+    pub fn map_into<U>(self, mut f: impl FnMut(T) -> U) -> Chunked<U>
+    where
+        T: Clone,
+    {
+        let len = self.len;
+        let chunks = self
+            .chunks
+            .into_iter()
+            .map(|chunk| {
+                Arc::new(
+                    Arc::unwrap_or_clone(chunk)
+                        .into_iter()
+                        .map(&mut f)
+                        .collect(),
+                )
+            })
+            .collect();
+        Chunked { chunks, len }
+    }
+
     /// Panics when `index > len`, as `Vec::insert` does.
     pub fn insert(&mut self, index: usize, value: T) {
         assert!(
@@ -299,5 +319,15 @@ mod tests {
         assert_eq!(w.update(|&n| (n == MAX_CHUNK + 1).then_some(0)), 1);
         assert_eq!(w.get(MAX_CHUNK + 1), Some(&0));
         assert_eq!(w.shares_chunks_with(&original), 3);
+    }
+
+    #[test]
+    fn map_into_preserves_order_and_chunks() {
+        let before = numbers(1_000);
+        let chunks = before.chunk_count();
+        let after = before.map_into(|n| n * 2);
+        assert_eq!(after.len(), 1_000);
+        assert_eq!(after.chunk_count(), chunks);
+        assert!(after.iter().copied().eq((0..1_000).map(|n| n * 2)));
     }
 }

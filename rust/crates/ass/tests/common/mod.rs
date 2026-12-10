@@ -2,6 +2,7 @@ use hikari_subtitle::{
     Diagnostic, DiagnosticKind, DocumentParts, GroupMarker, Line, LineVisibility, Record,
     SectionKind, Severity, SourceSpan, SubtitleFormat, TextEncoding,
 };
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -201,9 +202,9 @@ impl Dump {
         self.raw("]\n");
     }
 
-    fn record(&mut self, record: &Record) {
+    fn record<L: Borrow<Line>>(&mut self, record: &Record<L>) {
         match record {
-            Record::Line(l) => self.line(l),
+            Record::Line(l) => self.line(l.borrow()),
             Record::Style(r) => {
                 self.raw("  style");
                 self.text("name", &r.name);
@@ -306,7 +307,10 @@ fn format_name(format: SubtitleFormat) -> &'static str {
 }
 
 /// The canonical dump that tests/core/document_dump.cpp writes.
-pub fn dump(document: &DocumentParts, diagnostics: &[Diagnostic]) -> Vec<u8> {
+pub fn dump<L: Borrow<Line> + Clone>(
+    document: &DocumentParts<L>,
+    diagnostics: &[Diagnostic],
+) -> Vec<u8> {
     let mut d = Dump {
         out: Vec::new(),
         versions: BTreeMap::new(),
