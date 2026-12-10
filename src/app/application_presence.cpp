@@ -36,6 +36,12 @@ discord::ProjectChoice projectChoice(const WindowSettings &window)
 void Application::wirePresence()
 {
     connect(this, &Application::tabsChanged, this, &Application::refreshPresence);
+    connect(this, &Application::projectsChanged, this, &Application::refreshPresence);
+    connect(m_settings.get(), &ui::SettingsStore::changed, this, [this](const QString &id) {
+        if (id == QLatin1String("privacy.discordProject") || id == QLatin1String("privacy.discordShow") ||
+            id == QLatin1String("privacy.discordDetails") || id == QLatin1String("privacy.discordState"))
+            refreshPresence();
+    });
     connect(m_workspaceLayout.get(), &ui::WorkspaceLayoutController::changed, this, &Application::refreshPresence);
     connect(m_fontCollector.get(), &FontCollectorController::stageChanged, this, &Application::refreshPresence);
     if (m_agent)
