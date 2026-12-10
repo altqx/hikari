@@ -1,0 +1,29 @@
+[package]
+name = "hikari-shell"
+description = "L2 GPUI shell framework: commands, keymap, menus, status bar, dialogs, sheets, toasts, file pickers, panel registry and state adapters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+hikari-document.workspace = true
+hikari-i18n.workspace = true
+hikari-settings.workspace = true
+hikari-task-pool.workspace = true
+hikari-theme.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui_platform.workspace = true
+hikari-perf.workspace = true
+
+[[bench]]
+name = "shell_perf"
+harness = false
+
+[lints]
+workspace = true

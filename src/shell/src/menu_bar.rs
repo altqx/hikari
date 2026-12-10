@@ -1,0 +1,560 @@
+use std::borrow::Cow;
+
+use gpui::{
+    App, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Render,
+    SharedString, Window, div, prelude::*, px,
+};
+use hikari_i18n::I18n;
+use hikari_theme::ThemeMetrics;
+
+use crate::adapters::I18nEntity;
+use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::keymap::Keymap;
+use crate::theme_bridge::{active_theme, colour_to_rgba};
+
+/// Label stripped of `&` mnemonic markers, plus the lowercase Alt-mnemonic key if present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedLabel<'a> {
+    pub text: Cow<'a, str>,
+    pub mnemonic: Option<char>,
+}
+
+/// Parses a Fluent menu label with `&` mnemonic markers (`&File`, `Save &as…`, `A && B`).
+pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
+    if !raw.contains('&') {
+        return ParsedLabel {
+            text: Cow::Borrowed(raw),
+            mnemonic: None,
+        };
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut mnemonic = None;
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '&' {
+            match chars.next() {
+                Some('&') => out.push('&'),
+                Some(next) => {
+                    if mnemonic.is_none() {
+                        mnemonic = next.to_lowercase().next();
+                    }
+                    out.push(next);
+                }
+                None => {}
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    ParsedLabel {
+        text: Cow::Owned(out),
+        mnemonic,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuItem {
+    Command {
+        command_id: Cow<'static, str>,
+        label_ftl: Cow<'static, str>,
+    },
+    LabelOnly {
+        label_ftl: Cow<'static, str>,
+    },
+    Submenu {
+        id: Cow<'static, str>,
+        label_ftl: Cow<'static, str>,
+        items: Vec<MenuItem>,
+    },
+    Separator,
+}
+
+impl MenuItem {
+    pub fn command(
+        command_id: impl Into<Cow<'static, str>>,
+        label_ftl: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self::Command {
+            command_id: command_id.into(),
+            label_ftl: label_ftl.into(),
+        }
+    }
+
+    pub fn label_only(label_ftl: impl Into<Cow<'static, str>>) -> Self {
+        Self::LabelOnly {
+            label_ftl: label_ftl.into(),
+        }
+    }
+
+    pub fn submenu(
+        id: impl Into<Cow<'static, str>>,
+        label_ftl: impl Into<Cow<'static, str>>,
+        items: Vec<MenuItem>,
+    ) -> Self {
+        Self::Submenu {
+            id: id.into(),
+            label_ftl: label_ftl.into(),
+            items,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopMenu {
+    pub id: Cow<'static, str>,
+    pub label_ftl: Cow<'static, str>,
+    pub items: Vec<MenuItem>,
+}
+
+impl TopMenu {
+    pub fn new(
+        id: impl Into<Cow<'static, str>>,
+        label_ftl: impl Into<Cow<'static, str>>,
+        items: Vec<MenuItem>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label_ftl: label_ftl.into(),
+            items,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MenuBarModel {
+    pub menus: Vec<TopMenu>,
+}
+
+impl MenuBarModel {
+    pub fn new(menus: Vec<TopMenu>) -> Self {
+        Self { menus }
+    }
+
+    pub fn find_menu(&self, id: &str) -> Option<&TopMenu> {
+        self.menus.iter().find(|m| m.id == id)
+    }
+
+    pub fn find_menu_mut(&mut self, id: &str) -> Option<&mut TopMenu> {
+        self.menus.iter_mut().find(|m| m.id == id)
+    }
+
+    /// Collects all Fluent IDs referenced by this menu tree (useful for verifying localization coverage).
+    pub fn collect_fluent_ids<'a>(&'a self, out: &mut Vec<&'a str>) {
+        for top in &self.menus {
+            out.push(top.label_ftl.as_ref());
+            collect_item_ids(&top.items, out);
+        }
+    }
+
+    /// Finds the index of the top-level menu whose localized label matches `mnemonic`.
+    pub fn find_by_mnemonic(&self, mnemonic: char, i18n: &I18n) -> Option<usize> {
+        let needle = mnemonic.to_lowercase().next()?;
+        self.menus.iter().position(|top| {
+            let localized = i18n.get(top.label_ftl.as_ref());
+            parse_mnemonic(&localized).mnemonic == Some(needle)
+        })
+    }
+}
+
+fn collect_item_ids<'a>(items: &'a [MenuItem], out: &mut Vec<&'a str>) {
+    for item in items {
+        match item {
+            MenuItem::Command { label_ftl, .. } | MenuItem::LabelOnly { label_ftl } => {
+                out.push(label_ftl.as_ref());
+            }
+            MenuItem::Submenu {
+                label_ftl, items, ..
+            } => {
+                out.push(label_ftl.as_ref());
+                collect_item_ids(items, out);
+            }
+            MenuItem::Separator => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuBarEvent {
+    CommandTriggered(String),
+    MenuOpened(usize),
+    MenuClosed,
+}
+
+/// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`ShellTheme`].
+pub struct MenuBarHost {
+    model: MenuBarModel,
+    i18n: Entity<I18nEntity>,
+    keymap: Keymap,
+    open_menu: Option<usize>,
+    open_submenu: Option<usize>,
+    highlighted_item: Option<usize>,
+}
+
+impl EventEmitter<MenuBarEvent> for MenuBarHost {}
+
+impl MenuBarHost {
+    pub fn new(model: MenuBarModel, i18n: Entity<I18nEntity>, keymap: Keymap) -> Self {
+        Self {
+            model,
+            i18n,
+            keymap,
+            open_menu: None,
+            open_submenu: None,
+            highlighted_item: None,
+        }
+    }
+
+    pub fn model(&self) -> &MenuBarModel {
+        &self.model
+    }
+
+    pub fn model_mut(&mut self) -> &mut MenuBarModel {
+        &mut self.model
+    }
+
+    pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
+        self.keymap = keymap;
+        cx.notify();
+    }
+
+    pub fn open_menu_index(&self) -> Option<usize> {
+        self.open_menu
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open_menu.is_some()
+    }
+
+    pub fn open_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.model.menus.len() {
+            return;
+        }
+        self.open_menu = Some(index);
+        self.open_submenu = None;
+        self.highlighted_item = first_interactive_index(&self.model.menus[index].items);
+        cx.emit(MenuBarEvent::MenuOpened(index));
+        cx.notify();
+    }
+
+    pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.open_menu == Some(index) {
+            self.close(cx);
+        } else {
+            self.open_menu(index, cx);
+        }
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open_menu.is_some() {
+            self.open_menu = None;
+            self.open_submenu = None;
+            self.highlighted_item = None;
+            cx.emit(MenuBarEvent::MenuClosed);
+            cx.notify();
+        }
+    }
+
+    pub fn activate_mnemonic(&mut self, ch: char, cx: &mut Context<Self>) -> bool {
+        let idx = self
+            .i18n
+            .read(cx)
+            .runtime()
+            .pipe(|i18n| self.model.find_by_mnemonic(ch, i18n));
+        if let Some(index) = idx {
+            self.open_menu(index, cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn move_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.model.menus.len();
+        if len == 0 {
+            return;
+        }
+        let current = self.open_menu.unwrap_or(0) as isize;
+        let next = (current + delta).rem_euclid(len as isize) as usize;
+        self.open_menu(next, cx);
+    }
+
+    pub fn move_item(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(menu_idx) = self.open_menu else {
+            return;
+        };
+        let items = &self.model.menus[menu_idx].items;
+        let interactive: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| (!matches!(item, MenuItem::Separator)).then_some(i))
+            .collect();
+        if interactive.is_empty() {
+            return;
+        }
+        let pos = self
+            .highlighted_item
+            .and_then(|cur| interactive.iter().position(|&i| i == cur))
+            .unwrap_or(0) as isize;
+        let next = interactive[(pos + delta).rem_euclid(interactive.len() as isize) as usize];
+        self.highlighted_item = Some(next);
+        self.open_submenu =
+            matches!(items.get(next), Some(MenuItem::Submenu { .. })).then_some(next);
+        cx.notify();
+    }
+
+    pub fn trigger_command(
+        &mut self,
+        command_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close(cx);
+        cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+        let _ = CommandRegistry::dispatch_global(
+            &command_id,
+            &serde_json::Value::Null,
+            Some(window),
+            cx,
+        );
+    }
+
+    fn item_availability(item: &MenuItem, cx: &App) -> (CommandAvailability, bool) {
+        match item {
+            MenuItem::Command { command_id, .. } => {
+                if let Some(reg) = cx.try_global::<CommandRegistry>() {
+                    (
+                        reg.availability(command_id, cx),
+                        reg.is_checked(command_id, cx),
+                    )
+                } else {
+                    (CommandAvailability::Enabled, false)
+                }
+            }
+            MenuItem::LabelOnly { .. } => (CommandAvailability::Disabled(None), false),
+            MenuItem::Submenu { .. } | MenuItem::Separator => (CommandAvailability::Enabled, false),
+        }
+    }
+}
+
+trait Pipe: Sized {
+    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
+        f(self)
+    }
+}
+
+impl<T> Pipe for T {}
+
+fn first_interactive_index(items: &[MenuItem]) -> Option<usize> {
+    items
+        .iter()
+        .position(|item| !matches!(item, MenuItem::Separator))
+}
+
+impl Render for MenuBarHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let bg = colour_to_rgba(roles.panel());
+        let raised = colour_to_rgba(roles.raised());
+        let border = colour_to_rgba(roles.line());
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+        let disabled_text = colour_to_rgba(roles.disabled());
+        let hover_bg = colour_to_rgba(roles.hover());
+        let select_bg = colour_to_rgba(roles.select());
+        let radius = px(ThemeMetrics::RADIUS);
+        let popup_radius = px(ThemeMetrics::POPUP_RADIUS);
+
+        let top_labels: Vec<SharedString> = {
+            let i18n = self.i18n.read(cx).runtime();
+            self.model
+                .menus
+                .iter()
+                .map(|m| {
+                    let raw = i18n.get(m.label_ftl.as_ref());
+                    SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                })
+                .collect()
+        };
+
+        let mut bar = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(ThemeMetrics::HEADER_HEIGHT))
+            .w_full()
+            .px(px(ThemeMetrics::SPACING[1]))
+            .gap(px(ThemeMetrics::SPACING[0]))
+            .bg(bg)
+            .border_b_1()
+            .border_color(border)
+            .text_color(text);
+
+        for (idx, label) in top_labels.into_iter().enumerate() {
+            let is_open = self.open_menu == Some(idx);
+            let mut btn = div()
+                .flex()
+                .items_center()
+                .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
+                .px(px(ThemeMetrics::SPACING[1]))
+                .rounded(radius)
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                        this.toggle_menu(idx, cx);
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
+                    if this.open_menu.is_some() && this.open_menu != Some(idx) {
+                        this.open_menu(idx, cx);
+                    }
+                }))
+                .child(label);
+            if is_open {
+                btn = btn.bg(select_bg);
+            } else {
+                btn = btn.hover(move |s| s.bg(hover_bg));
+            }
+            bar = bar.child(btn);
+        }
+
+        if let Some(open_idx) = self.open_menu
+            && let Some(top_menu) = self.model.menus.get(open_idx)
+        {
+            let mut popup = div()
+                .absolute()
+                .top(px(ThemeMetrics::HEADER_HEIGHT))
+                .left(px(ThemeMetrics::SPACING[1] + (open_idx as f32) * 56.0))
+                .min_w(px(220.0))
+                .py(px(ThemeMetrics::SPACING[0]))
+                .bg(raised)
+                .border_1()
+                .border_color(border)
+                .rounded(popup_radius)
+                .flex()
+                .flex_col();
+
+            let mut rendered_items = Vec::new();
+            for (item_idx, item) in top_menu.items.iter().enumerate() {
+                let (avail, checked) = Self::item_availability(item, cx);
+                if !avail.is_visible() {
+                    continue;
+                }
+                match item {
+                    MenuItem::Separator => {
+                        rendered_items.push(
+                            div()
+                                .h(px(1.0))
+                                .my(px(ThemeMetrics::SPACING[0]))
+                                .mx(px(ThemeMetrics::SPACING[1]))
+                                .bg(border),
+                        );
+                    }
+                    MenuItem::Command {
+                        command_id,
+                        label_ftl,
+                    } => {
+                        let label_text: SharedString = {
+                            let i18n = self.i18n.read(cx).runtime();
+                            let raw = i18n.get(label_ftl.as_ref());
+                            SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                        };
+                        let shortcut: Option<SharedString> = self
+                            .keymap
+                            .display_shortcut_for(command_id, None)
+                            .map(SharedString::from);
+                        let enabled = avail.is_enabled();
+                        let highlighted = self.highlighted_item == Some(item_idx);
+                        let cmd_owned = command_id.as_ref().to_owned();
+                        let mut row = div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                            .px(px(ThemeMetrics::SPACING[2]))
+                            .gap(px(ThemeMetrics::SPACING[3]))
+                            .text_color(if enabled { text } else { disabled_text });
+                        if highlighted && enabled {
+                            row = row.bg(hover_bg);
+                        }
+                        if enabled {
+                            row = row
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                        this.trigger_command(cmd_owned.clone(), window, cx);
+                                    }),
+                                );
+                        }
+                        let prefix = if checked { "✓ " } else { "" };
+                        row = row.child(format!("{prefix}{label_text}"));
+                        if let Some(sc) = shortcut {
+                            row = row.child(div().text_color(muted).child(sc));
+                        }
+                        rendered_items.push(row);
+                    }
+                    MenuItem::LabelOnly { label_ftl } => {
+                        let label_text: SharedString = {
+                            let i18n = self.i18n.read(cx).runtime();
+                            let raw = i18n.get(label_ftl.as_ref());
+                            SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                        };
+                        rendered_items.push(
+                            div()
+                                .flex()
+                                .items_center()
+                                .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                                .px(px(ThemeMetrics::SPACING[2]))
+                                .text_color(disabled_text)
+                                .child(label_text),
+                        );
+                    }
+                    MenuItem::Submenu { label_ftl, .. } => {
+                        let label_text: SharedString = {
+                            let i18n = self.i18n.read(cx).runtime();
+                            let raw = i18n.get(label_ftl.as_ref());
+                            SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                        };
+                        let highlighted = self.open_submenu == Some(item_idx);
+                        let mut row = div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                            .px(px(ThemeMetrics::SPACING[2]))
+                            .gap(px(ThemeMetrics::SPACING[3]))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_move(cx.listener(
+                                move |this, _: &MouseMoveEvent, _window, cx| {
+                                    if this.open_submenu != Some(item_idx) {
+                                        this.open_submenu = Some(item_idx);
+                                        this.highlighted_item = Some(item_idx);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .child(label_text)
+                            .child(div().text_color(muted).child("›"));
+                        if highlighted {
+                            row = row.bg(hover_bg);
+                        }
+                        rendered_items.push(row);
+                    }
+                }
+            }
+            for row in rendered_items {
+                popup = popup.child(row);
+            }
+            bar = bar.child(popup);
+        }
+
+        bar
+    }
+}
