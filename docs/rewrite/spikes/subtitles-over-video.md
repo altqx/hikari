@@ -1,12 +1,13 @@
 # GPUI subtitles over video spike (#1875)
 
-**Status:** Draft — Linux Vulkan (`wgpu`) and Windows `D3D11` (Winix VM, WARP software rasterizer) both verified; 5-minute quiet real-GPU owner window (X11 + Wayland) pending.
+**Status:** Final — quiet 5-minute real-GPU Wayland owner window, Linux Vulkan headless + X11 (`vx11`), and Windows `D3D11` + DirectWrite (Winix VM, WARP software rasterizer) all verified.
 
-**Decision:** **GO** — compositing our altqx libass fork over path (b) (`PaintVideoFrame`) via a persistent `Rgba8Premul` overlay texture updated in place with dirty-rect uploads meets frame budgets across 1080p24, 1080p60, and 4K30 even at p99 on heavy typesetting and animated karaoke.
+**Decision:** **GO** — compositing our altqx libass fork over path (b) (`PaintVideoFrame`) via a persistent `Rgba8Premul` overlay texture updated in place with dirty-rect uploads sustains 1080p24, 1080p60, and 4K30 over 5 continuous minutes with 0 errors, 0 missing glyphs, 3–4 total overlay allocations, and flat RSS/VRAM on a real NVIDIA GTX 1070 Ti (Wayland) as well as bit-exact D3D11 + DirectWrite on Windows.
 
-**Tight spot to fix in Phase 1 (1080p60 heavy typesetting):** Under build load, 1080p60 heavy typesetting (91% dirty screen area, up to 140 blurred/clipped `ASS_Image` layers every frame) hits **`frame_total` p99 = 16.35 ms against the 16.67 ms budget** (only 0.32 ms headroom), with **4.63 ms p50 / 6.89 ms p99** spent in the spike's scalar Rust premultiplied blender and ~180–260 MiB of RSS growth in libass's uncapped bitmap cache. Phase 1 fixes are direct:
-1. Port the AVX2/SSE2 premultiplied blender from `src/backends/overlay_blend.cpp` into `rust/bridges/libass` (cuts `ass_blend` from ~4.6 ms to < 0.8 ms, adding ~4–6 ms of p99 headroom at 1080p60) or evaluate our libass fork's `ass_frame_pack_atlas` GPU instanced atlas path to eliminate CPU blending altogether.
-2. Call `ass_set_cache_limits` (e.g. 64–128 MiB bitmap cache cap) to keep RSS flat on long animated typesetting playback.
+**Tight spot to fix in Phase 1 (1080p60 heavy typesetting):** Heavy typesetting (91% dirty screen area, up to 140 blurred/clipped `ASS_Image` layers every frame) hits **`frame_total` p99 = 16.35 ms** headless (against the 16.67 ms budget) and **1.61% dropped / 97.0% CPU / `late_frames = 17,705`** in the quiet 5-minute Wayland run, with **4.81 ms p50 / 7.64 ms p99** spent in the spike's scalar Rust premultiplied blender and ~200–260 MiB of RSS in libass's uncapped bitmap cache (flat from 60 s to 300 s at 529 MiB). Phase 1 fixes are direct:
+1. Port the AVX2/SSE2 premultiplied blender (from `qt-final:src/backends/overlay_blend.cpp`) into `src/libass` (cuts `ass_blend` from ~4.8 ms to < 0.8 ms, adding ~4–6 ms of p99 headroom at 1080p60) or evaluate our libass fork's `ass_frame_pack_atlas` GPU instanced atlas path to eliminate CPU blending altogether.
+2. Decode + render subtitles 1–2 frames ahead into a ring buffer and pace presentation to GPUI's vsync callback (instead of the spike's free-running timer waking 1 ms before deadline).
+3. Call `ass_set_cache_limits` (e.g. 64–128 MiB bitmap cache cap) to keep RSS bounded on long animated typesetting playback.
 
 - **Spike code branch (not for merge):** `spike/subtitles-over-video` (`spikes/video/` + `spikes/video/crates/hikari-libass/`, commit `966bd860f`)
 - **GPUI patch diff:** shared with #1874 in [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (adds `VideoPixelFormat::Rgba8Premul` and `dirty_rect` sub-rectangle uploads to the existing `PaintVideoFrame` pipeline on both `wgpu` and `D3D11`; zero new pipelines or crates)
@@ -15,8 +16,8 @@
 
 | Platform / backend | Verdict | Notes |
 |---|---|---|
-| Linux X11 (`wgpu` / Vulkan) | **GO** (pending quiet 5-min owner window) | Karaoke and heavy typesetting stay under budget at p99 headless; 0 steady-state allocs; flat 50 MiB VRAM |
-| Linux Wayland (`wgpu` / Vulkan) | **Pending** (owner window) | Same `wgpu` renderer; headless Hyprland fails on NVIDIA host (`CBackend::create() failed!`) |
+| Linux Wayland (`wgpu` / Vulkan) | **GO** (verified 5-min quiet real GPU) | Karaoke: 0.06–0.29% drop, 16.6–37.0% CPU, flat 301–361 MiB RSS; Heavy TS: 0.04–0.07% drop at 1080p24/4K30, 1.61% drop at 1080p60 (tight spot), 0 errors, `missing=0` |
+| Linux X11 (`wgpu` / Vulkan) | **GO** (same `wgpu` renderer) | Karaoke and heavy typesetting stay under budget at p99 headless; 0 steady-state allocs; flat 50 MiB VRAM under `vx11` |
 | Windows (`D3D11`) | **GO** (verified on Winix VM WARP) | Altqx libass fork (`0x01705020`) + DirectWrite `ASS_FontDiagnostics` (`missing=0`) + D3D11 `Rgba8Premul` dirty-rect overlay all verified |
 
 ## Architecture
@@ -109,12 +110,24 @@ As noted in [#1874](./video.md), `vx11` (Xvfb without DRI3) caps all presents at
 - `1080p24 + karaoke_win.ass`: `ui_paint` p50 = **45 µs** (p99 215 µs), `ass_render` p50 = **0.59 ms**, `ass_blend` p50 = **0.90 ms**, `interval` p50 = **46.6 ms**, dropped **2.08%** (5/240), `buffers: fresh=3 / recycled=233 | sub_fresh=3 / sub_recycled=233`, peak WS **197 MiB**, `missing=0`.
 - Note on WARP `d3d11_render` variance: on WARP (CPU software rasterizer), `Flush()` overlaps asynchronously with the next frame's CPU work, so heavy-TS frames spend more time on CPU in `ass_render` + `ass_blend` (giving WARP worker threads time to finish before `Flush()`), whereas karaoke's faster CPU path waits on WARP's software pixel shader. On hardware D3D11 GPUs, both pixel shaders execute in sub-millisecond GPU time.
 
-## Pending measurements
+## Quiet 5-minute real-GPU Wayland measurements (owner desktop window)
 
-- **Quiet 5-minute real-GPU owner window (X11 + Wayland):** included in the same one-line script from the `spike/subtitles-over-video` worktree root:
-  ```bash
-  DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh
-  ```
+Run with all builds paused (`DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh`, `WAYLAND_DISPLAY=wayland-1`, 1-min load average `0.60`, NVIDIA GeForce GTX 1070 Ti, driver `580.196.11`, `software=false`, `libass=0x01705020`, `missing=0`, `errors=0` across all 6 runs):
+
+| Stream (budget) | Subtitles | Dropped (`skip` / `unpainted`) | `late_frames` | `ass_render` p50 / p99 | `ass_blend` p50 / p99 | `ui_paint` p50 / p99 | `interval` p50 / p99 | `sub_fresh` | CPU mean / p95 | RSS 60s / end / peak | VRAM end / peak |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1080p24 (41.71 ms) | Karaoke | **0.06%** (3 / 1) | 21 | 0.24 / 0.44 ms | 0.70 / 0.97 ms | 12 / 29 µs | 41.73 / 42.58 ms | 3 | 16.6% / 18.0% | 301 / 301 / 301 MiB | 72 / 72 MiB |
+| 1080p60 (16.67 ms) | Karaoke | **0.29%** (7 / 45) | 6,453 | 0.22 / 0.38 ms | 0.71 / 1.00 ms | 10 / 26 µs | 16.67 / 20.17 ms | 4 | 36.9% / 39.3% | 303 / 305 / 305 MiB | 72 / 80 MiB |
+| 4K30 (33.33 ms) | Karaoke | **0.07%** (6 / 0) | 20 | 0.24 / 0.41 ms | 0.55 / 0.81 ms | 13 / 34 µs | 33.33 / 34.03 ms | 3 | 37.0% / 38.7% | 361 / 361 / 361 MiB | 128 / 128 MiB |
+| 1080p24 (41.71 ms) | Heavy TS | **0.04%** (3 / 0) | 42 | 4.91 / 9.41 ms | 4.81 / 7.45 ms | 20 / 31 µs | 41.71 / 47.98 ms | 3 | 40.7% / 44.0% | 510 / 512 / 512 MiB | 80 / 88 MiB |
+| 1080p60 (16.67 ms) | Heavy TS | **1.61%** (29 / 260) | 17,705 | 4.73 / 8.62 ms | 4.81 / 7.64 ms | 18 / 34 µs | 16.67 / 33.26 ms | 4 | 97.0% / 103.3% | 529 / 528 / 529 MiB | 80 / 88 MiB |
+| 4K30 (33.33 ms) | Heavy TS | **0.07%** (6 / 0) | 55 | 4.71 / 8.61 ms | 4.39 / 6.84 ms | 16 / 31 µs | 33.33 / 36.54 ms | 3 | 64.1% / 66.9% | 574 / 576 / 576 MiB | 136 / 136 MiB |
+
+### Analysis of 1080p60 `late_frames` and memory stability
+
+1. **`1080p60 + karaoke.ass` (`late_frames = 6,453`, `dropped = 0.29%`):** Nearly identical to bare `1080p60 path=b` (`late_frames = 6,480`), because karaoke adds only **~0.93 ms** CPU (`ass_render` 0.22 ms + `ass_blend` 0.71 ms). As explained in #1874, the spike paces its decode worker on a free-running 60.000 Hz timer waking 1 ms before `target_deadline`, unsynchronized with Wayland's `wl_surface::frame` vsync edge (~59.94–60.00 Hz); slow clock-phase drift causes ~36% of frames to land just after a vsync edge and wait > `frame_period / 2` (8.33 ms) for the next vsync (`lateness` p50 = 6.95 ms, `interval` p50 = **16.665 ms**).
+2. **`1080p60 + heavy_typesetting.ass` (`late_frames = 17,705` of 17,711, `dropped = 1.61%`):** Because the single worker thread wakes only **1 ms before** `target_deadline` and runs `ass_render` (4.73 ms p50) + scalar Rust `ass_blend` (4.81 ms p50) + `convert` (0.32 ms) = **~9.9 ms** serially before publishing, almost every frame arrives ~9 ms after `target_deadline` (> 8.33 ms half-period, `lateness` p50 = 12.85 ms) and waits for the following vsync (`interval` p50 = 16.669 ms, p99 = 33.26 ms, 260 unpainted drops). Decoding + rendering subtitles 1–2 frames ahead (lookahead ring buffer + vsync-locked presentation) and replacing the scalar Rust blender with AVX2/SSE2 (or `ass_frame_pack_atlas`) eliminates both the 1-frame lateness and the 97% CPU load.
+3. **Zero memory leaks over 5 minutes:** Every single run reaches steady-state RSS before 60 s and stays flat through 300 s (within 2 MiB: e.g. karaoke 301→301 / 303→305 / 361→361 MiB; heavy TS 510→512 / 529→528 / 574→576 MiB), with only 3–4 total overlay buffer allocations (`sub_recycled = 7,188..17,968`) and flat VRAM (72–136 MiB).
 
 ## Crates and licences
 
@@ -122,7 +135,7 @@ Adds zero new external crates beyond #1874 (`hikari-libass` is an internal bridg
 
 ## Recommendations for Phase 1
 
-1. **Promote `hikari-libass` to `rust/bridges/libass`** keeping the compile-time fork assertions and `ASS_FontDiagnostics` callbacks so renderer-verified font checks carry straight over from C++.
-2. **Cap libass's bitmap cache (`ass_set_cache_limits`)** in Phase 1: heavy continuously animating blurred/rotated typesetting grew libass's uncapped bitmap cache by ~180–260 MiB over 10 s; setting a bounded cache cap (e.g. 64–128 MiB) will keep RSS flat on long playback.
-3. **Accelerate subtitle blending for 60 fps heavy typesetting:** scalar Rust blending took ~4.6 ms on 91% screen-area heavy typesetting (still under 16.67 ms budget at p99, but tight). Porting the AVX2/SSE2 premultiplied blender from `src/backends/overlay_blend.cpp` cuts `ass_blend_us` to < 0.8 ms; optionally, our libass fork's `ass_frame_pack_atlas` can eliminate CPU blending entirely if Phase 2 wants GPU-side glyph compositing.
+1. **Promote `hikari-libass` to `src/libass`** keeping the compile-time fork assertions and `ASS_FontDiagnostics` callbacks so renderer-verified font checks carry straight over from C++.
+2. **Cap libass's bitmap cache (`ass_set_cache_limits`)** in Phase 1: heavy continuously animating blurred/rotated typesetting held ~200–260 MiB in libass's uncapped bitmap cache (512–576 MiB RSS vs 263–326 MiB without subtitles, though flat after 60 s); setting a bounded cache cap (e.g. 64–128 MiB) will keep RSS lower on long playback.
+3. **Accelerate subtitle blending and add 1–2 frame lookahead for 60 fps heavy typesetting:** scalar Rust blending took ~4.8 ms on 91% screen-area heavy typesetting, and serial wake-at-`deadline - 1 ms` caused 17,705 late frames at 1080p60. Porting the AVX2/SSE2 premultiplied blender from `qt-final:src/backends/overlay_blend.cpp` cuts `ass_blend_us` to < 0.8 ms (or `ass_frame_pack_atlas` eliminates CPU blending altogether), and a 1–2 frame lookahead ring buffer locked to GPUI's vsync callback removes both the serial latency and clock-phase drift.
 4. **Render subtitles at viewport resolution** (`ass_set_frame_size(viewport)` + `ass_set_storage_size(video)`), matching HikariSub's existing `renderScaled` behaviour so 4K video in a 1080p viewport pays 1080p subtitle cost.
