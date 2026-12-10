@@ -7,11 +7,13 @@
 #include "hikari/core/ass_save.h"
 #include "hikari/core/frame_timeline.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
+#include <initializer_list>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -93,7 +95,7 @@ public:
             std::abort();
     }
 
-    perf::BenchmarkResult timeCommits(std::string name, std::size_t commitsPerSession)
+    perf::BenchmarkResult timeCommits(std::string name, std::size_t commitsPerSession, const perf::PassOptions &pass)
     {
         std::optional<application::EditSession> session;
         std::size_t sinceReset = commitsPerSession;
@@ -107,7 +109,8 @@ public:
                                   session.emplace(m_document);
                                   sinceReset = 0;
                               }
-                          }});
+                          }},
+                         pass);
     }
 
     perf::BenchmarkResult residentHistory(std::string name, std::size_t commits)
@@ -141,70 +144,103 @@ private:
 
 int main(int argc, char **argv)
 {
+    std::vector<std::string> args(argv + 1, argv + argc);
+    const auto pass = perf::takePassOptions(args);
     std::size_t historyCommits = 100;
     std::size_t fontHistoryCommits = 20;
-    bool usable = argc >= 3 && argc % 2 == 1;
-    for (int i = 3; usable && i + 1 < argc; i += 2) {
-        if (std::string_view(argv[i]) == "--history-commits")
-            historyCommits = std::stoul(argv[i + 1]);
-        else if (std::string_view(argv[i]) == "--font-history-commits")
-            fontHistoryCommits = std::stoul(argv[i + 1]);
+    bool usable = pass && args.size() >= 2 && args.size() % 2 == 0;
+    for (std::size_t i = 2; usable && i + 1 < args.size(); i += 2) {
+        if (args[i] == "--history-commits")
+            historyCommits = std::stoul(args[i + 1]);
+        else if (args[i] == "--font-history-commits")
+            fontHistoryCommits = std::stoul(args[i + 1]);
         else
             usable = false;
     }
     if (!usable) {
         std::cerr << "usage: hikari_core_perf <report.json> <reference-hosts.json> [--history-commits N]"
-                     " [--font-history-commits N]\n";
+                     " [--font-history-commits N] [--heap-pass] [--only WORKLOAD]\n";
         return 2;
     }
-    const auto script = generateScript(50'000);
+    const auto wants = [&](std::initializer_list<std::string_view> workloads) {
+        return std::ranges::any_of(workloads, [&](std::string_view w) { return pass->wants(w); });
+    };
     std::vector<perf::BenchmarkResult> results;
+    std::optional<std::vector<std::byte>> script;
+    if (wants({"core.ass_load.50k_lines", "core.edit_session.commit.50k", "core.ass_save.50k_lines",
+               "core.edit_session.history.50k"}))
+        script = generateScript(50'000);
 
-    results.push_back(perf::run({"core.ass_load.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
-        const auto r = core::loadAss(script);
-        if (r.document.lines().size() != 50'000)
-            std::abort();
-    }}));
+    if (wants({"core.ass_load.50k_lines"}))
+        results.push_back(perf::run({"core.ass_load.50k_lines", 5, 200, perf::kWarmWarmup,
+                                     [&] {
+                                         const auto r = core::loadAss(*script);
+                                         if (r.document.lines().size() != 50'000)
+                                             std::abort();
+                                     }},
+                                    *pass));
 
-    const core::Document document = core::loadAss(script).document;
-    Commits commits(document);
-    results.push_back(commits.timeCommits("core.edit_session.commit.50k", kCommitsBeforeNewHistory));
+    std::optional<core::Document> document;
+    std::optional<Commits> commits;
+    if (wants({"core.edit_session.commit.50k", "core.ass_save.50k_lines", "core.edit_session.history.50k"})) {
+        document = core::loadAss(*script).document;
+        commits.emplace(*document);
+    }
+    if (wants({"core.edit_session.commit.50k"}))
+        results.push_back(commits->timeCommits("core.edit_session.commit.50k", kCommitsBeforeNewHistory, *pass));
 
-    results.push_back(perf::run({"core.ass_save.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
-        if (core::encodeAss(document).size() != script.size())
-            std::abort();
-    }}));
-    {
+    if (wants({"core.ass_save.50k_lines"}))
+        results.push_back(perf::run({"core.ass_save.50k_lines", 5, 200, perf::kWarmWarmup,
+                                     [&] {
+                                         if (core::encodeAss(*document).size() != script->size())
+                                             std::abort();
+                                     }},
+                                    *pass));
+    if (wants({"core.ass_save.renderer.tlmode.50k_lines"})) {
         const core::Document tlMode = core::loadAss(generateScript(50'000, {.tlMode = true})).document;
-        results.push_back(perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 200, perf::kWarmWarmup, [&] {
-            if (core::encodeAss(tlMode, {.renderer = true}).empty())
-                std::abort();
-        }}));
+        results.push_back(perf::run({"core.ass_save.renderer.tlmode.50k_lines", 5, 200, perf::kWarmWarmup,
+                                     [&] {
+                                         if (core::encodeAss(tlMode, {.renderer = true}).empty())
+                                             std::abort();
+                                     }},
+                                    *pass));
     }
 
-    const auto timeline = core::FrameTimeline::constantRate(*core::FrameRate::make(24000, 1001), core::DocumentTime(0));
-    std::int64_t t = 0;
-    // One lookup is near the clock's resolution: time batches of 1,000.
-    results.push_back(perf::run({"core.frame_lookup.ntsc.x1000", 5, 200, perf::kWarmWarmup, [&] {
-        for (int i = 0; i < 1'000; ++i) {
-            t = (t + 41'711) % 3'600'000'000;
-            if (!timeline.frameAtOrAfter(core::DocumentTime(t)))
-                std::abort();
-        }
-    }}));
+    if (wants({"core.frame_lookup.ntsc.x1000"})) {
+        const auto timeline =
+            core::FrameTimeline::constantRate(*core::FrameRate::make(24000, 1001), core::DocumentTime(0));
+        std::int64_t t = 0;
+        // One lookup is near the clock's resolution: time batches of 1,000.
+        results.push_back(perf::run({"core.frame_lookup.ntsc.x1000", 5, 200, perf::kWarmWarmup,
+                                     [&] {
+                                         for (int i = 0; i < 1'000; ++i) {
+                                             t = (t + 41'711) % 3'600'000'000;
+                                             if (!timeline.frameAtOrAfter(core::DocumentTime(t)))
+                                                 std::abort();
+                                         }
+                                     }},
+                                    *pass));
+    }
 
-    results.push_back(commits.residentHistory("core.edit_session.history.50k", historyCommits));
-    {
+    if (wants({"core.edit_session.history.50k"}))
+        results.push_back(commits->residentHistory("core.edit_session.history.50k", historyCommits));
+    if (wants({"core.edit_session.commit.50k_fonts", "core.edit_session.history.50k_fonts"})) {
         const core::Document withFonts =
             core::loadAss(generateScript(50'000, {.fontBytes = 5 * 1024 * 1024})).document;
         Commits fontCommits(withFonts);
-        results.push_back(fontCommits.timeCommits("core.edit_session.commit.50k_fonts", 10));
-        results.push_back(fontCommits.residentHistory("core.edit_session.history.50k_fonts", fontHistoryCommits));
+        if (wants({"core.edit_session.commit.50k_fonts"}))
+            results.push_back(fontCommits.timeCommits("core.edit_session.commit.50k_fonts", 10, *pass));
+        if (wants({"core.edit_session.history.50k_fonts"}))
+            results.push_back(fontCommits.residentHistory("core.edit_session.history.50k_fonts", fontHistoryCommits));
+    }
+    if (results.empty()) {
+        std::cerr << "hikari_core_perf: no workload named " << pass->only << "\n";
+        return 2;
     }
 
     const auto host = perf::currentHost();
-    const bool calibrated = perf::isCalibrated(host, argv[2]);
-    if (!perf::writeReport(argv[1], host, calibrated, results))
+    const bool calibrated = perf::isCalibrated(host, args[1]);
+    if (!perf::writeReport(args[0], host, calibrated, results))
         return 1;
     for (const auto &r : results) {
         std::cout << r.name << ": p95 per run (us):";

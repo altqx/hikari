@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace hikari;
 
@@ -23,6 +25,42 @@ TEST(PerfHarness, RejectsSpecsBelowContractMinimums)
     EXPECT_THROW(perf::run({"cold", 5, 200, std::chrono::milliseconds(500), [&] { ++calls; }}),
                  std::invalid_argument);
     EXPECT_EQ(calls, 0);
+}
+
+TEST(PerfHarness, HeapPassRunsAFixedCountWithoutWarmupOrMinimums)
+{
+    int befores = 0;
+    int calls = 0;
+    std::vector<std::string> args{"report.json", "--heap-pass", "hosts.json"};
+    const auto pass = perf::takePassOptions(args);
+    ASSERT_TRUE(pass);
+    EXPECT_TRUE(pass->heapPass);
+    EXPECT_EQ(args, (std::vector<std::string>{"report.json", "hosts.json"}));
+    const auto result = perf::run({"short", 5, 199, perf::kWarmWarmup, [&] { ++calls; }, [&] { ++befores; }}, *pass);
+    EXPECT_EQ(calls, static_cast<int>(perf::kHeapPassOperations));
+    EXPECT_EQ(befores, calls);
+    ASSERT_EQ(result.runs.size(), 1u);
+    EXPECT_EQ(result.runs[0].operations, perf::kHeapPassOperations);
+    EXPECT_EQ(result.warmup.count(), 0);
+    EXPECT_THROW(perf::run({"short", 5, 199, perf::kWarmWarmup, [&] { ++calls; }}, perf::PassOptions{}),
+                 std::invalid_argument);
+}
+
+TEST(PerfHarness, OnlyPicksOneWorkloadByName)
+{
+    std::vector<std::string> args{"report.json", "hosts.json", "--only", "core.ass_load.50k_lines", "--history-commits",
+                                  "10"};
+    const auto pass = perf::takePassOptions(args);
+    ASSERT_TRUE(pass);
+    EXPECT_FALSE(pass->heapPass);
+    EXPECT_TRUE(pass->wants("core.ass_load.50k_lines"));
+    EXPECT_FALSE(pass->wants("core.ass_save.50k_lines"));
+    EXPECT_EQ(args, (std::vector<std::string>{"report.json", "hosts.json", "--history-commits", "10"}));
+    EXPECT_TRUE(perf::PassOptions{}.wants("anything"));
+    std::vector<std::string> missing{"report.json", "--only"};
+    EXPECT_FALSE(perf::takePassOptions(missing));
+    std::vector<std::string> flag{"report.json", "--only", "--heap-pass"};
+    EXPECT_FALSE(perf::takePassOptions(flag));
 }
 
 TEST(PerfTrace, ReadsEventsTimesAndValues)
