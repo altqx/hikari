@@ -3,6 +3,8 @@
 #include "hikari/backends/ai_agent.h"
 #include "hikari/backends/ai_requests.h"
 
+#include <absl/container/flat_hash_map.h>
+
 #include <algorithm>
 #include <utility>
 
@@ -128,25 +130,50 @@ void TranslationRun::progress(const Json &params)
 void TranslationRun::answered(std::expected<Json, app::Error> result)
 {
     m_stream.reset();
+    const std::weak_ptr<bool> alive = m_alive;
+    const auto deliver = [&](const std::vector<InlineRun::Result> &batch) {
+        if (batch.empty())
+            return true;
+        if (m_wiring.lines.linesDone) {
+            m_wiring.lines.linesDone(batch);
+            return static_cast<bool>(alive.lock());
+        }
+        if (m_wiring.lines.lineDone)
+            for (const InlineRun::Result &line : batch) {
+                m_wiring.lines.lineDone(line);
+                if (!alive.lock())
+                    return false;
+            }
+        return true;
+    };
     if (!result) {
         if (result.error().kind == app::ErrorKind::Cancelled && m_stopping)
             return end(m_stopReason);
+        std::vector<InlineRun::Result> batch;
+        batch.reserve(m_jobs.size());
         for (const Job &job : m_jobs)
-            if (std::ranges::find(m_dropped, job.key) == m_dropped.end() && m_wiring.lines.lineDone)
-                m_wiring.lines.lineDone({job.key, {}, result.error()});
+            if (!m_dropped.contains(job.key))
+                batch.push_back({job.key, {}, result.error()});
+        if (!deliver(batch))
+            return;
         return end(InlineRun::End::Done);
     }
     const Json *lines = member(*result, "lines");
-    const std::weak_ptr<bool> alive = m_alive;
+    absl::flat_hash_map<std::uint64_t, const Json *> byKey;
+    if (lines && lines->isArray()) {
+        byKey.reserve(lines->asArray().size());
+        for (const Json &l : lines->asArray())
+            if (const Json *key = member(l, "key"); key && key->isInt())
+                byKey[static_cast<std::uint64_t>(key->asInt())] = &l;
+    }
+    std::vector<InlineRun::Result> batch;
+    batch.reserve(m_jobs.size());
     for (const Job &job : m_jobs) {
-        if (std::ranges::find(m_dropped, job.key) != m_dropped.end())
+        if (m_dropped.contains(job.key))
             continue;
         InlineRun::Result line{job.key, {}, std::nullopt};
-        const Json *found = nullptr;
-        if (lines && lines->isArray())
-            for (const Json &l : lines->asArray())
-                if (const Json *key = member(l, "key"); key && key->isInt() && static_cast<std::uint64_t>(key->asInt()) == job.key)
-                    found = &l;
+        const auto it = byKey.find(job.key);
+        const Json *found = it != byKey.end() ? it->second : nullptr;
         if (!found) {
             line.error = app::Error{.kind = app::ErrorKind::Network, .detail = "the pipeline returned no translation"};
         } else {
@@ -157,11 +184,10 @@ void TranslationRun::answered(std::expected<Json, app::Error> result)
                     if (issue.isString())
                         line.issues.push_back(issue.asString());
         }
-        if (m_wiring.lines.lineDone)
-            m_wiring.lines.lineDone(line);
-        if (!alive.lock())
-            return;
+        batch.push_back(std::move(line));
     }
+    if (!deliver(batch))
+        return;
     std::vector<ProjectFile> files;
     if (const Json *changed = member(*result, "files"); changed && changed->isArray())
         for (const Json &file : changed->asArray())
@@ -187,7 +213,7 @@ void TranslationRun::stop()
 
 void TranslationRun::drop(std::uint64_t key)
 {
-    m_dropped.push_back(key);
+    m_dropped.insert(key);
 }
 
 void TranslationRun::end(InlineRun::End why)
