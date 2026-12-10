@@ -60,7 +60,7 @@ std::expected<std::string, Error> bytesOf(const Json &params, std::string_view k
     if (!bytes)
         return std::unexpected(Error{std::string(errors::kInvalidParams), std::string(key) + " isn't base64.",
                                      Json::object({{"pointer", Json("/" + std::string(key))}})});
-    return *bytes;
+    return std::move(*bytes);
 }
 
 void programsRun(const Context &context, const Json &params, Reply reply)
