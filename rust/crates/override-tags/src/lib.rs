@@ -10,7 +10,7 @@ pub use values::{
     Colour, format_alpha, format_colour, format_fixed, parse_colour, parse_hex, parse_number,
 };
 
-/// A half-open byte range `[start, end)` into an input `&str`.
+/// A half-open byte range `[start, end)` into an input `&str` or `&[u8]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub start: usize,
@@ -32,6 +32,10 @@ impl Span {
 
     pub fn as_str(self, text: &str) -> &str {
         &text[self.start..self.end]
+    }
+
+    pub fn as_bytes(self, bytes: &[u8]) -> &[u8] {
+        &bytes[self.start..self.end]
     }
 }
 
@@ -73,10 +77,22 @@ pub fn tokenize(text: &str) -> Vec<Token> {
     out
 }
 
+/// Tokenizes raw ASS bytes into flat spans, preserving arbitrary non-UTF-8 bytes losslessly.
+pub fn tokenize_bytes(bytes: &[u8]) -> Vec<Token> {
+    let mut out = Vec::new();
+    tokenize_bytes_into(bytes, &mut out);
+    out
+}
+
 /// Clears `out` and appends the tokens of `text`, reusing `out`'s allocation.
+#[inline]
 pub fn tokenize_into(text: &str, out: &mut Vec<Token>) {
+    tokenize_bytes_into(text.as_bytes(), out);
+}
+
+/// Clears `out` and appends the tokens of raw ASS bytes, preserving arbitrary non-UTF-8 bytes losslessly.
+pub fn tokenize_bytes_into(bytes: &[u8], out: &mut Vec<Token>) {
     out.clear();
-    let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         let Some(open_rel) = memchr::memchr(b'{', &bytes[i..]) else {
@@ -117,8 +133,14 @@ pub fn tokenize_into(text: &str, out: &mut Vec<Token>) {
 /// Tokenizes the interior of an override block or `\t(...)` tag section (spans relative to `content`).
 pub fn tokenize_block(content: &str) -> Vec<Token> {
     let mut out = Vec::new();
-    tokenize_block_range(content.as_bytes(), 0, content.len(), &mut out);
+    tokenize_block_bytes_into(content.as_bytes(), &mut out);
     out
+}
+
+/// Clears `out` and appends the tokens of raw override-block interior bytes.
+pub fn tokenize_block_bytes_into(bytes: &[u8], out: &mut Vec<Token>) {
+    out.clear();
+    tokenize_block_range(bytes, 0, bytes.len(), out);
 }
 
 fn tokenize_block_range(bytes: &[u8], start: usize, end: usize, out: &mut Vec<Token>) {
@@ -178,8 +200,13 @@ fn scan_tag_value_end(bytes: &[u8], start: usize, end: usize) -> usize {
 /// Lazily splits a `\t` tag value into its leading timing/paren prefix, inner tag slice, and closing tail.
 ///
 /// Returns `None` when `value` contains no `\`. The three spans partition `value` contiguously.
+#[inline]
 pub fn parse_transform(value: &str) -> Option<TransformParts> {
-    let bytes = value.as_bytes();
+    parse_transform_bytes(value.as_bytes())
+}
+
+/// Byte-slice variant of [`parse_transform`] for arbitrary non-UTF-8 ASS bytes.
+pub fn parse_transform_bytes(bytes: &[u8]) -> Option<TransformParts> {
     let first_slash = memchr::memchr(b'\\', bytes)?;
     let close = matching_transform_close(bytes, first_slash).unwrap_or(bytes.len());
     Some(TransformParts {
@@ -207,8 +234,13 @@ fn matching_transform_close(bytes: &[u8], first_slash: usize) -> Option<usize> {
 }
 
 /// Splits the parenthesised comma-separated arguments of a tag value into byte spans relative to `value`.
+#[inline]
 pub fn arguments(value: &str) -> impl Iterator<Item = Span> + '_ {
-    let bytes = value.as_bytes();
+    arguments_bytes(value.as_bytes())
+}
+
+/// Byte-slice variant of [`arguments`] for arbitrary non-UTF-8 ASS bytes.
+pub fn arguments_bytes(bytes: &[u8]) -> impl Iterator<Item = Span> + '_ {
     let bounds = memchr::memchr(b'(', bytes).map(|open| {
         let start = open + 1;
         let end = memchr::memrchr(b')', &bytes[start..])
@@ -344,6 +376,9 @@ mod tests {
                 }
             }
             let tokens = tokenize(input);
+            let mut byte_tokens = Vec::new();
+            tokenize_bytes_into(input.as_bytes(), &mut byte_tokens);
+            assert_eq!(byte_tokens, tokens, "byte tokenizer mismatch for {input:?}");
             let mut rebuilt = String::new();
             for token in &tokens {
                 rebuilt.push_str(token.span.as_str(input));
@@ -538,5 +573,91 @@ mod tests {
         assert_eq!(TagName::P.kind(), TagKind::Drawing);
         assert_eq!(TagName::Kt.as_str(), Some("kt"));
         assert_eq!(TagName::CapitalK.as_str(), Some("K"));
+    }
+
+    #[test]
+    fn bytes_entry_points_preserve_non_utf8_and_reuse_buffers() {
+        let line: &[u8] = b"\xFFa{raw\xFF\\fnA\x80B\\t(0,100,\\blur2\\fn\xFF)\\pos(1\xFF,2)}z\xFE";
+        let mut tokens = Vec::with_capacity(16);
+        let initial_cap = tokens.capacity();
+        tokenize_bytes_into(line, &mut tokens);
+        assert_eq!(tokens, tokenize_bytes(line));
+        assert_eq!(tokens.capacity(), initial_cap);
+
+        let mut rebuilt = Vec::new();
+        for token in &tokens {
+            rebuilt.extend_from_slice(token.span.as_bytes(line));
+        }
+        assert_eq!(rebuilt.as_slice(), line);
+
+        assert_eq!(tokens[0].kind, TokenKind::PlainText);
+        assert_eq!(tokens[0].span.as_bytes(line), b"\xFFa");
+        assert_eq!(tokens[1].kind, TokenKind::BlockOpen);
+        assert_eq!(tokens[2].kind, TokenKind::RawComment);
+        assert_eq!(tokens[2].span.as_bytes(line), b"raw\xFF");
+
+        match tokens[3].kind {
+            TokenKind::Tag {
+                name,
+                name_span,
+                value_span,
+            } => {
+                assert_eq!(name, TagName::Fn);
+                assert_eq!(name_span.as_bytes(line), b"fn");
+                assert_eq!(value_span.as_bytes(line), b"A\x80B");
+            }
+            other => panic!("expected fn tag, got {other:?}"),
+        }
+
+        let transform_val = match tokens[4].kind {
+            TokenKind::Tag {
+                name: TagName::T,
+                value_span,
+                ..
+            } => value_span.as_bytes(line),
+            other => panic!("expected t tag, got {other:?}"),
+        };
+        let parts = parse_transform_bytes(transform_val).unwrap();
+        assert_eq!(parts.head.as_bytes(transform_val), b"(0,100,");
+        assert_eq!(parts.tags.as_bytes(transform_val), b"\\blur2\\fn\xFF");
+        assert_eq!(parts.tail.as_bytes(transform_val), b")");
+
+        let mut inner = Vec::with_capacity(4);
+        tokenize_block_bytes_into(parts.tags.as_bytes(transform_val), &mut inner);
+        assert_eq!(inner.len(), 2);
+        match inner[1].kind {
+            TokenKind::Tag {
+                name: TagName::Fn,
+                value_span,
+                ..
+            } => assert_eq!(
+                value_span.as_bytes(parts.tags.as_bytes(transform_val)),
+                b"\xFF"
+            ),
+            other => panic!("expected inner fn tag, got {other:?}"),
+        }
+
+        let pos_val = match tokens[5].kind {
+            TokenKind::Tag {
+                name: TagName::Pos,
+                value_span,
+                ..
+            } => value_span.as_bytes(line),
+            other => panic!("expected pos tag, got {other:?}"),
+        };
+        let args: Vec<&[u8]> = arguments_bytes(pos_val)
+            .map(|s| s.as_bytes(pos_val))
+            .collect();
+        assert_eq!(args, vec![b"1\xFF".as_slice(), b"2".as_slice()]);
+
+        assert_eq!(tokens[6].kind, TokenKind::BlockClose);
+        assert_eq!(tokens[7].kind, TokenKind::PlainText);
+        assert_eq!(tokens[7].span.as_bytes(line), b"z\xFE");
+
+        tokenize_bytes_into(b"{}", &mut tokens);
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0].kind, TokenKind::BlockOpen);
+        assert_eq!(tokens[1].kind, TokenKind::BlockClose);
+        assert_eq!(tokens.capacity(), initial_cap);
     }
 }
