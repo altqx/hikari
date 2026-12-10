@@ -1,0 +1,495 @@
+use std::collections::HashMap;
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Task,
+    TitlebarOptions, Window, WindowDecorations, WindowKind, WindowOptions, div, px,
+};
+use gpui_component::{Root, button::Button, h_flex, v_flex};
+
+use crate::chrome::{DockLabels, DockPalette};
+use crate::envelope::{FloatingPanelState, SavedWindowBounds};
+use crate::error::DockError;
+use crate::panel::{DockArea, DockPanelEntry, DockPlacement, PanelCatalog, find_panel_placement};
+
+/// Configuration for floating panel windows spawned by [`FloatingHost`].
+#[derive(Clone, Debug, Default)]
+pub struct FloatingWindowConfig {
+    pub labels: DockLabels,
+    pub decorations: Option<WindowDecorations>,
+}
+
+/// Live runtime record for one torn-out floating panel window.
+pub struct FloatingEntry {
+    pub panel_name: String,
+    pub entry: DockPanelEntry,
+    pub last_placement: DockPlacement,
+    pub window: AnyWindowHandle,
+    pub last_bounds: SavedWindowBounds,
+}
+
+struct FloatingWindowView {
+    panel_name: String,
+    title: SharedString,
+    entry: DockPanelEntry,
+    host: Entity<FloatingHost>,
+    labels: DockLabels,
+}
+
+impl Render for FloatingWindowView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = DockPalette::from_app(cx);
+        let panel_name = self.panel_name.clone();
+        let host = self.host.clone();
+
+        v_flex()
+            .id(SharedString::from(format!(
+                "hikari-floating-shell-{}",
+                self.panel_name
+            )))
+            .size_full()
+            .bg(palette.panel)
+            .text_color(palette.text)
+            .child(
+                h_flex()
+                    .h(palette.header_height)
+                    .px_3()
+                    .justify_between()
+                    .items_center()
+                    .bg(palette.raised)
+                    .border_b(palette.separator_thickness)
+                    .border_color(palette.line)
+                    .child(div().text_sm().child(self.title.clone()))
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "hikari-dock-back-{}",
+                            self.panel_name
+                        )))
+                        .label(self.labels.dock_back.clone())
+                        .on_click(move |_, _, cx| {
+                            let _ = host.update(cx, |host, cx| host.dock_back(&panel_name, cx));
+                        }),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(self.entry.any_view()))
+    }
+}
+
+/// Manages secondary `WindowKind::Floating` GPUI windows for torn-out panels belonging to one main window.
+pub struct FloatingHost {
+    main_window: AnyWindowHandle,
+    dock_area: Entity<DockArea>,
+    catalog: PanelCatalog,
+    config: FloatingWindowConfig,
+    entries: HashMap<String, FloatingEntry>,
+    remembered_bounds: HashMap<String, SavedWindowBounds>,
+}
+
+impl FloatingHost {
+    pub fn new(
+        main_window: AnyWindowHandle,
+        dock_area: Entity<DockArea>,
+        catalog: PanelCatalog,
+        config: FloatingWindowConfig,
+    ) -> Self {
+        Self {
+            main_window,
+            dock_area,
+            catalog,
+            config,
+            entries: HashMap::new(),
+            remembered_bounds: HashMap::new(),
+        }
+    }
+
+    pub fn set_labels(&mut self, labels: DockLabels, cx: &mut Context<Self>) {
+        self.config.labels = labels;
+        cx.notify();
+    }
+
+    pub fn is_floating(&self, panel_name: &str) -> bool {
+        self.entries.contains_key(panel_name)
+    }
+
+    pub fn floating_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn floating_window(&self, panel_name: &str) -> Option<AnyWindowHandle> {
+        self.entries.get(panel_name).map(|entry| entry.window)
+    }
+
+    pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {
+        self.entries.get(panel_name)
+    }
+
+    pub fn floating_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.entries.keys().cloned().collect();
+        names.sort_unstable();
+        names
+    }
+
+    pub fn remembered_bounds(&self, panel_name: &str) -> Option<&SavedWindowBounds> {
+        self.remembered_bounds.get(panel_name)
+    }
+
+    /// Tears `panel_name` out of `dock_area` into its own `WindowKind::Floating` GPUI window.
+    ///
+    /// Takes `window: &mut Window` directly because GPUI temporarily removes an active window
+    /// from `App::windows` during callbacks on that window.
+    pub fn tear_out(
+        host: Entity<Self>,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
+        let setup = (|| -> Result<_, DockError> {
+            let (dock_area, catalog, bounds) = {
+                let state = host.read(cx);
+                if state.dock_area.read(cx).is_locked() {
+                    return Err(DockError::LayoutLocked);
+                }
+                if state.entries.contains_key(panel_name) {
+                    return Err(DockError::AlreadyFloating(panel_name.to_string()));
+                }
+                let bounds = state
+                    .remembered_bounds
+                    .get(panel_name)
+                    .cloned()
+                    .unwrap_or_else(|| SavedWindowBounds::default_floating(state.entries.len()));
+                (state.dock_area.clone(), state.catalog.clone(), bounds)
+            };
+
+            let entry = catalog
+                .get(panel_name)
+                .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+            if !entry.meta().floatable {
+                return Err(DockError::NotFloatable(panel_name.to_string()));
+            }
+            let panel_id = entry.panel_id(cx);
+            let placement = find_panel_placement(dock_area.read(cx), panel_id)
+                .unwrap_or(entry.meta().preferred_placement);
+
+            dock_area.update(cx, |area, cx| {
+                entry.remove_from_dock(area, window, cx);
+            });
+            Ok((entry, placement, bounds))
+        })();
+
+        let (entry, placement, bounds) = match setup {
+            Ok(v) => v,
+            Err(err) => return Task::ready(Err(err)),
+        };
+
+        // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
+        window.activate_window();
+        Self::open_floating_window(host, entry, placement, bounds, cx)
+    }
+
+    /// Opens a `WindowKind::Floating` window hosting `entry` directly (used by tear-out and restore).
+    pub fn open_floating_window(
+        host: Entity<Self>,
+        entry: DockPanelEntry,
+        last_placement: DockPlacement,
+        bounds: SavedWindowBounds,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
+        let panel_name = entry.name().to_string();
+        let title = entry.title();
+        let min_size = entry.meta().min_size;
+        let (config, main_window) = {
+            let state = host.read(cx);
+            (state.config.clone(), state.main_window)
+        };
+        // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
+        let _ = main_window.update(cx, |_, window, _| window.activate_window());
+        let window_title = if config.labels.floating_window_prefix.is_empty() {
+            title.clone()
+        } else {
+            format!("{} — {}", config.labels.floating_window_prefix, title).into()
+        };
+
+        let host_for_view = host.clone();
+        let host_for_close = host.downgrade();
+        let entry_for_view = entry.clone();
+        let panel_name_for_view = panel_name.clone();
+        let labels_for_view = config.labels.clone();
+
+        let options = WindowOptions {
+            window_bounds: Some(bounds.to_gpui()),
+            titlebar: Some(TitlebarOptions {
+                title: Some(window_title),
+                ..Default::default()
+            }),
+            focus: true,
+            show: true,
+            kind: WindowKind::Floating,
+            is_movable: true,
+            is_resizable: true,
+            window_min_size: Some(min_size),
+            window_decorations: config.decorations,
+            ..Default::default()
+        };
+
+        let opening = cx.open_window(options, move |window, cx| {
+            let panel_name_close = panel_name_for_view.clone();
+            let host_close = host_for_close.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                let closing_bounds = SavedWindowBounds::from_gpui(window.window_bounds());
+                let panel_name_close = panel_name_close.clone();
+                let host_close = host_close.clone();
+                cx.defer(move |cx| {
+                    let _ = host_close.update(cx, |host, cx| {
+                        let _ = host.dock_back_internal(
+                            &panel_name_close,
+                            None,
+                            Some(closing_bounds),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+                true
+            });
+
+            let view = cx.new(|_| FloatingWindowView {
+                panel_name: panel_name_for_view,
+                title,
+                entry: entry_for_view,
+                host: host_for_view,
+                labels: labels_for_view,
+            });
+            cx.new(|cx| Root::new(view, window, cx))
+        });
+
+        cx.spawn(async move |cx| {
+            let handle = opening
+                .await
+                .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
+            let any_handle: AnyWindowHandle = handle.into();
+            cx.update(|cx| {
+                let actual_bounds = any_handle
+                    .update(cx, |_, window, _| {
+                        SavedWindowBounds::from_gpui(window.window_bounds())
+                    })
+                    .unwrap_or_else(|_| bounds.clone());
+                host.update(cx, |host, cx| {
+                    host.remembered_bounds
+                        .insert(panel_name.clone(), actual_bounds.clone());
+                    host.entries.insert(
+                        panel_name.clone(),
+                        FloatingEntry {
+                            panel_name,
+                            entry,
+                            last_placement,
+                            window: any_handle,
+                            last_bounds: actual_bounds,
+                        },
+                    );
+                    cx.notify();
+                });
+            });
+            Ok(any_handle)
+        })
+    }
+
+    /// Docks `panel_name` back from a floating window callback or background task.
+    pub fn dock_back(&mut self, panel_name: &str, cx: &mut Context<Self>) -> Result<(), DockError> {
+        self.dock_back_internal(panel_name, None, None, true, cx)
+    }
+
+    /// Docks `panel_name` back when already executing inside `main_window`.
+    pub fn dock_back_in_window(
+        &mut self,
+        panel_name: &str,
+        main_window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        self.dock_back_internal(panel_name, Some(main_window), None, true, cx)
+    }
+
+    /// Docks every currently floating panel back into `main_window`.
+    pub fn dock_all_in_window(
+        &mut self,
+        main_window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        for name in self.floating_names() {
+            self.dock_back_internal(&name, Some(main_window), None, true, cx)?;
+        }
+        Ok(())
+    }
+
+    fn dock_back_internal(
+        &mut self,
+        panel_name: &str,
+        active_main_window: Option<&mut Window>,
+        closing_bounds: Option<SavedWindowBounds>,
+        close_window: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        let Some(floating) = self.entries.remove(panel_name) else {
+            return Ok(());
+        };
+        let bounds = closing_bounds.unwrap_or_else(|| {
+            floating
+                .window
+                .update(cx, |_, window, _| {
+                    SavedWindowBounds::from_gpui(window.window_bounds())
+                })
+                .unwrap_or_else(|_| floating.last_bounds.clone())
+        });
+        self.remembered_bounds.insert(floating.panel_name, bounds);
+
+        let dock_area = self.dock_area.clone();
+        let view = floating.entry.panel_view();
+        let placement = floating.last_placement;
+        if let Some(window) = active_main_window {
+            dock_area.update(cx, |area, cx| {
+                area.add_panel_view(view, placement, None, window, cx);
+            });
+        } else {
+            self.main_window
+                .update(cx, |_, window, cx| {
+                    dock_area.update(cx, |area, cx| {
+                        area.add_panel_view(view, placement, None, window, cx);
+                    });
+                })
+                .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
+        }
+
+        if close_window {
+            let floating_window = floating.window;
+            cx.defer(move |cx| {
+                let _ = floating_window.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Closes all floating windows without re-inserting their panels into `dock_area`.
+    pub fn close_all_without_docking(&mut self, cx: &mut Context<Self>) {
+        let drained: Vec<FloatingEntry> = self.entries.drain().map(|(_, entry)| entry).collect();
+        for floating in drained {
+            if let Ok(bounds) = floating.window.update(cx, |_, window, _| {
+                SavedWindowBounds::from_gpui(window.window_bounds())
+            }) {
+                self.remembered_bounds.insert(floating.panel_name, bounds);
+            }
+            let win = floating.window;
+            cx.defer(move |cx| {
+                let _ = win.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+        cx.notify();
+    }
+
+    /// Captures live bounds and per-panel state for every open floating window.
+    pub fn dump_floating(host: &Entity<Self>, cx: &mut App) -> Vec<FloatingPanelState> {
+        let mut snapshot: Vec<(
+            String,
+            DockPanelEntry,
+            DockPlacement,
+            AnyWindowHandle,
+            SavedWindowBounds,
+        )> = host
+            .read(cx)
+            .entries
+            .values()
+            .map(|item| {
+                (
+                    item.panel_name.clone(),
+                    item.entry.clone(),
+                    item.last_placement,
+                    item.window,
+                    item.last_bounds.clone(),
+                )
+            })
+            .collect();
+        snapshot.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+
+        snapshot
+            .into_iter()
+            .map(|(panel_name, entry, last_placement, window, fallback)| {
+                let bounds = window
+                    .update(cx, |_, window, _| {
+                        SavedWindowBounds::from_gpui(window.window_bounds())
+                    })
+                    .unwrap_or(fallback);
+                let state = match entry.dump_state(cx).info {
+                    crate::panel::PanelInfo::Panel(value) => value,
+                    _ => serde_json::Value::Null,
+                };
+                FloatingPanelState {
+                    panel_name,
+                    last_placement,
+                    bounds: Some(bounds),
+                    open: true,
+                    state,
+                }
+            })
+            .collect()
+    }
+
+    /// Replaces the currently open floating windows with `floating`, optionally clamping bounds to `available`.
+    pub fn restore_floating(
+        host: Entity<Self>,
+        floating: Vec<FloatingPanelState>,
+        available: Option<Bounds<Pixels>>,
+        cx: &mut App,
+    ) -> Task<Result<usize, DockError>> {
+        let catalog = host.read(cx).catalog.clone();
+        host.update(cx, |host, cx| host.close_all_without_docking(cx));
+
+        cx.spawn(async move |cx| {
+            let mut opened = 0usize;
+            for (index, item) in floating.into_iter().enumerate() {
+                if !item.open {
+                    continue;
+                }
+                let Some(entry) = catalog.get(&item.panel_name) else {
+                    continue;
+                };
+                let mut bounds = item
+                    .bounds
+                    .unwrap_or_else(|| SavedWindowBounds::default_floating(index));
+                if let Some(area) = available {
+                    bounds = bounds.clamp_to_bounds(area);
+                }
+                let task = cx.update(|cx| {
+                    Self::open_floating_window(host.clone(), entry, item.last_placement, bounds, cx)
+                });
+                task.await?;
+                opened += 1;
+            }
+            Ok(opened)
+        })
+    }
+}
+
+/// Ensures a main window's initial bounds fit inside `available` so its title bar is never clipped off-screen.
+pub fn clamp_window_to_available(
+    desired: Bounds<Pixels>,
+    available: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let min_w = px(240.0);
+    let min_h = px(160.0);
+    let width = desired
+        .size
+        .width
+        .clamp(min_w, available.size.width.max(min_w));
+    let height = desired
+        .size
+        .height
+        .clamp(min_h, available.size.height.max(min_h));
+    let max_x = (available.origin.x + available.size.width - width).max(available.origin.x);
+    let max_y = (available.origin.y + available.size.height - height).max(available.origin.y);
+    Bounds {
+        origin: gpui::Point {
+            x: desired.origin.x.clamp(available.origin.x, max_x),
+            y: desired.origin.y.clamp(available.origin.y, max_y),
+        },
+        size: gpui::Size { width, height },
+    }
+}

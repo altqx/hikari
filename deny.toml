@@ -70,6 +70,11 @@ skip = [
     { crate = "toml_datetime@0.6.11", reason = "toml 0.8 / toml_edit 0.22 (rust-i18n-support 4.2.4)" },
     { crate = "toml_edit@0.22.27", reason = "toml 0.8.23 (rust-i18n-support 4.2.4); proc-macro-crate is on 0.25" },
     { crate = "winnow@0.7.15", reason = "toml_edit 0.22.27 (rust-i18n-support 4.2.4); zbus/toml 1.2 are on winnow 1.0" },
+    { crate = "convert_case@0.10.0", reason = "derive_more-impl 2.1.1 (gpui); proptest-macro 0.6 (gpui test-support) is on 0.11" },
+    { crate = "pollster@0.2.5", reason = "postage 0.5.0 (gpui test-support); gpui 0.3.0 is on pollster 0.4" },
+    { crate = "quick-error@1.2.3", reason = "rusty-fork 0.3.1 (proptest 1.12, gpui test-support); image-webp/tiff are on 2.0" },
+    { crate = "rand@0.9.5", reason = "gpui 0.3.0 / gpui_scheduler / oo7; proptest 1.12 (gpui test-support) is on rand 0.10" },
+    { crate = "rand_core@0.9.5", reason = "rand 0.9.5 (gpui 0.3.0); proptest 1.12 / getrandom 0.4 are on rand_core 0.10" },
 ]
 
 [sources]
