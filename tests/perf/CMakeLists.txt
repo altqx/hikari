@@ -140,3 +140,10 @@ add_test(NAME perf.tools
     COMMAND hikari_tools_perf "${CMAKE_BINARY_DIR}/perf-report-tools.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.tools PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_fx_perf fx_perf.cpp)
+target_link_libraries(hikari_fx_perf PRIVATE hikari_perf_harness hikari_ui hikari_application hikari_core Qt6::Gui)
+add_test(NAME perf.fx
+    COMMAND hikari_fx_perf "${CMAKE_BINARY_DIR}/perf-report-fx.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.fx PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
