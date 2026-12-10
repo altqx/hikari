@@ -1,5 +1,6 @@
 #include "hikari/app/composition.h"
 #include "docking.h"
+#include "freed_memory.h"
 #include "theme.h"
 #include "workspace_layout.h"
 
@@ -43,6 +44,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QThread>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 
@@ -323,6 +325,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
     options.userAutomationDir = userFolder.root();
     options.compileCacheDir = userFolder.cache() + QStringLiteral("/MoonScript");
     QDir().mkpath(userFolder.cache());
+    ui::theme::useSchemeCache(userFolder.cache() + QStringLiteral("/portal-scheme.txt"));
     options.analytics.key = Analytics::compiledKey();
     options.analytics.queueFile = userFolder.cache() + QStringLiteral("/analytics-queue.json");
     options.crashReports.crashRecord = userFolder.cache() + QStringLiteral("/crash-record.txt");
@@ -459,6 +462,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                                 [&application, windowShown, look = userFolder.cache() + QStringLiteral("/startup-look.txt")] {
                                     if (windowShown)
                                         windowShown();
+                                    ui::freed_memory::logArenas();
                                     keepStartupLook(&application, look);
                                     application.automation().autoload();
                                 });
@@ -475,6 +479,7 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
                  mainFailed = true;
                  QTimer::singleShot(0, &app, [] { QCoreApplication::exit(2); });
              }});
+    const auto settle = qScopeGuard([&application, &engine] { application.settleIncubation(engine); });
     incubation.start();
     const int code = app.exec();
     if (mainFailed || mode == StartupMode::ExitAfterWindowCreated)
@@ -509,6 +514,8 @@ int runWindow(int argc, char **argv, StartupMode mode, const application::Startu
 
 int run(int argc, char **argv, StartupMode mode, const std::function<void()> &windowShown)
 {
+    if (!qEnvironmentVariableIsSet("MALLOC_ARENA_MAX"))
+        ui::freed_memory::capArenas(2);
     application::setInstalledVersion(HIKARI_VERSION);
     QLoggingCategory::setFilterRules(QStringLiteral("hikari.*.debug=false\nqt.multimedia.ffmpeg.info=false"));
     qtMessageHandler = qInstallMessageHandler(dropOpenTypeFallbackNotes);

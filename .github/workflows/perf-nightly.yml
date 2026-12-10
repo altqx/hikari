@@ -1,0 +1,110 @@
+name: perf-nightly
+
+# Wall-time observations on a GitHub-hosted runner, not a bound host (Q1040, #1675). Fails only when a clean night's p95
+# is over 1.25× the median of the last 7 clean nights on the same runner CPU; only provisioning receives the Qt secret.
+on:
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-nightly
+  cancel-in-progress: false
+
+jobs:
+  perf:
+    name: Ubuntu x64 perf observations
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Cargo registry cache (read-only; linux.yml saves it)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Declared host prerequisites
+        run: |
+          set -euo pipefail
+          pkgs=(ninja-build lld nasm pkg-config autoconf autoconf-archive automake libtool python3 zip unzip libasound2-dev
+                libgl1-mesa-dev libegl1 libxkbcommon0 libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libfontconfig1 libdbus-1-3 dbus-daemon libsecret-1-dev
+                libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-randr0
+                libxcb-render-util0 libxcb-image0 libxcb-xkb1 xvfb xauth
+                libpulse0 libva2 libva-drm2 libx11-6 libxrandr2 libxext6 libdrm2 libbz2-1.0 zlib1g jq procps)
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "${pkgs[@]}" > /dev/null
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          mkdir -p out/perf-nightly
+          dpkg-query -W -f='${Package}\t${Version}\n' "${pkgs[@]}" > out/perf-nightly/host-packages.tsv
+          { uname -srm; grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release; echo "ImageVersion=${ImageVersion:-unknown}"
+            lscpu | grep -E '^(Model name|CPU\(s\)|Thread|Core)'; free -m | head -2; } > out/perf-nightly/host.txt
+
+      - name: Provision Qt and vcpkg (only step with the secret)
+        env:
+          QT_INSTALLER_JWT_TOKEN: ${{ secrets.QT_INSTALLER_JWT_TOKEN }}
+        run: cmake --workflow --preset provision
+
+      - name: Configure and build the perf targets
+        run: |
+          set -euo pipefail
+          test ! -e "$HOME/.local/share/Qt/qtaccount.ini"
+          test ! -e out/sdk/qt-install-private
+          cmake --preset ubuntu-x64-release
+          cmake --build --preset ubuntu-x64-release --target hikarisub hikari_core_perf hikari_ui_perf \
+            hikari_subtitle_perf hikari_spelling_perf hikari_perf_app hikari_perf_shell cargo-build_hikari-perf-app \
+            hikari_media_helper hikari_media_fixtures
+
+      - name: Restore the nightly history
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/perf-history
+          key: perf-nightly-history-${{ github.run_id }}
+          restore-keys: |
+            perf-nightly-history-
+
+      - name: Run the observations
+        run: |
+          set -euo pipefail
+          # The runner has no sound card: a null ALSA PCM gives the app an audio device.
+          printf 'pcm.hikari_null {\n    type null\n}\n' >> "$HOME/.asoundrc"
+          tools/perf/run-observations.sh --build-dir "$PWD/out/build/ubuntu-x64-release" \
+            --out "$PWD/out/perf-nightly/runs/nightly" --label nightly --wait-idle 300 --run-if-busy
+          python3 -I tools/perf/summarize-observations.py out/perf-nightly/runs
+
+      - name: p95 over 1.25× baseline
+        id: compare
+        run: >-
+          python3 -I tools/perf/compare-nightly.py out/perf-nightly/runs/summary.json
+          --history out/perf-history/nights.jsonl --markdown "$GITHUB_STEP_SUMMARY"
+          --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --date "$(date -u +%F)"
+
+      - name: Save the nightly history
+        if: always() && steps.compare.outcome != 'skipped'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/perf-history
+          key: perf-nightly-history-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: perf-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            out/perf-nightly/
+            out/perf-history/
+          if-no-files-found: warn
+          retention-days: 30

@@ -93,12 +93,35 @@ void LineEditorController::setDocument(std::optional<application::DocumentId> do
     refresh();
 }
 
-std::optional<core::LineRecord> LineEditorController::record() const
+const std::optional<core::LineRecord> &LineEditorController::record() const
 {
-    auto r = sessionRecord();
-    if (r)
-        return withoutCarry(std::move(*r));
-    return r;
+    return activeLine().shown;
+}
+
+LineEditorController::VersionKey LineEditorController::versionKey() const
+{
+    auto *s = session();
+    return {m_document ? m_document->value : 0, s ? s->serial() : 0, s ? s->version() : 0};
+}
+
+const LineEditorController::ActiveLine &LineEditorController::activeLine() const
+{
+    auto *s = session();
+    const auto active = s ? s->selection().active : std::nullopt;
+    const auto [document, serial, version] = versionKey();
+    const ActiveLine::Key key{document, serial, version, active, m_moveTags};
+    if (m_activeLine && m_activeLine->key == key)
+        return *m_activeLine;
+    ActiveLine line{key, {}, {}, {}};
+    if (active) {
+        if (const auto *committed = s->document().line(*active))
+            line.committed = *committed;
+        line.session = s->draftLine() == active ? s->draftRecord() : line.committed;
+        if (line.session)
+            line.shown = withoutCarry(*line.session);
+    }
+    m_activeLine = std::move(line);
+    return *m_activeLine;
 }
 
 core::LineRecord LineEditorController::withoutCarry(core::LineRecord line) const
@@ -166,14 +189,14 @@ std::u8string LineEditorController::carried(const Carry &carry, std::u8string bo
 
 std::size_t LineEditorController::carriedLead() const
 {
-    const auto r = sessionRecord();
+    const auto &r = sessionRecord();
     const auto c = r && !r->translation.empty() ? carry(*r) : std::nullopt;
     return c ? c->tags.leading.size() : 0;
 }
 
 std::optional<core::OriginalTags> LineEditorController::runTags() const
 {
-    const auto r = sessionRecord();
+    const auto &r = sessionRecord();
     auto c = r ? carry(*r) : std::nullopt;
     return c ? std::optional(std::move(c->tags)) : std::nullopt;
 }
@@ -465,7 +488,7 @@ QVariantList LineEditorController::tagRuns() const
 {
     QVariantList out;
     const auto tags = runTags();
-    const auto real = sessionRecord();
+    const auto &real = sessionRecord();
     if (!tags || !real || tags->runs.empty() || pastTransferLimit(real->translation)
         || pastTransferLimit(record()->translation))
         return out;
@@ -570,7 +593,7 @@ std::vector<core::RunPlacement> LineEditorController::suggestedRuns(const core::
                                                                     const core::TranslationDraft &draft) const
 {
     auto out = core::suggestPlacements(tags, draft);
-    const auto real = sessionRecord();
+    const auto &real = sessionRecord();
     if (real && m_dismissedFor == std::tuple(real->id, real->text, real->style))
         std::erase_if(out, [&](const core::RunPlacement &p) { return m_dismissedRuns.contains(p.run); });
     if (out.empty())
@@ -645,7 +668,7 @@ void LineEditorController::setMoveTags(bool on)
 
 bool LineEditorController::unconfirmed() const
 {
-    const auto r = sessionRecord();
+    const auto &r = sessionRecord();
     return r && r->unconfirmed;
 }
 
@@ -666,17 +689,9 @@ bool LineEditorController::toggleUnconfirmed()
     return true;
 }
 
-std::optional<core::LineRecord> LineEditorController::sessionRecord() const
+const std::optional<core::LineRecord> &LineEditorController::sessionRecord() const
 {
-    auto *s = session();
-    if (!s || !s->selection().active)
-        return std::nullopt;
-    if (s->draftLine() == s->selection().active)
-        return s->draftRecord();
-    for (const auto *line : s->document().lines())
-        if (line->id == *s->selection().active)
-            return *line;
-    return std::nullopt;
+    return activeLine().session;
 }
 
 bool LineEditorController::hasLine() const
@@ -709,7 +724,7 @@ QString LineEditorController::startText() const
 {
     if (m_steppedTime[1])
         return *m_steppedTime[1];
-    const auto r = record();
+    const auto &r = record();
     return r ? qs(application::editorTimeTexts(*r, session()->document().format(), frameTimebase()).start) : QString();
 }
 
@@ -717,7 +732,7 @@ QString LineEditorController::endText() const
 {
     if (m_steppedTime[2])
         return *m_steppedTime[2];
-    const auto r = record();
+    const auto &r = record();
     return r ? qs(application::editorTimeTexts(*r, session()->document().format(), frameTimebase()).end) : QString();
 }
 
@@ -725,7 +740,7 @@ QString LineEditorController::marginLeftText() const
 {
     if (m_steppedNumber[1])
         return *m_steppedNumber[1];
-    const auto r = record();
+    const auto &r = record();
     return r ? QString::number(r->marginLeft.value) : QString();
 }
 
@@ -733,7 +748,7 @@ QString LineEditorController::marginRightText() const
 {
     if (m_steppedNumber[2])
         return *m_steppedNumber[2];
-    const auto r = record();
+    const auto &r = record();
     return r ? QString::number(r->marginRight.value) : QString();
 }
 
@@ -741,7 +756,7 @@ QString LineEditorController::marginVerticalText() const
 {
     if (m_steppedNumber[3])
         return *m_steppedNumber[3];
-    const auto r = record();
+    const auto &r = record();
     return r ? QString::number(r->marginVertical.value) : QString();
 }
 
@@ -798,9 +813,8 @@ std::pair<const core::LineRecord *, const application::DraftChange *> LineEditor
     auto *s = session();
     if (!s || !s->selection().active)
         return {};
-    for (const auto *line : s->document().lines())
-        if (line->id == *s->selection().active)
-            return {line, options().liveEditing && s->draftLine() == line->id ? s->draftChangeView() : nullptr};
+    if (const auto *line = s->document().line(*s->selection().active))
+        return {line, options().liveEditing && s->draftLine() == line->id ? s->draftChangeView() : nullptr};
     return {};
 }
 
@@ -1583,7 +1597,7 @@ bool LineEditorController::editPlacedBody(int selectionStart, int selectionEnd,
 
 std::optional<std::u16string> LineEditorController::styleTagValue(std::u16string_view tag) const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r)
         return std::nullopt;
     for (const auto &style : core::decodeStyles(session()->document()))
@@ -1669,7 +1683,7 @@ bool LineEditorController::applyTagButton(int role, const QString &tag, int type
 
 std::optional<core::StyleValues> LineEditorController::lineStyle() const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r)
         return std::nullopt;
     for (auto &style : core::decodeStyles(session()->document()))
@@ -2060,14 +2074,14 @@ void LineEditorController::setShowAsItWasSetting(bool show, std::function<void(b
 
 bool LineEditorController::changedSinceActive() const
 {
-    const auto now = sessionRecord();
+    const auto &now = sessionRecord();
     return now && m_asItWas && m_asItWas->id == now->id &&
            (now->text != m_asItWas->text || now->translation != m_asItWas->translation);
 }
 
 QStringList LineEditorController::asItWasDiffs() const
 {
-    const auto now = record();
+    const auto &now = record();
     if (!now || !m_asItWas || m_asItWas->id != now->id)
         return {};
     const auto was = withoutCarry(*m_asItWas);
@@ -2306,6 +2320,9 @@ QStringList LineEditorController::history() const
 
 QVariantList LineEditorController::historySteps() const
 {
+    const auto key = versionKey();
+    if (m_historySteps && m_historySteps->first == key)
+        return m_historySteps->second;
     QVariantList out;
     auto *s = session();
     if (!s)
@@ -2317,6 +2334,7 @@ QVariantList LineEditorController::historySteps() const
                                    : QString();
         out << QVariantMap{{QStringLiteral("name"), QString::fromStdString(step.name)}, {QStringLiteral("touched"), touched}};
     }
+    m_historySteps.emplace(key, out);
     return out;
 }
 
@@ -2378,7 +2396,7 @@ void LineEditorController::selectInField(int start, int end, int role)
 
 std::pair<int, int> LineEditorController::displaySpan(int role, int start, int end) const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r || role < 0 || role > 1)
         return {start, end};
     const std::u16string raw = core::toUtf16(roleText(*r, role));
@@ -2430,6 +2448,12 @@ void LineEditorController::selectRaw(int role, int start, int end)
     emit selectionRequested();
 }
 
+void LineEditorController::retranslate()
+{
+    m_historySteps.reset();
+    emit changed();
+}
+
 void LineEditorController::reloadFromSession()
 {
     m_draftUndo.clear();
@@ -2438,15 +2462,9 @@ void LineEditorController::reloadFromSession()
     refresh();
 }
 
-std::optional<core::LineRecord> LineEditorController::committedRecord() const
+const std::optional<core::LineRecord> &LineEditorController::committedRecord() const
 {
-    auto *s = session();
-    if (!s || !s->selection().active)
-        return std::nullopt;
-    for (const auto *line : s->document().lines())
-        if (line->id == *s->selection().active)
-            return *line;
-    return std::nullopt;
+    return activeLine().committed;
 }
 
 bool LineEditorController::assFields() const
@@ -2479,7 +2497,7 @@ int LineEditorController::timeCtrlForm() const
 
 bool LineEditorController::comment() const
 {
-    const auto r = record();
+    const auto &r = record();
     return r && r->comment;
 }
 
@@ -2487,13 +2505,13 @@ QString LineEditorController::layerText() const
 {
     if (m_steppedNumber[0])
         return *m_steppedNumber[0];
-    const auto r = record();
+    const auto &r = record();
     return r ? QString::number(std::clamp<std::int64_t>(r->layer.value, -10000000, 10000000)) : QString();
 }
 
 QString LineEditorController::durationText() const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r)
         return {};
     if (m_steppedTime[0])
@@ -2509,38 +2527,47 @@ QString LineEditorController::durationText() const
 
 QString LineEditorController::style() const
 {
-    const auto r = record();
+    const auto &r = record();
     return r ? qs(r->style) : QString();
+}
+
+const LineEditorController::StyleLists &LineEditorController::styleLists() const
+{
+    const auto key = versionKey();
+    if (m_styleLists && m_styleLists->key == key)
+        return *m_styleLists;
+    StyleLists lists{key, {}, {}};
+    if (auto *s = session()) {
+        lists.styles = core::decodeStyles(s->document());
+        for (const auto &style : lists.styles)
+            lists.sortedNames.push_back(qs(style.name));
+        const QCollator collator;
+        std::stable_sort(lists.sortedNames.begin(), lists.sortedNames.end(),
+                         [&](const QString &a, const QString &b) { return collator.compare(a, b) < 0; });
+    }
+    m_styleLists = std::move(lists);
+    return *m_styleLists;
 }
 
 QStringList LineEditorController::styleNames() const
 {
-    auto *s = session();
-    if (!s)
-        return {};
-    QStringList names;
-    for (const auto &style : core::decodeStyles(s->document()))
-        names.push_back(qs(style.name));
-    const QCollator collator;
-    std::stable_sort(names.begin(), names.end(), [&](const QString &a, const QString &b) { return collator.compare(a, b) < 0; });
-    return names;
+    return styleLists().sortedNames;
 }
 
 int LineEditorController::styleIndex() const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r || r->style.empty())
         return -1;
-    return static_cast<int>(styleNames().indexOf(qs(r->style)));
+    return static_cast<int>(styleLists().sortedNames.indexOf(qs(r->style)));
 }
 
 QStringList LineEditorController::styleMargins() const
 {
-    const auto r = record();
-    auto *s = session();
-    if (!r || !s)
+    const auto &r = record();
+    if (!r)
         return {};
-    for (const auto &style : core::decodeStyles(s->document())) {
+    for (const auto &style : styleLists().styles) {
         if (style.name != r->style)
             continue;
         const auto margin = [](const std::u8string &v) { return QString::number(qs(v).trimmed().toInt()); };
@@ -2551,13 +2578,13 @@ QStringList LineEditorController::styleMargins() const
 
 QString LineEditorController::actor() const
 {
-    const auto r = record();
+    const auto &r = record();
     return r ? qs(r->actor) : QString();
 }
 
 QString LineEditorController::effect() const
 {
-    const auto r = record();
+    const auto &r = record();
     return r ? qs(r->effect) : QString();
 }
 
@@ -2603,7 +2630,7 @@ bool LineEditorController::alignmentMixed() const
         && m_mixedAlignment->shownAlignment == m_alignment && m_mixedAlignment->selected == s->selection().selected)
         return m_mixedAlignment->mixed;
     const auto styles = core::decodeStyles(s->document());
-    const auto shown = record();
+    const auto &shown = record();
     std::optional<int> first;
     bool mixed = false;
     for (const auto *l : s->document().lines()) {
@@ -2637,7 +2664,7 @@ MeasureOptions LineEditorController::measureOptions() const
 QString LineEditorController::charsText() const
 {
     const auto limits = readingLimits();
-    const auto r = record();
+    const auto &r = record();
     if (!r)
         return QStringLiteral("0/") + QString::number(limits.lineLength * limits.maxLines);
     if (r->comment)
@@ -2655,7 +2682,7 @@ QString LineEditorController::charsText() const
 
 bool LineEditorController::charsWarning() const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r || r->comment)
         return false;
     const bool translated = translationMode() && !r->translation.empty();
@@ -2678,7 +2705,7 @@ int editorCps(const core::LineRecord &text, const core::LineRecord &times, bool 
 QString LineEditorController::cpsText() const
 {
     const QString limit = QLatin1Char('/') + QString::number(cpsLimit());
-    const auto r = record();
+    const auto &r = record();
     if (!r)
         return QStringLiteral("0") + limit;
     if (r->comment)
@@ -2691,7 +2718,7 @@ QString LineEditorController::cpsText() const
 
 double LineEditorController::cpsSeverity() const
 {
-    const auto r = record();
+    const auto &r = record();
     if (!r || r->comment)
         return 0;
     const auto times = options().liveEditing ? r : committedRecord();

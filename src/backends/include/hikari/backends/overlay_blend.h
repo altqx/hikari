@@ -39,19 +39,25 @@ public:
     struct Buffer {
         std::shared_ptr<application::OverlayPixels::Bytes> bytes;
         DrawnBoxes drawn;
+        int width = 0, height = 0;
     };
-    // True when the size changed and the buffers were dropped.
+    // True when the size changed. Buffers are kept for the new size while it is near their
+    // capacity, which is rounded up to whole 64-pixel blocks.
     bool setSize(int width, int height);
-    // A buffer no frame still holds, its last drawing cleared; it becomes shown().
+    // A buffer no frame still holds, at the current size and clear; it becomes shown().
     Buffer &acquire();
     // Null before the first acquire() after a new size.
-    const Buffer *shown() const { return m_buffers.empty() ? nullptr : &m_buffers.back(); }
+    const Buffer *shown() const { return m_shownValid && !m_buffers.empty() ? &m_buffers.back() : nullptr; }
     std::size_t count() const { return m_buffers.size(); }
     std::ptrdiff_t stride() const { return static_cast<std::ptrdiff_t>(m_width) * 4; }
+    // Buffers made, not reused.
+    std::uint64_t fresh() const { return m_fresh; }
 
 private:
     std::vector<Buffer> m_buffers;
     int m_width = 0, m_height = 0;
+    bool m_shownValid = false;
+    std::uint64_t m_fresh = 0;
 };
 
 // An empty rectangle adds nothing.

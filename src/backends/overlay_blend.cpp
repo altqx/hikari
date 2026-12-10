@@ -278,28 +278,46 @@ bool OverlayBuffers::setSize(int width, int height)
 {
     if (width == m_width && height == m_height)
         return false;
-    m_buffers.clear();
     m_width = width;
     m_height = height;
+    m_shownValid = false;
+    const auto bytes = static_cast<std::size_t>(stride()) * static_cast<std::size_t>(m_height);
+    std::erase_if(m_buffers, [&](const Buffer &b) { return b.bytes->capacity() / 4 > bytes; });
     return true;
 }
 
 OverlayBuffers::Buffer &OverlayBuffers::acquire()
 {
     constexpr std::size_t kKept = 4;
-    const auto it = std::ranges::find_if(m_buffers, [](const Buffer &b) { return b.bytes.use_count() == 1; });
+    m_shownValid = true;
+    const auto bytes = static_cast<std::size_t>(stride()) * static_cast<std::size_t>(m_height);
+    const auto it = std::ranges::find_if(m_buffers, [&](const Buffer &b) {
+        return b.bytes.use_count() == 1 && b.bytes->capacity() >= bytes;
+    });
     if (it != m_buffers.end()) {
         std::atomic_thread_fence(std::memory_order_acquire); // use_count() is a relaxed load
         std::rotate(it, it + 1, m_buffers.end());
         Buffer &b = m_buffers.back();
-        b.drawn.zero(b.bytes->data(), stride());
+        if (b.width == m_width && b.height == m_height) {
+            b.drawn.zero(b.bytes->data(), stride());
+        } else {
+            b.bytes->assign(bytes, 0);
+            b.width = m_width;
+            b.height = m_height;
+        }
         b.drawn.clear();
         return b;
     }
-    if (m_buffers.size() >= kKept)
-        m_buffers.erase(m_buffers.begin());
-    const std::size_t bytes = static_cast<std::size_t>(stride()) * static_cast<std::size_t>(m_height);
-    m_buffers.push_back(Buffer{std::make_shared<application::OverlayPixels::Bytes>(bytes, std::uint8_t{0}), {}});
+    if (m_buffers.size() >= kKept) {
+        const auto unheld = std::ranges::find_if(m_buffers, [](const Buffer &b) { return b.bytes.use_count() == 1; });
+        m_buffers.erase(unheld != m_buffers.end() ? unheld : m_buffers.begin());
+    }
+    const auto blocks = [](int n) { return static_cast<std::size_t>((n + 63) / 64 * 64); };
+    auto made = std::make_shared<application::OverlayPixels::Bytes>();
+    made->reserve(blocks(m_width) * 4 * blocks(m_height));
+    made->assign(bytes, 0);
+    ++m_fresh;
+    m_buffers.push_back(Buffer{std::move(made), {}, m_width, m_height});
     return m_buffers.back();
 }
 

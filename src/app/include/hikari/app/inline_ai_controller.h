@@ -178,6 +178,8 @@ private:
     const core::Document *documentOf(application::DocumentId document) const;
     std::string mode() const;
     void updateMaxCps();
+    void syncRevision();
+    void applyResult(const backends::ai::InlineRun::Result &result, const core::Document *doc);
     void dropEdited();
     void closeResults();
 

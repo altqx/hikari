@@ -53,21 +53,69 @@ BenchmarkResult run(const BenchmarkSpec &spec)
             spec.operation();
             samples.push_back(std::chrono::duration<double, std::micro>(clock::now() - t0).count());
         }
-        std::ranges::sort(samples);
-        RunStats s;
-        s.operations = samples.size();
-        s.p50Us = nearestRank(samples, 50);
-        s.p95Us = nearestRank(samples, 95);
-        s.p99Us = nearestRank(samples, 99);
-        s.maxUs = samples.empty() ? 0 : samples.back();
-        s.meanUs = samples.empty() ? 0 : std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
-        result.runs.push_back(s);
+        result.runs.push_back(statsOf(std::move(samples)));
     }
-    if (!result.runs.empty()) {
-        const auto [lo, hi] = std::ranges::minmax_element(result.runs, {}, &RunStats::p95Us);
-        result.p95SpreadPercent = lo->p95Us > 0 ? (hi->p95Us - lo->p95Us) / lo->p95Us * 100.0 : 0;
-    }
+    result.p95SpreadPercent = p95SpreadPercent(result.runs);
     return result;
+}
+
+std::optional<PassOptions> takePassOptions(std::vector<std::string> &args)
+{
+    PassOptions pass;
+    std::vector<std::string> rest;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--heap-pass") {
+            pass.heapPass = true;
+        } else if (args[i] == "--only") {
+            if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+                return std::nullopt;
+            pass.only = args[++i];
+        } else {
+            rest.push_back(args[i]);
+        }
+    }
+    args = std::move(rest);
+    return pass;
+}
+
+BenchmarkResult run(const BenchmarkSpec &spec, const PassOptions &pass)
+{
+    if (!pass.heapPass)
+        return run(spec);
+    using clock = std::chrono::steady_clock;
+    std::vector<double> samples;
+    samples.reserve(kHeapPassOperations);
+    for (std::size_t i = 0; i < kHeapPassOperations; ++i) {
+        if (spec.before)
+            spec.before();
+        const auto t0 = clock::now();
+        spec.operation();
+        samples.push_back(std::chrono::duration<double, std::micro>(clock::now() - t0).count());
+    }
+    BenchmarkResult result{spec.name, std::chrono::milliseconds(0), {}, 0, {}};
+    result.runs.push_back(statsOf(std::move(samples)));
+    return result;
+}
+
+RunStats statsOf(std::vector<double> samples)
+{
+    std::ranges::sort(samples);
+    RunStats s;
+    s.operations = samples.size();
+    s.p50Us = nearestRank(samples, 50);
+    s.p95Us = nearestRank(samples, 95);
+    s.p99Us = nearestRank(samples, 99);
+    s.maxUs = samples.empty() ? 0 : samples.back();
+    s.meanUs = samples.empty() ? 0 : std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
+    return s;
+}
+
+double p95SpreadPercent(const std::vector<RunStats> &runs)
+{
+    if (runs.empty())
+        return 0;
+    const auto [lo, hi] = std::ranges::minmax_element(runs, {}, &RunStats::p95Us);
+    return lo->p95Us > 0 ? (hi->p95Us - lo->p95Us) / lo->p95Us * 100.0 : 0;
 }
 
 std::vector<TraceEvent> parseTrace(std::string_view text)
@@ -237,7 +285,12 @@ bool writeReport(const std::string &path, const HostIdentity &host, bool calibra
         distribution("peakResidentMiB", r.peakResidentMiB);
         out << ", ";
         distribution("privateMiB", r.privateMiB);
-        out << "}" << (f + 1 < fresh.size() ? "," : "") << "\n";
+        out << ", \"observations\": {";
+        for (bool first = true; const auto &[key, value] : r.observations) {
+            out << (first ? "" : ", ") << "\"" << escape(key) << "\": " << value;
+            first = false;
+        }
+        out << "}}" << (f + 1 < fresh.size() ? "," : "") << "\n";
     }
     out << " ]\n}\n";
     return static_cast<bool>(out);

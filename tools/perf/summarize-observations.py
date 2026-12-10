@@ -92,6 +92,10 @@ ASKED_MISSING = [
 ]
 
 
+def per_run(runs, key):
+    return " / ".join(f"{run[key]:.3f}" for run in runs)
+
+
 def ms(us):
     return round(us / 1000.0, 3)
 
@@ -102,11 +106,13 @@ def contention(run_dir, name, pid):
     if os.path.exists(path):
         with open(path) as f:
             samples = [json.loads(line) for line in f if line.strip()]
-    before = json.load(open(os.path.join(run_dir, "raw", f"{name}-before.json")))
-    others = []
-    for s in samples:
-        others.append(sum(p["cpu"] for p in s["busiest"]
-                          if p["pid"] != pid and p["command"] not in ("top",)))
+    with open(os.path.join(run_dir, "raw", f"{name}-before.json")) as f:
+        before = json.load(f)
+
+    def other(p):
+        return not p.get("own") and p["pid"] != pid and p["command"] != "top"
+
+    others = [sum(p["cpu"] for p in s["busiest"] if other(p)) for s in samples]
     loads = [s["load1"] for s in samples] or [before["load1"]]
     temps = [s["cpuTempC"] for s in samples if s.get("cpuTempC") is not None]
     median_other = statistics.median(others) if others else 0.0
@@ -121,7 +127,7 @@ def contention(run_dir, name, pid):
     busiest = {}
     for s in samples:
         for p in s["busiest"]:
-            if p["pid"] != pid and p["command"] != "top":
+            if other(p):
                 busiest[p["command"]] = max(busiest.get(p["command"], 0), p["cpu"])
     return {
         "samples": len(samples),
@@ -132,6 +138,14 @@ def contention(run_dir, name, pid):
         "cpuTempC": [min(temps), max(temps)] if temps else None,
         "contaminated": bool(reasons), "reasons": reasons,
     }
+
+
+def idle_wait(run_dir):
+    try:
+        lines = open(os.path.join(run_dir, "environment.txt")).read().splitlines()
+    except FileNotFoundError:
+        return None
+    return next((line.split(": ", 1)[1] for line in lines if line.startswith("idle wait: ")), None)
 
 
 def mib(distribution):
@@ -163,7 +177,9 @@ def main():
     args = ap.parse_args()
     runs = []
     fresh = []
+    idle_waits = {}
     for run_dir in sorted(d for d in glob.glob(os.path.join(args.date_dir, "*")) if os.path.isdir(os.path.join(d, "raw"))):
+        idle_waits[os.path.basename(run_dir)] = idle_wait(run_dir)
         for run_meta in sorted(glob.glob(os.path.join(run_dir, "raw", "*-run.json"))):
             meta = json.load(open(run_meta))
             report_path = os.path.join(run_dir, "raw", f"{meta['name']}-report.json")
@@ -175,7 +191,8 @@ def main():
                 main_span = next((x for x in f["spans"] if x["from"] == "spawn" or x["to"] == "grid_frame_swapped"),
                                  None)
                 spec = FRESH_WORKLOADS.get(f["name"], {"row": None})
-                entry = {"workload": f["name"], "run": os.path.basename(run_dir), "failures": f["failures"],
+                entry = {"workload": f["name"], "run": f"{os.path.basename(run_dir)} ({meta['name']})",
+                         "failures": f["failures"],
                          "process": f.get("process", "fresh"),
                          "spans": f["spans"], "memoryEvent": f["memoryEvent"], "residentMiB": f["residentMiB"],
                          "peakResidentMiB": f["peakResidentMiB"], "privateMiB": f["privateMiB"],
@@ -227,8 +244,9 @@ def main():
         "contaminationRule": {
             "load1AtStartAbove": LOAD1_START_LIMIT, "otherCpuMedianAbovePercent": OTHER_CPU_MEDIAN_LIMIT,
             "otherCpuPeakAbovePercent": OTHER_CPU_PEAK_LIMIT,
-            "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own pid excluded",
+            "note": "other processes' CPU from top's one-second samples every ~2 s, the workload's own process tree (the app it launches and the app's helpers) excluded",
         },
+        "idleWaits": idle_waits,
         "workloadRuns": runs,
         "freshRuns": fresh,
         "budgetRows": [{"row": r, "release": rel, "coverage": cov, "detail": det,
@@ -272,6 +290,10 @@ def main():
     w("Contamination rule: a run is contaminated when the load average exceeds "
       f"{LOAD1_START_LIMIT} at its start, or other processes use more than a median {OTHER_CPU_MEDIAN_LIMIT:.0f}% "
       f"or a peak {OTHER_CPU_PEAK_LIMIT:.0f}% of a core during it. Both are sampled every ~2 s.")
+    waited = [f"{label} {wait}" for label, wait in idle_waits.items() if wait]
+    if waited:
+        w("")
+        w(f"Idle wait before the run (`--wait-idle`): {'; '.join(waited)}.")
     w("")
     w("## Workload runs")
     w("")
@@ -280,8 +302,8 @@ def main():
     timed = [r for r in runs if r["runs"]]
     for r in timed:
         c = r["contention"]
-        w(f"| {r['run']} | `{r['workload']}` | {' / '.join(f'{x['p95Ms']:.3f}' for x in r['runs'])} | "
-          f"{' / '.join(f'{x['p99Ms']:.3f}' for x in r['runs'])} | {' / '.join(f'{x['maxMs']:.3f}' for x in r['runs'])} | "
+        w(f"| {r['run']} | `{r['workload']}` | {per_run(r['runs'], 'p95Ms')} | "
+          f"{per_run(r['runs'], 'p99Ms')} | {per_run(r['runs'], 'maxMs')} | "
           f"{r['p95SpreadPercent']}% | {c['load1Start']} / {c['load1Max']} | {c['otherCpuMedian']}% / {c['otherCpuPeak']}% | "
           f"{'**contaminated**' if c['contaminated'] else 'clean'} | {r['verdict']} ({r['label']}) |")
     w("")

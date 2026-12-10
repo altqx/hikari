@@ -1,4 +1,5 @@
 #include "hikari/app/application.h"
+#include "line_table_model.h"
 #include "settings_store.h"
 
 #include <QDir>
@@ -18,12 +19,13 @@ class SettingsApplyTests : public QObject {
 
     ui::SettingsStore &store() const { return *application->settingsStore(); }
 
-    void start()
+    void start(bool spelling = false)
     {
         app::Application::Options o;
         o.settingsFile = home->filePath(QStringLiteral("settings.toml"));
         o.playbackAudio = false;
-        o.spellingBackend = {};
+        if (!spelling)
+            o.spellingBackend = {};
         o.legacyAutosaveDir = home->filePath(QStringLiteral("Subs"));
         application = std::make_unique<app::Application>(o);
     }
@@ -59,6 +61,79 @@ private slots:
         QCOMPARE(store().text("appearance.aiSideBar"), QStringLiteral("end"));
         application->applySettings({{QStringLiteral("appearance.aiSideBar"), QStringLiteral("start")}});
         QCOMPARE(store().text("appearance.aiSideBar"), QStringLiteral("start"));
+    }
+
+    void checkSpellingFollowsARowResetResetAllAndAnOutsideWrite()
+    {
+        const QString file = home->filePath(QStringLiteral("brace.ass"));
+        QFile ass(file);
+        QVERIFY(ass.open(QIODevice::WriteOnly));
+        ass.write("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                  "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi {there\n");
+        ass.close();
+        QVERIFY(application->openFile(file));
+        QTRY_VERIFY(!application->editorSpellingMarks(0).isEmpty());
+        application->setSpellingOn(false);
+        QVERIFY(application->editorSpellingMarks(0).isEmpty());
+        store().reset(QStringLiteral("editor.spellchecker"));
+        QVERIFY(!application->editorSpellingMarks(0).isEmpty());
+        store().set("editor.spellchecker", false);
+        QVERIFY(application->editorSpellingMarks(0).isEmpty());
+        application->applySettings({}, true);
+        QVERIFY(!application->editorSpellingMarks(0).isEmpty());
+    }
+
+    void spellingSideEffectsFollowEveryWritePath()
+    {
+        QSignalSpy spelling(application.get(), &app::Application::spellingChanged);
+        QSignalSpy restarted(application.get(), &app::Application::spellCheckerRestarted);
+        store().set("editor.suggestionsOnDoubleClick", true);
+        QCOMPARE(spelling.count(), 1);
+        store().reset(QStringLiteral("editor.suggestionsOnDoubleClick"));
+        QCOMPARE(spelling.count(), 2);
+        store().set("editor.dictionaryLanguage", QStringLiteral("pl_PL"));
+        QCOMPARE(restarted.count(), 1);
+        QVERIFY(spelling.count() > 2);
+        store().reset(QStringLiteral("editor.dictionaryLanguage"));
+        QCOMPARE(restarted.count(), 2);
+    }
+
+    void choosingTheSameDictionaryAgainRestartsSpelling()
+    {
+        QSignalSpy restarted(application.get(), &app::Application::spellCheckerRestarted);
+        QSignalSpy spelling(application.get(), &app::Application::spellingChanged);
+        application->setDictionaryLanguage(store().text("editor.dictionaryLanguage"));
+        QCOMPARE(restarted.count(), 1);
+        QCOMPARE(spelling.count(), 1);
+    }
+
+    void checkSpellingTurnedOnRightAfterAFailedStartStaysOn()
+    {
+        application.reset();
+        start(true);
+        QCoreApplication::processEvents();
+        application->openSpellChecker({}, application->lastUsedWindow());
+        application->setSpellingOn(true);
+        QSignalSpy spelling(application.get(), &app::Application::spellingChanged);
+        QTRY_VERIFY(!spelling.isEmpty());
+        QVERIFY(application->spellingOn());
+    }
+
+    void aFontChangeRebuildsOpenDialogsOnEveryWritePath()
+    {
+        QSignalSpy destroyed(application.get(), &app::Application::selectLinesDestroyed);
+        application->openSelectLines();
+        store().set("program.fontSize", 14);
+        QCOMPARE(destroyed.count(), 1);
+        application->openSelectLines();
+        store().reset(QStringLiteral("program.fontSize"));
+        QCOMPARE(destroyed.count(), 2);
+        application->openSelectLines();
+        application->applySettings({{QStringLiteral("program.font"), QStringLiteral("Noto Serif")},
+                                    {QStringLiteral("program.fontSize"), 15}});
+        QCOMPARE(store().integer("program.fontSize"), 15);
+        QCOMPARE(destroyed.count(), 3);
     }
 
     void recentTimecodesAreKeptForTheNextStart()
@@ -176,6 +251,66 @@ private slots:
         QVERIFY(!application->gridFilter().ignoreInActions());
         QVERIFY(!application->gridFilter().inverted());
         QCOMPARE(application->tagButtons().count(), 0);
+    }
+
+    void resetAllResetsTheLineEditorViewAndHiddenColumnsShown()
+    {
+        auto &editor = application->editor();
+        editor.setShowTags(false);
+        editor.setShowAsItWas(true);
+        editor.setShowFrames(true);
+        application->shell().toggleColumn(1);
+        QVERIFY(store().boolean("editor.hideTags"));
+        QCOMPARE(store().integer("grid.hideColumns"), 1);
+        application->applySettings({}, true);
+        QVERIFY(editor.showTags());
+        QVERIFY(!editor.showAsItWas());
+        QVERIFY(!editor.showFrames());
+        QCOMPARE(application->shell().hiddenColumns(), 0);
+        for (const char *id : {"editor.hideTags", "editor.showAsItWas", "editor.timesToFramesSwitch", "grid.hideColumns"})
+            QVERIFY2(!store().contains(id), id);
+    }
+
+    void theTabNameLengthFollowsAWriteFromOutsideTheDialog()
+    {
+        QFile file(home->filePath(QStringLiteral("a-subtitle-file-with-a-rather-long-name-for-its-tab.ass")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[Script Info]\nScriptType: v4.00+\n");
+        file.close();
+        QVERIFY(application->openFile(file.fileName()));
+        const auto label = [this] { return application->windowTabs(0).first().toMap().value(QStringLiteral("label")).toString(); };
+        QCOMPARE(label().size(), 40);
+        QSignalSpy tabs(application.get(), &app::Application::tabsChanged);
+        store().setValue(QStringLiteral("program.tabTextMaxChars"), 25);
+        QCOMPARE(label().size(), 25);
+        QVERIFY(!tabs.isEmpty());
+    }
+
+    void showTheOriginalAppliesToOpenTranslatorModeFilesAtOnce()
+    {
+        const auto write = [this](const char *name, const char *scriptInfo) {
+            QFile file(home->filePath(QLatin1String(name)));
+            if (!file.open(QIODevice::WriteOnly))
+                return QString();
+            file.write(QByteArray("[Script Info]\nScriptType: v4.00+\nTLMode: Yes\n") + scriptInfo +
+                       "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                       "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{Hola}Hello\n");
+            return file.fileName();
+        };
+        QVERIFY(application->openFile(write("plain.ass", "")));
+        QVERIFY(application->openReference(write("forced.ass", "TLMode Showtl: Yes\n")));
+        const auto originalShown = [](QAbstractItemModel *lines) {
+            return lines->headerData(ui::LineTableModel::TextColumn, Qt::Horizontal).toString() == QStringLiteral("Original text");
+        };
+        auto &shell = application->shell();
+        QVERIFY(!originalShown(shell.lines()));
+        QVERIFY(originalShown(shell.referenceLines()));
+        store().setValue(QStringLiteral("translation.showOriginal"), true);
+        QVERIFY(originalShown(shell.lines()));
+        QVERIFY(originalShown(shell.referenceLines()));
+        store().setValue(QStringLiteral("translation.showOriginal"), false);
+        QVERIFY(!originalShown(shell.lines()));
+        QVERIFY(originalShown(shell.referenceLines()));
     }
 };
 

@@ -164,6 +164,7 @@ bool currentIs(Code code);
 QColor tintFill(const State &state, QColor ink, float alpha);
 void onChanged(QObject *context, std::function<void()> slot);
 void useSettings(SettingsStore *settings);
+void useSchemeCache(const QString &file);
 void preview(const QVariantMap &values);
 void endPreview();
 Qt::ColorScheme systemScheme();

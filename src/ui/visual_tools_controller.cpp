@@ -528,9 +528,8 @@ std::u16string VisualToolsController::activeLineText() const
         return {};
     if (const auto draft = s->draftRecord(); draft && draft->id == *active)
         return core::toUtf16(draft->translation.empty() ? draft->text : draft->translation);
-    for (const auto *line : s->document().lines())
-        if (line->id == *active)
-            return core::toUtf16(line->translation.empty() ? line->text : line->translation);
+    if (const auto *line = s->document().line(*active))
+        return core::toUtf16(line->translation.empty() ? line->text : line->translation);
     return {};
 }
 
@@ -1189,10 +1188,8 @@ LineWarning VisualToolsController::currentWarning() const
     if (!start)
         return LineWarning::None;
     const auto draft = s->draftRecord();
-    for (const auto *line : s->document().lines())
-        if (line->id == *active)
-            return lineWarning(m_family, (draft && draft->id == *active) ? *draft : *line,
-                               start->microseconds() / 1000);
+    if (const auto *line = s->document().line(*active))
+        return lineWarning(m_family, (draft && draft->id == *active) ? *draft : *line, start->microseconds() / 1000);
     return LineWarning::None;
 }
 

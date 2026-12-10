@@ -1,14 +1,19 @@
 #include "perf_harness.h"
 
+#include "document_counters.h"
+#include "line_editor_controller.h"
 #include "line_grid.h"
 #include "line_table_model.h"
 #include "shell_controller.h"
+#include "hikari/application/document_files.h"
 #include "hikari/application/edit_session.h"
+#include "hikari/application/write_coordinator.h"
 #include "hikari/application/workspace.h"
 #include "hikari/core/ass_load.h"
 
 #include <QGuiApplication>
 #include <QImage>
+#include <QMetaProperty>
 #include <QPainter>
 
 #include <cstdio>
@@ -22,6 +27,80 @@ using namespace hikari;
 namespace {
 
 constexpr std::size_t kCommitsBeforeNewHistory = 50;
+constexpr std::size_t kKeystrokesPerCommit = 50;
+
+struct NoDisk : application::FileReadPort {
+    std::expected<std::vector<std::byte>, application::ReadError> read(const application::DestinationKey &) override
+    {
+        return std::unexpected(application::ReadError::NotFound);
+    }
+};
+
+struct NoWrites : application::FilePort {
+    void startWrite(application::PermitId, const application::DestinationKey &, std::vector<std::byte>) override {}
+    void requestCancel(application::PermitId) override {}
+};
+
+core::Document keystrokeDocument(int lines)
+{
+    std::string s = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+                    "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+                    "MarginR, MarginV, Encoding\n";
+    for (const char *name : {"Default", "Top", "Sign"})
+        s += std::string("Style: ") + name +
+             ",Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n";
+    s += "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    char buf[160];
+    for (int i = 0; i < lines; ++i) {
+        std::snprintf(buf, sizeof buf, "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}line %d{\\i0} text\n", i);
+        s += buf;
+    }
+    std::vector<std::byte> bytes(s.size());
+    std::memcpy(bytes.data(), s.data(), s.size());
+    return core::loadAss(bytes).document;
+}
+
+perf::BenchmarkResult keystrokes(int lines)
+{
+    NoDisk disk;
+    NoWrites port;
+    application::DocumentFiles *filesRef = nullptr;
+    application::WriteCoordinator writes{port, [&](const application::WriteResult &r) { filesRef->onWriteResult(r); }};
+    application::DocumentFiles files{disk, writes};
+    filesRef = &files;
+    const auto id = files.createUnsaved(keystrokeDocument(lines));
+    auto &session = *files.session(id);
+    std::vector<core::LineId> spread;
+    for (const auto *line : session.document().lines())
+        spread.push_back(line->id);
+    ui::LineEditorController editor(files);
+    editor.setDocument(id, true);
+    const QMetaObject &meta = *editor.metaObject();
+    std::size_t keys = 0;
+    std::uint64_t linesCalls = 0;
+    auto result = perf::run({"ui.editor.keystroke." + std::to_string(lines / 1000) + "k", 5, 200, perf::kWarmWarmup,
+                             [&] {
+                                 const auto callsBefore = core::counters::documentLinesCalls.load(std::memory_order_relaxed);
+                                 const QString text = editor.text() + QLatin1Char('x');
+                                 editor.textEdited(text, int(text.size()));
+                                 for (int i = meta.propertyOffset(); i < meta.propertyCount(); ++i)
+                                     meta.property(i).read(&editor);
+                                 linesCalls += core::counters::documentLinesCalls.load(std::memory_order_relaxed) - callsBefore;
+                                 ++keys;
+                             },
+                             [&] {
+                                 if (keys % kKeystrokesPerCommit != 0)
+                                     return;
+                                 session.commitDraft();
+                                 const core::LineId line = spread[keys / kKeystrokesPerCommit * 7'919 % spread.size()];
+                                 session.setSelection({line, {line}});
+                                 editor.reloadFromSession();
+                             }});
+    result.observations["documentLinesCallsPerKeystroke"] = keys ? double(linesCalls) / double(keys) : 0.0;
+    result.observations["keystrokesPerCommit"] = double(kKeystrokesPerCommit);
+    return result;
+}
 
 }
 
@@ -100,6 +179,8 @@ int main(int argc, char **argv)
                                          !session->commitDraft())
                                          std::abort();
                                  }}));
+    for (const int lines : {5'000, 50'000, 200'000})
+        results.push_back(keystrokes(lines));
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, argv[2]);
     if (!perf::writeReport(argv[1], host, calibrated, results))

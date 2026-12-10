@@ -29,18 +29,12 @@ namespace {
 
 bool hasLine(const core::Document &document, core::LineId id)
 {
-    for (const auto *line : document.lines())
-        if (line->id == id)
-            return true;
-    return false;
+    return document.line(id) != nullptr;
 }
 
 const core::LineRecord *findLine(const core::Document &document, core::LineId id)
 {
-    for (const auto *line : document.lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
+    return document.line(id);
 }
 
 bool replaceLine(core::Document &document, core::LineId target, const std::vector<Replacement> &copies,

@@ -83,6 +83,8 @@ struct RenderCost {
 struct OverlayFrame {
     int width = 0, height = 0, stride = 0;
     OverlayPixels pixels; // premultiplied BGRA, top-down, `stride` bytes a row
+    // These pixels are the part of a wholeWidth x wholeHeight overlay at x, y (0 x 0: all of it).
+    int x = 0, y = 0, wholeWidth = 0, wholeHeight = 0;
     // Areas that differ from this renderer's previous frame: the old and the new drawn bounds (one
     // when equal, none when unchanged), so stale pixels are cleared. A new size reports the whole frame.
     std::vector<PixelRect> changed;
@@ -118,22 +120,41 @@ public:
         (void)height;
         return render(time, videoWidth, videoHeight);
     }
+    // Only `window` of what renderScaled draws, the same pixels; a renderer that cannot draws it all.
+    virtual std::expected<OverlayFrame, RenderError> renderWindow(core::DocumentTime time, int width, int height,
+                                                                  int videoWidth, int videoHeight, PixelRect window)
+    {
+        (void)window;
+        if (width == videoWidth && height == videoHeight)
+            return render(time, width, height);
+        return renderScaled(time, width, height, videoWidth, videoHeight);
+    }
 };
 
 struct OverlaySize {
     int width = 0, height = 0;           // the overlay's pixels
     int videoWidth = 0, videoHeight = 0; // the frame's
+    PixelRect window;                    // the part to draw, in the overlay's pixels; empty: all
     bool operator==(const OverlaySize &) const = default;
     bool scaled() const { return width != videoWidth || height != videoHeight; }
 };
 
+// The whole picture's size on screen in device pixels, and the part of it the view shows.
+struct ScreenView {
+    int width = 0, height = 0;
+    PixelRect visible; // empty: all
+    bool operator==(const ScreenView &) const = default;
+};
+
 // `screen`: none for the video's size. A screen size past the renderers' limit is scaled down to
-// it, keeping its shape.
-OverlaySize overlaySizeFor(int videoWidth, int videoHeight, std::optional<std::pair<int, int>> screen);
+// it, keeping its shape. The window is the visible part with a margin for panning.
+OverlaySize overlaySizeFor(int videoWidth, int videoHeight, std::optional<ScreenView> screen);
 
 inline std::expected<OverlayFrame, RenderError> renderOverlay(SubtitleRendererPort &renderer, core::DocumentTime time,
                                                               const OverlaySize &size)
 {
+    if (size.window.width > 0 && size.window.height > 0)
+        return renderer.renderWindow(time, size.width, size.height, size.videoWidth, size.videoHeight, size.window);
     if (!size.scaled())
         return renderer.render(time, size.videoWidth, size.videoHeight);
     return renderer.renderScaled(time, size.width, size.height, size.videoWidth, size.videoHeight);

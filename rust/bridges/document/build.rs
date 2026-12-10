@@ -2,12 +2,22 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    cxx_build::bridge("src/lib.rs")
+    let mut build = cxx_build::bridge("src/lib.rs");
+    build
         .file("src/document_lines.cc")
         .include("include")
-        .include("../../../src/core/include")
-        .std("c++23")
-        .compile("hikari-document-bridge");
+        .include("../../../src/core/include");
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // MSVC before 19.52 ignores -std:c++23 (D9002) and builds C++14; CMake gives it -std:c++latest.
+        let standard = match build.is_flag_supported("-std:c++23") {
+            Ok(true) => "-std:c++23",
+            _ => "-std:c++latest",
+        };
+        build.flag(standard);
+    } else {
+        build.std("c++23");
+    }
+    build.compile("hikari-document-bridge");
     println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=src/document_lines.cc");
     println!("cargo:rerun-if-changed=include/hikari/rust/document_lines.h");

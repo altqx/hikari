@@ -40,6 +40,8 @@ public:
     // Shows the columns only when `showOriginalSetting` is set.
     void turnedOn(const core::Document &after, bool showOriginalSetting);
     void turnedOff(const core::Document &after);
+    // A change of the setting re-applies it while the Document is in translation mode.
+    void settingChanged(const core::Document &document, bool showOriginalSetting);
     void pasted(const core::Document &after);
     bool shown() const { return m_shown; }
 
