@@ -1,25 +1,33 @@
 name: Rust
 
-# The Rust workspace alone (rust/, ADR 0038), without Qt or vcpkg: rustfmt, clippy, nextest and cargo-deny on Linux,
-# and clippy and nextest with MSVC. Crates come from crates.io, pinned by rust/Cargo.lock. CTest runs the same checks
-# in the full builds, where crates that need Qt are built too; this one also checks advisories and fuzzes every
-# rust/fuzz target on the pinned nightly (Q782).
 on:
   push:
     branches: [main]
     paths:
       - rust-toolchain.toml
-      - rust/**
+      - Cargo.toml
+      - Cargo.lock
+      - deny.toml
+      - src/**
+      - benches/**
+      - fuzz/**
       - i18n/locales/**
-      - cmake/HikariRust.cmake
+      - tests/fixtures/**
+      - tests/rust/fixtures/**
       - tools/rust/**
       - .github/workflows/rust.yml
   pull_request:
     paths:
       - rust-toolchain.toml
-      - rust/**
+      - Cargo.toml
+      - Cargo.lock
+      - deny.toml
+      - src/**
+      - benches/**
+      - fuzz/**
       - i18n/locales/**
-      - cmake/HikariRust.cmake
+      - tests/fixtures/**
+      - tests/rust/fixtures/**
       - tools/rust/**
       - .github/workflows/rust.yml
   schedule:
@@ -44,13 +52,13 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+      - name: Cargo registry cache (keyed by Cargo.lock)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
 
@@ -59,28 +67,42 @@ jobs:
           set -euo pipefail
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
-          tools=$(cmake -DDOWNLOADS="$RUNNER_TEMP/rust-tools" -P cmake/HikariRust.cmake 2>&1)
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
           echo "NEXTEST=$(sed -n 1p <<< "$tools")" >> "$GITHUB_ENV"
           echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
-          "$rust_bin/cargo" fetch --locked --manifest-path rust/Cargo.toml
+          "$rust_bin/cargo" fetch --locked
 
       - name: rustfmt
-        working-directory: rust
         run: cargo fmt --all --check
 
+      - name: Unsafe only in FFI crates
+        run: python3 tools/rust/check-unsafe.py
+
       - name: clippy
-        working-directory: rust
-        run: cargo clippy --workspace --exclude hikari_qt_qualification --all-targets --frozen -- -D warnings
+        run: cargo clippy --workspace --all-targets --frozen -- -D warnings
 
       - name: nextest
-        working-directory: rust
-        run: '"$NEXTEST" nextest run --workspace --exclude hikari_qt_qualification --frozen --no-fail-fast'
+        run: '"$NEXTEST" nextest run --workspace --frozen --no-fail-fast'
 
       - name: Licences, bans and sources
-        run: '"$CARGO_DENY" --manifest-path rust/Cargo.toml --frozen check licenses bans sources'
+        run: |
+          set -euo pipefail
+          "$CARGO_DENY" --frozen check licenses bans sources
+          "$CARGO_DENY" --manifest-path benches/Cargo.toml --locked check licenses bans sources
+          for cfg in deny.toml benches/deny.toml; do
+            if out=$("$CARGO_DENY" --color never --config "$cfg"               --manifest-path tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml               --frozen check licenses bans sources 2>&1); then
+              echo "::error::$cfg failed to reject dev-dep-violation fixture"
+              exit 1
+            fi
+            if ! grep -q "bans FAILED, licenses FAILED" <<< "$out"; then
+              echo "::error::unexpected output for $cfg against dev-dep-violation:"
+              echo "$out"
+              exit 1
+            fi
+          done
 
       - name: Advisories (fetches the RustSec database)
-        run: '"$CARGO_DENY" --manifest-path rust/Cargo.toml --locked check advisories'
+        run: '"$CARGO_DENY" --locked check advisories'
 
   windows:
     name: Windows x64 (latest MSVC)
@@ -105,13 +127,13 @@ jobs:
             if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
           }
 
-      - name: Cargo registry cache (keyed by rust/Cargo.lock)
+      - name: Cargo registry cache (keyed by Cargo.lock)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
 
@@ -120,22 +142,20 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
           $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          $tools = cmake "-DDOWNLOADS=$env:RUNNER_TEMP/rust-tools" -P cmake/HikariRust.cmake 2>&1 | ForEach-Object { "$_" }
+          $tools = python tools/rust/fetch-tools.py "$env:RUNNER_TEMP/rust-tools"
           if ($LASTEXITCODE -ne 0) { throw "fetching the Rust tools failed ($LASTEXITCODE)" }
           "NEXTEST=$($tools[0])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          & "$bin\cargo" fetch --locked --manifest-path rust/Cargo.toml
+          & "$bin\cargo" fetch --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
 
       - name: clippy
-        working-directory: rust
         run: |
-          cargo clippy --workspace --exclude hikari_qt_qualification --all-targets --frozen -- -D warnings
+          cargo clippy --workspace --all-targets --frozen -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: nextest
-        working-directory: rust
         run: |
-          & $env:NEXTEST nextest run --workspace --exclude hikari_qt_qualification --frozen --no-fail-fast
+          & $env:NEXTEST nextest run --workspace --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   fuzz:
@@ -154,7 +174,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/fuzz/Cargo.lock') }}
+          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.lock') }}
           restore-keys: |
             cargo-fuzz-${{ runner.os }}-
 
@@ -170,7 +190,7 @@ jobs:
           set -euo pipefail
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
-          nightly=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/fuzz/rust-toolchain.toml)
+          nightly=$(sed -n 's/^channel = "\(.*\)"$/\1/p' fuzz/rust-toolchain.toml)
           "$rust_bin/rustup" toolchain install "$nightly" --profile minimal --component llvm-tools
           if [ ! -x ~/.cargo/bin/cargo-fuzz ]; then
             "$rust_bin/cargo" install cargo-fuzz --locked --version 0.13.2
@@ -178,5 +198,5 @@ jobs:
 
       - name: Fuzz every target (60 s each; 15 min each on the weekly run)
         run: >-
-          cmake -DFUZZ_DIR="$PWD/rust/fuzz" -DSCRATCH="$RUNNER_TEMP/fuzz"
-          -DSECONDS=${{ github.event_name == 'schedule' && 900 || 60 }} -P rust/run_fuzz.cmake
+          python3 tools/rust/run-fuzz.py --fuzz-dir "$PWD/fuzz" --scratch "$RUNNER_TEMP/fuzz"
+          --seconds ${{ github.event_name == 'schedule' && 900 || 60 }}

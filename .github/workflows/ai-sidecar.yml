@@ -8,8 +8,9 @@ on:
     branches: [main]
     paths:
       - src/ai-sidecar/**
-      - src/api/include/hikari/api/api.h
-      - cmake/HikariBun.cmake
+      - tools/release/api-version.txt
+      - tools/release/bun.json
+      - tools/release/fetch-bun.py
       - tools/release/build-ai-sidecar.sh
       - tools/release/make-ai-manifest.py
       - .github/workflows/ai-sidecar.yml
@@ -29,7 +30,7 @@ concurrency:
 
 env:
   SIDECAR_PATHS: >-
-    src/ai-sidecar src/api/include/hikari/api/api.h cmake/HikariBun.cmake tools/release/build-ai-sidecar.sh
+    src/ai-sidecar tools/release/api-version.txt tools/release/bun.json tools/release/fetch-bun.py tools/release/build-ai-sidecar.sh
     tools/release/make-ai-manifest.py
 
 jobs:
@@ -151,13 +152,10 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Fetch minisign and build the app's signature check
+      - name: Fetch minisign
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsodium-dev
           echo "MINISIGN=$(packaging/linux/fetch-tool.sh minisign "$RUNNER_TEMP/tools")" >> "$GITHUB_ENV"
-          tools/release/build-verifier.sh "$RUNNER_TEMP/verify-release-signature"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -173,7 +171,7 @@ jobs:
             gh release download ai-channel --dir published \
               --pattern hikari-ai-update.json --pattern hikari-ai-update.json.minisig
             tag="ai-v$(jq -r .version published/hikari-ai-update.json)"
-            "$RUNNER_TEMP/verify-release-signature" published/hikari-ai-update.json \
+            tools/release/verify-release-signature.sh "$MINISIGN" published/hikari-ai-update.json \
               published/hikari-ai-update.json.minisig "$tag"
             previous=(--previous published/hikari-ai-update.json)
           fi
@@ -187,10 +185,10 @@ jobs:
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: tools/release/sign-release.sh "$MINISIGN" "ai-v$VERSION" signing/hikari-ai-update.json
 
-      - name: Check the signature with the app's check
+      - name: Check the signature
         run: |
-          "$RUNNER_TEMP/verify-release-signature" signing/hikari-ai-update.json signing/hikari-ai-update.json.minisig \
-            "ai-v$VERSION"
+          tools/release/verify-release-signature.sh "$MINISIGN" signing/hikari-ai-update.json \
+            signing/hikari-ai-update.json.minisig "ai-v$VERSION"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

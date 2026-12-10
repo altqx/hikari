@@ -36,18 +36,18 @@ jobs:
           TITLE: ${{ steps.bump.outputs.title }}
         run: |
           set -euo pipefail
-          bun=$(cmake -DDOWNLOADS="$RUNNER_TEMP/bun" -DPLATFORM=linux-x64 -P cmake/HikariBun.cmake 2>&1 | tail -n 1)
+          bun=$(python3 tools/release/fetch-bun.py "$RUNNER_TEMP/bun" linux-x64)
           (cd src/ai-sidecar && "$bun" install --ignore-scripts --omit=optional && "$bun" tools/notices.ts)
           branch="ai-bump/$(date -u +%Y-%m-%d)"
           git switch -c "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/ai-sidecar/package.json src/ai-sidecar/bun.lock src/ai-sidecar/NOTICES.txt cmake/HikariBun.cmake
+          git add src/ai-sidecar/package.json src/ai-sidecar/bun.lock src/ai-sidecar/NOTICES.txt tools/release/bun.json
           git commit -m "$TITLE"
           git push origin "$branch"
           gh pr create --base main --head "$branch" --title "$TITLE" \
             --body "The weekly bump (ADR 0031). Every version is at least 7 days old."
           # A PR that GITHUB_TOKEN opens starts no workflows, so CI is dispatched on its branch.
-          for workflow in linux.yml windows.yml ai-sidecar.yml; do
+          for workflow in ai-sidecar.yml; do
             gh workflow run "$workflow" --ref "$branch"
           done

@@ -22,7 +22,7 @@ from PIL import Image
 TREE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MASTERS = "packaging/icons/dawn-peek"
 HICOLOR = "packaging/linux/icons/hicolor"
-WINDOWS = "src/app/windows"
+WINDOWS = "assets/windows"
 STAMP = "tools/icons/app_icons.json"
 
 LINUX = {"apps/hikarisub": "app", "mimetypes/application-x-subrip": "srt", "mimetypes/text-x-ssa": "ass",

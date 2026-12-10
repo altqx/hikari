@@ -1,0 +1,17 @@
+{
+  "version": "1.4.5",
+  "platforms": {
+    "linux-x64": {
+      "archive": "bun-linux-x64-baseline.zip",
+      "archive_sha256": "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463",
+      "member": "bun-linux-x64-baseline/bun",
+      "sha256": "f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083"
+    },
+    "windows-x64": {
+      "archive": "bun-windows-x64-baseline.zip",
+      "archive_sha256": "3c081c73865e7a3453a9d514cc2ba3d699880621bcf67bb17241ff5194cb1d4b",
+      "member": "bun-windows-x64-baseline/bun.exe",
+      "sha256": "e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1"
+    }
+  }
+}

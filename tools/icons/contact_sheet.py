@@ -14,8 +14,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ICONS = os.path.join(ROOT, "src", "ui", "icons")
-THEMES = os.path.join(ROOT, "src", "ui", "themes")
+ICONS = os.path.join(ROOT, "assets", "icons")
+THEMES = os.path.join(ROOT, "assets", "themes")
 
 APPEARANCES = [
     ("light", "Light"),

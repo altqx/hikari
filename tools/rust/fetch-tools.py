@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+import platform
+import shutil
+import stat
+import sys
+import tarfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+NEXTEST_VERSION = "0.9.152"
+CARGO_DENY_VERSION = "0.22.2"
+
+SPECS = {
+    "windows": {
+        "nextest": (
+            f"https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-{NEXTEST_VERSION}/"
+            f"cargo-nextest-{NEXTEST_VERSION}-x86_64-pc-windows-msvc.zip",
+            f"cargo-nextest-{NEXTEST_VERSION}-x86_64-pc-windows-msvc.zip",
+            "cc6bf4b6a7ac18e462cd6c9bae67e26921b888249c2988c6acabf3df387ed9d6",
+            "cargo-nextest.exe",
+            "233efae1b8ba015e52cb9972a77c5ad56ba8dc2b0c5673938491309ed792d9d7",
+        ),
+        "cargo-deny": (
+            f"https://github.com/EmbarkStudios/cargo-deny/releases/download/{CARGO_DENY_VERSION}/"
+            f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-pc-windows-msvc.tar.gz",
+            f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-pc-windows-msvc.tar.gz",
+            "da696b3647f5a661d599807cadb13ed120e56fb421ee3ef113082c274194572c",
+            f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-pc-windows-msvc/cargo-deny.exe",
+            "5a13d3ac867264578357be5faf8f2ec83993bd31394456083500705ca8a49f16",
+        ),
+    },
+    "linux": {
+        "nextest": (
+            f"https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-{NEXTEST_VERSION}/"
+            f"cargo-nextest-{NEXTEST_VERSION}-x86_64-unknown-linux-musl.tar.gz",
+            f"cargo-nextest-{NEXTEST_VERSION}-x86_64-unknown-linux-musl.tar.gz",
+            "521c5f790ed07ee69d0a88403d9d86a8c8ab27977f12fc73f22aa4e7e14a0f71",
+            "cargo-nextest",
+            "48b24b85406132894d2fe89d25fd8397e92afe3027ded337ca99f09f92c783d5",
+        ),
+        "cargo-deny": (
+            f"https://github.com/EmbarkStudios/cargo-deny/releases/download/{CARGO_DENY_VERSION}/"
+            f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz",
+            f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz",
+            "9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf",
+            f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny",
+            "da62dad53fba572b3757248afee158e1d9e235f87d4e4956bf6d197ee9d6abc2",
+        ),
+    },
+}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_one(downloads: Path, spec: tuple[str, str, str, str, str], is_win: bool) -> Path:
+    url, archive_name, archive_sha, member, bin_sha = spec
+    downloads.mkdir(parents=True, exist_ok=True)
+    archive = downloads / archive_name
+    if archive.exists() and sha256_file(archive) != archive_sha:
+        archive.unlink()
+    if not archive.exists():
+        urllib.request.urlretrieve(url, archive)
+        if sha256_file(archive) != archive_sha:
+            archive.unlink()
+            sys.exit(f"SHA-256 mismatch for {archive_name}")
+    stem = archive_name.removesuffix(".tar.gz").removesuffix(".zip")
+    dest = downloads / stem
+    binary = dest / member
+    if not binary.exists() or sha256_file(binary) != bin_sha:
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        if archive_name.endswith(".zip"):
+            with zipfile.ZipFile(archive) as z:
+                z.extract(member, dest)
+        else:
+            with tarfile.open(archive, "r:gz") as t:
+                t.extract(member, dest, filter="data")
+        if sha256_file(binary) != bin_sha:
+            sys.exit(f"SHA-256 mismatch for {binary}")
+        if not is_win:
+            binary.chmod(binary.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return binary
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit("usage: fetch-tools.py <downloads-dir>")
+    is_win = os.name == "nt"
+    arch = platform.machine().lower()
+    if arch not in ("x86_64", "amd64"):
+        sys.exit(f"pinned cargo-nextest and cargo-deny are x86_64 only, not {arch}")
+    os_key = "windows" if is_win else "linux"
+    downloads = Path(sys.argv[1])
+    nextest = fetch_one(downloads, SPECS[os_key]["nextest"], is_win)
+    deny = fetch_one(downloads, SPECS[os_key]["cargo-deny"], is_win)
+    print(nextest)
+    print(deny)
+
+
+if __name__ == "__main__":
+    main()

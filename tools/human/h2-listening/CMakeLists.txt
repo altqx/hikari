@@ -1,4 +1,0 @@
-add_executable(hikari_h2_audition EXCLUDE_FROM_ALL h2_audition.cpp)
-target_link_libraries(hikari_h2_audition PRIVATE hikari_backends Qt6::Core)
-target_compile_definitions(hikari_h2_audition PRIVATE HIKARI_MEDIA_HELPER="$<TARGET_FILE:hikari_media_helper>")
-add_dependencies(hikari_h2_audition hikari_media_helper)

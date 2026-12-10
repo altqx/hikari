@@ -1,19 +1,25 @@
 name: perf-gate
 
-# Callgrind instruction counts of the Qt-free Rust crates (rust/bench, Q1040, #1675). The change's own benchmarks run
+# Callgrind instruction counts of the Qt-free Rust crates (benches, Q1040, #1675). The change's own benchmarks run
 # on its parent's crates and then on its crates; a benchmark over +3 % instructions fails the job.
 on:
   pull_request:
     paths:
       - rust-toolchain.toml
-      - rust/**
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - benches/**
       - tools/perf/callgrind-summary.py
       - .github/workflows/perf-gate.yml
   push:
     branches: [main]
     paths:
       - rust-toolchain.toml
-      - rust/**
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - benches/**
       - tools/perf/callgrind-summary.py
       - .github/workflows/perf-gate.yml
 
@@ -47,12 +53,12 @@ jobs:
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
           echo "$RUNNER_ROOT/bin" >> "$GITHUB_PATH"
-          tools=$(cmake -DDOWNLOADS="$RUNNER_TEMP/rust-tools" -P cmake/HikariRust.cmake 2>&1)
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
           echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
-          pinned() { awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' rust/bench/Cargo.lock; }
+          pinned() { awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' benches/Cargo.lock; }
           library=$(pinned gungraun)
           runner=$(pinned gungraun-runner)
-          echo "rust/bench/Cargo.lock: gungraun $library, gungraun-runner $runner"
+          echo "benches/Cargo.lock: gungraun $library, gungraun-runner $runner"
           test -n "$library" && test "$library" = "$runner"
           echo "GUNGRAUN_VERSION=$library" >> "$GITHUB_ENV"
 
@@ -70,8 +76,8 @@ jobs:
           fi
           test "$(gungraun-runner --version)" = "gungraun-runner $GUNGRAUN_VERSION"
 
-      - name: rustfmt, clippy, tests and cargo-deny (rust/bench)
-        working-directory: rust/bench
+      - name: rustfmt, clippy, tests and cargo-deny (benches)
+        working-directory: benches
         run: |
           set -euo pipefail
           cargo fmt --check
@@ -85,9 +91,9 @@ jobs:
           set -euo pipefail
           base=$(git rev-parse HEAD^1)
           git worktree add --detach "$RUNNER_TEMP/base" "$base"
-          rm -rf "$RUNNER_TEMP/base/rust/bench"
-          cp -r rust/bench "$RUNNER_TEMP/base/rust/bench"
-          if CARGO_TARGET_DIR="$RUNNER_TEMP/target-base" cargo bench --manifest-path "$RUNNER_TEMP/base/rust/bench/Cargo.toml" \
+          rm -rf "$RUNNER_TEMP/base/benches"
+          cp -r benches "$RUNNER_TEMP/base/benches"
+          if CARGO_TARGET_DIR="$RUNNER_TEMP/target-base" cargo bench --manifest-path "$RUNNER_TEMP/base/benches/Cargo.toml" \
             --locked --bench callgrind -- --save-baseline=base; then
             echo "note=Base: $base, the parent of $(git rev-parse --short HEAD)." >> "$GITHUB_OUTPUT"
             echo "compare=true" >> "$GITHUB_OUTPUT"
@@ -105,7 +111,7 @@ jobs:
           mkdir -p out/gungraun
           args=(--output-format=json)
           [ "$COMPARE" = true ] && args+=(--baseline=base --callgrind-limits='ir=3%')
-          CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo bench --manifest-path rust/bench/Cargo.toml --locked \
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo bench --manifest-path benches/Cargo.toml --locked \
             --bench callgrind -- "${args[@]}" > out/gungraun/results.jsonl
           bench=$?
           python3 -I tools/perf/callgrind-summary.py out/gungraun/results.jsonl --base-note "$BASE_NOTE" \

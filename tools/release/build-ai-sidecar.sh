@@ -15,12 +15,12 @@ commit=${3:-${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}}
 downloads=${HIKARI_BUN_DOWNLOADS:-$out/bun-downloads}
 
 bun_for() {
-    cmake -DDOWNLOADS="$downloads" -DPLATFORM="$1" -P "$root/cmake/HikariBun.cmake" 2>&1 | tail -n 1
+    python3 "$root/tools/release/fetch-bun.py" "$downloads" "$1"
 }
 bun=$(bun_for linux-x64)
 windows_bun=$(bun_for windows-x64)
-api=$(sed -n 's/^inline constexpr int kApiVersion = \([0-9]*\);$/\1/p' "$root/src/api/include/hikari/api/api.h")
-[[ -n "$api" ]] || { echo "::error::no kApiVersion in src/api/include/hikari/api/api.h"; exit 1; }
+api=$(tr -d '[:space:]' < "$root/tools/release/api-version.txt")
+[[ -n "$api" ]] || { echo "::error::no API version in tools/release/api-version.txt"; exit 1; }
 build_id="$version+${commit:0:12}"
 bundle_files="hikari-ai.js hikari-ai.js.jsc"
 for sdk in anthropic gemini openai; do

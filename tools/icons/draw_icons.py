@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the icon set into src/ui/icons/ (SVGs and manifest.json) under docs/ux/icons.md's rules.
+"""Draws the icon set into assets/icons/ (SVGs and manifest.json) under docs/ux/icons.md's rules.
 
   python3 tools/icons/draw_icons.py [out-dir]
 """
@@ -11,7 +11,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ICONS_DIR = os.path.join(ROOT, "src", "ui", "icons")
+ICONS_DIR = os.path.join(ROOT, "assets", "icons")
 
 
 def q(v):

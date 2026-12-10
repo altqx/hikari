@@ -1,0 +1,141 @@
+[package]
+name = "hikari-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+hikari-ass = { path = "../src/ass" }
+hikari-audio-library = { path = "../src/audio-library" }
+hikari-base64 = { path = "../src/base64" }
+hikari-helper-framing = { path = "../src/helper-framing" }
+hikari-helper-messages = { path = "../src/helper-messages" }
+hikari-icon-cache = { path = "../src/icon-cache" }
+hikari-keyframes = { path = "../src/keyframes" }
+hikari-media-protocol = { path = "../src/media-protocol" }
+hikari-motion-data = { path = "../src/motion-data" }
+hikari-override-tags = { path = "../src/override-tags" }
+hikari-peak-pyramid = { path = "../src/peak-pyramid" }
+hikari-settings = { path = "../src/settings" }
+hikari-shape = { path = "../src/shape" }
+hikari-thread-store = { path = "../src/thread-store" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "ass_reader"
+path = "fuzz_targets/ass_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ass_roundtrip"
+path = "fuzz_targets/ass_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_library"
+path = "fuzz_targets/audio_library.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings_values"
+path = "fuzz_targets/settings_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_framing"
+path = "fuzz_targets/helper_framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "line_framer"
+path = "fuzz_targets/line_framer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keyframes"
+path = "fuzz_targets/keyframes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_messages"
+path = "fuzz_targets/helper_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_requests"
+path = "fuzz_targets/media_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "override_tags"
+path = "fuzz_targets/override_tags.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base64"
+path = "fuzz_targets/base64.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icon_svg"
+path = "fuzz_targets/icon_svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "motion_data"
+path = "fuzz_targets/motion_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "peak_pyramid"
+path = "fuzz_targets/peak_pyramid.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "thread_store_recovery"
+path = "fuzz_targets/thread_store_recovery.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "drawing"
+path = "fuzz_targets/drawing.rs"
+test = false
+doc = false
+bench = false

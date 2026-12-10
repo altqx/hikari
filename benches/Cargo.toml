@@ -1,0 +1,32 @@
+[package]
+name = "hikari-bench"
+description = "Callgrind instruction counts of the Qt-free crates, the PR gate (Q1040)"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+hikari-helper-framing = { path = "../src/helper-framing" }
+
+[dev-dependencies]
+gungraun = "=0.20.1"
+hikari-ass = { path = "../src/ass" }
+hikari-icon-cache = { path = "../src/icon-cache" }
+hikari-keyframes = { path = "../src/keyframes" }
+hikari-motion-data = { path = "../src/motion-data" }
+hikari-override-tags = { path = "../src/override-tags" }
+hikari-subtitle = { path = "../src/subtitle" }
+
+[[bench]]
+name = "callgrind"
+harness = false
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[lints.cargo]
+unused_dependencies = "allow"
+
+[workspace]
+members = ["."]

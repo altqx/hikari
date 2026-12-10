@@ -7,8 +7,12 @@ import collections
 import dataclasses
 import difflib
 import os
+import io
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 ACRONYMS = {
@@ -844,6 +848,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--git-ref",
+        default=None,
+        help="Read tests/ and docs/fixtures/ from a git ref (e.g. qt-final) instead of the working tree.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="Write docs/rewrite/parity.md (default).")
     mode.add_argument("--check", action="store_true", help="Exit non-zero if docs/rewrite/parity.md is out of date.")
@@ -857,7 +866,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.gate:
         return run_gate(parity_path)
 
-    rows, shots, data_inventory, perf_benches = collect_all(repo_root)
+    if args.git_ref:
+        archive = subprocess.check_output(
+            ["git", "-C", str(repo_root), "archive", "--format=tar", args.git_ref, "tests", "docs/fixtures"]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tf:
+                tf.extractall(tmp_root, filter="data")
+            rows, shots, data_inventory, perf_benches = collect_all(tmp_root)
+    else:
+        rows, shots, data_inventory, perf_benches = collect_all(repo_root)
     existing, existing_shots = load_existing_mappings(parity_path)
     rendered = render_markdown(rows, shots, data_inventory, perf_benches, existing, existing_shots)
 

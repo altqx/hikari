@@ -27,6 +27,7 @@ build-crash/
 [Dd]ebug/
 [Dd]ebugPublic/
 [Rr]elease/
+!/tools/release/
 [Rr]eleases/
 [Dd]ebug_dll/
 [Rr]elease_dll/
@@ -255,3 +256,6 @@ __pycache__/
 # Provisioned SDKs, vcpkg checkout and preset build trees
 /out/
 CMakeUserPresets.json
+/target/
+/benches/target/
+/fuzz/target/
