@@ -1,6 +1,6 @@
 [package]
 name = "hikari-theme"
-description = "Theme colour tokens, built-in theme parsing, resolution and contrast checks"
+description = "HikariSub theme tokens, GPUI and gpui-component adapter, AssetSource, and DPR-aware tinted icon bridge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+gpui = { workspace = true }
+gpui-component = { workspace = true }
+gpui-kit-assets = { workspace = true }
+hikari-icon-cache = { workspace = true }
+image = { workspace = true }
 serde_json = { workspace = true }
+smallvec = { workspace = true }
 
 [lints]
 workspace = true

@@ -43,6 +43,22 @@ impl Colour {
         ((self.0 & 0x00FF_FFFF) << 8) | (self.a() as u32)
     }
 
+    pub fn to_gpui_rgba(self) -> gpui::Rgba {
+        gpui::rgba(self.to_rgba_u32())
+    }
+
+    pub fn to_hsla(self) -> gpui::Hsla {
+        gpui::Hsla::from(self.to_gpui_rgba())
+    }
+
+    pub const fn to_icon_rgb(self) -> hikari_icon_cache::Rgb {
+        hikari_icon_cache::Rgb {
+            r: self.r(),
+            g: self.g(),
+            b: self.b(),
+        }
+    }
+
     pub fn to_rgba_f32(self) -> [f32; 4] {
         [
             self.r() as f32 / 255.0,
@@ -124,5 +140,17 @@ impl Colour {
         } else {
             Self::WHITE
         }
+    }
+}
+
+impl From<Colour> for gpui::Rgba {
+    fn from(value: Colour) -> Self {
+        value.to_gpui_rgba()
+    }
+}
+
+impl From<Colour> for gpui::Hsla {
+    fn from(value: Colour) -> Self {
+        value.to_hsla()
     }
 }
