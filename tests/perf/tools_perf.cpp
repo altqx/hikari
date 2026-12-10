@@ -2,6 +2,7 @@
 
 #include "hikari/application/edit_session.h"
 #include "hikari/application/legacy_timebase.h"
+#include "hikari/application/resample.h"
 #include "hikari/application/shift_times.h"
 #include "hikari/backends/process_metrics.h"
 #include "hikari/core/ass_load.h"
@@ -36,6 +37,40 @@ std::vector<std::byte> generateShiftScript(int lines)
                       "Dialogue: 0,%d:%02d:%02d.%02d,%d:%02d:%02d.%02d,%s,,0,0,0,,{\\i1}Line %d{\\i0} sample text\n",
                       startMs / 3600000, (startMs / 60000) % 60, (startMs / 1000) % 60, (startMs / 10) % 100,
                       endMs / 3600000, (endMs / 60000) % 60, (endMs / 1000) % 60, (endMs / 10) % 100, style, i);
+        s += buf;
+    }
+    std::vector<std::byte> out(s.size());
+    std::memcpy(out.data(), s.data(), s.size());
+    return out;
+}
+
+std::vector<std::byte> generateResampleScript(int lines, bool tagged)
+{
+    std::string s =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    s.reserve(static_cast<std::size_t>(lines) * 112);
+    char buf[256];
+    for (int i = 0; i < lines; ++i) {
+        const int startMs = i * 1000;
+        const int endMs = startMs + 900;
+        if (tagged) {
+            std::snprintf(buf, sizeof buf,
+                          "Dialogue: 0,%d:%02d:%02d.%02d,%d:%02d:%02d.%02d,Default,,10,10,15,,{\\pos(%d,%d)\\fs36\\bord2.5}Line %d\n",
+                          startMs / 3600000, (startMs / 60000) % 60, (startMs / 1000) % 60, (startMs / 10) % 100,
+                          endMs / 3600000, (endMs / 60000) % 60, (endMs / 1000) % 60, (endMs / 10) % 100,
+                          100 + (i % 800), 80 + (i % 500), i);
+        } else {
+            std::snprintf(buf, sizeof buf,
+                          "Dialogue: 0,%d:%02d:%02d.%02d,%d:%02d:%02d.%02d,Default,,0,0,0,,Plain dialogue line %d\n",
+                          startMs / 3600000, (startMs / 60000) % 60, (startMs / 1000) % 60, (startMs / 10) % 100,
+                          endMs / 3600000, (endMs / 60000) % 60, (endMs / 1000) % 60, (endMs / 10) % 100, i);
+        }
         s += buf;
     }
     std::vector<std::byte> out(s.size());
@@ -120,6 +155,28 @@ int main(int argc, char **argv)
             if (!plan || plan->lines.empty())
                 std::abort();
         }});
+        if (heapBefore >= 0)
+            r.observations["heapDeltaMiB"] = heapMiB() - heapBefore;
+        results.push_back(std::move(r));
+    }
+    {
+        const core::Document base = core::loadAss(generateResampleScript(kLines, true)).document;
+        core::Document doc;
+        const double heapBefore = heapMiB();
+        auto r = perf::run({"application.resample.resize_50k_tagged", 5, 200, perf::kWarmWarmup,
+                            [&] { resizeSubtitles(doc, 1.5f, 1.5f, false); },
+                            [&] { doc = base; }});
+        if (heapBefore >= 0)
+            r.observations["heapDeltaMiB"] = heapMiB() - heapBefore;
+        results.push_back(std::move(r));
+    }
+    {
+        const core::Document base = core::loadAss(generateResampleScript(kLines, false)).document;
+        core::Document doc;
+        const double heapBefore = heapMiB();
+        auto r = perf::run({"application.resample.resize_50k_plain", 5, 200, perf::kWarmWarmup,
+                            [&] { resizeSubtitles(doc, 1.5f, 1.5f, false); },
+                            [&] { doc = base; }});
         if (heapBefore >= 0)
             r.observations["heapDeltaMiB"] = heapMiB() - heapBefore;
         results.push_back(std::move(r));

@@ -55,25 +55,36 @@ std::vector<const core::LineRecord *> shownSelected(const EditSession &s, const 
 
 namespace legacy {
 
-std::u8string floatText(float value)
+void appendFloatText(std::u8string &out, float value)
 {
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%5.3f", static_cast<double>(value));
-    std::string s(buf);
+    const int n = std::snprintf(buf, sizeof buf, "%5.3f", static_cast<double>(value));
+    if (n <= 0)
+        return;
+    std::size_t len = static_cast<std::size_t>(n);
     std::size_t remove = 0;
-    for (std::size_t i = s.size() - 1; i > 0; --i) {
-        if (s[i] == '0')
+    for (std::size_t i = len - 1; i > 0; --i) {
+        if (buf[i] == '0')
             ++remove;
-        else if (s[i] == '.') {
+        else if (buf[i] == '.') {
             ++remove;
             break;
-        } else
+        } else {
             break;
+        }
     }
-    s.resize(s.size() - remove);
-    const auto first = s.find_first_not_of(' ');
-    s = first == std::string::npos ? std::string() : s.substr(first);
-    return std::u8string(s.begin(), s.end());
+    len -= remove;
+    std::size_t first = 0;
+    while (first < len && buf[first] == ' ')
+        ++first;
+    out.append(reinterpret_cast<const char8_t *>(buf + first), len - first);
+}
+
+std::u8string floatText(float value)
+{
+    std::u8string out;
+    appendFloatText(out, value);
+    return out;
 }
 
 std::u8string moveToPos(std::u8string_view text, std::int64_t lineStartMs, std::int64_t lineEndMs, int ms)
