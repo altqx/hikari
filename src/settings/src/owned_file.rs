@@ -1,0 +1,244 @@
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// 1-based line and column of a parse error; 0 when the failure has no position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseFailure {
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+}
+
+/// A corrupt or unreadable owned file kept aside on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileProblem {
+    pub file: PathBuf,
+    /// `<name>.broken` (or `.broken-2`, ...); `None` if the file could not be moved.
+    pub kept_as: Option<PathBuf>,
+    pub failure: ParseFailure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileState {
+    Missing,
+    Read,
+    Broken,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileLoad {
+    pub state: FileState,
+    pub problem: Option<FileProblem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conversion {
+    NotNeeded,
+    Converted,
+    Failed,
+}
+
+/// 1-based line and column at byte `offset`; the column counts UTF-8 characters.
+pub fn line_column_at(text: &str, offset: usize) -> (usize, usize) {
+    let clamped = offset.min(text.len());
+    let mut line = 1usize;
+    let mut start = 0usize;
+    for (idx, b) in text.as_bytes()[..clamped].iter().enumerate() {
+        if *b == b'\n' {
+            line += 1;
+            start = idx + 1;
+        }
+    }
+    let column = 1 + text.as_bytes()[start..clamped]
+        .iter()
+        .filter(|&&b| (b & 0xC0) != 0x80)
+        .count();
+    (line, column)
+}
+
+/// `None` when `1 <= version <= supported`, else the failure describing why the version is rejected.
+pub fn check_file_version(version: Option<i64>, supported: i64) -> Option<ParseFailure> {
+    let Some(version) = version else {
+        return Some(ParseFailure {
+            line: 0,
+            column: 0,
+            message: String::from("It has no version number."),
+        });
+    };
+    if version < 1 {
+        return Some(ParseFailure {
+            line: 0,
+            column: 0,
+            message: format!("Its version {version} is not a version number."),
+        });
+    }
+    if version > supported {
+        return Some(ParseFailure {
+            line: 0,
+            column: 0,
+            message: format!(
+                "It is version {version}, newer than this HikariSub reads ({supported})."
+            ),
+        });
+    }
+    None
+}
+
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name: OsString = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn broken_name(path: &Path) -> PathBuf {
+    let mut candidate = with_suffix(path, ".broken");
+    let mut n = 2u32;
+    while candidate.exists() {
+        candidate = with_suffix(path, &format!(".broken-{n}"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Reads a regular UTF-8 file, returning `None` when missing, unreadable, or not a regular file.
+pub fn read_owned_file(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Defender and the search indexer briefly hold new files without FILE_SHARE_DELETE.
+        let mut tries = 0u32;
+        loop {
+            match fs::rename(temporary, target) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    let held = err.kind() == io::ErrorKind::PermissionDenied
+                        || err.raw_os_error() == Some(32);
+                    let readonly = fs::metadata(target)
+                        .map(|m| m.permissions().readonly())
+                        .unwrap_or(false);
+                    if !held || tries >= 10 || readonly {
+                        return Err(err);
+                    }
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(temporary, target)
+    }
+}
+
+/// Writes `bytes` to `path` via `<path>.writing` and rename, keeping existing permissions
+/// (or copying those of `permissions_of` when creating a new file).
+pub fn write_file_atomically(
+    path: &Path,
+    bytes: &[u8],
+    permissions_of: Option<&Path>,
+) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let temporary = with_suffix(path, ".writing");
+    let preserved_permissions = fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .or_else(|| {
+            permissions_of
+                .and_then(|p| fs::metadata(p).ok())
+                .filter(|m| m.is_file())
+        })
+        .map(|m| m.permissions());
+
+    let write_res = (|| -> io::Result<()> {
+        fs::write(&temporary, bytes)?;
+        if let Some(perms) = preserved_permissions {
+            let _ = fs::set_permissions(&temporary, perms);
+        }
+        replace_file(&temporary, path)
+    })();
+
+    if write_res.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    write_res
+}
+
+/// Loads `path` through `parse`; if parsing or reading fails, moves the file aside to `<path>.broken`.
+pub fn load_owned_file(
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<(), ParseFailure>,
+) -> FileLoad {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return FileLoad {
+            state: FileState::Missing,
+            problem: None,
+        };
+    };
+    let failure = if !meta.is_file() {
+        Some(ParseFailure {
+            line: 0,
+            column: 0,
+            message: String::from("It is not a regular file."),
+        })
+    } else {
+        match fs::read_to_string(path) {
+            Ok(text) => parse(&text).err(),
+            Err(_) => Some(ParseFailure {
+                line: 0,
+                column: 0,
+                message: String::from("It could not be read."),
+            }),
+        }
+    };
+    let Some(failure) = failure else {
+        return FileLoad {
+            state: FileState::Read,
+            problem: None,
+        };
+    };
+    let kept = broken_name(path);
+    let kept_as = if fs::rename(path, &kept).is_ok() {
+        Some(kept)
+    } else {
+        None
+    };
+    FileLoad {
+        state: FileState::Broken,
+        problem: Some(FileProblem {
+            file: path.to_path_buf(),
+            kept_as,
+            failure,
+        }),
+    }
+}
+
+/// Runs `convert` once when `target` does not exist and `legacy` does; renames `legacy` to
+/// `<legacy>.old` on success.
+pub fn convert_once(target: &Path, legacy: &Path, convert: impl FnOnce() -> bool) -> Conversion {
+    if target.exists() || !legacy.exists() {
+        return Conversion::NotNeeded;
+    }
+    if !convert() {
+        return Conversion::Failed;
+    }
+    let old = with_suffix(legacy, ".old");
+    if old.exists() {
+        let _ = fs::remove_file(&old);
+    }
+    let _ = fs::rename(legacy, &old);
+    Conversion::Converted
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "customState": "keep-state",
+  "recent": {
+    "subtitles": ["/tmp/ep01.ass", "/tmp/ep02.ass"]
+  },
+  "workspace": {
+    "dialogGeometry": {
+      "styleEditor": [100, 120, 640, 480]
+    },
+    "pickerFolders": {
+      "openSubtitles": "/tmp/subs"
+    }
+  },
+  "automation": {
+    "dialogAnswers": [
+      {"key": "demo", "ok": true}
+    ]
+  }
+}

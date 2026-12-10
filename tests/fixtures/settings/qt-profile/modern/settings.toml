@@ -1,0 +1,40 @@
+version = 1
+
+[appearance]
+theme = "light"
+darkAccent = "purple"
+
+[appearance.highContrastBlack]
+border = "#FFFFFF"
+
+[audio]
+spectrumBackground = "#000000"
+
+[automation]
+trustedFolders = ["/trusted/scripts"]
+
+[automation.dialogPresets]
+"kara.templater" = [{ name = "Default", step = 2 }]
+
+[custom]
+note = "keep me"
+
+[editor]
+dictionaryLanguage = "en_GB"
+
+[[editor.tagButton]]
+tag = "\\blur1"
+type = 0
+name = "Blur 1"
+icon = "blur"
+
+[grid]
+hideTags = true
+tagsSwapCharacter = "*"
+
+[starPrompt]
+starred = true
+
+[video]
+fitPanelToVideo = true
+scrollAction = 5
