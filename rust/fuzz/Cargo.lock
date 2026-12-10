@@ -179,6 +179,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-audio-library"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-base64"
 version = "0.1.0"
 
@@ -187,6 +191,7 @@ name = "hikari-fuzz"
 version = "0.0.0"
 dependencies = [
  "hikari-ass",
+ "hikari-audio-library",
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-helper-messages",

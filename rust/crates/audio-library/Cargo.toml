@@ -1,0 +1,13 @@
+[package]
+name = "hikari-audio-library"
+description = "App-wide decoded audio registry with lease tracking, in-flight coalescing and bounded idle LRU"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
