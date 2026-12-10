@@ -1,0 +1,14 @@
+[package]
+name = "hikari-helper-endpoint"
+description = "The helper end of the HKRI protocol: Hello, then one request at a time, with cancel and the frame limit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-helper-framing.workspace = true
+
+[lints]
+workspace = true

@@ -14,6 +14,8 @@ doctest = false
 [dependencies]
 cxx.workspace = true
 hikari-bridge-guard.workspace = true
+hikari-media-helper.workspace = true
+hikari-media-protocol.workspace = true
 
 [build-dependencies]
 cxx-build.workspace = true
