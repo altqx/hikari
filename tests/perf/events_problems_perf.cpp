@@ -28,8 +28,10 @@ core::Document makeDocument(int lines)
     s.reserve(static_cast<std::size_t>(lines) * 80);
     char buf[256];
     for (int i = 0; i < lines; ++i) {
-        std::snprintf(buf, sizeof buf, "Dialogue: 0,0:00:%02d.00,0:00:%02d.50,Default,,0,0,0,,Line %d\n", i % 60,
-                      (i + 1) % 60, i);
+        const int ms = i * 1000;
+        std::snprintf(buf, sizeof buf, "Dialogue: 0,%d:%02d:%02d.00,%d:%02d:%02d.50,Default,,0,0,0,,Line %d\n",
+                      ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, (ms + 500) / 3600000, (ms + 500) / 60000 % 60,
+                      (ms + 500) / 1000 % 60, i);
         s += buf;
     }
     std::vector<std::byte> bytes(s.size());
@@ -81,10 +83,10 @@ int main(int argc, char **argv)
         BenchDocuments docs(makeDocument(5'000));
         auto *session = docs.session(docs.id());
         for (int i = 0; i < 450; ++i) {
+            const core::LineId lid{static_cast<std::uint64_t>(1 + (i % 100))};
             const std::string text = "Edit " + std::to_string(i);
-            session->editDraftText(core::LineId{static_cast<std::uint64_t>(1 + (i % 100))},
-                                   std::u8string(text.begin(), text.end()));
-            if (!session->commitDraftAs("Edit step " + std::to_string(i)))
+            if (!session->navigateTo(lid) || !session->editDraftText(lid, std::u8string(text.begin(), text.end())) ||
+                !session->commitDraftAs("Edit step " + std::to_string(i)))
                 std::abort();
         }
         application::Problems problems;

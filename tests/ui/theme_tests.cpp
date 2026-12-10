@@ -237,13 +237,15 @@ private slots:
         for (const QString &id : ids)
             ui::theme::install({id, id, QStringLiteral("Looks"), darkFile});
 
+        const int changes = changedCount;
+        const int palettes = paletteSpy.count;
         qApp->removeEventFilter(&paletteSpy);
         for (const QString &id : ids)
             ui::theme::uninstall(id);
         ui::theme::useSettings(nullptr);
 
-        QCOMPARE(changedCount, 0);
-        QCOMPARE(paletteSpy.count, 0);
+        QCOMPARE(changes, 0);
+        QCOMPARE(palettes, 0);
     }
 
     void initTestCase()

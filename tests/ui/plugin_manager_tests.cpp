@@ -308,8 +308,9 @@ private slots:
         QVERIFY(temp.isValid());
         const std::filesystem::path root = temp.path().toStdU16String();
         QVERIFY(QDir(temp.path()).mkpath(QStringLiteral("themes")));
-        const QByteArray body =
-            R"({"schema": 1, "type": "dark", "roles": {"background": "#181B20", "panel": "#1E2127", "text": "#E4E7EB", "accent": "#4ADE80"}})";
+        const std::string written =
+            hikari::themes::write(hikari::themes::complete(hikari::ui::theme::find(QStringLiteral("dark"))->file));
+        const QByteArray body(written.data(), qsizetype(written.size()));
         hikari::plugins::Manifest manifest;
         manifest.name = "Batch";
         for (const char *id : {"alpha", "beta", "gamma"}) {

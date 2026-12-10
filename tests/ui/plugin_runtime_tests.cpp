@@ -439,7 +439,7 @@ private slots:
 
     void rapidJobProgressUpdatesAreCoalesced()
     {
-        const QByteArray burst = "hikari.commands.register('burst', function() "
+        const QByteArray burst = "hikari.commands.register('spin', function() "
                                  "hikari.job.begin{title = 'Burst'} "
                                  "for i = 1, 150 do hikari.job.progress(i / 150, 'Step ' .. i) end "
                                  "end)";
@@ -449,7 +449,7 @@ private slots:
         runtime.sync();
         QSignalSpy changed(&runtime, &app::PluginRuntime::jobsChanged);
         QSignalSpy idle(&runtime, &app::PluginRuntime::idle);
-        QVERIFY(runtime.run(QStringLiteral("plugin.com.example.burst.burst")));
+        QVERIFY(runtime.run(QStringLiteral("plugin.com.example.burst.spin")));
         QTRY_VERIFY_WITH_TIMEOUT(idle.count() >= 1 && runtime.jobs().isEmpty(), 10'000);
         QVERIFY2(changed.count() >= 2, qPrintable(QStringLiteral("expected begin+end, got %1").arg(changed.count())));
         QVERIFY2(changed.count() < 50,
