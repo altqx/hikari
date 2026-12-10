@@ -1,6 +1,6 @@
 # Spike: GPUI build rules, licences and size
 
-Phase 0 spike for `#1880` (tracker `#1886`, owner decisions Q1139 and Q1143). Researched and measured on 2026-12-10 against branch `spike/build` (`70cb046c1`, workspace `spikes/build/`).
+Phase 0 spike for `#1880` (tracker `#1886`, owner decisions Q1139 and Q1143). Researched and measured on 2026-12-10 and 2026-12-11 against branch `spike/build` (`fe707b9a9`, workspace `spikes/build/`).
 
 ## Verdict per platform
 
@@ -9,17 +9,18 @@ Phase 0 spike for `#1880` (tracker `#1886`, owner decisions Q1139 and Q1143). Re
 | Linux floor (AlmaLinux 9.8, glibc 2.34) | **go** | Offline (`--network=none`) `cargo build --release --frozen` succeeds in 6 m 17 s (`CARGO_BUILD_JOBS=2`, 6 GiB container cap). Binary is 37.07 MiB unstripped / 27.17 MiB stripped; `readelf -V` maxes out at `GLIBC_2.34`, `GCC_4.2.0`, zero `GLIBCXX_*`. |
 | Linux host (Arch/Omarchy, sapphire) | **go** | Offline `--frozen` build succeeds in ~6 m (`out/cargo/ph` = 1.6 GiB). Under `vx11` (hardware Vulkan, GTX 1070 Ti), 20 fresh startups hit p50 170.42 ms / p95 180.59 ms (Xvfb-bound) and first-frame Pss 124.99 MiB vs today's `hikarisub` 786.24 ms and 219.38 MiB. |
 | `cargo-deny` (licences, bans, sources, advisories) | **go with reviewed skip list** | All licences are GPL-3.0-or-later compatible (`+Unicode-3.0`, `+CC0-1.0` for GPUI alone; `+0BSD`, `+BSL-1.0` with `gpui-kit`). `advisories ok` on both graphs. Duplicate skip list: 18 crates (19 entries) for `gpui =0.3.0` alone; +16 crates (+16 entries, 34 crates / 35 entries total) with `gpui-kit @ 38686fcff`. |
-| Windows x64 (latest MSVC) | **pending** | Queued for the shared Winix VM window (`spikes/build/winix-build.ps1` pushed on `spike/build` at `70cb046c1`). This report is a draft until the offline `--frozen` MSVC build, `fxc.exe` check and `.exe` size are filled in. |
+| Windows x64 (latest MSVC) | **go** | Offline `--frozen --offline` release build succeeds on Winix `windows-dev` (Visual Studio `18.10.3`, MSVC `14.51.36231`, SDK `10.0.26100.0`, `fxc.exe` on PATH) in 4 m 15 s (`CARGO_BUILD_JOBS=3`). Binary is **11.67 MiB** (`.pdb` 5.83 MiB), `out/cargo/ph-win` = 1.06 GiB, 33 OS/CRT DLLs (0 Qt, 0 `MSVCP140.dll`). Launches cleanly on WARP (**software/WARP**): `first_frame_ms` p50 108.10 ms, 2 s idle median `WorkingSet64` 36.60 MiB / `PrivateMemorySize64` 18.37 MiB. |
 
 ## Setup and pins
 
 - **Toolchain:** Rust `1.100.1` (`rust-toolchain.toml`, `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0c 2026-11-05)`), `cargo-deny 0.22.2`.
-- **Spike workspaces (unmerged, on `origin/spike/build` `70cb046c1`):**
+- **Spike workspaces (unmerged, on `origin/spike/build` `fe707b9a9`):**
   - `spikes/build/`: `gpui = "=0.3.0"`, `gpui_platform = "=0.3.0"` from crates.io (`features = ["wayland", "x11"]` on Linux, default D3D11 on Windows). `#![forbid(unsafe_code)]`, zero extra dependencies. Opens an 800×600 window, logs `window.gpu_specs()`, writes `HIKARISUB_PERF_TRACE` (`process_start`, `first_frame`, `memory.first_frame`, `idle`, `memory.idle`) and supports `--quit-after-first-frame` and `--idle-ms N`.
   - `spikes/build/with-kit/`: adds `gpui-kit` from `https://github.com/longbridge/gpui-component` pinned to approved commit `38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f` (lockfile + `cargo-deny` audit only).
 - **Machines and adapters:**
   - **sapphire:** AMD Ryzen 5 5600 (6C/12T), 31.25 GiB RAM, Omarchy (kernel `7.3.6-11-omarchy` x86_64), NVIDIA GeForce GTX 1070 Ti (`NVIDIA` Vulkan driver `580.196.11`, `is_software_emulated = false`).
   - **AlmaLinux 9 floor container:** pinned `almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16` (`AlmaLinux 9.8 (Olive Jaguar)`, glibc `2.34`, `gcc-toolset-14` `14.2.1 20250110`), run under `podman --memory=6g --network=none`.
+  - **Windows VM (Winix `windows-dev`):** Windows 11 Build `26200` (`x86_64-pc-windows-msvc`), 6 vCPUs, 12 GiB RAM, Visual Studio `18.10.3` (MSVC `14.51.36231`), Windows SDK `10.0.26100.0`, Rust `1.100.1`. Adapter: `Microsoft Basic Render Driver` (`Unknown Vendor (ID: 0x1414)`, driver `10.0.26100.9818`, **software/WARP**; note GPUI D3D11 reports `is_software_emulated = false` even for Microsoft WARP).
 
 ## Offline `--frozen` builds
 
@@ -45,7 +46,15 @@ Phase 0 spike for `#1880` (tracker `#1886`, owner decisions Q1139 and Q1143). Re
 
 ### Windows x64 (MSVC)
 
-*Pending shared Winix VM window.* `spikes/build/winix-build.ps1` on `origin/spike/build` (`70cb046c1`) runs `where.exe fxc.exe`, `cargo fetch --locked`, `cargo build --release --frozen` (`CARGO_BUILD_JOBS=3`, `RUSTC_WRAPPER=''`), reports `.exe` bytes and `out/cargo/ph-win` size, and runs `--quit-after-first-frame` and `--idle-ms 2000`.
+Run in Winix VM window 6 via `spikes/build/winix-build.ps1` (`job-bffe52eab2b5423d997d3348a8a95571`, exit 0, 337 s total; guest workspace cleaned in `job-589ade4e0dc74a11a500263e403b5c9a`):
+
+- **Toolchain & shader compiler:** `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cl.exe` (`MSVC 14.51.36231`), `fxc.exe` found via Visual Studio env at `Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe`.
+- **Two-phase offline build:** `cargo fetch --locked` took **67.7 s**; `cargo build --release --frozen --offline` (`CARGO_BUILD_JOBS=3`, `RUSTC_WRAPPER=`) succeeded in **4 m 15 s (255.3 s)**.
+- **Binary & target size:** **12,237,312 B (11.67 MiB)** `.exe` (`hikari-gpui-build-spike.exe`) + **6,115,328 B (5.83 MiB)** separate `.pdb`. Target dir `out/cargo/ph-win` = **1.06 GiB** (`1,135,401,215` B).
+- **DLL closure (`dumpbin /dependents`, 33 DLLs):** standard Windows OS + UCRT/VCRT DLLs only (`d3d11.dll`, `dxgi.dll`, `dcomp.dll`, `dwrite.dll`, `dwmapi.dll`, `uiautomationcore.dll`, `icuuc.dll` inbox system ICU, `VCRUNTIME140.dll`, `api-ms-win-crt-*`, `kernel32`/`user32`/`gdi32`/`ole32`/`combase`/`imm32`/`shell32`/`winmm`/etc.). Zero Qt DLLs, zero `MSVCP140.dll`, zero bundled third-party DLLs.
+- **Startup & idle (**software/WARP** — `Microsoft Basic Render Driver`, PCI `0x1414`):**
+  - 10 fresh `--quit-after-first-frame` runs (0/10 failures): `process_start → first_frame` (`first_frame_ms`) p50 **108.10 ms** (p95 / max **151.86 ms**); full `spawn → exit` wall time p50 **165.65 ms**, max **411.05 ms** (sample 1 cold; samples 2–10 range 144.76–210.28 ms).
+  - 5 fresh `--idle-ms 2000` runs (0/5 failures, sampled externally at 1.5 s via `Get-Process`): median `WorkingSet64` **36.60 MiB** (max 46.31 MiB), median `PeakWorkingSet64` **38.43 MiB** (max 48.04 MiB), median `PrivateMemorySize64` **18.37 MiB** (max 19.32 MiB).
 
 ## `cargo-deny` audit: licences, duplicates, sources and advisories
 
@@ -138,7 +147,9 @@ Measured on **sapphire** (uncalibrated, warm page cache). The GPUI spike ran und
 | First-frame `Pss` p50 / p95 *(apples-to-apples)* | 219.38 / 219.59 MiB | 124.99 / 125.24 MiB | — |
 | First-frame `RssAnon` p50 / p95 | — | 38.12 / 38.17 MiB | — |
 | Idle 2 s RSS / `Pss` / `RssAnon` p50 (5 fresh) | — | 165.96 / 125.56 / 38.60 MiB | — |
-| Windows `.exe` size (MSVC) | — | *pending VM window* | — |
+| Windows `.exe` size (MSVC, release) | — | 11.67 MiB (`12,237,312` B) + 5.83 MiB `.pdb` (33 OS/CRT DLLs, 0 Qt, 0 `MSVCP140.dll`) | — |
+| Windows startup `process_start → first_frame` p50 / p95 *(software/WARP, 10 fresh)* | — | 108.10 / 151.86 ms *(wall p50 165.65 ms)* | — |
+| Windows idle 2 s `WorkingSet` / `PeakWS` / `Private` median *(software/WARP, 5 fresh)* | — | 36.60 / 38.43 / 18.37 MiB | — |
 
 ## What Phase 1 should build
 
@@ -147,3 +158,4 @@ Measured on **sapphire** (uncalibrated, warm page cache). The GPUI spike ran und
 3. **Keep strict two-phase offline CI:** run `cargo fetch --locked` once with network, then build with `CARGO_NET_OFFLINE=true cargo build --release --frozen` (and `--network=none` in the floor container). Keep `RUSTC_WRAPPER=` in local build units and mount only `registry/` + `git/` into containers so the host's `config.toml` cannot inject `kache`.
 4. **Watch `.gitignore` for `build/`:** root `.gitignore` line 247 ignores any folder named `build/`, which silently ignores `spikes/build/` (and would hide any `src/**/build/` directory) unless anchored to `/build/`. Anchor it at cutover.
 5. **Carry over the heap-peak gate to Rust:** replace CMake/C++ binaries in `.github/workflows/perf-heap.yml` and `tools/perf/heap-pass.sh` with Cargo bench/perf binaries using a Rust `#[global_allocator]` peak counter (or DHAT) while keeping `tools/perf/heap-compare.py` (+10 % and 64 KiB gate) and `rust/bench` (Callgrind +3 % gate).
+6. **Windows build & software-adapter detection:** load the Visual Studio x64 environment (`fxc.exe` comes from Windows SDK `10.0.26100.0` via `vcvars64.bat`) and prepend `%USERPROFILE%\.cargo\bin` on Winix jobs. In perf/startup harnesses, treat `Microsoft Basic Render Driver` (PCI vendor `0x1414`) as software/WARP even though GPUI `=0.3.0`'s D3D11 backend currently reports `is_software_emulated = false` for it.
