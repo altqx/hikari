@@ -180,6 +180,20 @@ impl LineFields for Line {
     }
 }
 
+impl LineFields for Box<Line> {
+    fn view(&self) -> LineView<'_> {
+        Line::view(self)
+    }
+
+    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
+        Line::outer_groups(self)
+    }
+
+    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        Line::extra(self)
+    }
+}
+
 /// The fields a user edits and the editor's markers are equal: what makes an undo step count a Line as changed.
 pub fn same_line<L: LineFields>(a: &L, b: &L) -> bool {
     let (x, y) = (a.view(), b.view());

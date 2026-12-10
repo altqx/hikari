@@ -4,34 +4,37 @@ use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
     ae_motion_data, aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass,
-    tagged_lines,
+    mixed_ass_with_fonts, tagged_lines,
 };
 use hikari_helper_framing::{Decoder, LineFramer};
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
 use hikari_motion_data::Track;
-use hikari_subtitle::DocumentParts;
 
-fn loaded_mixed(lines: usize) -> DocumentParts {
-    load_ass(&mixed_ass(lines)).document
+fn loaded_mixed(lines: usize) -> Loaded {
+    load_ass(&mixed_ass(lines))
 }
 
 #[library_benchmark]
 #[bench::mixed_50k_lines(args = (50_000), setup = mixed_ass)]
+#[bench::mixed_50k_fonts(args = (50_000, 5 * 1024 * 1024), setup = mixed_ass_with_fonts)]
 fn ass_load(bytes: Vec<u8>) -> Loaded {
     black_box(load_ass(black_box(&bytes)))
 }
 
 #[library_benchmark]
 #[bench::mixed_50k_lines(args = (50_000), setup = loaded_mixed)]
-fn ass_encode(document: DocumentParts) -> Vec<u8> {
-    black_box(encode_ass(black_box(&document), SaveOptions::default()))
+fn ass_encode(loaded: Loaded) -> Vec<u8> {
+    black_box(encode_ass(
+        black_box(&loaded.document),
+        SaveOptions::default(),
+    ))
 }
 
 #[library_benchmark]
 #[bench::mixed_50k_lines_renderer(args = (50_000), setup = loaded_mixed)]
-fn ass_encode_renderer(document: DocumentParts) -> Vec<u8> {
+fn ass_encode_renderer(loaded: Loaded) -> Vec<u8> {
     black_box(encode_ass(
-        black_box(&document),
+        black_box(&loaded.document),
         SaveOptions {
             renderer: true,
             hide_original_on_video: false,
