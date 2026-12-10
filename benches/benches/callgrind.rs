@@ -187,6 +187,34 @@ fn i18n_pl() -> I18n {
     i18n
 }
 
+fn i18n_pl_args() -> (I18n, FluentArgs<'static>, String) {
+    let i18n = i18n_pl();
+    let mut args = FluentArgs::with_capacity(2);
+    args.set("arg1", "Default");
+    let scratch = String::with_capacity(64);
+    (i18n, args, scratch)
+}
+
+fn i18n_pl_plural() -> (I18n, FluentArgs<'static>, String) {
+    let i18n = i18n_pl();
+    let mut args = FluentArgs::with_capacity(2);
+    args.set("count", 1);
+    let mut scratch = String::with_capacity(64);
+    i18n.format_into("spelling-remove-word-s", &args, &mut scratch);
+    (i18n, args, scratch)
+}
+
+fn i18n_pl_gettext() -> (I18n, Vec<String>) {
+    let i18n = i18n_pl();
+    let keys = vec![
+        "Search bar".to_string(),
+        "&File".to_string(),
+        "Language (program restart required)".to_string(),
+        "untranslated automation string".to_string(),
+    ];
+    (i18n, keys)
+}
+
 fn i18n_en() -> I18n {
     I18n::bundled()
 }
@@ -208,48 +236,45 @@ fn i18n_lookup_simple(i18n: I18n) -> (usize, I18n) {
 }
 
 #[library_benchmark]
-#[bench::pl_string_arg_10k(setup = i18n_pl)]
-fn i18n_format_args(i18n: I18n) -> (usize, I18n) {
-    let mut args = FluentArgs::with_capacity(2);
-    let mut scratch = String::with_capacity(64);
+#[bench::pl_string_arg_10k(setup = i18n_pl_args)]
+fn i18n_format_args(
+    state: (I18n, FluentArgs<'static>, String),
+) -> (usize, I18n, FluentArgs<'static>, String) {
+    let (i18n, mut args, mut scratch) = state;
     let mut total = 0usize;
     for i in 0..10_000 {
         args.set("arg1", if i & 1 == 0 { "Default" } else { "Signs" });
         i18n.format_into(black_box("styles-copy-of"), &args, &mut scratch);
         total += scratch.len();
     }
-    (black_box(total), i18n)
+    (black_box(total), i18n, args, scratch)
 }
 
 #[library_benchmark]
-#[bench::pl_plural_10k(setup = i18n_pl)]
-fn i18n_format_plural(i18n: I18n) -> (usize, I18n) {
+#[bench::pl_plural_10k(setup = i18n_pl_plural)]
+fn i18n_format_plural(
+    state: (I18n, FluentArgs<'static>, String),
+) -> (usize, I18n, FluentArgs<'static>, String) {
     const COUNTS: [i64; 6] = [0, 1, 2, 5, 12, 22];
-    let mut args = FluentArgs::with_capacity(2);
-    let mut scratch = String::with_capacity(64);
+    let (i18n, mut args, mut scratch) = state;
     let mut total = 0usize;
     for i in 0..10_000 {
         args.set("count", COUNTS[i % COUNTS.len()]);
         i18n.format_into(black_box("spelling-remove-word-s"), &args, &mut scratch);
         total += scratch.len();
     }
-    (black_box(total), i18n)
+    (black_box(total), i18n, args, scratch)
 }
 
 #[library_benchmark]
-#[bench::pl_gettext_10k(setup = i18n_pl)]
-fn i18n_gettext_lookup(i18n: I18n) -> (usize, I18n) {
-    const KEYS: [&str; 4] = [
-        "Search bar",
-        "&File",
-        "Language (program restart required)",
-        "untranslated automation string",
-    ];
+#[bench::pl_gettext_10k(setup = i18n_pl_gettext)]
+fn i18n_gettext_lookup(state: (I18n, Vec<String>)) -> (usize, I18n, Vec<String>) {
+    let (i18n, keys) = state;
     let mut total = 0usize;
     for i in 0..10_000 {
-        total += i18n.gettext(black_box(KEYS[i & 3])).len();
+        total += i18n.gettext(black_box(keys[i & 3].as_str())).len();
     }
-    (black_box(total), i18n)
+    (black_box(total), i18n, keys)
 }
 
 #[library_benchmark]
