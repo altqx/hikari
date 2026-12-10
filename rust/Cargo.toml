@@ -14,12 +14,15 @@ publish = false
 cxx = "=1.0.205"
 cxx-build = "=1.0.205"
 memchr = "=2.8.4"
+resvg = { version = "=0.51.0", default-features = false }
 hikari-bridge-guard = { path = "crates/bridge-guard" }
 hikari-document-bridge = { path = "bridges/document" }
 hikari-ffms2-bridge = { path = "bridges/ffms2" }
 hikari-foundation-bridge = { path = "bridges/foundation" }
 hikari-helper-framing = { path = "crates/helper-framing" }
 hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
+hikari-icon-cache = { path = "crates/icon-cache" }
+hikari-icon-cache-bridge = { path = "bridges/icon-cache" }
 hikari-keyframes = { path = "crates/keyframes" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
 hikari-subtitle = { path = "crates/subtitle" }
