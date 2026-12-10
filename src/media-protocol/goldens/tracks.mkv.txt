@@ -1,6 +1,6 @@
 # Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
 # FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture tracks.mkv <789633 fnv1a:645483a575ae6bb5>
+fixture tracks.mkv <788784 fnv1a:27d2a2d4154cc13f>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[2]
     track=1 hasName=1 name="Main" hasLanguage=1 language="eng" codec="pcm_s16le"

@@ -81,7 +81,18 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --frozen -- -D warnings
 
+      - name: FFmpeg for bit-exact media fixtures
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
       - name: nextest
+        env:
+          HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
         run: '"$NEXTEST" nextest run --workspace --frozen --no-fail-fast'
 
       - name: Licences, bans and sources
