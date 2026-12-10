@@ -472,3 +472,27 @@ TEST(OriginalColumns, UndoWithoutShowtlFollowsTheOption)
     ASSERT_TRUE(session.redo());
     EXPECT_FALSE(columns.observe(session.document(), false));
 }
+
+TEST(OriginalColumns, ASettingChangeAppliesInTranslatorModeAndShowtlStillWins)
+{
+    const auto doc = [](const char *extra) {
+        return load(std::string("[Script Info]\n") + extra + "[Events]\n");
+    };
+    const auto on = doc("TLMode: Yes\n");
+    OriginalColumns plain;
+    EXPECT_FALSE(plain.observe(on, false));
+    plain.settingChanged(on, true);
+    EXPECT_TRUE(plain.observe(on, true));
+    plain.settingChanged(on, false);
+    EXPECT_FALSE(plain.observe(on, false));
+    const auto showtl = doc("TLMode: Yes\nTLMode Showtl: Yes\n");
+    OriginalColumns forced;
+    EXPECT_TRUE(forced.observe(showtl, true));
+    forced.settingChanged(showtl, false);
+    EXPECT_TRUE(forced.shown());
+    const auto off = doc("");
+    OriginalColumns outside;
+    EXPECT_FALSE(outside.observe(off, false));
+    outside.settingChanged(off, true);
+    EXPECT_FALSE(outside.shown());
+}
