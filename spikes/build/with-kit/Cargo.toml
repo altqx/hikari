@@ -1,0 +1,20 @@
+[workspace]
+members = ["."]
+resolver = "2"
+
+[package]
+name = "hikari-gpui-kit-audit"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+gpui-kit = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+gpui_platform = "=0.3.0"

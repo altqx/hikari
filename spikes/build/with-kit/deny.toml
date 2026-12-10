@@ -1,0 +1,82 @@
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-pc-windows-msvc",
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "0BSD",
+    "BSL-1.0",
+]
+confidence-threshold = 0.93
+include-dev = true
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+multiple-versions-include-dev = true
+wildcards = "deny"
+allow-wildcard-paths = true
+skip = [
+    # GPUI 0.3.0 duplicate versions
+    { crate = "ashpd@0.13.13", reason = "gpui_platform_linux 0.3.0 / gpui-base 0.13; oo7 0.7 is on ashpd 0.14" },
+    { crate = "font-types@0.11.3", reason = "read-fonts 0.37 (cosmic-text 0.19); read-fonts 0.41 is on 0.12" },
+    { crate = "fontdb@0.23.0", reason = "cosmic-text 0.19; usvg 0.49 is on fontdb 0.24" },
+    { crate = "getrandom@0.3.4", reason = "rand_core 0.9.5; ashpd/oo7/tempfile/uuid are on getrandom 0.4" },
+    { crate = "harfrust@0.5.2", reason = "cosmic-text 0.19; usvg 0.49 is on harfrust 0.12" },
+    { crate = "hashbrown@0.14.5", reason = "zed-xim 0.3.0; indexmap/wgpu are on hashbrown 0.17" },
+    { crate = "hashbrown@0.16.1", reason = "accesskit_consumer/accesskit_windows/gpu-allocator; indexmap/wgpu are on 0.17" },
+    { crate = "miniz_oxide@0.8.9", reason = "exr 1.74 and png 0.18; backtrace/flate2 are on miniz_oxide 0.9" },
+    { crate = "read-fonts@0.37.0", reason = "harfrust 0.5 and skrifa 0.40 (cosmic-text 0.19); usvg 0.49 is on 0.41" },
+    { crate = "rustc-hash@1.1.0", reason = "naga/wgpu-core 31.0.1; gpui_util/cosmic-text/taffy are on 2.1" },
+    { crate = "skrifa@0.40.0", reason = "cosmic-text 0.19; swash/usvg are on skrifa 0.44" },
+    { crate = "spin@0.9.9", reason = "flume 0.12; gpui 0.3.0 is on spin 0.10" },
+    { crate = "syn@2.0.119", reason = "gpui-macros/derive_more-impl/enumflags2_derive/enumn; serde_derive/thiserror-impl/zbus_macros are on syn 3" },
+    { crate = "thiserror@1.0.69", reason = "filedescriptor 0.8.3; gpui/wgpu are on thiserror 2.0" },
+    { crate = "thiserror-impl@1.0.69", reason = "thiserror 1.0.69 (filedescriptor 0.8.3)" },
+    { crate = "windows-link@0.2.1", reason = "windows-sys 0.61/windows-core 0.62/jiff/backtrace; windows-sys 0.101 is on 0.101" },
+    { crate = "windows-sys@0.61.2", reason = "async-io/rustix/socket2/tempfile/zbus; polling/async-signal/dirs-sys are on 0.101" },
+    { crate = "zbus@5.19.0", reason = "accesskit_unix/atspi/ashpd 0.13; ashpd 0.14/oo7/notify-rust are on zbus 6.6" },
+    { crate = "zbus_macros@5.19.0", reason = "zbus 5.19.0" },
+    # Added by gpui-kit @ 38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f
+    { crate = "bitflags@1.3.2", reason = "fluent-uri/globwalk/lsp-types (gpui-component); GPUI is on bitflags 2.13" },
+    { crate = "itertools@0.11.0", reason = "rust-i18n-support 4.2.4 (gpui-component); GPUI is on itertools 0.14" },
+    { crate = "jiff@0.2.46", reason = "gpui 0.3.0; gpui-base/gpui-component are on jiff 1.1" },
+    { crate = "jiff-core@0.1.8", reason = "jiff 0.2.46 (gpui 0.3.0)" },
+    { crate = "jiff-tzdb@0.1.10", reason = "jiff-tzdb-platform 0.1.3 (jiff 0.2.46)" },
+    { crate = "jiff-tzdb-platform@0.1.3", reason = "jiff 0.2.46 (gpui 0.3.0)" },
+    { crate = "phf@0.11.3", reason = "markup5ever 0.12.1 (gpui-component); accesskit_atspi_common is on phf 0.13" },
+    { crate = "phf_generator@0.11.3", reason = "phf_codegen/string_cache_codegen (markup5ever 0.12.1)" },
+    { crate = "phf_shared@0.11.3", reason = "phf 0.11.3 (markup5ever 0.12.1)" },
+    { crate = "rand@0.8.8", reason = "phf_generator 0.11.3 (markup5ever 0.12.1); GPUI is on rand 0.9" },
+    { crate = "rand_core@0.6.4", reason = "rand 0.8.8 (phf_generator 0.11.3)" },
+    { crate = "serde_spanned@0.6.9", reason = "toml 0.8 / toml_edit 0.22 (rust-i18n-support 4.2.4); toml 1.2 is on 1.1" },
+    { crate = "toml@0.8.23", reason = "rust-i18n-support 4.2.4 (gpui-component); embed-resource is on toml 1.2" },
+    { crate = "toml_datetime@0.6.11", reason = "toml 0.8 / toml_edit 0.22 (rust-i18n-support 4.2.4)" },
+    { crate = "toml_edit@0.22.27", reason = "toml 0.8.23 (rust-i18n-support 4.2.4); proc-macro-crate is on 0.25" },
+    { crate = "winnow@0.7.15", reason = "toml_edit 0.22.27 (rust-i18n-support 4.2.4); zbus/toml 1.2 are on winnow 1.0" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/longbridge/gpui-component"]
+
+[advisories]
+yanked = "deny"
