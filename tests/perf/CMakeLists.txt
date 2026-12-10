@@ -120,3 +120,10 @@ add_test(NAME perf.video_kernels
     COMMAND hikari_video_kernels_perf "${CMAKE_BINARY_DIR}/perf-report-video-kernels.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.video_kernels PROPERTIES LABELS perf TIMEOUT 1200 RUN_SERIAL TRUE)
+
+add_executable(hikari_tools_perf tools_perf.cpp)
+target_link_libraries(hikari_tools_perf PRIVATE hikari_perf_harness hikari_backends hikari_application hikari_core)
+add_test(NAME perf.tools
+    COMMAND hikari_tools_perf "${CMAKE_BINARY_DIR}/perf-report-tools.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.tools PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
