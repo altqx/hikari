@@ -4,8 +4,8 @@
 
 **Decision:** **GO on path (b)** (GPU YUV video primitive in GPUI). **NO-GO on path (a)** (CPU YUV→BGRA into `gpui::RenderImage`), which misses frame budget structurally at 1080p60 and 4K30 due to per-frame texture allocation and UI-thread copies inside `WgpuAtlas`.
 
-- **Spike code branch (not for merge):** `spike/video` (`spikes/video/`, commit `8cd5dd4dc`)
-- **GPUI patch diff:** [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (7 files, `+819/-13` against `gpui 0.3.0` + `gpui_renderer_wgpu 0.3.0`; ~790 lines excluding the spike's `headless` verification helper; 0 new crates)
+- **Spike code branches (not for merge):** `spike/video` (`8cd5dd4dc`) and `spike/subtitles-over-video` (`6dbf6b68d`)
+- **GPUI patch diff:** [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (10 files, `+1380/-20` against `gpui 0.3.0` + `gpui_renderer_wgpu 0.3.0` + `gpui_renderer_d3d11 0.3.0`; includes `Rgba8Premul` + `dirty_rect` used by #1875; 0 new crates)
 
 ## Platform verdict
 
@@ -105,18 +105,18 @@ DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh
 
 ### Windows D3D11 VM window
 
-*Pending next Winix VM window after coding the D3D11 renderer patch sized below.*
+*D3D11 renderer implementation is coded in `gpui-0.3.0-yuv.patch` (3 files, +503 lines); runtime build and verification pending next Winix VM window.*
 
-## D3D11 renderer sizing
+## D3D11 renderer implementation
 
-Implementing `PrimitiveBatch::VideoFrames` in `gpui_renderer_d3d11-0.3.0` is ~300 lines across 3 files and uses the exact same `gpui` types (`PaintVideoFrame`, `VideoFrameData`, `VideoPixelFormat`, `VideoColorMatrix`, `VideoColorRange`):
+`PrimitiveBatch::VideoFrames` is implemented in `gpui_renderer_d3d11-0.3.0` (included in [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch)) using the exact same `gpui` types (`PaintVideoFrame`, `VideoFrameData`, `VideoPixelFormat`, `VideoColorMatrix`, `VideoColorRange`):
 
-1. **`gpui_renderer_d3d11/build.rs` (+1 line):** add `"video_frame"` to `SHADER_MODULES` so `fxc.exe` compiles `video_frame_vertex` (`vs_4_1`) and `video_frame_fragment` (`ps_4_1`) into `.cso` objects automatically on Windows.
-2. **`gpui_renderer_d3d11/src/shaders.hlsl` (~95 lines):** `cbuffer VideoFrameParams` (same 80-byte layout as WGSL), `Texture2D t_video_y / t_video_u / t_video_v`, `video_frame_vertex` (4-vertex triangle strip clipped to `content_mask`), and `video_frame_fragment` (exact same range + matrix math).
-3. **`gpui_renderer_d3d11/src/directx_renderer.rs` (~200 lines):**
-   - `DirectXRenderPipelines::video_frame_vs / ps` + `ID3D11Buffer` constant buffer.
-   - `FxHashMap<VideoSurfaceId, VideoSurfaceEntry>` holding persistent `ID3D11Texture2D` + `ID3D11ShaderResourceView` in `DXGI_FORMAT_R8_UNORM`, `DXGI_FORMAT_R8G8_UNORM`, `DXGI_FORMAT_R16_UNORM`, and `DXGI_FORMAT_R16G16_UNORM` (all guaranteed filterable on D3D11 feature level 10.0+, so no 16-bit software unpack fallback is needed).
-   - In-place upload via `ID3D11DeviceContext::UpdateSubresource(tex, 0, None, ptr, plane.stride, 0)` skipped when `frame.generation` is unchanged; evicted after 2 unused frames.
+1. **`gpui_renderer_d3d11/build.rs` (+2/-1 lines):** adds `"video_frame"` to `SHADER_MODULES` so `fxc.exe` compiles `video_frame_vertex` (`vs_4_1`) and `video_frame_fragment` (`ps_4_1`) into `.cso` objects automatically on Windows.
+2. **`gpui_renderer_d3d11/src/shaders.hlsl` (+67 lines):** `cbuffer VideoFrameParams : register(b2)` (same 80-byte layout as WGSL), `Texture2D t_video_y / t_video_u / t_video_v` (`t0`/`t1`/`t2`), `video_frame_vertex` (4-vertex triangle strip clipped to `content_mask`), and `video_frame_fragment` (exact same range + matrix math + `Rgba8Premul` pass-through).
+3. **`gpui_renderer_d3d11/src/directx_renderer.rs` (+430/-7 lines):**
+   - `VideoFramePipeline` with premultiplied blend state (`ONE / INV_SRC_ALPHA`) + depth compare `GREATER` (no depth write).
+   - `FxHashMap<VideoSurfaceId, VideoSurfaceEntry>` holding persistent `ID3D11Texture2D` + `ID3D11ShaderResourceView` in `DXGI_FORMAT_R8_UNORM`, `DXGI_FORMAT_R8G8_UNORM`, `DXGI_FORMAT_R8G8B8A8_UNORM`, `DXGI_FORMAT_R16_UNORM`, and `DXGI_FORMAT_R16G16_UNORM` (all guaranteed filterable on D3D11 feature level 10.0+, so no 16-bit software unpack fallback is needed).
+   - In-place upload (and `dirty_rect` sub-rect upload) via `ID3D11DeviceContext::UpdateSubresource` with `RowPitch = plane.stride`, skipped when `frame.generation` is unchanged; evicted after 2 unused frames and cleared in `handle_device_lost_impl`.
    - `PrimitiveBatch::VideoFrames(range)` draws in scene z-order with `D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP`, `Draw(4, 0)`.
 
 ## Crates and licences
