@@ -12,54 +12,75 @@ const DECODE: [i8; 256] = {
     table
 };
 
-/// Encodes `bytes` with the standard RFC 4648 alphabet and `=` padding.
-pub fn encode(bytes: &[u8]) -> String {
-    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
-    let (chunks, remainder) = bytes.as_chunks::<3>();
-    for &[a, b, c] in chunks {
+/// Encoded byte length for `input_len` input bytes.
+pub const fn encoded_len(input_len: usize) -> usize {
+    input_len.div_ceil(3) * 4
+}
+
+/// Upper bound on decoded bytes for `input_len` base64 bytes.
+pub const fn max_decoded_len(input_len: usize) -> usize {
+    (input_len / 4) * 3
+}
+
+/// Encodes `bytes` into `out` (which must hold at least `encoded_len(bytes.len())` bytes).
+pub fn encode_into(bytes: &[u8], out: &mut [u8]) -> usize {
+    let needed = encoded_len(bytes.len());
+    assert!(out.len() >= needed);
+    let (in_chunks, remainder) = bytes.as_chunks::<3>();
+    let (out_chunks, _) = out[..needed].as_chunks_mut::<4>();
+    for (&[a, b, c], dst) in in_chunks.iter().zip(out_chunks.iter_mut()) {
         let v = ((a as u32) << 16) | ((b as u32) << 8) | (c as u32);
-        out.extend_from_slice(&[
-            ALPHABET[((v >> 18) & 63) as usize],
-            ALPHABET[((v >> 12) & 63) as usize],
-            ALPHABET[((v >> 6) & 63) as usize],
-            ALPHABET[(v & 63) as usize],
-        ]);
+        dst[0] = ALPHABET[((v >> 18) & 63) as usize];
+        dst[1] = ALPHABET[((v >> 12) & 63) as usize];
+        dst[2] = ALPHABET[((v >> 6) & 63) as usize];
+        dst[3] = ALPHABET[(v & 63) as usize];
     }
+    let tail_index = in_chunks.len();
     match remainder {
         [a] => {
             let v = (*a as u32) << 16;
-            out.extend_from_slice(&[
-                ALPHABET[((v >> 18) & 63) as usize],
-                ALPHABET[((v >> 12) & 63) as usize],
-                b'=',
-                b'=',
-            ]);
+            let dst = &mut out_chunks[tail_index];
+            dst[0] = ALPHABET[((v >> 18) & 63) as usize];
+            dst[1] = ALPHABET[((v >> 12) & 63) as usize];
+            dst[2] = b'=';
+            dst[3] = b'=';
         }
         [a, b] => {
             let v = ((*a as u32) << 16) | ((*b as u32) << 8);
-            out.extend_from_slice(&[
-                ALPHABET[((v >> 18) & 63) as usize],
-                ALPHABET[((v >> 12) & 63) as usize],
-                ALPHABET[((v >> 6) & 63) as usize],
-                b'=',
-            ]);
+            let dst = &mut out_chunks[tail_index];
+            dst[0] = ALPHABET[((v >> 18) & 63) as usize];
+            dst[1] = ALPHABET[((v >> 12) & 63) as usize];
+            dst[2] = ALPHABET[((v >> 6) & 63) as usize];
+            dst[3] = b'=';
         }
         _ => {}
     }
+    needed
+}
+
+/// Encodes `bytes` with the standard RFC 4648 alphabet and `=` padding.
+pub fn encode(bytes: &[u8]) -> String {
+    let mut out = vec![0u8; encoded_len(bytes.len())];
+    encode_into(bytes, &mut out);
     String::from_utf8(out).expect("base64 alphabet is ASCII")
 }
 
-/// Decodes standard padded base64; returns `None` when `text` is not valid base64.
-pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
+/// Decodes standard padded base64 into `out`; returns `None` when `text` is invalid.
+pub fn decode_into(text: &[u8], out: &mut [u8]) -> Option<usize> {
     if !text.len().is_multiple_of(4) {
         return None;
     }
     if text.is_empty() {
-        return Some(Vec::new());
+        return Some(0);
     }
-    let mut out = Vec::with_capacity((text.len() / 4) * 3);
+    let max_out = max_decoded_len(text.len());
+    assert!(out.len() >= max_out);
     let (head, last) = text.split_at(text.len() - 4);
-    for &[c0, c1, c2, c3] in head.as_chunks::<4>().0 {
+    let head_in = head.as_chunks::<4>().0;
+    let head_out_len = head_in.len() * 3;
+    let (head_out, last_out) = out[..max_out].split_at_mut(head_out_len);
+    let head_out_chunks = head_out.as_chunks_mut::<3>().0;
+    for (&[c0, c1, c2, c3], dst) in head_in.iter().zip(head_out_chunks.iter_mut()) {
         let d0 = DECODE[c0 as usize];
         let d1 = DECODE[c1 as usize];
         let d2 = DECODE[c2 as usize];
@@ -68,7 +89,9 @@ pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
             return None;
         }
         let v = ((d0 as u32) << 18) | ((d1 as u32) << 12) | ((d2 as u32) << 6) | (d3 as u32);
-        out.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+        dst[0] = (v >> 16) as u8;
+        dst[1] = (v >> 8) as u8;
+        dst[2] = v as u8;
     }
     let pad = usize::from(last[3] == b'=') + usize::from(last[2] == b'=' && last[3] == b'=');
     let d0 = DECODE[last[0] as usize];
@@ -88,11 +111,31 @@ pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
     }
     let v = ((d0 as u32) << 18) | ((d1 as u32) << 12) | ((d2 as u32) << 6) | (d3 as u32);
     match pad {
-        0 => out.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]),
-        1 => out.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8]),
-        2 => out.push((v >> 16) as u8),
+        0 => {
+            last_out[0] = (v >> 16) as u8;
+            last_out[1] = (v >> 8) as u8;
+            last_out[2] = v as u8;
+        }
+        1 => {
+            last_out[0] = (v >> 16) as u8;
+            last_out[1] = (v >> 8) as u8;
+        }
+        2 => {
+            last_out[0] = (v >> 16) as u8;
+        }
         _ => unreachable!(),
     }
+    Some(head_out_len + (3 - pad))
+}
+
+/// Decodes standard padded base64; returns `None` when `text` is not valid base64.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = vec![0u8; max_decoded_len(text.len())];
+    let written = decode_into(text, &mut out)?;
+    out.truncate(written);
     Some(out)
 }
 
