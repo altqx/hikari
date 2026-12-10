@@ -165,7 +165,10 @@ bool loadMoon(lua_State *L, std::string_view source, const std::string &name)
                 lua_rawset(L, -3);
             }
             setLineTable(L, name);
-            return luaL_loadbuffer(L, compiled->code.data(), compiled->code.size(), name.c_str()) == 0;
+            if (luaL_loadbuffer(L, compiled->code.data(), compiled->code.size(), name.c_str()) != 0)
+                return false;
+            ++g_script.info.moonCacheHits;
+            return true;
         }
     }
     lua_getfield(L, LUA_REGISTRYINDEX, "moonscript");
@@ -185,6 +188,7 @@ bool loadMoon(lua_State *L, std::string_view source, const std::string &name)
     lua_pop(L, 1);
     if (luaL_loadbuffer(L, compiled.code.data(), compiled.code.size(), name.c_str()))
         return false;
+    ++g_script.info.moonCompiled;
     if (cacheable)
         cache->store(name, source, compiled);
     return true;

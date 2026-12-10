@@ -41,6 +41,7 @@ std::vector<std::byte> encodeInfo(const ScriptInfo &info)
     w.i32(static_cast<std::int32_t>(info.filters.size()));
     for (const auto &f : info.filters)
         w.str(f.name).str(f.description).i32(f.priority).u8(f.hasConfig);
+    w.i32(info.moonCompiled).i32(info.moonCacheHits);
     return w.take();
 }
 
@@ -79,6 +80,8 @@ std::optional<ScriptInfo> decodeInfo(const std::vector<std::byte> &payload)
         f.hasConfig = r.u8() != 0;
         info.filters.push_back(std::move(f));
     }
+    info.moonCompiled = r.i32();
+    info.moonCacheHits = r.i32();
     if (!r.ok() || !r.atEnd())
         return std::nullopt;
     return info;
