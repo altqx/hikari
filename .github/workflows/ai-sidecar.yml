@@ -8,8 +8,9 @@ on:
     branches: [main]
     paths:
       - src/ai-sidecar/**
-      - src/api/include/hikari/api/api.h
-      - cmake/HikariBun.cmake
+      - tools/release/api-version.txt
+      - tools/release/bun.json
+      - tools/release/fetch-bun.py
       - tools/release/build-ai-sidecar.sh
       - tools/release/make-ai-manifest.py
       - .github/workflows/ai-sidecar.yml
@@ -29,7 +30,7 @@ concurrency:
 
 env:
   SIDECAR_PATHS: >-
-    src/ai-sidecar src/api/include/hikari/api/api.h cmake/HikariBun.cmake tools/release/build-ai-sidecar.sh
+    src/ai-sidecar tools/release/api-version.txt tools/release/bun.json tools/release/fetch-bun.py tools/release/build-ai-sidecar.sh
     tools/release/make-ai-manifest.py
 
 jobs:

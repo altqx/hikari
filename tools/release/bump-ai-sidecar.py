@@ -53,15 +53,17 @@ def newest_bun(now):
     return max(ready, key=key) if ready else None
 
 
-def bump_bun(cmake, version):
-    text = open(cmake, encoding="utf-8").read()
-    text = re.sub(r'set\(HIKARI_BUN_VERSION "[^"]*"\)', f'set(HIKARI_BUN_VERSION "{version}")', text)
+def bump_bun(manifest_path, version):
+    data = json.load(open(manifest_path, encoding="utf-8"))
+    data["version"] = version
     for platform, member in BUN_PLATFORMS.items():
         archive = fetch(f"https://github.com/oven-sh/bun/releases/download/bun-v{version}/{member.split('/')[0]}.zip")
         binary = zipfile.ZipFile(io.BytesIO(archive)).read(member)
-        for name, data in ((f"HIKARI_BUN_{platform}_ARCHIVE_SHA256", archive), (f"HIKARI_BUN_{platform}_SHA256", binary)):
-            text = re.sub(rf'set\({name} "[0-9a-f]*"\)', f'set({name} "{hashlib.sha256(data).hexdigest()}")', text)
-    open(cmake, "w", encoding="utf-8").write(text)
+        data["platforms"][platform]["archive_sha256"] = hashlib.sha256(archive).hexdigest()
+        data["platforms"][platform]["sha256"] = hashlib.sha256(binary).hexdigest()
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
 
 
 def main():
@@ -85,11 +87,11 @@ def main():
             dependencies[name] = newest
             if name != AGENT_SDK:
                 changes.append(f"{name} {newest}")
-    cmake = os.path.join(tree, "cmake", "HikariBun.cmake")
-    current_bun = re.search(r'set\(HIKARI_BUN_VERSION "([^"]*)"\)', open(cmake, encoding="utf-8").read()).group(1)
+    bun_manifest = os.path.join(tree, "tools", "release", "bun.json")
+    current_bun = json.load(open(bun_manifest, encoding="utf-8"))["version"]
     bun = newest_bun(now)
     if bun and key(bun) > key(current_bun):
-        bump_bun(cmake, bun)
+        bump_bun(bun_manifest, bun)
         package["devDependencies"]["@types/bun"] = bun
         changes.append(f"Bun {bun}")
     with open(package_file, "w", encoding="utf-8") as file:

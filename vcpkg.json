@@ -17,37 +17,13 @@
       ]
     },
     "libass",
-    "gtest",
-    "spix",
-    "portaudio",
     "soundtouch",
     "mecab",
     "hikari-unidic-lite",
-    "kddockwidgets",
-    "qtkeychain",
     "clipper2",
     "luajit",
-    {
-      "name": "boost-regex",
-      "features": [
-        "icu"
-      ]
-    },
-    {
-      "name": "boost-locale",
-      "features": [
-        "icu"
-      ]
-    },
-    "boost-dynamic-bitset",
-    "icu",
-    "curl",
     "pcre2",
     "hunspell",
-    "uchardet",
-    "tomlplusplus",
-    "libsodium",
-    "abseil",
     {
       "name": "pkgconf",
       "host": true,

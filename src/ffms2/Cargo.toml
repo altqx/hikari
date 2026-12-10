@@ -1,0 +1,19 @@
+[package]
+name = "hikari-ffms2"
+description = "Owner types over the C seam to FFMS2, libavformat and libswresample, and their checks on the test fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+hikari-media-helper.workspace = true
+hikari-media-protocol.workspace = true
+
+[lints]
+workspace = true

@@ -31,13 +31,11 @@ Everything else goes: narration, comments that restate the code, section banners
 
 ## Rust
 
-New and reworked code is Rust; C++ stays only where it is necessary ([ADR 0038](docs/adr/0038-new-and-reworked-code-is-rust.md), #1311). The workspace is `rust/`; [build.md › Rust](docs/build.md#rust-1690-2026-12-05) has the layout and commands.
+HikariSub is a Rust workspace at the repository root (`Cargo.toml`, crates under `src/`, GPUI UI per [ADR 0040](docs/adr/0040-the-app-is-rust-on-gpui.md) and [ADR 0038](docs/adr/0038-new-and-reworked-code-is-rust.md)).
 
-- **Format and lint:** `rustfmt` defaults and `clippy -D warnings`. ctest runs both (`ctest -L rust`).
-- **`unsafe` only in bridge crates** (`rust/bridges/`), with a one-line `// SAFETY:` comment on every `unsafe` block. Every other crate root has `#![forbid(unsafe_code)]`. This is the one comment the Comments rules above add for Rust.
-- **Panics never reach C++:** every bridge function runs its body through `hikari_bridge_guard::guard` and returns `Result`.
-- **No user-facing text in Rust.** Return typed results; the text lives in QML (`qsTr`) or the thin cxx-qt layer (`QCoreApplication::translate` with a translator comment).
-- **One Rust static library per final binary, and one in the repo:** `rust/staticlibs/app` (`hikari_app_rs`). A new bridge is re-exported from it, never given a second static library (`ctest -R rust.one-staticlib`). A C++ library whose code calls Rust links `PUBLIC hikari_app_rs` and `PRIVATE hikari_rust_headers`. Executables get it through those libraries. The one exception is the cxx-qt qualification crate (`TEST_ONLY_QML_STATICLIB`), and `rust.test-only-staticlib-stays-in-tests` fails if any binary outside `tests/`, or any binary that links `hikari_app_rs`, links it.
-- **New crates:** the coordinator signs off in the PR, and `cargo-deny` must pass (GPL-3.0-compatible licences, one version per crate, crates.io only). Vendor them as build.md says.
-- **Ports:** record the goldens from the C++ first, keep a test that runs both versions side by side while both exist, and add a `cargo fuzz` target for every parser. The C++ goes after one beta with zero differences.
-- **Stays C++:** the thin C layers (FFMS2, libass, LuaJIT, PCRE2, libsodium, Hunspell, PortAudio), cxx-qt's generated code, scene-graph Qt Quick items, and QML. The AI sidecar stays TypeScript.
+- **Format and lint:** `rustfmt` defaults (`cargo fmt --all --check`) and `cargo clippy --workspace --all-targets -- -D warnings`.
+- **Tests:** `cargo nextest run --workspace` (or `cargo test --workspace`). Parser crates carry `cargo fuzz` targets under `fuzz/`.
+- **`unsafe` only in FFI crates** (`src/ffms2` and `src/*-sys`), with a one-line `// SAFETY:` comment on every `unsafe` block. Every other crate root has `#![forbid(unsafe_code)]`, checked by `python3 tools/rust/check-unsafe.py`. This is the one comment the Comments rules above add for Rust.
+- **User-facing text:** Fluent `.ftl` files under `i18n/`; logic crates return typed results rather than English prose.
+- **Dependencies:** `cargo-deny` (`deny.toml` and `benches/deny.toml`) must pass (GPL-3.0-compatible licences, crates.io only, no duplicate versions outside the reviewed exception list).
+- **Non-Rust code:** thin C shims only where a kept third-party C library needs one (FFMS2, libass, LuaJIT, MeCab, PCRE2, fontconfig). The AI sidecar (`src/ai-sidecar/`) stays TypeScript/Bun.

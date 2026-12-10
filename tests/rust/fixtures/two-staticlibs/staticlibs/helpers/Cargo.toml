@@ -1,5 +1,0 @@
-[package]
-name = "fixture-helpers"
-
-[lib]
-crate-type = ["staticlib"]
