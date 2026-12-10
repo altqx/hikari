@@ -307,6 +307,8 @@ private:
         std::unique_ptr<QTimer> grace;
     };
     std::vector<Job> m_jobs;
+    QTimer m_jobsProgressTimer;
+    void notifyJobsNow();
     int m_marksRevision = 0;
     int m_programsRevision = 0;
     int m_languageServersRevision = 0;

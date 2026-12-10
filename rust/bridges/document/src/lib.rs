@@ -697,7 +697,7 @@ fn new_document(
                 TextEncoding::Utf8
             },
             format: format_in(format),
-            sections: Vec::new(),
+            sections: Default::default(),
             extradata: Vec::new(),
             next_line_id,
             frame_rate: None,

@@ -8,7 +8,7 @@ use crate::records::{
 };
 use crate::time::FrameRate;
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A Line payload the Document can place. Field changes are the caller's; the Document only stamps where a new Line
@@ -103,7 +103,7 @@ struct Place {
 type Index = HashMap<LineId, Place>;
 
 enum NonLineRecords<L: Clone> {
-    Whole(Chunked<Record<L>>),
+    Whole(Arc<Section<L>>),
     Filtered(Vec<(usize, Record<L>)>),
 }
 
@@ -158,7 +158,7 @@ fn end_of_section<L: LineFields + Clone>(section: &Section<L>) -> usize {
     end_of_record(section, section.records.len())
 }
 
-fn embedded_data<L: Clone>(sections: &[Section<L>]) -> Vec<bool> {
+fn embedded_data<L: Clone>(sections: &[Arc<Section<L>>]) -> Vec<bool> {
     let mut inside = false;
     sections
         .iter()
@@ -279,16 +279,24 @@ impl<L: LinePayload> Document<L> {
             .map(|section| section.records.items_outside(&shared))
             .sum::<usize>()
             * std::mem::size_of::<Record<L>>();
-        let sections = self
+        let shared_sections: HashSet<usize> = before
             .parts
             .sections
             .iter()
-            .map(|section| {
-                std::mem::size_of::<Section<L>>()
-                    + section.header.capacity()
-                    + section.records.chunk_count() * std::mem::size_of::<usize>()
-            })
-            .sum::<usize>();
+            .map(|section| Arc::as_ptr(section).addr())
+            .collect();
+        let sections = self.parts.sections.len() * std::mem::size_of::<usize>()
+            + self
+                .parts
+                .sections
+                .iter()
+                .filter(|section| !shared_sections.contains(&Arc::as_ptr(section).addr()))
+                .map(|section| {
+                    std::mem::size_of::<Section<L>>()
+                        + section.header.capacity()
+                        + section.records.chunk_count() * std::mem::size_of::<usize>()
+                })
+                .sum::<usize>();
         let payloads = touched
             .iter()
             .filter_map(|id| self.line(*id))
@@ -368,7 +376,7 @@ impl<L: LinePayload> Document<L> {
                     }
                     match filtered {
                         Some(kept) => NonLineRecords::Filtered(kept),
-                        None => NonLineRecords::Whole(section.records.clone()),
+                        None => NonLineRecords::Whole(Arc::clone(section)),
                     }
                 })
                 .collect();
@@ -387,10 +395,10 @@ impl<L: LinePayload> Document<L> {
             .iter()
             .zip(skeleton.iter())
             .enumerate()
-            .map(|(s, (section, non_lines))| {
-                let records = match non_lines {
-                    NonLineRecords::Whole(records) => records.clone(),
-                    NonLineRecords::Filtered(items) => match (place, &target) {
+            .map(|(s, (section, non_lines))| match non_lines {
+                NonLineRecords::Whole(whole) => Arc::clone(whole),
+                NonLineRecords::Filtered(items) => {
+                    let records = match (place, &target) {
                         (Some((ts, tr)), Some(line_record)) if ts == s => {
                             let at = items.partition_point(|(idx, _)| *idx < tr);
                             let mut kept = Vec::with_capacity(items.len() + 1);
@@ -402,13 +410,13 @@ impl<L: LinePayload> Document<L> {
                         _ => {
                             Chunked::from(items.iter().map(|(_, r)| r.clone()).collect::<Vec<_>>())
                         }
-                    },
-                };
-                Section {
-                    kind: section.kind,
-                    header: section.header.clone(),
-                    header_span: section.header_span,
-                    records,
+                    };
+                    Arc::new(Section {
+                        kind: section.kind,
+                        header: section.header.clone(),
+                        header_span: section.header_span,
+                        records,
+                    })
                 }
             })
             .collect();
@@ -457,13 +465,15 @@ impl<L: LinePayload> Document<L> {
     pub fn update_lines(&mut self, mut change: impl FnMut(&L) -> Option<L>) -> usize {
         let mut changed = 0;
         let touched = &mut self.touched.lines;
-        for section in &mut self.parts.sections {
-            changed += section.records.update(|record| match record {
-                Record::Line(line) => change(line).map(|new| {
-                    touched.insert(new.id());
-                    Record::Line(new)
-                }),
-                _ => None,
+        for s in 0..self.parts.sections.len() {
+            changed += self.parts.sections.update_records(s, |records| {
+                records.update(|record| match record {
+                    Record::Line(line) => change(line).map(|new| {
+                        touched.insert(new.id());
+                        Record::Line(new)
+                    }),
+                    _ => None,
+                })
             });
         }
         changed
@@ -525,13 +535,15 @@ impl<L: LinePayload> Document<L> {
     pub fn remove_lines_if(&mut self, mut remove: impl FnMut(&L) -> bool) -> usize {
         let mut removed = 0;
         let touched = &mut self.touched.lines;
-        for section in &mut self.parts.sections {
-            removed += section.records.retain(|record| match record {
-                Record::Line(line) if remove(line) => {
-                    touched.insert(line.id());
-                    false
-                }
-                _ => true,
+        for s in 0..self.parts.sections.len() {
+            removed += self.parts.sections.update_records(s, |records| {
+                records.retain(|record| match record {
+                    Record::Line(line) if remove(line) => {
+                        touched.insert(line.id());
+                        false
+                    }
+                    _ => true,
+                })
             });
         }
         if removed > 0 {
@@ -785,6 +797,18 @@ impl<L: LinePayload> Document<L> {
         self.parts.script_info(key)
     }
 
+    fn set_property_value(&mut self, s: usize, r: usize, value: Vec<u8>) {
+        let current = self.parts.sections[s].records.get(r);
+        if matches!(current, Some(Record::Property(p)) if p.value == value) {
+            return;
+        }
+        if let Some(Record::Property(p)) = self.parts.sections[s].records.get_mut(r) {
+            p.value = value;
+            p.edited = true;
+            self.headers_changed();
+        }
+    }
+
     /// Replaces the key's last value, or adds it after the last property. An ASS Document without Script Info gets
     /// one at the top; false for other formats.
     pub fn set_script_info(&mut self, key: &[u8], value: Vec<u8>) -> bool {
@@ -802,13 +826,7 @@ impl<L: LinePayload> Document<L> {
             }
         }
         if let Some((s, r)) = last {
-            if let Some(Record::Property(p)) = self.parts.sections[s].records.get_mut(r)
-                && p.value != value
-            {
-                p.value = value;
-                p.edited = true;
-                self.headers_changed();
-            }
+            self.set_property_value(s, r, value);
             return true;
         }
         let s = match info {
@@ -844,11 +862,11 @@ impl<L: LinePayload> Document<L> {
 
     pub fn remove_script_info(&mut self, key: &[u8]) -> bool {
         let mut removed = 0;
-        for section in &mut self.parts.sections {
-            if section.kind == SectionKind::ScriptInfo {
-                removed += section
-                    .records
-                    .retain(|r| !matches!(r, Record::Property(p) if p.key == key));
+        for s in 0..self.parts.sections.len() {
+            if self.parts.sections[s].kind == SectionKind::ScriptInfo {
+                removed += self.parts.sections.update_records(s, |records| {
+                    records.retain(|r| !matches!(r, Record::Property(p) if p.key == key))
+                });
             }
         }
         if removed > 0 {
@@ -929,13 +947,7 @@ impl<L: LinePayload> Document<L> {
             }
         }
         if let Some((s, r)) = last {
-            if let Some(Record::Property(p)) = self.parts.sections[s].records.get_mut(r)
-                && p.value != value
-            {
-                p.value = value;
-                p.edited = true;
-                self.headers_changed();
-            }
+            self.set_property_value(s, r, value);
             return true;
         }
         let s = match hikari {
@@ -1071,10 +1083,9 @@ impl<L: LinePayload> Document<L> {
                 .map(|r| self.garbage_property(r).is_some_and(|p| p.key == key))
                 .collect();
             let mut verdicts = doomed.into_iter();
-            if self.parts.sections[s]
-                .records
-                .retain(|_| !verdicts.next().unwrap_or(false))
-                > 0
+            if self.parts.sections.update_records(s, |records| {
+                records.retain(|_| !verdicts.next().unwrap_or(false))
+            }) > 0
             {
                 removed = true;
             }

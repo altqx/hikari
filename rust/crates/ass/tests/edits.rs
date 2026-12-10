@@ -5,6 +5,8 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_subtitle::{
     Arranged, AttachmentKind, Document, DocumentTime, Line, LineId, PropertySlot, Record, StyleSlot,
 };
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 struct Versions(u64);
 
@@ -328,6 +330,30 @@ fn an_undo_step_shares_the_records_it_did_not_change() {
     assert_eq!(after.row(id), Some(2_500));
 }
 
+#[test]
+fn an_undo_step_shares_the_sections_it_did_not_change() {
+    let mut script =
+        String::from("[Script Info]\nScriptType: v4.00+\n\n[Fonts]\nfontname: a_0.ttf\n");
+    for _ in 0..1_000 {
+        script.push_str(&format!("[{}\n", "M".repeat(79)));
+    }
+    script.push_str("\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line\n");
+    let before = Document::new(load_ass(script.as_bytes()).document);
+    assert!(before.parts().sections.len() > 1_000);
+    let mut after = before.clone();
+    let id = after.lines().next().map(|line| line.id).expect("a Line");
+    assert!(edit(&mut after, id, None, |line| line.text = b"Edited".to_vec()));
+    let unshared = after
+        .parts()
+        .sections
+        .iter()
+        .zip(before.parts().sections.iter())
+        .filter(|(a, b)| !Arc::ptr_eq(a, b))
+        .count();
+    assert_eq!(unshared, 1);
+    assert!(after.bytes_not_shared_with(&before, &BTreeSet::from([id])) < 16 * 1024);
+}
+
 fn generated(lines: usize) -> Document {
     let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
     for i in 0..lines {
@@ -402,4 +428,58 @@ fn moves_are_counted_as_the_cpp_diff_counts_them() {
     let current = history.current();
     assert_eq!(current.touched, lines_touched(before, &current.document));
     assert_eq!(current.touched.lines, 2);
+}
+
+#[test]
+fn only_line_shares_line_free_sections_and_tracks_header_edits() {
+    use std::sync::Arc;
+
+    let script = "[Script Info]\nScriptType: v4.00+\n\n\
+                  [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+                  Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+                  [Events]\n\
+                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line 0\n\
+                  Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Line 1\n";
+    let mut doc = Document::new(load_ass(script.as_bytes()).document);
+    let target = doc.lines().nth(1).expect("target line").id;
+    let first = doc.only_line(target);
+    assert_eq!(first.parts().sections.len(), 3);
+    assert!(Arc::ptr_eq(
+        &(*first.parts().sections)[0],
+        &(*doc.parts().sections)[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &(*first.parts().sections)[1],
+        &(*doc.parts().sections)[1]
+    ));
+    assert!(!Arc::ptr_eq(
+        &(*first.parts().sections)[2],
+        &(*doc.parts().sections)[2]
+    ));
+
+    assert!(doc.set_script_info(b"ScriptType", b"v4.00+".to_vec()));
+    let after_noop = doc.only_line(target);
+    assert!(Arc::ptr_eq(
+        &(*after_noop.parts().sections)[0],
+        &(*first.parts().sections)[0]
+    ));
+
+    assert!(doc.set_script_info(b"ScriptType", b"v4.00++".to_vec()));
+    let after_edit = doc.only_line(target);
+    assert!(!Arc::ptr_eq(
+        &(*after_edit.parts().sections)[0],
+        &(*first.parts().sections)[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &(*after_edit.parts().sections)[0],
+        &(*doc.parts().sections)[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &(*after_edit.parts().sections)[1],
+        &(*doc.parts().sections)[1]
+    ));
+    assert_eq!(
+        after_edit.script_info(b"ScriptType"),
+        Some(b"v4.00++".as_slice())
+    );
 }

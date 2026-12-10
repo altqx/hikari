@@ -133,6 +133,7 @@ class ProjectWindowsTests : public QObject {
     QQuickWindow *window = nullptr;
     QString userFolder;
     bool withPlugins = false;
+    bool withPresence = false;
     std::map<std::string, std::string> keychain;
 
     void installPlugin(const QString &id, const QByteArray &settings)
@@ -162,6 +163,8 @@ class ProjectWindowsTests : public QObject {
                          home.filePath(QStringLiteral("plugin-cache")), home.filePath(QStringLiteral("plugins.json"))};
             o.pluginKeychain = [this] { return std::make_unique<MemoryKeychain>(keychain); };
         }
+        if (withPresence)
+            o.presence.candidates = {dir.filePath(QStringLiteral("no-discord"))};
         application = new app::Application(o);
         forwarded = new app::ForwardedLaunches(*application);
         engine = new QQmlApplicationEngine;
@@ -329,6 +332,7 @@ private slots:
             QDir(home.filePath(QLatin1String(name))).removeRecursively();
         QFile::remove(home.filePath(QStringLiteral("plugins.json")));
         withPlugins = false;
+        withPresence = false;
         keychain.clear();
     }
 
@@ -599,6 +603,35 @@ private slots:
 
         QVERIFY(application->openFile(writeAss(show + QStringLiteral("/ep02.ass"), "two")));
         QCOMPARE(offered.size(), 1);
+    }
+
+    void hidingTheProjectFromDiscordAppliesAtOnce()
+    {
+        withPresence = true;
+        start();
+        const QString show = folder("show", true);
+        QVERIFY(application->openFolder(show, 0).value(QStringLiteral("ok")).toBool());
+        QVERIFY(application->openFile(writeAss(show + QStringLiteral("/ep01.ass"), "one")));
+        application->settingsStore()->setValue(QStringLiteral("privacy.discordPresence"), true);
+        QVERIFY(!application->presence().activity().isEmpty());
+        QVERIFY(application->applyProjectSettings(0, {{QStringLiteral("privacy.discordProject"), QStringLiteral("hide")}}, {}));
+        QVERIFY(application->presence().activity().isEmpty());
+        QVERIFY(application->applyProjectSettings(0, {}, {QStringLiteral("privacy.discordProject")}));
+        QVERIFY(!application->presence().activity().isEmpty());
+    }
+
+    void myChoiceToHideProjectsReachesDiscordAtOnce()
+    {
+        withPresence = true;
+        start();
+        const QString show = folder("show", true);
+        QVERIFY(application->openFolder(show, 0).value(QStringLiteral("ok")).toBool());
+        QVERIFY(application->openFile(writeAss(show + QStringLiteral("/ep01.ass"), "one")));
+        auto &settings = *application->settingsStore();
+        settings.setValue(QStringLiteral("privacy.discordPresence"), true);
+        QVERIFY(!application->presence().activity().isEmpty());
+        settings.setValue(QStringLiteral("privacy.discordProject"), QStringLiteral("hide"));
+        QVERIFY(application->presence().activity().isEmpty());
     }
 
     void aTrustedFolderTakesItsProjectWithoutAsking()

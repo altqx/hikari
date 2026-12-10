@@ -1,0 +1,87 @@
+# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
+# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+fixture mkv-subs.mkv <93102 fnv1a:712ae16a719e8d6e>
+> Probe path="$FIXTURE"
+< Terminal Ok hasVideo=1 tracks=[0]
+> Chapters path="$FIXTURE"
+< Terminal Ok chapters=[0]
+> SubtitleTracks path="$FIXTURE"
+< Terminal Ok tracks=[6]
+    track=0 name="Signs" language="eng" codec="ass"
+    track=1 name="" language="jpn" codec="ass"
+    track=2 name="Full" language="eng" codec="srt"
+    track=3 name="" language="eng" codec="text"
+    track=4 name="Bitmap" language="eng" codec="pgssub"
+    track=5 name="Web" language="fre" codec=""
+> Attachments path="$FIXTURE"
+< Reply track=6 hasFilename=1 filename="Fixture Sans.ttf" mimetype="font/ttf" data=<70000 fnv1a:bf19d2609a74ff3c>
+< Reply track=7 hasFilename=1 filename="dir/sub\\Nested.otf" mimetype="application/vnd.ms-opentype" data=<5000 fnv1a:fcf564acefc1a4ca>
+< Reply track=8 hasFilename=1 filename="" mimetype="font/otf" data=<4000 fnv1a:2405f5006f703e72>
+< Reply track=9 hasFilename=1 filename=".." mimetype="application/x-truetype-font" data=<3000 fnv1a:5ca80552c2973769>
+< Reply track=10 hasFilename=1 filename="Zażółć.ttf" mimetype="font/ttf" data=<2000 fnv1a:ba89b1b4f9e925e8>
+< Reply track=11 hasFilename=1 filename="Caf�.ttf" mimetype="font/ttf" data=<1000 fnv1a:8eeb60ebf19b37cb>
+< Reply track=13 hasFilename=1 filename="dup.ttf" mimetype="font/ttf" data=<1500 fnv1a:3ae53b43279efa83>
+< Reply track=14 hasFilename=1 filename="dup.ttf" mimetype="application/x-truetype-font" data=<1600 fnv1a:5aa8364dd9df2ef9>
+< Terminal Ok count=8
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
+< Progress x1 fnv1a:afa1925662520069 last done=93102 total=93102
+< Terminal Failed stage=2 text="Video track contains no frames"
+> Subtitles path="$FIXTURE" track=0
+< Progress x10 fnv1a:e436228d62da6618 last start=4600 total=-9223372036854775808
+< Terminal Ok extradata=<826 fnv1a:cb0f9447e28a33a7> packets=[10]
+    start=1234 duration=2000 line="0,0,Default,,0,0,0,,Hello, world"
+    start=500 duration=1000 line="1,2,Sign,Actor,10,20,30,fx,{\\pos(1,2)}Sign"
+    start=3725 duration=10 line="2,,Default,,0,0,0,,no layer"
+    start=7199996 duration=1 line="3,0,Default,,0,0,0,,large"
+    start=4000 duration=994 line="4,0,,Actor,0,0,0,,empty style"
+    start=4200 duration=100 line="56"
+    start=4300 duration=100 line="6,0,Default,,0,0,0,,��"
+    start=4400 duration=100 line="7,0,Default,,0,0,0,,before"
+    start=4500 duration=99 line="8, 3,Default,,0,0,0,,spaced layer"
+    start=4600 duration=100 line="9,12abc,Default,,0,0,0,,partial layer"
+> Subtitles path="$FIXTURE" track=1
+< Progress x1 fnv1a:c94dbb0c94268d18 last start=2000 total=-9223372036854775808
+< Terminal Ok extradata=<331 fnv1a:e74ed88b926e4384> packets=[1]
+    start=2000 duration=500 line="0,Marked=0,Default,,0000,0000,0000,,SSA line"
+> Subtitles path="$FIXTURE" track=2
+< Progress x4 fnv1a:4232f47ce7897f22 last start=5000 total=-9223372036854775808
+< Terminal Ok extradata="" packets=[4]
+    start=1001 duration=1499 line="Line one\nLine two"
+    start=0 duration=0 line="At zero"
+    start=3661001 duration=2999 line="a\r\nb"
+    start=5000 duration=1000 line="żółw"
+> Subtitles path="$FIXTURE" track=3
+< Progress x1 fnv1a:88d2c0d3a25d7528 last start=6000 total=-9223372036854775808
+< Terminal Ok extradata="" packets=[1]
+    start=6000 duration=1500 line="plain text"
+> Subtitles path="$FIXTURE" track=4
+< Terminal Ok extradata="" packets=[0]
+> Subtitles path="$FIXTURE" track=5
+< Progress x1 fnv1a:7745e234da38c514 last start=7000 total=-9223372036854775808
+< Terminal Ok extradata="" packets=[1]
+    start=7000 duration=1000 line="web"
+> Subtitles path="$FIXTURE" track=0
+< Progress x10 fnv1a:e436228d62da6618 last start=4600 total=-9223372036854775808
+< Terminal Ok extradata=<826 fnv1a:cb0f9447e28a33a7> packets=[10]
+    start=1234 duration=2000 line="0,0,Default,,0,0,0,,Hello, world"
+    start=500 duration=1000 line="1,2,Sign,Actor,10,20,30,fx,{\\pos(1,2)}Sign"
+    start=3725 duration=10 line="2,,Default,,0,0,0,,no layer"
+    start=7199996 duration=1 line="3,0,Default,,0,0,0,,large"
+    start=4000 duration=994 line="4,0,,Actor,0,0,0,,empty style"
+    start=4200 duration=100 line="56"
+    start=4300 duration=100 line="6,0,Default,,0,0,0,,��"
+    start=4400 duration=100 line="7,0,Default,,0,0,0,,before"
+    start=4500 duration=99 line="8, 3,Default,,0,0,0,,spaced layer"
+    start=4600 duration=100 line="9,12abc,Default,,0,0,0,,partial layer"
+> Close
+< Terminal Ok
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Audio start=0 count=1
+< Terminal InvalidInput text="not open"
+> PcmNext maxFrames=1
+< Terminal InvalidInput text="no PCM session"
+> DisplayRead start=0 frames=1 decode=1 fresh=1
+< Terminal InvalidInput stage=5 text="not open"

@@ -58,6 +58,10 @@ hikari_add_gtest(hikari_backends_helper_framing_tests SOURCES helper_framing_ora
     LIBRARIES hikari_helper_endpoint LABELS backends rust)
 target_compile_definitions(hikari_backends_helper_framing_tests PRIVATE
     HIKARI_FRAMING_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-framing/goldens.txt")
+hikari_add_gtest(hikari_backends_helper_messages_tests SOURCES helper_messages_oracle_tests.cpp legacy_helper_messages.cpp
+    LIBRARIES hikari_helper_endpoint LABELS backends rust)
+target_compile_definitions(hikari_backends_helper_messages_tests PRIVATE
+    HIKARI_MESSAGES_GOLDENS="${PROJECT_SOURCE_DIR}/rust/crates/helper-messages/goldens.txt")
 
 add_executable(hikari_test_helper test_helper.cpp)
 target_link_libraries(hikari_test_helper PRIVATE hikari_helper_endpoint)
@@ -118,6 +122,19 @@ foreach(spec "dshow-cfr|avi" "dshow-vfr|wmv" "dshow-mpg|mpg")
     list(APPEND _hikari_media_fixtures "${out}")
 endforeach()
 add_custom_target(hikari_media_fixtures ALL DEPENDS ${_hikari_media_fixtures})
+if(NOT WIN32)
+    get_property(cargo_environment GLOBAL PROPERTY HIKARI_CARGO_TEST_ENVIRONMENT)
+    get_property(cargo_nextest GLOBAL PROPERTY HIKARI_CARGO_NEXTEST)
+    cmake_path(GET VCPKG_INSTALLED_DIR FILENAME vcpkg_tree)
+    string(REGEX REPLACE "^vcpkg-installed-" "" vcpkg_tree "${vcpkg_tree}")
+    add_test(NAME rust.media-goldens
+        COMMAND "${cargo_nextest}" nextest run --locked --offline -p hikari-media-protocol --test goldens --no-capture
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust")
+    set_tests_properties(rust.media-goldens PROPERTIES LABELS "rust;backends" RESOURCE_LOCK rust-test-target TIMEOUT 900
+        ENVIRONMENT_MODIFICATION "${cargo_environment};HIKARI_MEDIA_HELPER=set:$<TARGET_FILE:hikari_media_helper>;\
+HIKARI_MEDIA_FIXTURES=set:${HIKARI_MEDIA_FIXTURE_DIR};HIKARI_WEBM_FIXTURES=set:${PROJECT_SOURCE_DIR}/tests/fixtures/webm;\
+HIKARI_REQUIRE_MEDIA_GOLDENS=set:1;HIKARI_VCPKG_TREE=set:${vcpkg_tree}")
+endif()
 if(HIKARI_FFMS2_BRIDGE)
     hikari_add_gtest(hikari_backends_ffms2_bridge_tests SOURCES ffms2_bridge_tests.cpp
         LIBRARIES hikari_app_rs hikari_rust_headers hikari_media_c LABELS backends rust)

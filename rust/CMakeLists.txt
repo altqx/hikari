@@ -126,6 +126,8 @@ set(cargo_environment
     "CXX=set:${CMAKE_CXX_COMPILER}"
     "QMAKE=set:$<TARGET_FILE:Qt6::qmake>")
 set(workspace "${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(GLOBAL PROPERTY HIKARI_CARGO_TEST_ENVIRONMENT "${cargo_environment}")
+set_property(GLOBAL PROPERTY HIKARI_CARGO_NEXTEST "${HIKARI_CARGO_NEXTEST}")
 
 add_test(NAME rust.nextest
     COMMAND "${HIKARI_CARGO_NEXTEST}" nextest run --workspace --exclude hikari-ffms2-bridge --locked --offline --no-fail-fast

@@ -1,0 +1,54 @@
+# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
+# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+> raw []
+< Terminal Unsupported text="unknown command"
+> raw [0a]
+< Terminal Unsupported text="unknown command"
+> raw [c8]
+< Terminal Unsupported text="unknown command"
+> raw [01 05 00]
+< Terminal InvalidInput stage=5 text="malformed open"
+> Open path="$FIXTURES/missing.mkv" audioTrack=-1 indexFile="" handoffFile="" decodeThreads=0 batchThreads=1
+< Terminal InvalidInput stage=5 text="malformed open"
+> Open path="$FIXTURES/missing.mkv" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
+< Terminal InvalidInput stage=0 text="Can't open '$FIXTURES/missing.mkv'"
+> Probe path=""
+< Terminal InvalidInput stage=0 text="Can't open ''"
+> Probe path="$FIXTURES/missing.mkv"
+< Terminal InvalidInput stage=0 text="Can't open '$FIXTURES/missing.mkv'"
+> Chapters path=""
+< Terminal InvalidInput text="malformed Chapters"
+> Chapters path="$FIXTURES/missing.mkv"
+< Terminal Failed text="cannot open $FIXTURES/missing.mkv"
+> SubtitleTracks path=""
+< Terminal InvalidInput text="malformed SubtitleTracks"
+> SubtitleTracks path="$FIXTURES/missing.mkv"
+< Terminal Failed text="Can't open '$FIXTURES/missing.mkv'"
+> Subtitles path="" track=0
+< Terminal InvalidInput text="malformed Subtitles"
+> Subtitles path="$FIXTURES/missing.mkv" track=0
+< Terminal Failed text="Can't open '$FIXTURES/missing.mkv'"
+> Attachments path=""
+< Terminal InvalidInput text="malformed Attachments"
+> OpenDisplayAudio path="" track=0 indexFile=""
+< Terminal InvalidInput stage=0 text="Can't open ''"
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> InputMatrix colorSpace=1 colorRange=1
+< Terminal InvalidInput text="not open"
+> FrameBatch from=0 to=0 stride=1 maxEdge=96 luma=0 decoders=1 idleMs=60000
+< Terminal InvalidInput text="not open"
+> FrameBatchDecoders
+< Terminal Ok open=0
+> OpenAudio track=0
+< Terminal InvalidInput text="not open"
+> Audio start=0 count=1
+< Terminal InvalidInput text="not open"
+> PcmBegin start=0 count=1 outRate=48000 outChannels=2
+< Terminal InvalidInput text="not open or invalid format"
+> PcmNext maxFrames=1
+< Terminal InvalidInput text="no PCM session"
+> DisplayRead start=0 frames=1 decode=1 fresh=1
+< Terminal InvalidInput stage=5 text="not open"
+> Close
+< Terminal Ok

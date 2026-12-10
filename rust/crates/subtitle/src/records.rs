@@ -1,5 +1,7 @@
 use crate::chunked::Chunked;
 use crate::line::Line;
+use std::ops::{Deref, Index, IndexMut};
+use std::sync::Arc;
 
 /// A record's byte range in the source, without its line terminator.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -124,6 +126,115 @@ impl<L: Clone> Default for Section<L> {
             header_span: None,
             records: Chunked::default(),
         }
+    }
+}
+
+/// A Document's sections, each shared with the copies (undo steps) that haven't changed it.
+/// Mutable access copies only the section it reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sections<L: Clone = Line>(Vec<Arc<Section<L>>>);
+
+impl<L: Clone> Default for Sections<L> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<L: Clone> Sections<L> {
+    pub fn push(&mut self, section: Section<L>) {
+        self.0.push(Arc::new(section));
+    }
+
+    pub fn insert(&mut self, index: usize, section: Section<L>) {
+        self.0.insert(index, Arc::new(section));
+    }
+
+    pub fn remove(&mut self, index: usize) -> Section<L> {
+        Arc::unwrap_or_clone(self.0.remove(index))
+    }
+
+    pub fn last_mut(&mut self) -> Option<&mut Section<L>> {
+        self.0.last_mut().map(Arc::make_mut)
+    }
+
+    /// Runs `change` on a copy of section `index`'s records and keeps the copy only when `change`
+    /// reports a change, so a section it leaves alone stays shared.
+    pub fn update_records(
+        &mut self,
+        index: usize,
+        change: impl FnOnce(&mut Chunked<Record<L>>) -> usize,
+    ) -> usize {
+        let mut records = self.0[index].records.clone();
+        let changed = change(&mut records);
+        if changed > 0 {
+            Arc::make_mut(&mut self.0[index]).records = records;
+        }
+        changed
+    }
+}
+
+impl<L: Clone> Deref for Sections<L> {
+    type Target = [Arc<Section<L>>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<L: Clone> Index<usize> for Sections<L> {
+    type Output = Section<L>;
+
+    fn index(&self, index: usize) -> &Section<L> {
+        &self.0[index]
+    }
+}
+
+impl<L: Clone> IndexMut<usize> for Sections<L> {
+    fn index_mut(&mut self, index: usize) -> &mut Section<L> {
+        Arc::make_mut(&mut self.0[index])
+    }
+}
+
+impl<L: Clone> From<Vec<Section<L>>> for Sections<L> {
+    fn from(sections: Vec<Section<L>>) -> Self {
+        sections.into_iter().collect()
+    }
+}
+
+impl<L: Clone> From<Vec<Arc<Section<L>>>> for Sections<L> {
+    fn from(sections: Vec<Arc<Section<L>>>) -> Self {
+        Self(sections)
+    }
+}
+
+impl<L: Clone> FromIterator<Section<L>> for Sections<L> {
+    fn from_iter<I: IntoIterator<Item = Section<L>>>(iter: I) -> Self {
+        Self(iter.into_iter().map(Arc::new).collect())
+    }
+}
+
+impl<L: Clone> FromIterator<Arc<Section<L>>> for Sections<L> {
+    fn from_iter<I: IntoIterator<Item = Arc<Section<L>>>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl<L: Clone> IntoIterator for Sections<L> {
+    type Item = Section<L>;
+    type IntoIter =
+        std::iter::Map<std::vec::IntoIter<Arc<Section<L>>>, fn(Arc<Section<L>>) -> Section<L>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter().map(Arc::unwrap_or_clone as fn(_) -> _)
+    }
+}
+
+impl<'a, L: Clone> IntoIterator for &'a Sections<L> {
+    type Item = &'a Arc<Section<L>>;
+    type IntoIter = std::slice::Iter<'a, Arc<Section<L>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }
 
