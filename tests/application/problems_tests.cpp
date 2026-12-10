@@ -1,3 +1,5 @@
+#include "document_counters.h"
+
 #include "hikari/application/problems.h"
 #include "hikari/core/ass_load.h"
 
@@ -208,4 +210,18 @@ TEST_F(ProblemsTest, ForEachVisitsHeldProblemsInPlaceWithoutCopying)
     for (std::size_t i = 0; i < copied.size(); ++i)
         EXPECT_EQ(ids[i], copied[i].id);
     EXPECT_EQ(names, (std::vector<std::string>{"Source A", "Source A", "Source B"}));
+}
+
+TEST_F(ProblemsTest, RefreshDoesNotScanAllLinesWhenProblemsAreHeld)
+{
+    ASSERT_TRUE(problems.set("plugin:x", "x", "X", a, "default", {on(document, 1, "one")}));
+    problems.refresh(a, document);
+    changes.clear();
+
+    const std::uint64_t before = core::counters::documentLinesCalls.load(std::memory_order_relaxed);
+    ASSERT_TRUE(document.setLineText(core::LineId{2}, u8"untouched by problem"));
+    problems.refresh(a, document);
+    const std::uint64_t calls = core::counters::documentLinesCalls.load(std::memory_order_relaxed) - before;
+    EXPECT_EQ(calls, 0u);
+    EXPECT_TRUE(changes.empty());
 }

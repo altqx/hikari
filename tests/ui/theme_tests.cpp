@@ -208,6 +208,46 @@ private slots:
         ui::theme::useSettings(nullptr);
     }
 
+    void reinstallingIdenticalPluginThemesEmitsNoChange()
+    {
+        const QStringList ids{QStringLiteral("plugin:com.example.looks/one"),
+                              QStringLiteral("plugin:com.example.looks/two"),
+                              QStringLiteral("plugin:com.example.looks/three")};
+        const auto darkFile = ui::theme::find(QStringLiteral("dark"))->file;
+        ui::SettingsStore store;
+        ui::theme::useSettings(&store);
+        store.setValue(QLatin1String(ui::theme::kFollowSystemSetting), false);
+        for (const QString &id : ids)
+            ui::theme::install({id, id, QStringLiteral("Looks"), darkFile});
+
+        QObject guard;
+        int changedCount = 0;
+        ui::theme::onChanged(&guard, [&] { ++changedCount; });
+        struct PaletteSpy : QObject {
+            int count = 0;
+            bool eventFilter(QObject *, QEvent *event) override
+            {
+                if (event->type() == QEvent::ApplicationPaletteChange)
+                    ++count;
+                return false;
+            }
+        } paletteSpy;
+        qApp->installEventFilter(&paletteSpy);
+
+        for (const QString &id : ids)
+            ui::theme::install({id, id, QStringLiteral("Looks"), darkFile});
+
+        const int changes = changedCount;
+        const int palettes = paletteSpy.count;
+        qApp->removeEventFilter(&paletteSpy);
+        for (const QString &id : ids)
+            ui::theme::uninstall(id);
+        ui::theme::useSettings(nullptr);
+
+        QCOMPARE(changes, 0);
+        QCOMPARE(palettes, 0);
+    }
+
     void initTestCase()
     {
         // Qt Quick Controls take a style only before any engine loads them.

@@ -172,6 +172,13 @@ add_test(NAME perf.fx
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.fx PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(hikari_events_problems_perf events_problems_perf.cpp)
+target_link_libraries(hikari_events_problems_perf PRIVATE hikari_perf_harness hikari_api hikari_application hikari_core)
+add_test(NAME perf.events_problems
+    COMMAND hikari_events_problems_perf "${CMAKE_BINARY_DIR}/perf-report-events-problems.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.events_problems PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
 add_executable(hikari_problems_grants_perf problems_grants_perf.cpp)
 target_link_libraries(hikari_problems_grants_perf PRIVATE hikari_perf_harness hikari_api hikari_application hikari_core)
 add_test(NAME perf.problems_grants

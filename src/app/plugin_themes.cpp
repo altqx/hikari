@@ -6,7 +6,10 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QSet>
 
+#include <cstdint>
+#include <map>
 #include <set>
 
 namespace hikari::app {
@@ -46,12 +49,22 @@ std::filesystem::path under(const std::filesystem::path &root, const std::string
 void addPluginIcons(PluginIcons &into, const std::string &id, const plugins::Manifest &manifest,
                     const std::filesystem::path &root)
 {
+    static const QSet<QString> knownRoles = [] {
+        const QStringList all = ui::icons::roles();
+        return QSet<QString>(all.cbegin(), all.cend());
+    }();
     for (const plugins::IconTheme &theme : manifest.iconThemes) {
         ui::icons::PluginIconTheme loaded{pluginThemeId(id, theme.id), QString::fromStdString(theme.title),
                                           QString::fromStdString(manifest.name), {}};
-        for (const QString &role : ui::icons::roles())
-            if (QByteArray svg = readFile(under(root, theme.folder + "/" + role.toStdString() + ".svg")); !svg.isEmpty())
+        const std::filesystem::path folder = under(root, theme.folder);
+        const QDir dir(QString::fromStdU16String(folder.u16string()));
+        for (const QString &fileName : dir.entryList({QStringLiteral("*.svg")}, QDir::Files)) {
+            const QString role = fileName.chopped(4);
+            if (!knownRoles.contains(role))
+                continue;
+            if (QByteArray svg = readFile(folder / fileName.toStdU16String()); !svg.isEmpty())
                 loaded.icons.insert(role, std::move(svg));
+        }
         into.themes.push_back(std::move(loaded));
     }
     for (const plugins::OwnIcon &icon : manifest.icons)
@@ -73,19 +86,46 @@ void syncPluginIcons(PluginIcons icons)
     ui::icons::setOwnIcons(std::move(icons.own));
 }
 
+namespace {
+
+struct CachedThemeFile {
+    std::filesystem::file_time_type mtime{};
+    std::uintmax_t size = 0;
+    std::expected<themes::ThemeFile, themes::Problem> parsed;
+};
+
+}
+
 QStringList syncPluginThemes(const std::vector<PluginTheme> &themes)
 {
+    static std::map<std::filesystem::path, CachedThemeFile> cache;
+    std::set<std::filesystem::path> seenPaths;
     QStringList problems;
-    std::set<QString> shown;
+    std::vector<ui::theme::Entry> entries;
+    entries.reserve(themes.size());
     for (const PluginTheme &theme : themes) {
         if (!theme.shown) {
             if (!ui::theme::find(theme.id))
                 ui::theme::fallBackFrom(theme.id, theme.type);
             continue;
         }
-        QFile file(QString::fromStdU16String(theme.file.u16string()));
-        const QByteArray json = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-        auto loaded = themes::load(std::string_view(json.constData(), std::size_t(json.size())));
+        seenPaths.insert(theme.file);
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(theme.file, ec);
+        const auto mtime = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(theme.file, ec);
+        std::expected<themes::ThemeFile, themes::Problem> loaded = std::unexpected(themes::Problem{});
+        const auto cached = !ec ? cache.find(theme.file) : cache.end();
+        if (cached != cache.end() && cached->second.size == size && cached->second.mtime == mtime) {
+            loaded = cached->second.parsed;
+        } else {
+            QFile file(QString::fromStdU16String(theme.file.u16string()));
+            const QByteArray json = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+            loaded = themes::load(std::string_view(json.constData(), std::size_t(json.size())));
+            if (!ec)
+                cache.insert_or_assign(theme.file, CachedThemeFile{mtime, size, loaded});
+            else
+                cache.erase(theme.file);
+        }
         if (!loaded) {
             problems << QStringLiteral("%1: %2 %3").arg(theme.title, QString::fromStdString(loaded.error().path),
                                                        QString::fromStdString(loaded.error().message));
@@ -93,15 +133,10 @@ QStringList syncPluginThemes(const std::vector<PluginTheme> &themes)
         }
         for (themes::AccentChoice &accent : loaded->accents)
             accent.title = plugins::localized(accent.title, theme.texts);
-        shown.insert(theme.id);
-        ui::theme::install({theme.id, theme.title, theme.plugin, *loaded});
+        entries.push_back({theme.id, theme.title, theme.plugin, std::move(*loaded)});
     }
-    std::vector<QString> going;
-    for (const ui::theme::Entry &entry : ui::theme::entries())
-        if (!entry.plugin.isEmpty() && !shown.contains(entry.id))
-            going.push_back(entry.id);
-    for (const QString &id : going)
-        ui::theme::uninstall(id);
+    std::erase_if(cache, [&](const auto &entry) { return !seenPaths.contains(entry.first); });
+    ui::theme::setPluginThemes(std::move(entries));
     return problems;
 }
 

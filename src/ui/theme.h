@@ -79,6 +79,7 @@ struct Entry {
     QString title;
     QString plugin;
     themes::ThemeFile file;
+    bool operator==(const Entry &) const = default;
 };
 const std::vector<Entry> &entries();
 const Entry *find(const QString &id);
@@ -86,6 +87,8 @@ const Entry *find(const QString &id);
 QString shownTitle(const Entry &entry);
 // A plugin theme, already through themes::load; replaces one with the same id.
 void install(Entry entry);
+// Replaces every installed plugin theme in one refresh; built-in themes stay.
+void setPluginThemes(std::vector<Entry> pluginThemes);
 // Removes a plugin theme, falling back from it as fallBackFrom does.
 void uninstall(const QString &id);
 // A plugin theme is going: appearance.theme moves to the built-in of its type, and a pair setting naming it resets.

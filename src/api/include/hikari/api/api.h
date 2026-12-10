@@ -151,6 +151,17 @@ struct EventType {
 struct Event {
     std::string name;
     Json data;
+    mutable std::optional<std::string> cachedDump;
+
+    // Lazily serialised `data.dump()`, shared across listeners of the same event.
+    const std::string &dumped() const
+    {
+        if (!cachedDump)
+            cachedDump = data.dump();
+        return *cachedDump;
+    }
+
+    bool hasDump() const { return cachedDump.has_value(); }
 };
 using Listener = std::function<void(const Event &)>;
 
