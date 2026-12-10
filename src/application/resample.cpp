@@ -12,7 +12,6 @@
 #include <clocale>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <set>
@@ -69,36 +68,9 @@ u8 number(long long value)
     return u8(s.begin(), s.end());
 }
 
-void appendFloat(u8 &out, double value)
-{
-    char buf[64];
-    const int n = std::snprintf(buf, sizeof buf, "%5.3f", static_cast<double>(static_cast<float>(value)));
-    if (n <= 0)
-        return;
-    std::size_t len = static_cast<std::size_t>(n);
-    std::size_t remove = 0;
-    for (std::size_t i = len - 1; i > 0; --i) {
-        if (buf[i] == '0')
-            ++remove;
-        else if (buf[i] == '.') {
-            ++remove;
-            break;
-        } else {
-            break;
-        }
-    }
-    len -= remove;
-    std::size_t first = 0;
-    while (first < len && buf[first] == ' ')
-        ++first;
-    out.append(reinterpret_cast<const char8_t *>(buf + first), len - first);
-}
-
 u8 getfloat8(double value)
 {
-    u8 out;
-    appendFloat(out, value);
-    return out;
+    return legacy::floatText(static_cast<float>(value));
 }
 
 bool isDigit(char8_t c)
@@ -395,7 +367,7 @@ void resizeSubtitles(core::Document &document, float xnsize, float ynsize, bool 
                             tkn.remove_suffix(1);
                         if (toCDouble(tkn, value)) {
                             value = (ii % 2 == 0) ? (value + xshift) * xscale : (value + yshift) * yscale;
-                            appendFloat(resized, value);
+                            legacy::appendFloatText(resized, static_cast<float>(value));
                         } else {
                             log(tkn, tag.name);
                             resized.append(tkn);
@@ -418,7 +390,7 @@ void resizeSubtitles(core::Document &document, float xnsize, float ynsize, bool 
                     const u8v tkn = trimmed(rawTkn);
                     if (ii < 4 && toCDouble(tkn, value)) {
                         value = (ii % 2 == 0) ? (value + edges.left) * xnsize : (value + edges.top) * ynsize;
-                        appendFloat(resized, value);
+                        legacy::appendFloatText(resized, static_cast<float>(value));
                     } else {
                         if (ii < 4)
                             log(tkn, tag.name);
@@ -437,7 +409,7 @@ void resizeSubtitles(core::Document &document, float xnsize, float ynsize, bool 
                              : tag.name.starts_with(u8'x') ? xnsize
                              : tag.name.starts_with(u8'y') ? ynsize
                                                            : val;
-                    appendFloat(resized, value);
+                    legacy::appendFloatText(resized, static_cast<float>(value));
                 } else {
                     log(tagValue, tag.name);
                     resized.assign(tagValue);
