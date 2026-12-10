@@ -633,6 +633,59 @@ private slots:
         QVERIFY(agentModels.count() >= 1);
         QVERIFY(!listed(QStringLiteral("Fresh")));
     }
+
+    void wholeFileTranslationBatchesRunChangedAndSkipsUnchangedRefreshes()
+    {
+        constexpr int kLines = 300;
+        const QString path = at(QStringLiteral("many.ass"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QByteArray script = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+        for (int i = 0; i < kLines; ++i)
+            script += QByteArray("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,line ") + QByteArray::number(i) + "\n";
+        file.write(script);
+        file.close();
+        QVERIFY(application->openFile(path));
+
+        setMode("manual");
+        selectAll();
+        QSignalSpy runChangedSpy(&inlineAi(), &app::InlineAiController::runChanged);
+        QSignalSpy finishedSpy(&inlineAi(), &app::InlineAiController::finished);
+        QVERIFY(inlineAi().start({{QStringLiteral("action"), QStringLiteral("translate")},
+                                  {QStringLiteral("language"), QStringLiteral("French")}},
+                                 false));
+        QTRY_COMPARE(finishedSpy.count(), 1);
+        QTRY_VERIFY(!inlineAi().progress().value(QStringLiteral("running")).toBool());
+        QVERIFY2(runChangedSpy.count() <= 10,
+                 qPrintable(QStringLiteral("expected batched runChanged, got %1").arg(runChangedSpy.count())));
+
+        const QVariantList results = inlineAi().results();
+        QCOMPARE(results.size(), kLines);
+
+        runChangedSpy.clear();
+        for (int i = 0; i < 5; ++i)
+            inlineAi().refreshed();
+        QCOMPARE(runChangedSpy.count(), 0);
+
+        editByHand(0, "by hand");
+        QTRY_VERIFY(runChangedSpy.count() >= 1);
+        const QVariantList afterEdit = inlineAi().results();
+        QCOMPARE(afterEdit.size(), kLines);
+        QVERIFY(afterEdit.first().toMap().value(QStringLiteral("stale")).toBool());
+        QVERIFY(!afterEdit.at(1).toMap().value(QStringLiteral("stale")).toBool());
+
+        QVariantList applyKeys;
+        applyKeys.reserve(kLines);
+        for (const QVariant &row : afterEdit)
+            if (!row.toMap().value(QStringLiteral("stale")).toBool())
+                applyKeys.push_back(row.toMap().value(QStringLiteral("key")));
+        QCOMPARE(applyKeys.size(), kLines - 1);
+        QVERIFY(inlineAi().apply(applyKeys));
+        QCOMPARE(text(0), u8"by hand");
+        QCOMPARE(text(1), u8"LINE 1");
+        QCOMPARE(text(kLines - 1), u8"LINE 299");
+    }
 };
 
 QTEST_MAIN(InlineAiTest)

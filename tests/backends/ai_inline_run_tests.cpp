@@ -342,3 +342,35 @@ TEST_F(InlineRunTest, ThePipelineWithoutATranslatorModelEndsAtOnce)
     ASSERT_TRUE(ended.has_value());
     EXPECT_EQ(*ended, InlineRun::End::NoModel);
 }
+
+TEST_F(InlineRunTest, ThePipelineHandlesLargeBatchAndDroppedKeys)
+{
+    constexpr std::size_t kLines = 500;
+    use("t");
+    std::vector<TranslationRun::Job> many;
+    many.reserve(kLines);
+    for (std::size_t i = 1; i <= kLines; ++i) {
+        core::LineRecord line;
+        const std::string text = "line " + std::to_string(i);
+        line.text = std::u8string(text.begin(), text.end());
+        many.push_back({i, in::prepare({in::Action::Translate, {}, "English"}, line, {}), {},
+                        static_cast<std::int64_t>(i) * 1000, static_cast<std::int64_t>(i) * 1000 + 900});
+    }
+    TranslationRun::Wiring w;
+    w.lines = wiring();
+    w.language = "English";
+    w.translator = {"or", "t"};
+    w.reviewer = {"or", "t"};
+    TranslationRun run(std::move(many), std::move(w));
+    for (std::size_t i = 10; i <= kLines; i += 10)
+        run.drop(i);
+    run.start();
+    ASSERT_TRUE(waitFor([&] { return ended.has_value(); }));
+    EXPECT_EQ(*ended, InlineRun::End::Done);
+    ASSERT_EQ(results.size(), kLines - kLines / 10);
+    for (const InlineRun::Result &r : results) {
+        EXPECT_NE(r.key % 10, 0u);
+        EXPECT_FALSE(r.error);
+        EXPECT_EQ(s(r.answer.text), "LINE " + std::to_string(r.key));
+    }
+}
