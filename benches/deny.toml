@@ -7,6 +7,7 @@ confidence-threshold = 0.93
 include-dev = true
 exceptions = [
     { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "tinystr", allow = ["Unicode-3.0"] },
 ]
 
 [licenses.private]
