@@ -6,9 +6,15 @@ namespace hikari::application::karaoke_layout {
 
 std::string ExtentsCache::styleKey(const std::vector<std::string> &style)
 {
-    std::string key;
+    std::size_t total = style.size();
     for (const std::string &f : style)
-        key += f + ',';
+        total += f.size();
+    std::string key;
+    key.reserve(total);
+    for (const std::string &f : style) {
+        key.append(f);
+        key.push_back(',');
+    }
     return key;
 }
 

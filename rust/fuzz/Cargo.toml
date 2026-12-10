@@ -11,7 +11,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 hikari-ass = { path = "../crates/ass" }
+hikari-base64 = { path = "../crates/base64" }
 hikari-helper-framing = { path = "../crates/helper-framing" }
+hikari-helper-messages = { path = "../crates/helper-messages" }
 hikari-keyframes = { path = "../crates/keyframes" }
 hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
@@ -62,8 +64,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "helper_messages"
+path = "fuzz_targets/helper_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "override_tags"
 path = "fuzz_targets/override_tags.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base64"
+path = "fuzz_targets/base64.rs"
 test = false
 doc = false
 bench = false

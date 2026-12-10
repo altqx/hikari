@@ -111,11 +111,10 @@ struct Com {
 
 std::optional<int> artFirstResource(const launcher::Look &look)
 {
-    if (look.background == launcher::kDarkLook.background)
-        return HIKARI_SPLASH_DARK_FIRST;
-    if (look.background == launcher::kLightLook.background)
-        return HIKARI_SPLASH_LIGHT_FIRST;
-    return std::nullopt;
+    const std::optional<launcher::ArtVariant> variant = launcher::artFor(look);
+    if (!variant)
+        return std::nullopt;
+    return *variant == launcher::ArtVariant::Dark ? HIKARI_SPLASH_DARK_FIRST : HIKARI_SPLASH_LIGHT_FIRST;
 }
 
 HBITMAP decodeArt(int resource, int width, int height)

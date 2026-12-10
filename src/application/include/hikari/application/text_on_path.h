@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,7 @@ public:
     void moveTo(Point at);
     void lineTo(Point to);
     void cubicTo(Point c1, Point c2, Point to);
+    void splineTo(std::span<const Point> points);
 
     bool empty() const { return m_segments.empty(); }
     double length() const { return m_length; }
