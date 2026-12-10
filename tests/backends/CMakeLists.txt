@@ -135,6 +135,14 @@ if(NOT WIN32)
 HIKARI_MEDIA_FIXTURES=set:${HIKARI_MEDIA_FIXTURE_DIR};HIKARI_WEBM_FIXTURES=set:${PROJECT_SOURCE_DIR}/tests/fixtures/webm;\
 HIKARI_REQUIRE_MEDIA_GOLDENS=set:1;HIKARI_VCPKG_TREE=set:${vcpkg_tree}")
 endif()
+if(HIKARI_FFMS2_BRIDGE)
+    hikari_add_gtest(hikari_backends_ffms2_bridge_tests SOURCES ffms2_bridge_tests.cpp
+        LIBRARIES hikari_app_rs hikari_rust_headers hikari_media_c LABELS backends rust)
+    target_compile_definitions(hikari_backends_ffms2_bridge_tests PRIVATE
+        HIKARI_MEDIA_FIXTURES="${HIKARI_MEDIA_FIXTURE_DIR}"
+        HIKARI_WEBM_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/webm")
+    add_dependencies(hikari_backends_ffms2_bridge_tests hikari_media_fixtures)
+endif()
 hikari_add_gtest(hikari_backends_indexed_source_tests SOURCES indexed_source_tests.cpp
     LIBRARIES hikari_backends Qt6::Core LABELS backends)
 target_compile_definitions(hikari_backends_indexed_source_tests PRIVATE

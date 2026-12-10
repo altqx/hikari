@@ -219,10 +219,9 @@ public:
         if (const auto draft = session->draftRecord(); draft && draft->id == *session->selection().active)
             return std::pair<std::int64_t, std::int64_t>{draft->start.value.microseconds() / 1000,
                                                          draft->end.value.microseconds() / 1000};
-        for (const auto *line : session->document().lines())
-            if (line->id == *session->selection().active)
-                return std::pair<std::int64_t, std::int64_t>{line->start.value.microseconds() / 1000,
-                                                             line->end.value.microseconds() / 1000};
+        if (const auto *line = session->document().line(*session->selection().active))
+            return std::pair<std::int64_t, std::int64_t>{line->start.value.microseconds() / 1000,
+                                                         line->end.value.microseconds() / 1000};
         return std::nullopt;
     }
     std::optional<Project> project() const override

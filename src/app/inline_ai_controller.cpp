@@ -17,12 +17,16 @@
 #include "line_measures.h"
 #include "settings_store.h"
 
+#include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
+
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -77,35 +81,19 @@ QVariantMap parsed(const QString &json)
     return QJsonDocument::fromJson(json.toUtf8()).object().toVariantMap();
 }
 
-std::size_t rowOf(const core::Document &document, core::LineId id)
-{
-    const auto lines = document.lines();
-    for (std::size_t i = 0; i < lines.size(); ++i)
-        if (lines[i]->id == id)
-            return i;
-    return lines.size();
-}
-
-const core::LineRecord *lineOf(const core::Document &document, core::LineId id)
-{
-    for (const core::LineRecord *line : document.lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
-}
-
-in::Neighbours neighboursOf(const core::Document &document, std::size_t row, int count)
+in::Neighbours neighboursOf(const std::vector<const core::LineRecord *> &lines, std::size_t row, int count)
 {
     in::Neighbours out;
-    if (count <= 0)
+    if (count <= 0 || row >= lines.size())
         return out;
-    const auto lines = document.lines();
     for (std::size_t i = row; i-- > 0 && static_cast<int>(out.before.size()) < count;)
-        if (!lines[i]->comment && !in::stripped(lines[i]->text).empty())
-            out.before.insert(out.before.begin(), in::stripped(lines[i]->text));
+        if (!lines[i]->comment)
+            if (std::u8string text = in::stripped(lines[i]->text); !text.empty())
+                out.before.insert(out.before.begin(), std::move(text));
     for (std::size_t i = row + 1; i < lines.size() && static_cast<int>(out.after.size()) < count; ++i)
-        if (!lines[i]->comment && !in::stripped(lines[i]->text).empty())
-            out.after.push_back(in::stripped(lines[i]->text));
+        if (!lines[i]->comment)
+            if (std::u8string text = in::stripped(lines[i]->text); !text.empty())
+                out.after.push_back(std::move(text));
     return out;
 }
 
@@ -180,6 +168,8 @@ struct InlineAiController::Run {
     std::string mode;
     std::optional<std::pair<std::size_t, std::size_t>> span;
     std::vector<Line> lines;
+    absl::flat_hash_map<std::uint64_t, std::size_t> indexByKey;
+    std::int64_t lastRevision = -1;
     std::size_t skipped = 0;
     std::unique_ptr<backends::ai::LineRun> engine;
     // Translate in Translation mode writes the Translated text and marks Lines that still need review Unconfirmed.
@@ -388,12 +378,14 @@ std::optional<InlineAiController::Picked> InlineAiController::pick(const in::Ask
     const core::Document *doc = documentOf(document);
     if (!doc)
         return std::nullopt;
-    std::ranges::sort(lines, {}, [doc](core::LineId id) { return rowOf(*doc, id); });
+    std::ranges::sort(lines, {}, [doc](core::LineId id) {
+        return doc->row(id).value_or(std::numeric_limits<std::size_t>::max());
+    });
     Picked out{document, {}, 0};
     ui::MeasureOptions measure;
     measure.allCharsForCps = m_wiring.settings.boolean("grid.calcSpacesAndPunctuationForCps");
     for (const core::LineId id : lines) {
-        const core::LineRecord *line = lineOf(*doc, id);
+        const core::LineRecord *line = doc->line(id);
         if (!line)
             continue;
         if (in::skipOf(*line) != in::Skip::None) {
@@ -443,11 +435,13 @@ QVariantMap InlineAiController::plan(const QVariantMap &askMap, bool editor) con
         if (price && doc && ask) {
             estimate = 0;
             const int context = static_cast<int>(m_wiring.settings.integer(kContextLinesSetting));
+            const auto allLines = context > 0 ? doc->lines() : std::vector<const core::LineRecord *>{};
             for (const core::LineId id : picked->send) {
-                const core::LineRecord *line = lineOf(*doc, id);
+                const core::LineRecord *line = doc->line(id);
                 if (!line)
                     continue;
-                const in::Prepared p = in::prepare(*ask, *line, neighboursOf(*doc, rowOf(*doc, id), context));
+                const std::size_t row = doc->row(id).value_or(allLines.size());
+                const in::Prepared p = in::prepare(*ask, *line, neighboursOf(allLines, row, context));
                 const double input = static_cast<double>(p.system.size() + p.user.size()) / 4.0;
                 const double output = static_cast<double>(p.sent.size()) / 4.0 * 1.5 + 8.0;
                 estimate += (input * price->input + output * price->output) / 1'000'000.0;
@@ -480,7 +474,7 @@ bool InlineAiController::start(const QVariantMap &askMap, bool editor, int spanS
     std::optional<std::pair<std::size_t, std::size_t>> span;
     if (editor && picked->send.size() == 1 && spanStart >= 0 && spanEnd > spanStart) {
         const core::Document *doc = documentOf(picked->document);
-        const core::LineRecord *line = doc ? lineOf(*doc, picked->send.front()) : nullptr;
+        const core::LineRecord *line = doc ? doc->line(picked->send.front()) : nullptr;
         if (line) {
             const QString text = qs(line->text);
             if (text == fieldText && spanEnd <= text.size()) {
@@ -515,19 +509,29 @@ bool InlineAiController::launch(const QVariantMap &askMap, Picked picked,
     const int context = static_cast<int>(m_wiring.settings.integer(kContextLinesSetting));
     const bool translating = ask->action == in::Action::Translate;
     const application::EditSession *session = m_wiring.files.session(picked.document);
+    run->lastRevision = session ? static_cast<std::int64_t>(session->revision()) : -1;
     run->translationMode = translating && session && application::translationMode(*session);
     if (run->translationMode)
         run->span.reset();
     std::vector<InlineRun::Job> jobs;
     std::vector<TranslationRun::Job> pipelineJobs;
+    const auto allLines = context > 0 ? doc->lines() : std::vector<const core::LineRecord *>{};
+    run->lines.reserve(picked.send.size());
+    run->indexByKey.reserve(picked.send.size());
+    if (translating)
+        pipelineJobs.reserve(picked.send.size());
+    else
+        jobs.reserve(picked.send.size());
     std::uint64_t key = 1;
     for (const core::LineId id : picked.send) {
-        const core::LineRecord *line = lineOf(*doc, id);
+        const core::LineRecord *line = doc->line(id);
         if (!line)
             continue;
+        run->indexByKey.emplace(key, run->lines.size());
         run->lines.push_back({key, id, line->text, {}, LineState::Waiting, {},
                               run->translationMode ? line->translation : line->text});
-        in::Prepared prepared = in::prepare(*ask, *line, neighboursOf(*doc, rowOf(*doc, id), context), run->span);
+        const std::size_t row = doc->row(id).value_or(allLines.size());
+        in::Prepared prepared = in::prepare(*ask, *line, neighboursOf(allLines, row, context), run->span);
         if (translating)
             pipelineJobs.push_back({key, std::move(prepared), str(line->actor), line->start.value.microseconds() / 1000,
                                     line->end.value.microseconds() / 1000});
@@ -563,29 +567,17 @@ bool InlineAiController::launch(const QVariantMap &askMap, Picked picked,
     w.lineDone = [this](const InlineRun::Result &result) {
         if (!m_run)
             return;
-        const auto it = std::ranges::find(m_run->lines, result.key, &Line::key);
-        if (it == m_run->lines.end())
+        syncRevision();
+        applyResult(result, documentOf(m_run->document));
+        emit runChanged();
+    };
+    w.linesDone = [this](const std::vector<InlineRun::Result> &results) {
+        if (!m_run)
             return;
-        if (result.error) {
-            it->state = LineState::Failed;
-            it->error = result.error->detail.empty() ? QString::fromLatin1(ai::errorKindId(result.error->kind))
-                                                     : QString::fromStdString(result.error->detail);
-        } else {
-            it->needsReview = result.needsReview;
-            it->issues.clear();
-            for (const std::string &issue : result.issues)
-                it->issues.push_back(QString::fromStdString(issue));
-            switch (result.answer.outcome) {
-            case in::Outcome::Changed:
-                it->state = LineState::Changed;
-                it->after = result.answer.text;
-                break;
-            case in::Outcome::Same: it->state = LineState::Same; break;
-            case in::Outcome::DroppedTag: it->state = LineState::DroppedTag; break;
-            case in::Outcome::Empty: it->state = LineState::Empty; break;
-            }
-        }
-        dropEdited();
+        syncRevision();
+        const core::Document *doc = documentOf(m_run->document);
+        for (const InlineRun::Result &result : results)
+            applyResult(result, doc);
         emit runChanged();
     };
     w.finished = [this](InlineRun::End end) {
@@ -659,12 +651,13 @@ std::unique_ptr<backends::ai::LineRun> InlineAiController::translationRun(std::v
         w.reviewer = reviewer.value_or(*translator);
     }
     if (m_run->translationMode)
-        if (const core::Document *doc = documentOf(m_run->document); doc && !m_run->lines.empty()) {
-            const auto all = doc->lines();
-            for (std::size_t row = rowOf(*doc, m_run->lines.front().id); row-- > 0 && w.before.size() < kBeforeKept;)
-                if (!all[row]->comment && !all[row]->translation.empty())
-                    w.before.insert(w.before.begin(), str(in::stripped(all[row]->translation)));
-        }
+        if (const core::Document *doc = documentOf(m_run->document); doc && !m_run->lines.empty())
+            if (const auto firstRow = doc->row(m_run->lines.front().id)) {
+                const auto all = doc->lines();
+                for (std::size_t row = *firstRow; row-- > 0 && w.before.size() < kBeforeKept;)
+                    if (!all[row]->comment && !all[row]->translation.empty())
+                        w.before.insert(w.before.begin(), str(in::stripped(all[row]->translation)));
+            }
     w.progressed = [this](std::size_t done, std::size_t) {
         if (!m_run)
             return;
@@ -678,11 +671,58 @@ std::unique_ptr<backends::ai::LineRun> InlineAiController::translationRun(std::v
     return std::make_unique<TranslationRun>(std::move(jobs), std::move(w));
 }
 
+void InlineAiController::syncRevision()
+{
+    const application::EditSession *session = m_wiring.files.session(m_run->document);
+    const std::int64_t revision = session ? static_cast<std::int64_t>(session->revision()) : -1;
+    if (revision == m_run->lastRevision)
+        return;
+    m_run->lastRevision = revision;
+    dropEdited();
+}
+
+void InlineAiController::applyResult(const InlineRun::Result &result, const core::Document *doc)
+{
+    const auto idxIt = m_run->indexByKey.find(result.key);
+    if (idxIt == m_run->indexByKey.end())
+        return;
+    Line &target = m_run->lines[idxIt->second];
+    if (result.error) {
+        target.state = LineState::Failed;
+        target.error = result.error->detail.empty() ? QString::fromLatin1(ai::errorKindId(result.error->kind))
+                                                    : QString::fromStdString(result.error->detail);
+        return;
+    }
+    target.needsReview = result.needsReview;
+    target.issues.clear();
+    for (const std::string &issue : result.issues)
+        target.issues.push_back(QString::fromStdString(issue));
+    switch (result.answer.outcome) {
+    case in::Outcome::Changed:
+        target.state = LineState::Changed;
+        target.after = result.answer.text;
+        break;
+    case in::Outcome::Same: target.state = LineState::Same; break;
+    case in::Outcome::DroppedTag: target.state = LineState::DroppedTag; break;
+    case in::Outcome::Empty: target.state = LineState::Empty; break;
+    }
+    if (target.state == LineState::Changed) {
+        const core::LineRecord *now = doc ? doc->line(target.id) : nullptr;
+        if (!now || now->text != target.before)
+            target.state = LineState::Edited;
+    }
+}
+
 void InlineAiController::refreshed()
 {
     updateMaxCps();
     if (!m_run)
         return;
+    const application::EditSession *session = m_wiring.files.session(m_run->document);
+    const std::int64_t revision = session ? static_cast<std::int64_t>(session->revision()) : -1;
+    if (revision == m_run->lastRevision)
+        return;
+    m_run->lastRevision = revision;
     dropEdited();
     emit runChanged();
 }
@@ -695,7 +735,7 @@ void InlineAiController::dropEdited()
     for (Line &line : m_run->lines) {
         if (line.state != LineState::Waiting && line.state != LineState::Changed)
             continue;
-        const core::LineRecord *now = doc ? lineOf(*doc, line.id) : nullptr;
+        const core::LineRecord *now = doc ? doc->line(line.id) : nullptr;
         if (now && now->text == line.before)
             continue;
         if (line.state == LineState::Waiting)
@@ -712,12 +752,13 @@ bool InlineAiController::write(const std::vector<std::uint64_t> &keys)
     if (!session)
         return false;
     const core::Document &doc = session->document();
+    const absl::flat_hash_set<std::uint64_t> wanted(keys.begin(), keys.end());
     Json edits = Json::array();
     std::vector<Line *> written;
     for (Line &line : m_run->lines) {
-        if (line.state != LineState::Changed || std::ranges::find(keys, line.key) == keys.end())
+        if (line.state != LineState::Changed || !wanted.contains(line.key))
             continue;
-        const core::LineRecord *now = lineOf(doc, line.id);
+        const core::LineRecord *now = doc.line(line.id);
         if (!now || now->text != line.before) {
             line.state = LineState::Edited;
             continue;
@@ -836,9 +877,8 @@ void InlineAiController::show(qulonglong key)
 {
     if (!m_run || !m_wiring.select)
         return;
-    const auto it = std::ranges::find(m_run->lines, static_cast<std::uint64_t>(key), &Line::key);
-    if (it != m_run->lines.end())
-        m_wiring.select(m_run->document, it->id);
+    if (const auto it = m_run->indexByKey.find(static_cast<std::uint64_t>(key)); it != m_run->indexByKey.end())
+        m_wiring.select(m_run->document, m_run->lines[it->second].id);
 }
 
 bool InlineAiController::repeatLast(bool editor)
@@ -887,15 +927,25 @@ QVariantList InlineAiController::results() const
     if (!m_run || m_run->mode != "manual" || (m_run->engine && m_run->engine->running()))
         return out;
     const core::Document *doc = documentOf(m_run->document);
+    std::optional<std::size_t> lineCount;
+    const auto rowNumber = [&](core::LineId id) {
+        if (!doc)
+            return 0;
+        if (const auto r = doc->row(id))
+            return static_cast<int>(*r) + 1;
+        if (!lineCount)
+            lineCount = doc->lines().size();
+        return static_cast<int>(*lineCount) + 1;
+    };
     for (const Line &line : m_run->lines) {
         if (line.state != LineState::Changed && line.state != LineState::Edited)
             continue;
         if (line.after.empty())
             continue;
-        const core::LineRecord *now = doc ? lineOf(*doc, line.id) : nullptr;
+        const core::LineRecord *now = doc ? doc->line(line.id) : nullptr;
         QVariantMap r;
         r[QStringLiteral("key")] = QVariant::fromValue<qulonglong>(line.key);
-        r[QStringLiteral("row")] = doc ? static_cast<int>(rowOf(*doc, line.id)) + 1 : 0;
+        r[QStringLiteral("row")] = rowNumber(line.id);
         r[QStringLiteral("diff")] = ui::diffHtml(qs(in::stripped(line.previous)), qs(in::stripped(line.after)));
         r[QStringLiteral("needsReview")] = line.needsReview;
         r[QStringLiteral("issues")] = line.issues;
@@ -911,9 +961,19 @@ QVariantMap InlineAiController::notice() const
     if (!m_run || m_run->dismissed || (m_run->engine && m_run->engine->running()))
         return out;
     const core::Document *doc = documentOf(m_run->document);
+    std::optional<std::size_t> lineCount;
+    const auto rowNumber = [&](core::LineId id) {
+        if (!doc)
+            return 0;
+        if (const auto r = doc->row(id))
+            return static_cast<int>(*r) + 1;
+        if (!lineCount)
+            lineCount = doc->lines().size();
+        return static_cast<int>(*lineCount) + 1;
+    };
     QVariantList failed, same, edited, review;
     for (const Line &line : m_run->lines) {
-        const int row = doc ? static_cast<int>(rowOf(*doc, line.id)) + 1 : 0;
+        const int row = rowNumber(line.id);
         if (line.needsReview && (line.state == LineState::Written || line.state == LineState::Changed))
             review.push_back(row);
         switch (line.state) {
@@ -955,7 +1015,7 @@ std::optional<InlineAiController::SynonymTarget> InlineAiController::synonymTarg
     const auto document = m_wiring.workspace.editingTarget();
     const application::EditSession *session = document ? m_wiring.files.session(*document) : nullptr;
     const auto active = session ? session->selection().active : std::nullopt;
-    const core::LineRecord *line = active ? lineOf(session->document(), *active) : nullptr;
+    const core::LineRecord *line = active ? session->document().line(*active) : nullptr;
     if (!line || line->comment || qs(line->text) != fieldText)
         return std::nullopt;
     const auto word = wordToReplace(fieldText, selectionStart, selectionEnd);
@@ -970,7 +1030,7 @@ QString InlineAiController::synonymWord(int selectionStart, int selectionEnd, co
     const auto target = synonymTarget(selectionStart, selectionEnd, fieldText);
     if (!target)
         return {};
-    const std::u8string_view text = lineOf(*documentOf(target->document), target->line)->text;
+    const std::u8string_view text = documentOf(target->document)->line(target->line)->text;
     return qs(text.substr(target->bytes.first, target->bytes.second - target->bytes.first));
 }
 
@@ -982,7 +1042,7 @@ bool InlineAiController::suggestSynonyms(int selectionStart, int selectionEnd, c
     if (!target || !requests || !ready().value(QStringLiteral("chat")).toBool())
         return false;
     const core::Document &doc = *documentOf(target->document);
-    const core::LineRecord &line = *lineOf(doc, target->line);
+    const core::LineRecord &line = *doc.line(target->line);
     auto asked = std::make_unique<Synonyms>();
     asked->target = *target;
     asked->lineTextWhenAsked = line.text;
@@ -996,7 +1056,9 @@ bool InlineAiController::suggestSynonyms(int selectionStart, int selectionEnd, c
         return true;
     }
     const int context = static_cast<int>(m_wiring.settings.integer(kContextLinesSetting));
-    const in::Prepared prepared = in::prepareSynonyms(line, neighboursOf(doc, rowOf(doc, line.id), context), target->bytes);
+    const auto allLines = context > 0 ? doc.lines() : std::vector<const core::LineRecord *>{};
+    const in::Prepared prepared =
+        in::prepareSynonyms(line, neighboursOf(allLines, doc.row(line.id).value_or(allLines.size()), context), target->bytes);
     m_synonyms = std::move(asked);
     Synonyms *pending = m_synonyms.get();
     const std::string project = m_wiring.projectFolder ? m_wiring.projectFolder(target->document).toStdString() : std::string();
@@ -1054,7 +1116,7 @@ bool InlineAiController::useSynonym(const QString &word)
     m_synonyms.reset();
     emit synonymsChanged();
     application::EditSession *session = m_wiring.files.session(asked.target.document);
-    const core::LineRecord *line = session ? lineOf(session->document(), asked.target.line) : nullptr;
+    const core::LineRecord *line = session ? session->document().line(asked.target.line) : nullptr;
     if (!line || line->text != asked.lineTextWhenAsked)
         return false;
     const std::u8string_view before = asked.lineTextWhenAsked;

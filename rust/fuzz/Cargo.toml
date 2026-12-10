@@ -15,6 +15,7 @@ hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-helper-messages = { path = "../crates/helper-messages" }
 hikari-keyframes = { path = "../crates/keyframes" }
 hikari-media-protocol = { path = "../crates/media-protocol" }
+hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
 
 [workspace]
@@ -49,6 +50,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "line_framer"
+path = "fuzz_targets/line_framer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "keyframes"
 path = "fuzz_targets/keyframes.rs"
 test = false
@@ -65,6 +73,13 @@ bench = false
 [[bin]]
 name = "media_requests"
 path = "fuzz_targets/media_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "override_tags"
+path = "fuzz_targets/override_tags.rs"
 test = false
 doc = false
 bench = false

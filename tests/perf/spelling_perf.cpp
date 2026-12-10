@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <initializer_list>
 #include <iostream>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace hikari;
@@ -73,68 +75,88 @@ perf::BenchmarkResult once(std::string name, double milliseconds)
 
 int main(int argc, char **argv)
 {
-    if (argc < 3) {
-        std::cerr << "usage: hikari_spelling_perf <report.json> <reference-hosts.json> [dictionary folder]\n";
+    std::vector<std::string> args(argv + 1, argv + argc);
+    const auto pass = perf::takePassOptions(args);
+    if (!pass || args.size() < 2 || args.size() > 3) {
+        std::cerr << "usage: hikari_spelling_perf <report.json> <reference-hosts.json> [dictionary folder]"
+                     " [--heap-pass] [--only WORKLOAD]\n";
         return 2;
     }
-    const fs::path folder = argc > 3 ? fs::path(argv[3]) : fs::path(HIKARI_SPELLING_FIXTURES);
+    const fs::path folder = args.size() > 2 ? fs::path(args[2]) : fs::path(HIKARI_SPELLING_FIXTURES);
     const std::u16string primary = fs::exists(folder / "en_US.dic") ? u"en_US" : u"en_TEST";
-    const auto text = backends::legacySpellingText(true);
-    const auto file = lines(5000);
     std::vector<perf::BenchmarkResult> results;
 
     for (const auto &symbol : application::availableDictionaries(folder)) {
+        const std::string name = "spelling.load." + fs::path(symbol).string();
+        if (!pass->wants(name))
+            continue;
         const fs::path base = folder / fs::path(symbol);
         const auto start = Clock::now();
         const auto backend =
             backends::hunspellSpellingLoader()(fs::path(base).concat(".aff"), fs::path(base).concat(".dic"));
-        results.push_back(once("spelling.load." + fs::path(symbol).string(), ms(Clock::now() - start)));
+        results.push_back(once(name, ms(Clock::now() - start)));
     }
-
-    application::SpellChecker grid(folder, backends::hunspellSpellingLoader());
-    auto start = Clock::now();
-    if (grid.initialize(primary) != application::SpellChecker::Status::Ready)
-        return 1;
-    results.push_back(once("spelling.start", ms(Clock::now() - start)));
 
     std::size_t marks = 0;
-    auto pass = [&](application::SpellChecker &checker, bool wait) {
-        marks = 0;
-        for (const auto &line : file)
-            marks += core::legacy::checkTextAndBrackets(line, core::SubtitleFormat::Ass, text.segment,
-                                                        checker.wordCheck(wait))
-                         .misspells.size();
-    };
-    start = Clock::now();
-    pass(grid, false);
-    results.push_back(once("spelling.first_pass_5000", ms(Clock::now() - start)));
-    const std::size_t gridMarks = marks;
+    std::size_t gridMarks = 0;
+    std::size_t firstMarks = 0;
+    const auto chain = {"spelling.start", "spelling.first_pass_5000", "spelling.first_pass_waiting_5000",
+                        "spelling.cached_pass_5000", "spelling.cached_line"};
+    if (std::ranges::any_of(chain, [&](std::string_view w) { return pass->wants(w); })) {
+        const auto text = backends::legacySpellingText(true);
+        const auto file = lines(5000);
+        application::SpellChecker grid(folder, backends::hunspellSpellingLoader());
+        auto start = Clock::now();
+        if (grid.initialize(primary) != application::SpellChecker::Status::Ready)
+            return 1;
+        results.push_back(once("spelling.start", ms(Clock::now() - start)));
 
-    application::SpellChecker checker(folder, backends::hunspellSpellingLoader());
-    if (checker.initialize(primary) != application::SpellChecker::Status::Ready)
-        return 1;
-    start = Clock::now();
-    pass(checker, true);
-    results.push_back(once("spelling.first_pass_waiting_5000", ms(Clock::now() - start)));
-    const std::size_t firstMarks = marks;
-    double cached = 1e300;
-    for (int i = 0; i < 5; ++i) {
+        auto pass5000 = [&](application::SpellChecker &checker, bool wait) {
+            marks = 0;
+            for (const auto &line : file)
+                marks += core::legacy::checkTextAndBrackets(line, core::SubtitleFormat::Ass, text.segment,
+                                                            checker.wordCheck(wait))
+                             .misspells.size();
+        };
         start = Clock::now();
-        pass(checker, false);
-        cached = std::min(cached, ms(Clock::now() - start));
+        pass5000(grid, false);
+        results.push_back(once("spelling.first_pass_5000", ms(Clock::now() - start)));
+        gridMarks = marks;
+
+        application::SpellChecker checker(folder, backends::hunspellSpellingLoader());
+        if (checker.initialize(primary) != application::SpellChecker::Status::Ready)
+            return 1;
+        start = Clock::now();
+        pass5000(checker, true);
+        results.push_back(once("spelling.first_pass_waiting_5000", ms(Clock::now() - start)));
+        firstMarks = marks;
+        double cached = 1e300;
+        for (int i = 0; i < 5; ++i) {
+            start = Clock::now();
+            pass5000(checker, false);
+            cached = std::min(cached, ms(Clock::now() - start));
+        }
+        results.push_back(once("spelling.cached_pass_5000", cached));
+        std::size_t at = 0;
+        results.push_back(perf::run({"spelling.cached_line", 5, 1000, perf::kWarmWarmup,
+                                     [&] {
+                                         const auto m = core::legacy::checkTextAndBrackets(
+                                             file[at++ % file.size()], core::SubtitleFormat::Ass, text.segment,
+                                             checker.wordCheck());
+                                         if (m.errors.size() > 1000)
+                                             std::abort();
+                                     }},
+                                    *pass));
+        std::erase_if(results, [&](const perf::BenchmarkResult &r) { return !pass->wants(r.name); });
     }
-    results.push_back(once("spelling.cached_pass_5000", cached));
-    std::size_t at = 0;
-    results.push_back(perf::run({"spelling.cached_line", 5, 1000, perf::kWarmWarmup, [&] {
-        const auto m = core::legacy::checkTextAndBrackets(file[at++ % file.size()], core::SubtitleFormat::Ass,
-                                                          text.segment, checker.wordCheck());
-        if (m.errors.size() > 1000)
-            std::abort();
-    }}));
+    if (results.empty()) {
+        std::cerr << "hikari_spelling_perf: no workload named " << pass->only << "\n";
+        return 2;
+    }
 
     const auto host = perf::currentHost();
-    const bool calibrated = perf::isCalibrated(host, argv[2]);
-    if (!perf::writeReport(argv[1], host, calibrated, results))
+    const bool calibrated = perf::isCalibrated(host, args[1]);
+    if (!perf::writeReport(args[0], host, calibrated, results))
         return 1;
     std::cout << "dictionaries: " << folder.string() << "\n";
     for (const auto &r : results) {

@@ -38,6 +38,8 @@ struct ScriptInfo {
     // Files the top level loaded as Lua code, transitively, first load first,
     // each once, as absolute normalized UTF-8 paths; excludes the script itself.
     std::vector<std::string> loadedFiles;
+    int moonCompiled = 0;
+    int moonCacheHits = 0;
 };
 
 // One control. `kind` is the lowercased Lua class: label, edit, textbox,

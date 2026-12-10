@@ -324,3 +324,77 @@ TEST(Skills, TheTiersReportTheProjectsFoldersFirst)
     EXPECT_EQ(report[0].origin, SkillOrigin::Project);
     EXPECT_EQ(report[1].origin, SkillOrigin::Mine);
 }
+
+TEST(Skills, ReadingASmallFileDoesNotAllocateTheMaxBuffer)
+{
+    TempFolder root;
+    const std::string body = "---\ndescription: Small.\n---\n";
+    put(root.path / "s" / "SKILL.md", body);
+    put(root.path / "s" / "empty.md", "");
+    put(root.path / "s" / "exact.md", std::string(128, 'x'));
+    const FolderSkills skills(root.path);
+
+    const auto small = skills.read("s", "SKILL.md", 256 * 1024 + 1);
+    ASSERT_TRUE(small);
+    EXPECT_EQ(*small, body);
+    EXPECT_LE(small->capacity(), 4096u);
+
+    const auto empty = skills.read("s", "empty.md", 256 * 1024 + 1);
+    ASSERT_TRUE(empty);
+    EXPECT_TRUE(empty->empty());
+    EXPECT_LE(empty->capacity(), 4096u);
+
+    const auto exact = skills.read("s", "exact.md", 128);
+    ASSERT_TRUE(exact);
+    EXPECT_EQ(exact->size(), 128u);
+
+    const auto capped = skills.read("s", "exact.md", 100);
+    ASSERT_TRUE(capped);
+    EXPECT_EQ(capped->size(), 100u);
+}
+
+TEST(Skills, DirectReadMatchesListedFilesAndLimits)
+{
+    TempFolder root;
+    put(root.path / "many" / "SKILL.md", "---\ndescription: Many.\n---\n");
+    for (int i = 0; i < 110; ++i)
+        put(root.path / "many" / "a" / ("f" + std::to_string(1000 + i)), "v" + std::to_string(i));
+    put(root.path / "many" / "z" / "b" / "c" / "leaf.md", "leaf");
+    put(root.path / "many" / "z" / "b" / "c" / "d" / "deep.md", "deep");
+    put(root.path / "many" / ".dot" / "x.md", "hidden");
+    put(root.path / "many" / "a" / ".hidden.md", "hidden");
+
+    put(root.path / "small" / "SKILL.md", "---\ndescription: Small.\n---\n");
+    put(root.path / "small" / "a" / "doc.md", "doc");
+    put(root.path / "small" / "z" / "b" / "c" / "leaf.md", "leaf");
+    put(root.path / "small" / "z" / "b" / "c" / "d" / "deep.md", "deep");
+    put(root.path / "small" / ".dot" / "x.md", "hidden");
+    put(root.path / "small" / "a" / ".hidden.md", "hidden");
+#ifndef _WIN32
+    put(root.path / "outside" / "secret.md", "secret");
+    fs::create_directory_symlink(root.path / "outside", root.path / "small" / "linked");
+    fs::create_symlink(root.path / "outside" / "secret.md", root.path / "small" / "a" / "sym.md");
+#endif
+
+    const FolderSkills skills(root.path);
+    EXPECT_EQ(skills.read("many", "SKILL.md", 1024), "---\ndescription: Many.\n---\n");
+    EXPECT_EQ(skills.read("many", "a/f1098", 1024), "v98");
+    EXPECT_FALSE(skills.read("many", "a/f1099", 1024));
+    EXPECT_FALSE(skills.read("many", "z/b/c/leaf.md", 1024));
+    EXPECT_FALSE(skills.read("many", "z/b/c/d/deep.md", 1024));
+
+    EXPECT_EQ(skills.read("small", "a/doc.md", 1024), "doc");
+    EXPECT_EQ(skills.read("small", "z/b/c/leaf.md", 1024), "leaf");
+    EXPECT_FALSE(skills.read("small", "z/b/c/d/deep.md", 1024));
+    EXPECT_FALSE(skills.read("small", "", 1024));
+    EXPECT_FALSE(skills.read("small", "/a/doc.md", 1024));
+    EXPECT_FALSE(skills.read("small", "a/", 1024));
+    EXPECT_FALSE(skills.read("small", "a//doc.md", 1024));
+    EXPECT_FALSE(skills.read("small", "a\\doc.md", 1024));
+    EXPECT_FALSE(skills.read("small", ".dot/x.md", 1024));
+    EXPECT_FALSE(skills.read("small", "a/.hidden.md", 1024));
+#ifndef _WIN32
+    EXPECT_FALSE(skills.read("small", "linked/secret.md", 1024));
+    EXPECT_FALSE(skills.read("small", "a/sym.md", 1024));
+#endif
+}

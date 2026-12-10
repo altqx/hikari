@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -64,6 +65,7 @@ struct RunRecord {
     std::optional<LuaScriptHost::RunOutcome> outcome;
     QString message;
     QStringList log;
+    QStringList tasks;
     QList<double> progress;
     int withdrawn = 0;
 };
@@ -86,6 +88,7 @@ protected:
         host->setServiceHandler(std::move(services));
         host->setCompileCache(compileCache);
         QObject::connect(host.get(), &LuaScriptHost::logged, [this](const QString &t) { run.log << t; });
+        QObject::connect(host.get(), &LuaScriptHost::taskChanged, [this](const QString &t) { run.tasks << t; });
         QObject::connect(host.get(), &LuaScriptHost::progressChanged, [this](double p) { run.progress << p; });
         QObject::connect(host.get(), &LuaScriptHost::dialogWithdrawn, [this] { ++run.withdrawn; });
         QObject::connect(host.get(), &LuaScriptHost::finished,
@@ -1806,27 +1809,44 @@ TEST_F(LuaHelper, DependencyControlLoadsWhileTheScriptLoads)
     QTemporaryDir cache;
     ASSERT_TRUE(cache.isValid());
     compileCache = cache.path();
-    std::vector<double> loadMs;
-    for (const char *pass : {"compiling", "from the compile cache"}) {
+    int compiledOnFirstPass = 0;
+    const auto loadWithPaths = [&](int *decodedCount) {
+        return load(fixture("depctrl-load.lua"),
+                    [&, decodedCount](const hikari::application::HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+                        if (r.service != hikari::application::HostService::DecodePath)
+                            return reply(hikari::application::HostServiceReply::unavailable());
+                        if (decodedCount)
+                            ++(*decodedCount);
+                        hikari::application::HostServiceReply out;
+                        out.strings = {hikari::application::decodeAutomationPath(r.strings.at(0), paths)};
+                        reply(out);
+                    });
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        const char *label = pass == 0 ? "compiling" : "from the compile cache";
         int decodedWhileLoading = 0;
-        auto host = load(fixture("depctrl-load.lua"),
-                         [&](const hikari::application::HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
-                             if (r.service != hikari::application::HostService::DecodePath)
-                                 return reply(hikari::application::HostServiceReply::unavailable());
-                             ++decodedWhileLoading;
-                             hikari::application::HostServiceReply out;
-                             out.strings = {hikari::application::decodeAutomationPath(r.strings.at(0), paths)};
-                             reply(out);
-                         });
-        ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << pass << ": " << host->lastError().toStdString();
-        EXPECT_GT(decodedWhileLoading, 0) << pass;
-        ASSERT_TRUE(runToEnd(*host, "Show")) << pass;
-        EXPECT_EQ(run.log, QStringList{"true,table,"}) << pass;
-        loadMs.push_back(host->loadMs());
-        std::fprintf(stderr, "DependencyControl load %s: %.0f ms\n", pass, host->loadMs());
+        auto host = loadWithPaths(&decodedWhileLoading);
+        ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << label << ": " << host->lastError().toStdString();
+        EXPECT_GT(decodedWhileLoading, 0) << label;
+        ASSERT_TRUE(runToEnd(*host, "Show")) << label;
+        EXPECT_EQ(run.log, QStringList{"true,table,"}) << label;
+        if (pass == 0) {
+            compiledOnFirstPass = host->info().moonCompiled;
+            EXPECT_GT(compiledOnFirstPass, 0);
+            EXPECT_EQ(host->info().moonCacheHits, 0);
+        } else {
+            EXPECT_EQ(host->info().moonCompiled, 0);
+            EXPECT_EQ(host->info().moonCacheHits, compiledOnFirstPass);
+        }
     }
-    EXPECT_FALSE(cacheEntries(cache.path()).isEmpty());
-    EXPECT_LT(loadMs[1], loadMs[0] / 2);
+    const QStringList entries = cacheEntries(cache.path());
+    EXPECT_EQ(entries.size(), compiledOnFirstPass);
+    ASSERT_FALSE(entries.isEmpty());
+    ASSERT_TRUE(QFile::remove(cache.filePath(entries.first())));
+    auto reloaded = loadWithPaths(nullptr);
+    ASSERT_EQ(reloaded->state(), LuaScriptHost::State::Ready) << reloaded->lastError().toStdString();
+    EXPECT_EQ(reloaded->info().moonCompiled, 1);
+    EXPECT_EQ(reloaded->info().moonCacheHits, compiledOnFirstPass - 1);
 }
 
 TEST_F(LuaHelper, DependencyControlConfigSuitsOldScriptsAndOtherWriters)
@@ -2646,4 +2666,559 @@ TEST_F(LuaHelper, ARunSentDuringACheckStopsTheCheckAndRuns)
     EXPECT_EQ(finishedChecks, 1);
     EXPECT_FALSE(host->checking());
     EXPECT_FALSE(host->lastChecks()) << "a stopped check has no answers";
+}
+
+TEST_F(LuaHelper, ProgressTaskThrottleAndSkewGradient)
+{
+    using namespace hikari::application;
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString scriptPath = dir.filePath(QStringLiteral("task-flood.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("script_name = 'Task flood'\n"
+                "aegisub.register_macro('Flood', '', function()\n"
+                "  for i = 1, 5000 do aegisub.progress.task('step ' .. i) end\n"
+                "end)\n"
+                "aegisub.register_macro('Dialog', '', function()\n"
+                "  aegisub.progress.task('first')\n"
+                "  aegisub.progress.task('before dialog')\n"
+                "  aegisub.dialog.display({ { class = 'label', label = 'ok', x = 0, y = 0 } })\n"
+                "  aegisub.progress.task('after dialog')\n"
+                "end)\n");
+    }
+
+    auto floodHost = load(scriptPath);
+    ASSERT_EQ(floodHost->state(), LuaScriptHost::State::Ready) << floodHost->lastError().toStdString();
+    ASSERT_TRUE(runToEnd(*floodHost, "Flood"));
+    EXPECT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    EXPECT_LE(run.tasks.size(), 20);
+    ASSERT_FALSE(run.tasks.isEmpty());
+    EXPECT_EQ(run.tasks.front(), QStringLiteral("step 1"));
+    EXPECT_EQ(run.tasks.back(), QStringLiteral("step 5000"));
+
+    QString taskAtDialog;
+    floodHost->setDialogHandler([&](const DialogRequest &request, LuaScriptHost::DialogReply reply) {
+        taskAtDialog = run.tasks.isEmpty() ? QString() : run.tasks.back();
+        auto result = initialDialogResult(request);
+        result.pressed = 0;
+        reply(result);
+    });
+    ASSERT_TRUE(runToEnd(*floodHost, "Dialog"));
+    EXPECT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    EXPECT_EQ(taskAtDialog, QStringLiteral("before dialog"));
+    EXPECT_EQ(run.tasks.back(), QStringLiteral("after dialog"));
+
+    std::string ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+                      "[V4+ Styles]\n"
+                      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                      "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                      "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                      "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,"
+                      "2,10,10,10,1\n\n"
+                      "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    for (int i = 0; i < 5000; ++i) {
+        if (i == 2500)
+            ass += "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 854 284 l 860 284 1168 447 1160 "
+                   "447)\\1c&H130EE2&}Skew {\\1c&H20FFFF&}gradient {\\1c&HDAFDFF&}test\n";
+        else
+            ass += "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Plain line\n";
+    }
+    std::vector<std::byte> bytes(ass.size());
+    std::memcpy(bytes.data(), ass.data(), ass.size());
+    EditSession session(hikari::core::loadAss(bytes).document);
+    const auto lines = session.document().lines();
+    ASSERT_EQ(lines.size(), 5000u);
+    const auto selectedId = lines[2500]->id;
+    session.setSelection(Selection{selectedId, {selectedId}});
+
+    const std::string userDir = dir.path().toStdString();
+    auto skewHost = load(QStringLiteral(HIKARI_AUTOLOAD_DIR "/skew gradient.lua"),
+                         [userDir](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+                             if (r.service == HostService::DecodePath) {
+                                 HostServiceReply out;
+                                 out.strings = {userDir};
+                                 reply(out);
+                                 return;
+                             }
+                             if (r.service == HostService::TextExtents) {
+                                 HostServiceReply out;
+                                 out.numbers = {static_cast<double>(r.strings.at(0).size()) * 24.0, 48.0, 10.0, 0.0};
+                                 reply(out);
+                                 return;
+                             }
+                             reply(HostServiceReply::unavailable());
+                         });
+    ASSERT_EQ(skewHost->state(), LuaScriptHost::State::Ready) << skewHost->lastError().toStdString();
+    skewHost->setDialogHandler([](const DialogRequest &request, LuaScriptHost::DialogReply reply) {
+        auto result = initialDialogResult(request);
+        result.pressed = 0;
+        reply(result);
+    });
+    run = {};
+    const auto snapshot = snapshotForMacro(session);
+    ASSERT_TRUE(snapshot);
+    ASSERT_TRUE(skewHost->run(macro(*skewHost, "Skew gradient"), *snapshot));
+    ASSERT_TRUE(waitFor([&] { return run.outcome.has_value(); }, 30'000));
+    EXPECT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    EXPECT_EQ(run.tasks.size(), 1);
+    ASSERT_TRUE(skewHost->lastResult());
+    EXPECT_GT(skewHost->lastResult()->dialogues.size(), 5000u);
+}
+
+TEST_F(LuaHelper, AssFoundationTagLookupParityAndCost)
+{
+    using namespace hikari::application;
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString automation = work.filePath(QStringLiteral("Automation"));
+    for (const char *sub : {"log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    disableDependencyControlUpdater(automation);
+
+    std::set<std::string> fixtureBlocks;
+    const QString fixturesRoot = QDir(QStringLiteral(HIKARI_LUA_FIXTURES "/../../fixtures")).canonicalPath();
+    ASSERT_FALSE(fixturesRoot.isEmpty());
+    QDirIterator it(fixturesRoot, {QStringLiteral("*.ass")}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        QFile f(it.next());
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray data = f.readAll();
+        const std::string text(data.constData(), static_cast<std::size_t>(data.size()));
+        std::size_t pos = 0;
+        while ((pos = text.find('{', pos)) != std::string::npos) {
+            const std::size_t end = text.find('}', pos + 1);
+            if (end == std::string::npos)
+                break;
+            if (end > pos + 1 && end - pos < 512)
+                fixtureBlocks.insert(text.substr(pos + 1, end - pos - 1));
+            pos = end + 1;
+        }
+    }
+    ASSERT_GT(fixtureBlocks.size(), 20u);
+
+    const QString corpusPath = work.filePath(QStringLiteral("corpus.txt"));
+    {
+        QFile f(corpusPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        for (const std::string &block : fixtureBlocks) {
+            f.write(block.data(), static_cast<qint64>(block.size()));
+            f.write("\n");
+        }
+    }
+
+    const QString scriptPath = work.filePath(QStringLiteral("assf-tag-lookup.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"lua(
+script_name = "ASSF tag lookup test"
+aegisub.register_macro("Test", "", function()
+    local ASS = require("l0.ASSFoundation")
+    local re = require("aegisub.re")
+    local tagMatch = re.compile("\\\\[^\\\\\\(]+(?:\\([^\\)]+\\)?[^\\\\]*)?")
+
+    local function refLookup(raw)
+        local s = raw:gsub("%(([^)]*)%)?", "(%1)")
+        local matches = 0
+        local hitTag, hitSig, hitStart, hitEnd, hitRaw
+        for _, tag in pairs(ASS.tagMap) do
+            for name, sig in pairs(tag.signatures) do
+                if sig.pattern then
+                    local res = {s:find(sig.pattern)}
+                    if #res > 0 then
+                        matches = matches + 1
+                        local st, en = table.remove(res, 1), table.remove(res, 1)
+                        hitTag, hitSig, hitStart, hitEnd, hitRaw = tag, name, st, en, res
+                    end
+                end
+            end
+        end
+        assert(matches <= 1, "pattern overlap on: " .. raw)
+        if hitTag then
+            hitTag.props.signature = hitSig
+            return hitTag.type({raw = hitRaw, tagProps = hitTag.props}), hitStart, hitEnd
+        end
+        local tagType = ASS.tagMap[s:sub(1, 1) == "\\" and "unknown" or "junk"]
+        return ASS.Tag.Unknown({s, tagProps = tagType.props}), 1, #s
+    end
+
+    local cases = {
+        "\\fscx120.5", "\\fscy80", "\\an5", "\\fr15", "\\frz-15.5", "\\fry-10", "\\frx10",
+        "\\bord2.5", "\\xbord1", "\\ybord2", "\\shad3", "\\xshad-1", "\\yshad2",
+        "\\r", "\\rAlt", "\\alpha&H80&", "\\alpha&H80", "\\1a&H80&", "\\2a&H80&", "\\3a&H80&", "\\4a&H80&",
+        "\\1c&H112233&", "\\1c&H00112233", "\\c&H112233&", "\\2c&H112233&", "\\3c&H112233&", "\\4c&H112233&",
+        "\\clip(m 0 0 l 10 0 10 10)", "\\clip(2,m 0 0 l 10 0 10 10)", "\\clip(0,0,10,10)",
+        "\\iclip(m 0 0 l 10 0 10 10)", "\\iclip(2,m 0 0 l 10 0 10 10)", "\\iclip(0,0,10,10)",
+        "\\p1", "\\be2", "\\blur1.5", "\\fax0.2", "\\fay-0.2", "\\b1", "\\b700",
+        "\\i1", "\\i0", "\\u1", "\\s1", "\\fsp2.5", "\\fs36", "\\fnArial",
+        "\\k50", "\\kf50", "\\K50", "\\ko50", "\\pos(100,200)", "\\pos(10,20",
+        "\\move(1,2,3,4)", "\\move(1,2,3,4,5,6)", "\\org(100,200)", "\\q2",
+        "\\fad(100,200)", "\\fade(0,128,255,0,100,200,300)",
+        "\\t(\\fs20)", "\\t(1.5,\\fs20)", "\\t(0,500,\\fs20)", "\\t(0,500,1.5,\\fs20)",
+        "\\fs20junk", "\\be", "\\fs", "\\fr", "\\clip(bad)", "\\t(bad)", "\\foo123", "\\zzz", "plain junk"
+    }
+    local seen = {}
+    for _, c in ipairs(cases) do seen[c] = true end
+    local fh = assert(io.open(aegisub.decode_path("?user") .. "/../corpus.txt", "r"))
+    for block in fh:lines() do
+        for token in tagMatch:gfind(block) do
+            if not seen[token] then
+                seen[token] = true
+                cases[#cases + 1] = token
+            end
+        end
+    end
+    fh:close()
+
+    for _, raw in ipairs(cases) do
+        local rTag, rStart, rEnd = refLookup(raw)
+        local gTag, gStart, gEnd = ASS:getTagFromString(raw)
+        assert(gTag.class == rTag.class, "class mismatch on " .. raw)
+        assert(gTag.__tag.name == rTag.__tag.name, "name mismatch on " .. raw)
+        assert(gTag.__tag.signature == rTag.__tag.signature, "sig mismatch on " .. raw)
+        assert(gStart == rStart and gEnd == rEnd, "span mismatch on " .. raw)
+        assert(gTag:getTagString() == rTag:getTagString(), "string mismatch on " .. raw)
+    end
+
+    local findCalls = 0
+    local origFind = string.find
+    string.find = function(...)
+        findCalls = findCalls + 1
+        return origFind(...)
+    end
+    local ok, err = pcall(function()
+        for _ = 1, 4 do
+            for i = 1, 50 do
+                ASS:getTagFromString(cases[i])
+            end
+        end
+    end)
+    string.find = origFind
+    assert(ok, err)
+
+    ASS.tagMap.custom_test_tag = {
+        overrideName = "\\zcustom",
+        type = ASS.Number,
+        signatures = { default = { pattern = "^\\zcustom([%d%.]+)", format = "\\zcustom%.2N" } },
+        props = { name = "custom_test_tag" }
+    }
+    local cTag, cStart, cEnd = ASS:getTagFromString("\\zcustom42")
+    ASS.tagMap.custom_test_tag = nil
+    local customOk = (cTag.__tag.name == "custom_test_tag" and cTag.value == 42 and cStart == 1 and cEnd == 10) and 1 or 0
+
+    aegisub.log("CASES=%d FIND_CALLS=%d CUSTOM_OK=%d", #cases, findCalls, customOk)
+end)
+)lua");
+    }
+
+    AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    auto host = load(scriptPath, [&](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service != HostService::DecodePath)
+            return reply(HostServiceReply::unavailable());
+        HostServiceReply out;
+        out.strings = {decodeAutomationPath(r.strings.at(0), paths)};
+        reply(out);
+    });
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    ASSERT_TRUE(runToEnd(*host, "Test", 30'000));
+    ASSERT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    const QString summary = run.log.join(QString());
+    int casesCount = 0, findCalls = 0, customOk = 0;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "CASES=%d FIND_CALLS=%d CUSTOM_OK=%d", &casesCount, &findCalls,
+                          &customOk),
+              3)
+        << summary.toStdString();
+    EXPECT_GT(casesCount, 100);
+    EXPECT_EQ(customOk, 1);
+    EXPECT_LE(findCalls, 600);
+}
+
+TEST_F(LuaHelper, AssFoundationEffectiveTagsMemo)
+{
+    using namespace hikari::application;
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString automation = work.filePath(QStringLiteral("Automation"));
+    for (const char *sub : {"log", "autosave", "temp"})
+        QDir().mkpath(automation + QLatin1Char('/') + QLatin1String(sub));
+    disableDependencyControlUpdater(automation);
+
+    const QString scriptPath = work.filePath(QStringLiteral("assf-eff-tags.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"lua(
+script_name = "ASSF effective tags memo test"
+aegisub.register_macro("Test", "", function(subs, sel)
+    local LineCollection = require("a-mo.LineCollection")
+    local Line = require("a-mo.Line")
+    local ASS = require("l0.ASSFoundation")
+    local lines = LineCollection(subs, sel)
+
+    local function tagListKey(tl)
+        local parts = {}
+        for k, v in pairs(tl.tags) do
+            parts[#parts + 1] = k .. "=" .. v:getTagString()
+        end
+        table.sort(parts)
+        local tparts = {}
+        for i = 1, #tl.transforms do
+            tparts[i] = tl.transforms[i]:getTagString()
+        end
+        local mparts = {}
+        for i = 1, #tl.multiTags do
+            mparts[i] = tl.multiTags[i]:getTagString()
+        end
+        local r = tl.reset and tl.reset:getTagString() or ""
+        return table.concat(parts, ";") .. "|T:" .. table.concat(tparts, ";") .. "|M:" .. table.concat(mparts, ";") .. "|R:" .. r
+    end
+
+    local function checkParity(data, label)
+        local rawText = data:getString()
+        local freshLine = Line(data.line, data.line.parentCollection, { text = rawText })
+        for i = 1, #data.sections do
+            for _, incDef in ipairs({false, true}) do
+                for _, incPrev in ipairs({false, true}) do
+                    for _, copyTags in ipairs({false, true}) do
+                        local got = data:getEffectiveTags(i, incDef, incPrev, copyTags)
+                        local refData = ASS:parse(freshLine)
+                        local exp = refData:getEffectiveTags(i, incDef, incPrev, copyTags)
+                        assert(tagListKey(got) == tagListKey(exp),
+                            string.format("%s sec=%d def=%s prev=%s copy=%s\ngot: %s\nexp: %s",
+                                label, i, tostring(incDef), tostring(incPrev), tostring(copyTags),
+                                tagListKey(got), tagListKey(exp)))
+                    end
+                end
+            end
+        end
+    end
+
+    local mergeCalls = 0
+    lines:runCallback(function(_, line)
+        if line.actor == "parity" then
+            local data = ASS:parse(line)
+            checkParity(data, "initial")
+
+            -- Caller mutating returned TagList with copyTags=false must not corrupt memo
+            local tl = data:getEffectiveTags(-1, false, true, false)
+            local beforeKey = tagListKey(tl)
+            tl.tags.fontsize = nil
+            tl:filterTags("bold")
+            assert(tagListKey(data:getEffectiveTags(-1, false, true, false)) == beforeKey, "caller mutated memo")
+
+            -- Direct section.tags mutation
+            data.sections[1].tags[1] = ASS:createTag("fontsize", 77)
+            checkParity(data, "direct-replace")
+            table.insert(data.sections[1].tags, ASS:createTag("blur", 3.5))
+            checkParity(data, "direct-insert")
+            table.remove(data.sections[1].tags)
+            checkParity(data, "direct-remove")
+
+            -- In-place alpha master value change when child \1a is in same section
+            local alphaTag = data.sections[3].tags[1]
+            alphaTag.value = 0x80
+            checkParity(data, "alpha-equal")
+            alphaTag.value = 0x40
+            checkParity(data, "alpha-diff")
+
+            -- Direct transform inner tags mutation
+            local tr = data.sections[5].tags[1]
+            table.insert(tr.tags.tags, ASS:createTag("outline", 9))
+            checkParity(data, "direct-transform")
+
+            -- Standard ASSFoundation mutations
+            data:insertTags(ASS:createTag("italic", 1), 1)
+            checkParity(data, "insertTags")
+            data:removeTags("blur")
+            checkParity(data, "removeTags")
+        else
+            local data = ASS:parse(line)
+            local origMerge = ASS.TagList.merge
+            ASS.TagList.merge = function(...)
+                mergeCalls = mergeCalls + 1
+                return origMerge(...)
+            end
+            local ok, err = pcall(function()
+                data:getTextExtents()
+                data:getDefaultTags()
+                data:getEffectiveTags(-1, true, true, false)
+            end)
+            ASS.TagList.merge = origMerge
+            assert(ok, err)
+        end
+    end)
+
+    aegisub.log("MERGE_CALLS=%d", mergeCalls)
+end)
+)lua");
+    }
+
+    std::string ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+                      "[V4+ Styles]\n"
+                      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                      "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                      "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                      "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,"
+                      "2,10,10,10,1\n"
+                      "Style: Alt,Arial,32,&H0000FFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,1,"
+                      "8,10,10,10,1\n\n"
+                      "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                      "Dialogue: 0,0:00:00.00,0:00:05.00,Default,parity,0,0,0,,{\\fs30\\an7\\pos(100,200)\\clip(m 0 0 l 10 10)}a"
+                      "{\\alpha&H40&\\1a&H80&\\k20}b"
+                      "{\\t(0,500,\\fs60\\1c&H112233&)}c"
+                      "{\\fs50\\rAlt\\bord3}d\n"
+                      "Dialogue: 0,0:00:00.00,0:00:05.00,Default,perf,0,0,0,,";
+    for (int s = 0; s < 20; ++s)
+        ass += "{\\fs" + std::to_string(20 + s) + "\\bord" + std::to_string(1 + (s % 4)) + "}w" + std::to_string(s);
+    ass += "\n";
+
+    std::vector<std::byte> bytes(ass.size());
+    std::memcpy(bytes.data(), ass.data(), ass.size());
+    EditSession session(hikari::core::loadAss(bytes).document);
+    const auto lines = session.document().lines();
+    ASSERT_EQ(lines.size(), 2u);
+    session.setSelection(Selection{lines[0]->id, {lines[0]->id, lines[1]->id}});
+
+    AutomationPathContext paths;
+    paths.automationDir = automation.toStdString();
+#ifdef _WIN32
+    paths.windows = true;
+#endif
+    auto host = load(scriptPath, [&](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service == HostService::DecodePath) {
+            HostServiceReply out;
+            out.strings = {decodeAutomationPath(r.strings.at(0), paths)};
+            reply(out);
+            return;
+        }
+        if (r.service == HostService::TextExtents) {
+            HostServiceReply out;
+            out.numbers = {static_cast<double>(r.strings.at(0).size()) * 20.0, 48.0, 10.0, 0.0};
+            reply(out);
+            return;
+        }
+        reply(HostServiceReply::unavailable());
+    });
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    run = {};
+    const auto snapshot = snapshotForMacro(session);
+    ASSERT_TRUE(snapshot);
+    ASSERT_TRUE(host->run(macro(*host, "Test"), *snapshot));
+    ASSERT_TRUE(waitFor([&] { return run.outcome.has_value(); }, 30'000));
+    ASSERT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    const QString summary = run.log.join(QString());
+    int mergeCalls = -1;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "MERGE_CALLS=%d", &mergeCalls), 1) << summary.toStdString();
+    EXPECT_LE(mergeCalls, 40);
+}
+
+TEST_F(LuaHelper, ReWrapperCachesCompiledPatterns)
+{
+    QTemporaryDir work;
+    ASSERT_TRUE(work.isValid());
+    const QString scriptPath = work.filePath(QStringLiteral("re-cache.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"lua(
+script_name = "re cache test"
+aegisub.register_macro("Test", "", function()
+    local re = require("aegisub.re")
+    local impl = require("aegisub.__re_impl")
+    local compiles = 0
+    local origCompile = impl.compile
+    impl.compile = function(...)
+        compiles = compiles + 1
+        return origCompile(...)
+    end
+
+    local ok, err = pcall(function()
+        -- Parity across all static wrappers vs re.compile
+        local pat = "\\\\fs(\\d+)"
+        local compiled = re.compile(pat)
+        local sample = "{\\fs20}hi{\\fs35}bye"
+        assert(re.sub(sample, pat, "") == compiled:sub(sample, ""))
+        assert(re.sub(sample, pat, function(m) return "[" .. m .. "]" end) ==
+               compiled:sub(sample, function(m) return "[" .. m .. "]" end))
+        assert(#re.find(sample, pat) == #compiled:find(sample))
+        assert(re.match("abc123", "([a-z]+)(\\d+)")[2].str == "abc")
+        assert(#re.split("a,b,,c", ",", true) == 3)
+
+        -- Repeated calls reuse one compiled regex
+        compiles = 0
+        for i = 1, 200 do
+            local out = re.sub("{\\fs20}line " .. i, "\\\\fs\\d+", "")
+            assert(out == "{}line " .. i)
+        end
+        local repeatCompiles = compiles
+
+        -- Flags are keyed separately
+        compiles = 0
+        for _ = 1, 10 do
+            assert(re.find("ABC", "abc") == nil)
+            assert(re.find("ABC", "abc", re.ICASE) ~= nil)
+        end
+        local flagCompiles = compiles
+
+        -- LRU eviction at 64 entries: touching p1 keeps p1 and evicts p2
+        compiles = 0
+        for i = 1, 64 do
+            assert(re.sub("x" .. i, "x" .. i, "y") == "y")
+        end
+        assert(compiles == 64, "expected 64 fills, got " .. compiles)
+        assert(re.sub("x1", "x1", "y") == "y")
+        assert(compiles == 64, "p1 should hit")
+        assert(re.sub("x65", "x65", "y") == "y")
+        assert(compiles == 65, "p65 should miss and evict p2")
+        assert(re.sub("x1", "x1", "y") == "y")
+        assert(compiles == 65, "p1 should still be cached after eviction")
+        assert(re.sub("x2", "x2", "y") == "y")
+        assert(compiles == 66, "p2 should have been evicted")
+
+        -- Empty and invalid patterns still raise and are not cached
+        local okEmpty, errEmpty = pcall(re.sub, "a", "", "b")
+        assert(not okEmpty and tostring(errEmpty):find("must not be empty", 1, true))
+        local okBad1 = pcall(re.sub, "a", "(unclosed", "b")
+        local okBad2 = pcall(re.sub, "a", "(unclosed", "b")
+        assert(not okBad1 and not okBad2)
+
+        -- Active iterator survives cache eviction, and re-entrant re.sub works
+        local seen = {}
+        for m in re.gfind("a1 a2 a3", "a\\d") do
+            seen[#seen + 1] = m
+            for j = 100, 170 do
+                re.sub("z" .. j, "z" .. j, "q")
+            end
+        end
+        assert(table.concat(seen, ",") == "a1,a2,a3")
+        local nested = re.sub("a1 b2", "([a-z]\\d)", function(s)
+            return re.sub(s, "\\d", "X")
+        end)
+        assert(nested == "aX bX")
+
+        aegisub.log("REPEAT=%d FLAGS=%d", repeatCompiles, flagCompiles)
+    end)
+    impl.compile = origCompile
+    assert(ok, err)
+end)
+)lua");
+    }
+
+    auto host = load(scriptPath);
+    ASSERT_EQ(host->state(), LuaScriptHost::State::Ready) << host->lastError().toStdString();
+    ASSERT_TRUE(runToEnd(*host, "Test", 30'000));
+    ASSERT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    const QString summary = run.log.join(QString());
+    int repeatCompiles = -1, flagCompiles = -1;
+    ASSERT_EQ(std::sscanf(summary.toUtf8().constData(), "REPEAT=%d FLAGS=%d", &repeatCompiles, &flagCompiles), 2)
+        << summary.toStdString();
+    EXPECT_EQ(repeatCompiles, 1);
+    EXPECT_EQ(flagCompiles, 2);
 }

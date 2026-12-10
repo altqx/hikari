@@ -189,13 +189,27 @@ describe("an ACP agent", () => {
         } });
         stop = () => h.session.cancel();
         const result = await h.session.prompt({ sessionId: "t1", prompt: h.script({ calls: [
-            { tool: "lines_find", arguments: { text: "a" } },
+            { tool: "lines_find", arguments: { text: "a" }, waitForCancel: true },
             { tool: "document_apply", arguments: { revision: 1, edits: [] } },
         ] }) });
         h.session.close();
         expect(result.stopReason).toBe("cancelled");
         expect(h.calls.map((c) => c.operation)).toEqual(["lines.find"]);
         expect(h.logged("session/cancel")).toEqual([{ sessionId: "session-1" }]);
+    }, 30_000);
+
+    test("Stop that arrives as the agent finishes its turn still ends cancelled", async () => {
+        let stop = () => {};
+        const h = harness({ "lines.find": () => {
+            stop();
+            return { revision: 1, total: 0, lines: [] };
+        } });
+        stop = () => h.session.cancel();
+        const result = await h.session.prompt({ sessionId: "t1", prompt: h.script({ ignoreCancel: true, calls: [
+            { tool: "lines_find", arguments: { text: "a" } },
+        ] }) });
+        h.session.close();
+        expect(result.stopReason).toBe("cancelled");
     }, 30_000);
 
     test("Stop before the agent has opened its session ends the turn without a prompt", async () => {

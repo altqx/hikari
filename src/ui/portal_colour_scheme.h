@@ -6,7 +6,10 @@
 #include <QString>
 #include <QVariant>
 
+#include <functional>
 #include <optional>
+
+class QDBusServiceWatcher;
 
 namespace hikari::ui::theme {
 
@@ -14,7 +17,8 @@ namespace hikari::ui::theme {
 class PortalColourScheme : public QObject {
     Q_OBJECT
 public:
-    explicit PortalColourScheme(const QDBusConnection &bus, QObject *parent = nullptr);
+    explicit PortalColourScheme(const QDBusConnection &bus, QObject *parent = nullptr,
+                                Qt::ColorScheme initial = Qt::ColorScheme::Unknown);
 
     Qt::ColorScheme scheme() const { return m_scheme; }
     // The portal's color-scheme: 1 prefer dark, 2 prefer light, 0 no preference.
@@ -27,13 +31,18 @@ private slots:
     void settingChanged(const QString &nameSpace, const QString &key, const QDBusVariant &value);
 
 private:
+    void readAsync(const QString &method);
+    void stopWatching();
     void set(Qt::ColorScheme scheme);
     QDBusConnection m_bus;
     Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
     bool m_signalled = false;
+    bool m_resolved = false;
+    QDBusServiceWatcher *m_watcher = nullptr;
 };
 
 void followPortal(PortalColourScheme *portal);
 void forcePlatformScheme(std::optional<Qt::ColorScheme> scheme);
+void setPortalFactory(std::function<PortalColourScheme *(QObject *, Qt::ColorScheme)> factory);
 
 }

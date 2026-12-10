@@ -245,7 +245,19 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     return table.concat tagStrings
 
   -- TODO: properly handle transforms, include forward sections for global tags
+  -- HikariSub (#1706): reuse LineContents' prefix memo instead of rebuilding from section 1 on every query.
   TagSection.getEffectiveTags = (includeDefault, includePrevious = true, copyTags = true) =>
+    if includePrevious and @prevSection and @parent and @parent._getEffectivePrefixTags and @index and @parent.sections[@index] == @
+      if not includeDefault
+        memo = @parent\_getEffectivePrefixTags @index, copyTags
+        return memo if memo
+      else
+        prevTagList = @parent\_getEffectivePrefixTags @index - 1, copyTags
+        if prevTagList
+          effTags = @parent\getDefaultTags(nil, copyTags)\merge prevTagList, false, false, true
+          tagList = copyTags and ASS.TagList(@)\copy! or ASS.TagList @
+          return effTags\merge tagList, false, nil, false
+
     -- previous and default tag lists
     local effTags
     if includeDefault
