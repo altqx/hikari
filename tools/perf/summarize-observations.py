@@ -92,6 +92,10 @@ ASKED_MISSING = [
 ]
 
 
+def per_run(runs, key):
+    return " / ".join(f"{run[key]:.3f}" for run in runs)
+
+
 def ms(us):
     return round(us / 1000.0, 3)
 
@@ -298,8 +302,8 @@ def main():
     timed = [r for r in runs if r["runs"]]
     for r in timed:
         c = r["contention"]
-        w(f"| {r['run']} | `{r['workload']}` | {' / '.join(f'{x['p95Ms']:.3f}' for x in r['runs'])} | "
-          f"{' / '.join(f'{x['p99Ms']:.3f}' for x in r['runs'])} | {' / '.join(f'{x['maxMs']:.3f}' for x in r['runs'])} | "
+        w(f"| {r['run']} | `{r['workload']}` | {per_run(r['runs'], 'p95Ms')} | "
+          f"{per_run(r['runs'], 'p99Ms')} | {per_run(r['runs'], 'maxMs')} | "
           f"{r['p95SpreadPercent']}% | {c['load1Start']} / {c['load1Max']} | {c['otherCpuMedian']}% / {c['otherCpuPeak']}% | "
           f"{'**contaminated**' if c['contaminated'] else 'clean'} | {r['verdict']} ({r['label']}) |")
     w("")
