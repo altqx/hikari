@@ -197,6 +197,84 @@ fn read_png_stream_to_bgra(
 }
 
 #[cfg(target_os = "windows")]
+pub fn sample_win32_patch_rgb(
+    hwnd_raw: isize,
+    client_x: i32,
+    client_y: i32,
+) -> Option<((u8, u8, u8), bool)> {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CreateCompatibleDC,
+        CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY,
+        SelectObject,
+    };
+
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    let mut pt = POINT {
+        x: client_x - 4,
+        y: client_y - 4,
+    };
+    // SAFETY: `hwnd` is the live GPUI Win32 window; GDI handles are released before returning.
+    let pixels = unsafe {
+        if !ClientToScreen(hwnd, &mut pt).as_bool() {
+            return None;
+        }
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            ReleaseDC(None, screen_dc);
+            return None;
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: 8,
+                biHeight: -8,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0);
+        let result = match dib {
+            Ok(bmp) if !bits.is_null() => {
+                let old = SelectObject(mem_dc, bmp.into());
+                let copied = BitBlt(mem_dc, 0, 0, 8, 8, Some(screen_dc), pt.x, pt.y, SRCCOPY);
+                let out = if copied.is_ok() {
+                    let slice = std::slice::from_raw_parts(bits.cast::<u8>(), 8 * 8 * 4);
+                    Some(slice.to_vec())
+                } else {
+                    None
+                };
+                SelectObject(mem_dc, old);
+                let _ = DeleteObject(bmp.into());
+                out
+            }
+            _ => None,
+        };
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(None, screen_dc);
+        result
+    }?;
+    if pixels.len() < 4 {
+        return None;
+    }
+    let sample = (pixels[2], pixels[1], pixels[0]);
+    let all_blank = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|bgra| is_blank_rgb(bgra[2], bgra[1], bgra[0]));
+    Some((sample, all_blank))
+}
+
+#[cfg(target_os = "windows")]
 pub fn sample_win32_center_rgb(
     hwnd_raw: isize,
     x: i32,
@@ -204,31 +282,10 @@ pub fn sample_win32_center_rgb(
     w: i32,
     h: i32,
 ) -> Option<((u8, u8, u8), bool)> {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
-
     if w < 16 || h < 16 {
         return None;
     }
-    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-    // SAFETY: `hwnd` is the live GPUI Win32 window; `GetDC` is paired with `ReleaseDC`.
-    let colorref = unsafe {
-        let hdc = GetDC(Some(hwnd));
-        if hdc.is_invalid() {
-            return None;
-        }
-        let c = GetPixel(hdc, x + w / 2, y + h / 2);
-        ReleaseDC(Some(hwnd), hdc);
-        c
-    };
-    let raw = colorref.0;
-    if raw == 0xFFFF_FFFF {
-        return None;
-    }
-    let r = (raw & 0xFF) as u8;
-    let g = ((raw >> 8) & 0xFF) as u8;
-    let b = ((raw >> 16) & 0xFF) as u8;
-    Some(((r, g, b), is_blank_rgb(r, g, b)))
+    sample_win32_patch_rgb(hwnd_raw, x + w / 2, y + h / 2)
 }
 
 #[cfg(target_os = "linux")]

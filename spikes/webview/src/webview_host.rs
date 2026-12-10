@@ -186,6 +186,14 @@ impl WebViewHost {
         self.visible
     }
 
+    pub fn focus(&self) -> Result<(), String> {
+        self.webview.focus().map_err(|e| e.to_string())
+    }
+
+    pub fn focus_parent(&self) -> Result<(), String> {
+        self.webview.focus_parent().map_err(|e| e.to_string())
+    }
+
     pub fn evaluate_script(&self, js: &str) {
         let _ = self.webview.evaluate_script(js);
     }

@@ -223,6 +223,15 @@ pub fn build_init_script(payload: &InitPayload) -> String {
   }});
 
   applyCssVars(api.theme);
+  if (!document.documentElement && typeof MutationObserver !== 'undefined') {{
+    const obs = new MutationObserver(() => {{
+      if (document.documentElement) {{
+        applyCssVars(api.theme);
+        obs.disconnect();
+      }}
+    }});
+    obs.observe(document, {{ childList: true }});
+  }}
   document.addEventListener('DOMContentLoaded', () => applyCssVars(api.theme));
 
   window.addEventListener('keydown', (e) => {{

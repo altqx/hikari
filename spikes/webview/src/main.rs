@@ -28,6 +28,7 @@ struct CliOptions {
     self_test: bool,
     naive_swap: bool,
     park_offscreen: bool,
+    no_hide_menu: bool,
     simulate_wayland: bool,
     simulate_almalinux9: bool,
 }
@@ -39,6 +40,7 @@ impl CliOptions {
             self_test: args.iter().any(|a| a == "--self-test"),
             naive_swap: args.iter().any(|a| a == "--naive-swap"),
             park_offscreen: args.iter().any(|a| a == "--park-offscreen"),
+            no_hide_menu: args.iter().any(|a| a == "--no-hide-menu"),
             simulate_wayland: args.iter().any(|a| a == "--simulate-wayland"),
             simulate_almalinux9: args.iter().any(|a| a == "--simulate-almalinux9"),
         }
@@ -75,6 +77,12 @@ struct SpikeApp {
     menu_open: bool,
     naive_swap: bool,
     park_offscreen: bool,
+    no_hide_menu: bool,
+    zorder_logged: bool,
+    open_probe_logged: bool,
+    close_probe_logged: bool,
+    focus_checked: bool,
+    self_test_passed: bool,
     snapshot_pending: bool,
     hide_native_after_paint: bool,
     snapshot_painted_frames: u32,
@@ -177,6 +185,12 @@ impl SpikeApp {
 
         let scale_factor = window.scale_factor();
 
+        let close_host = Rc::clone(&host_cell);
+        window.on_window_should_close(cx, move |_window, _cx| {
+            *close_host.borrow_mut() = None;
+            true
+        });
+
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -184,12 +198,23 @@ impl SpikeApp {
                     .await;
                 let keep_going = this.update(cx, |app, cx| {
                     app.tick(cx);
-                    app.stage != SelfTestStage::Done
+                    if app.stage == SelfTestStage::Done {
+                        *app.host.borrow_mut() = None;
+                        false
+                    } else {
+                        true
+                    }
                 });
                 match keep_going {
                     Ok(true) => {}
                     Ok(false) => {
+                        let passed = this
+                            .read_with(cx, |app, _| app.self_test_passed)
+                            .unwrap_or(false);
                         cx.update(|cx| cx.quit());
+                        if !passed {
+                            std::process::exit(1);
+                        }
                         break;
                     }
                     Err(_) => break,
@@ -212,6 +237,12 @@ impl SpikeApp {
             menu_open: false,
             naive_swap: opts.naive_swap,
             park_offscreen: opts.park_offscreen,
+            no_hide_menu: opts.no_hide_menu,
+            zorder_logged: false,
+            open_probe_logged: false,
+            close_probe_logged: false,
+            focus_checked: false,
+            self_test_passed: true,
             snapshot_pending: false,
             hide_native_after_paint: false,
             snapshot_painted_frames: 0,
@@ -316,6 +347,10 @@ impl SpikeApp {
                 let h = (f32::from(b.size.height) * s).round().max(1.0) as i32;
                 if let Some((rgb, blank)) = snapshot::sample_win32_center_rgb(hwnd, x, y, w, h) {
                     if is_open {
+                        if !self.open_probe_logged {
+                            self.open_probe_logged = true;
+                            println!("FIRST_OPEN_PROBE_RGB: rgb={rgb:?} blank={blank}");
+                        }
                         self.flicker.open_probed += 1;
                         if blank {
                             self.flicker.open_flicker_frames += 1;
@@ -324,6 +359,10 @@ impl SpikeApp {
                             }
                         }
                     } else {
+                        if !self.close_probe_logged {
+                            self.close_probe_logged = true;
+                            println!("FIRST_CLOSE_PROBE_RGB: rgb={rgb:?} blank={blank}");
+                        }
                         self.flicker.close_probed += 1;
                         if blank {
                             self.flicker.close_flicker_frames += 1;
@@ -352,13 +391,37 @@ impl SpikeApp {
             if self.snapshot_painted_frames >= 2 {
                 self.hide_native_after_paint = false;
                 self.menu_open = true;
-                if let Some(host) = self.host.borrow_mut().as_mut() {
-                    host.set_visible(false);
+                if !self.no_hide_menu {
+                    if let Some(host) = self.host.borrow_mut().as_mut() {
+                        let _ = host.focus_parent();
+                        host.set_visible(false);
+                    }
                 }
                 Self::pump_platform_events();
                 self.probe_x11_flicker(true);
             }
             cx.notify();
+        }
+
+        if self.menu_open && !self.zorder_logged && self.snapshot_painted_frames >= 3 {
+            self.zorder_logged = true;
+            #[cfg(target_os = "windows")]
+            {
+                let bounds = *self.last_panel_bounds.borrow();
+                let hwnd = self.host.borrow().as_ref().map(|h| h.parent_hwnd);
+                if let (Some(b), Some(hwnd)) = (bounds, hwnd) {
+                    let s = self.scale_factor;
+                    let mx = ((f32::from(b.origin.x) + f32::from(b.size.width) - 160.0) * s).round()
+                        as i32;
+                    let my = ((f32::from(b.origin.y) + 45.0) * s).round() as i32;
+                    if let Some((rgb, _)) = snapshot::sample_win32_patch_rgb(hwnd, mx, my) {
+                        println!(
+                            "ZORDER_MENU_RGB: rgb={rgb:?} hide_native={}",
+                            !self.no_hide_menu
+                        );
+                    }
+                }
+            }
         }
 
         while let Ok(update) = self.snap_rx.try_recv() {
@@ -373,8 +436,11 @@ impl SpikeApp {
             self.snapshot_painted_frames = 0;
             if self.naive_swap {
                 self.menu_open = true;
-                if let Some(host) = self.host.borrow_mut().as_mut() {
-                    host.set_visible(false);
+                if !self.no_hide_menu {
+                    if let Some(host) = self.host.borrow_mut().as_mut() {
+                        let _ = host.focus_parent();
+                        host.set_visible(false);
+                    }
                 }
                 Self::pump_platform_events();
                 self.probe_x11_flicker(true);
@@ -432,6 +498,18 @@ impl SpikeApp {
                     && self.test_reports.contains_key("rpc_granted")
                     && self.test_reports.contains_key("rpc_ungranted_denied");
                 if ready || self.stage_started.elapsed() > Duration::from_secs(10) {
+                    if !self.focus_checked {
+                        self.focus_checked = true;
+                        if let Some(host) = self.host.borrow().as_ref() {
+                            let focus_wv = host.focus();
+                            let focus_parent = host.focus_parent();
+                            println!(
+                                "FOCUS_ROUNDTRIP: webview_focus_ok={} parent_focus_ok={}",
+                                focus_wv.is_ok(),
+                                focus_parent.is_ok()
+                            );
+                        }
+                    }
                     self.stage = SelfTestStage::PushTheme;
                     self.stage_started = Instant::now();
                     self.theme = ThemeTokens::light_default();
@@ -480,10 +558,14 @@ impl SpikeApp {
                     if !self.menu_open && !self.snapshot_pending && !self.hide_native_after_paint {
                         self.open_overlay_menu(cx);
                     } else if self.menu_open {
-                        self.stage = SelfTestStage::OverlayCycles {
-                            remaining,
-                            opening: false,
-                        };
+                        if !self.zorder_logged && self.snapshot_painted_frames < 4 {
+                            cx.notify();
+                        } else {
+                            self.stage = SelfTestStage::OverlayCycles {
+                                remaining,
+                                opening: false,
+                            };
+                        }
                     } else if self.stage_started.elapsed() > Duration::from_secs(10) {
                         self.stage = SelfTestStage::OverlayCycles {
                             remaining: 0,
@@ -515,14 +597,14 @@ impl SpikeApp {
                     .iter()
                     .all(|k| self.test_reports.contains_key(*k));
                 if all_done || self.stage_started.elapsed() > Duration::from_secs(10) {
-                    self.print_self_test_summary();
+                    self.self_test_passed = self.print_self_test_summary();
                     self.stage = SelfTestStage::Done;
                 }
             }
         }
     }
 
-    fn print_self_test_summary(&self) {
+    fn print_self_test_summary(&self) -> bool {
         let (nav_blocked, popups_blocked) = self
             .host
             .borrow()
@@ -599,9 +681,7 @@ impl SpikeApp {
             "SELF_TEST_OVERALL: {}",
             if all_ok { "PASS" } else { "FAIL" }
         );
-        if !all_ok {
-            std::process::exit(1);
-        }
+        all_ok
     }
 
     fn render_fallback(&self, cx: &mut Context<Self>) -> impl IntoElement {
