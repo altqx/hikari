@@ -49,6 +49,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "line_framer"
+path = "fuzz_targets/line_framer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "keyframes"
 path = "fuzz_targets/keyframes.rs"
 test = false

@@ -23,6 +23,8 @@ end
 out={}
 b_p = {}
 b_t = {}
+b_x_c = {}
+b_y_c = {}
 hasClip = false
 
 function Bezier_impose(subs,sel)
@@ -30,6 +32,8 @@ function Bezier_impose(subs,sel)
 	out = {}
 	b_p = {}
 	b_t = {}
+	b_x_c = {}
+	b_y_c = {}
 	hasClip = false
 	process_Bezier(subs, styles, meta, sel)
 end
@@ -53,9 +57,12 @@ function do_fx(meta, line)
 		
 		
 		for v in clip:gmatch("%d+") do --Gets the Bezier points from the script. 
-			b_p[u] = v
+			b_p[u] = tonumber(v)
 			u = u + 1
 		end
+		b_t = {}
+		b_x_c = {}
+		b_y_c = {}
 	end
 
 	local blockSplit = false
@@ -64,6 +71,8 @@ function do_fx(meta, line)
 	arc = x
 	local linetext = string.gsub(line.text, "\\frz?([0-9.-]+)", "")
 	local linetags = ""
+	local tagParts = {}
+	local tagDirty = false
 	local pos = 1
 	local glyph, glyphLine, glyphTags
 
@@ -76,11 +85,17 @@ function do_fx(meta, line)
 		local split = (lastchar == "\\" and (char == "N" or char == "n" or char == "h"))
 		if char == "{" then
 			block = true
-			linetags = linetags .. char
+			tagParts[#tagParts + 1] = char
+			tagDirty = true
 		elseif char == "}" then
 			block = false
-			linetags = linetags .. char
+			tagParts[#tagParts + 1] = char
+			tagDirty = true
 		elseif not block and not split and not blockSplit and char ~= " " and glyph and continues_grapheme(glyph, char) then
+			if tagDirty then
+				linetags = table.concat(tagParts)
+				tagDirty = false
+			end
 			glyph = glyph .. char
 			glyphLine.text = string.gsub(glyphLine.text .. linetags:sub(glyphTags + 1) .. char, "}{", "")
 			glyphTags = #linetags
@@ -88,22 +103,19 @@ function do_fx(meta, line)
 		elseif not block and not split and not blockSplit and char ~= " " then
 			local width, height, descent, ext_lead = aegisub.text_extents(line.styleref, char)
 			x = x + (width / 2)
-			--dt is the small steps from one point to another, must be a small number. 
-			local dt = .0001;
-
-			--Define vars.
-			local n,w,x_c,y_c = 0,1,{},{}
-
-			--Creates a set of t to evaluate, 0 to 1 in steps of dt. 
-			for w = 1,1/dt do
-				b_t[w]=dt*w
+			local n = 0
+			-- HikariSub (#1706): sample the Bezier curve once per clip instead of rebuilding 10,000 points per character.
+			if #b_x_c == 0 then
+				local dt = .0001
+				for w = 1, 1/dt do
+					b_t[w] = dt * w
+				end
+				for ii = 1, #(b_t) do
+					b_x_c[ii] = (1-b_t[ii])^3*b_p[1] + 3*b_t[ii]*b_p[3]*(1-b_t[ii])^2+3*b_t[ii]^2*b_p[5]*(1-b_t[ii])+b_p[7]*b_t[ii]^3
+					b_y_c[ii] = (1-b_t[ii])^3*b_p[2] + 3*b_t[ii]*b_p[4]*(1-b_t[ii])^2+3*b_t[ii]^2*b_p[6]*(1-b_t[ii])+b_p[8]*b_t[ii]^3
+				end
 			end
-
-			--Finds the points of the Bezier curve for ever t.
-			for ii = 1,#(b_t) do 
-				x_c[ii] = (1-b_t[ii])^3*b_p[1] + 3*b_t[ii]*b_p[3]*(1-b_t[ii])^2+3*b_t[ii]^2*b_p[5]*(1-b_t[ii])+b_p[7]*b_t[ii]^3;
-				y_c[ii] = (1-b_t[ii])^3*b_p[2] + 3*b_t[ii]*b_p[4]*(1-b_t[ii])^2+3*b_t[ii]^2*b_p[6]*(1-b_t[ii])+b_p[8]*b_t[ii]^3;
-			end
+			local x_c, y_c = b_x_c, b_y_c
 			 
 			--sums the arc lenght of the Bezier curve untill it reaches a letter.
 			while n == 0 do
@@ -129,6 +141,10 @@ function do_fx(meta, line)
 				theta = math.atan(dy/dx)
 			end
 
+			if tagDirty then
+				linetags = table.concat(tagParts)
+				tagDirty = false
+			end
 			--Creates lines.
 			l = result()
 			l.text = linetags .. string.format("{\\an2\\pos(%5.5f,%5.5f)\\frz%5.3f}%s", x_c[g], y_c[g], (-theta*(180/math.pi)), char)
@@ -146,7 +162,8 @@ function do_fx(meta, line)
 			end
 				
 			if block then
-				linetags = linetags .. char
+				tagParts[#tagParts + 1] = char
+				tagDirty = true
 			end
 		end
 		lastchar = char

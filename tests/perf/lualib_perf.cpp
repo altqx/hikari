@@ -531,6 +531,85 @@ std::optional<perf::BenchmarkResult> benchReSub50k(const QString &workDir)
     return r;
 }
 
+std::optional<perf::BenchmarkResult> benchBezier60Char(const QString &workDir)
+{
+    (void)workDir;
+    const std::string ass =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 50 900 b 200 100 1700 100 1850 900)}"
+        "The quick brown fox jumps over the lazy dog near the river!!\n";
+    std::vector<std::byte> bytes(ass.size());
+    std::memcpy(bytes.data(), ass.data(), ass.size());
+
+    application::EditSession session(core::loadAss(bytes).document);
+    const auto lines = session.document().lines();
+    if (lines.empty())
+        return std::nullopt;
+    const auto id = lines.front()->id;
+    session.setSelection(application::Selection{id, {id}});
+    const auto snapshot = application::snapshotForMacro(session);
+    if (!snapshot)
+        return std::nullopt;
+
+    LuaScriptHost host(QStringLiteral(HIKARI_LUA_HELPER), QStringLiteral(HIKARI_AUTOLOAD_DIR "/BezierToText.lua"),
+                       QStringLiteral(HIKARI_LUA_INCLUDE));
+    host.setServiceHandler([](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+        if (r.service == HostService::TextExtents) {
+            HostServiceReply out;
+            out.numbers = {static_cast<double>(r.strings.at(0).size()) * 17.6, 32.0, 6.72, 0.0};
+            reply(out);
+            return;
+        }
+        reply(HostServiceReply::unavailable());
+    });
+    std::optional<LuaScriptHost::RunOutcome> outcome;
+    QObject::connect(&host, &LuaScriptHost::finished, [&](LuaScriptHost::RunOutcome o, const QString &) { outcome = o; });
+    host.load();
+    if (!waitFor([&] { return host.state() != LuaScriptHost::State::Loading; }) ||
+        host.state() != LuaScriptHost::State::Ready)
+        return std::nullopt;
+
+    const int index = findMacro(host, "Bezier");
+    if (index < 0)
+        return std::nullopt;
+
+    auto runOnce = [&]() -> std::optional<double> {
+        outcome.reset();
+        const auto start = Clock::now();
+        if (!host.run(index, *snapshot) || !waitFor([&] { return outcome.has_value(); }))
+            return std::nullopt;
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (*outcome != LuaScriptHost::RunOutcome::Ok || !host.lastResult())
+            return std::nullopt;
+        return us;
+    };
+
+    if (!runOnce())
+        return std::nullopt;
+
+    std::vector<double> samples;
+    std::size_t outputLines = 0;
+    for (int i = 0; i < 5; ++i) {
+        const auto us = runOnce();
+        if (!us)
+            return std::nullopt;
+        samples.push_back(*us);
+        outputLines = host.lastResult()->dialogues.size();
+    }
+
+    perf::BenchmarkResult r;
+    r.name = "lualib.bezier_60char";
+    r.runs.push_back(perf::statsOf(std::move(samples)));
+    r.observations["output_lines"] = static_cast<double>(outputLines);
+    return r;
+}
+
 }
 
 int main(int argc, char **argv)
@@ -546,7 +625,7 @@ int main(int argc, char **argv)
 
     std::vector<perf::BenchmarkResult> results;
     for (auto fn : {benchTaskFlood, benchSkewGradient, benchAssfParseTagged, benchAssfParsePlain,
-                    benchAssfEffectiveTags, benchReSub50k}) {
+                    benchAssfEffectiveTags, benchReSub50k, benchBezier60Char}) {
         auto r = fn(dir.path());
         if (!r)
             return 1;

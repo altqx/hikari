@@ -622,13 +622,13 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(shownFrame(first()), 37, 20000);
         QCOMPARE(asked.count(), 0);
         application->activateShellWindow(0);
-        QVERIFY(videoOf(first())->showFrameAt(38));
-        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 20000);
+        QCOMPARE(asked.count(), 1);
         QCOMPARE(asked.first().first().toMap().value(QStringLiteral("subsWidth")).toInt(), 640);
         application->activateShellWindow(1);
         application->activateShellWindow(0);
-        QVERIFY(videoOf(first())->showFrameAt(39));
-        QTRY_COMPARE(shownFrame(first()), 39);
+        QCOMPARE(asked.count(), 1);
+        QVERIFY(videoOf(first())->showFrameAt(38));
+        QTRY_COMPARE(shownFrame(first()), 38);
         QCOMPARE(asked.count(), 1);
     }
 
