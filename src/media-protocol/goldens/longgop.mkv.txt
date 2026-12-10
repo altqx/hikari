@@ -1,6 +1,6 @@
 # Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
 # FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture longgop.mkv <93974 fnv1a:1cc35a44a9aafaff>
+fixture longgop.mkv <93994 fnv1a:4f32cbdf0f75e327>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"

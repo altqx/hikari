@@ -1,0 +1,11 @@
+version = 1
+
+[global]
+"file.save" = "Ctrl+S"
+"file.open" = ["Ctrl+O", "Ctrl+Shift+O"]
+
+[audio]
+"audio.play" = "Space"
+
+[automation]
+"macro.clean" = { shortcut = "Ctrl+Alt+C", window = "grid", name = "Clean tags" }
