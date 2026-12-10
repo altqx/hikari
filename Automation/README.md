@@ -29,7 +29,8 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   implementation individually, because the `pairs` loop upstream uses does not
   survive on LuaJIT.
 - `automation/include/aegisub/re.moon` frees the match result buffer with
-  `ffi.C.free`.
+  `ffi.C.free`, and keeps a 64-entry LRU cache of compiled regexes for the
+  module-level convenience wrappers (`re.sub`, `re.find`, `re.match`, etc.).
 - `automation/include/lyger/LibLyger.moon` declares `has_script_info` local
   before use.
 - The `a-mo/*.moon` modules and `autoload/a-mo.Aegisub-Motion.moon` carry
@@ -65,6 +66,10 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
 - ASSFoundation's `ASS.getTagFromString` (marked `HikariSub (#1706)`) indexes
   `tagMap` signatures by mandatory literal prefix and avoids per-miss result
   tables, rebuilding if `tagMap` changes at run time.
+- ASSFoundation's `getEffectiveTags` (`LineContents.moon`, `Section/Tag.moon`,
+  `Section/Text.moon`, marked `HikariSub (#1706)`) memoizes prefix tag state
+  per `LineContents` (validated against section and tag identities) and clears
+  `styleDefaultCache` when the subtitles object changes.
 - `automation/Autoload/skew gradient.lua` (marked `HikariSub (#1706)`) reports
   `aegisub.progress.task` only for lines matching the selected/style/all
   filter instead of every line in the file.

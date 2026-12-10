@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
-use hikari_bench::{aegisub_keyframes, framed_stream, mixed_ass};
+use hikari_bench::{aegisub_keyframes, framed_stream, mixed_ass, tagged_lines};
 use hikari_helper_framing::Decoder;
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
 use hikari_subtitle::DocumentParts;
@@ -51,6 +51,18 @@ fn helper_framing_decode(stream: Vec<u8>) -> usize {
         bytes += decoder.payload(&frame).len();
     }
     black_box(bytes)
+}
+
+#[library_benchmark]
+#[bench::styled_10k_lines(args = (10_000), setup = tagged_lines)]
+fn override_tags_tokenize(lines: Vec<String>) -> usize {
+    let mut tokens = Vec::new();
+    let mut total = 0;
+    for line in &lines {
+        hikari_override_tags::tokenize_into(black_box(line), &mut tokens);
+        total += tokens.len();
+    }
+    black_box(total)
 }
 
 fn sample_icon_svg() -> Vec<u8> {
@@ -107,11 +119,10 @@ library_benchmark_group!(
 );
 library_benchmark_group!(name = keyframes, benchmarks = keyframes_parse);
 library_benchmark_group!(name = helper_framing, benchmarks = helper_framing_decode);
+library_benchmark_group!(name = override_tags, benchmarks = override_tags_tokenize);
 library_benchmark_group!(
     name = icon_cache,
     benchmarks = [icon_rasterize_miss, icon_cache_hit]
 );
 
-main!(
-    library_benchmark_groups = [ass, keyframes, helper_framing, icon_cache]
-);
+main!(library_benchmark_groups = [ass, keyframes, helper_framing, override_tags, icon_cache]);

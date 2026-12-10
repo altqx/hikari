@@ -14,6 +14,7 @@ hikari-ass = { path = "../crates/ass" }
 hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-icon-cache = { path = "../crates/icon-cache" }
 hikari-keyframes = { path = "../crates/keyframes" }
+hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
 
 [workspace]
@@ -50,6 +51,13 @@ bench = false
 [[bin]]
 name = "keyframes"
 path = "fuzz_targets/keyframes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "override_tags"
+path = "fuzz_targets/override_tags.rs"
 test = false
 doc = false
 bench = false

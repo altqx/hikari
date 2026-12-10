@@ -1,4 +1,5 @@
 #include "hikari/app/application.h"
+#include "line_table_model.h"
 #include "settings_store.h"
 
 #include <QDir>
@@ -283,6 +284,33 @@ private slots:
         store().setValue(QStringLiteral("program.tabTextMaxChars"), 25);
         QCOMPARE(label().size(), 25);
         QVERIFY(!tabs.isEmpty());
+    }
+
+    void showTheOriginalAppliesToOpenTranslatorModeFilesAtOnce()
+    {
+        const auto write = [this](const char *name, const char *scriptInfo) {
+            QFile file(home->filePath(QLatin1String(name)));
+            if (!file.open(QIODevice::WriteOnly))
+                return QString();
+            file.write(QByteArray("[Script Info]\nScriptType: v4.00+\nTLMode: Yes\n") + scriptInfo +
+                       "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                       "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{Hola}Hello\n");
+            return file.fileName();
+        };
+        QVERIFY(application->openFile(write("plain.ass", "")));
+        QVERIFY(application->openReference(write("forced.ass", "TLMode Showtl: Yes\n")));
+        const auto originalShown = [](QAbstractItemModel *lines) {
+            return lines->headerData(ui::LineTableModel::TextColumn, Qt::Horizontal).toString() == QStringLiteral("Original text");
+        };
+        auto &shell = application->shell();
+        QVERIFY(!originalShown(shell.lines()));
+        QVERIFY(originalShown(shell.referenceLines()));
+        store().setValue(QStringLiteral("translation.showOriginal"), true);
+        QVERIFY(originalShown(shell.lines()));
+        QVERIFY(originalShown(shell.referenceLines()));
+        store().setValue(QStringLiteral("translation.showOriginal"), false);
+        QVERIFY(!originalShown(shell.lines()));
+        QVERIFY(originalShown(shell.referenceLines()));
     }
 };
 

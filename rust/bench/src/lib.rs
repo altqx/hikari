@@ -92,6 +92,20 @@ pub fn framed_stream(frames: usize, payload_len: usize) -> Vec<u8> {
         .collect()
 }
 
+/// `lines` styled ASS dialogue texts with override blocks, transforms and inline formatting.
+pub fn tagged_lines(lines: usize) -> Vec<String> {
+    (0..lines)
+        .map(|i| {
+            format!(
+                "{{\\an8\\pos({},{})\\bord2\\blur1.5\\c&H{:06X}&\\t(0,500,\\fscx120\\blur3)}}Line {i} {{\\i1}}styled{{\\i0}}{{note}}",
+                320 + i % 640,
+                40 + i % 600,
+                (i * 7919) & 0xFF_FFFF
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +149,8 @@ mod tests {
         }
         assert_eq!(frames, 5);
         assert!(!decoder.failed());
+        let lines = tagged_lines(5);
+        assert_eq!(lines.len(), 5);
+        assert!(!hikari_override_tags::tokenize(&lines[0]).is_empty());
     }
 }

@@ -158,6 +158,14 @@ void OriginalColumns::turnedOff(const core::Document &after)
     see(after);
 }
 
+void OriginalColumns::settingChanged(const core::Document &document, bool showOriginalSetting)
+{
+    if (document.scriptInfo(u8"TLMode") != std::optional<u8>(u8"Yes"))
+        return;
+    m_shown = showOriginalSetting || document.scriptInfo(u8"TLMode Showtl") == std::optional<u8>(u8"Yes");
+    see(document);
+}
+
 void OriginalColumns::pasted(const core::Document &after)
 {
     m_shown = true;

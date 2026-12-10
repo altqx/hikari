@@ -14,6 +14,7 @@ gungraun = "=0.20.1"
 hikari-ass = { path = "../crates/ass" }
 hikari-icon-cache = { path = "../crates/icon-cache" }
 hikari-keyframes = { path = "../crates/keyframes" }
+hikari-override-tags = { path = "../crates/override-tags" }
 hikari-subtitle = { path = "../crates/subtitle" }
 
 [[bench]]
