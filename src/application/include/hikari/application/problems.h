@@ -97,6 +97,7 @@ private:
 
     std::map<std::string, Source> m_sources;
     std::map<std::uint64_t, std::vector<QcNote>> m_openNotes;
+    std::map<std::uint64_t, std::vector<std::pair<std::u8string, std::u8string>>> m_qcProperties;
     std::uint64_t m_next = 1;
     std::function<void(DocumentId, std::vector<std::string>)> m_changed;
 };

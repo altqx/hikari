@@ -161,8 +161,12 @@ void Api::publish(const Event &event, std::optional<application::DocumentId> doc
             continue;
         const bool live = std::any_of(m_subscriptions.begin(), m_subscriptions.end(),
                                       [&](const Subscription &l) { return l.id == s.id; });
-        if (live)
-            s.listener(narrowed && !s.caller.allDocuments ? narrowed(s.caller) : event);
+        if (live) {
+            if (narrowed && !s.caller.allDocuments)
+                s.listener(narrowed(s.caller));
+            else
+                s.listener(event);
+        }
     }
 }
 
@@ -183,8 +187,7 @@ void Api::documentChanged(application::DocumentId document)
     if (!session)
         return;
     m_groups.changed(document, m_writing ? &m_writingCaller : nullptr, *m_host.documents);
-    const auto history = session->history();
-    const std::string step = session->historyCursor() < history.size() ? history[session->historyCursor()].name : "";
+    const std::string step = session->stepName(session->historyCursor());
     publish(Event{"document.changed", Json::object({{"document", Json(document.value)},
                                                     {"revision", Json(session->revision())},
                                                     {"step", Json(step)}})},

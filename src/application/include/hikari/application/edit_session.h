@@ -188,6 +188,8 @@ public:
         std::size_t touchedRow = 0;
     };
     std::vector<HistoryStep> history() const;
+    // Name of one history step (empty when out of range), without copying the whole history.
+    std::string stepName(std::size_t step) const;
     // The Document a kept history step holds (0 <= step < historySize()).
     const core::Document &stepDocument(std::size_t step) const;
     std::size_t historyCursor() const;

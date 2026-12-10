@@ -111,7 +111,7 @@ int main(int argc, char **argv)
             caller.id = "plugin:sub-" + std::to_string(s);
             caller.allDocuments = true;
             api.subscribe(caller, {"document.changed"},
-                          [&](const api::Event &event) { bytesSeen += event.data.dump().size(); });
+                          [&](const api::Event &event) { bytesSeen += event.dumped().size(); });
         }
         results.push_back(perf::run({"api.events.document_changed.500_history", 5, 200, perf::kWarmWarmup,
                                      [&] { api.documentChanged(docs.id()); }},

@@ -439,21 +439,31 @@ private slots:
 
     void rapidJobProgressUpdatesAreCoalesced()
     {
-        const QByteArray burst = "hikari.commands.register('spin', function() "
-                                 "hikari.job.begin{title = 'Burst'} "
-                                 "for i = 1, 150 do hikari.job.progress(i / 150, 'Step ' .. i) end "
-                                 "end)";
-        install(QStringLiteral("com.example.burst"), QStringLiteral("Burst"), burst);
+        const QByteArray spin = "hikari.commands.register('spin', function() "
+                                "hikari.job.begin{title = 'Burst'} "
+                                "while true do end end)";
+        install(QStringLiteral("com.example.burst"), QStringLiteral("Burst"), spin);
         ui::LogController log;
         app::PluginRuntime runtime({QStringLiteral(HIKARI_PLUGIN_HELPER), folders(), nullptr, &log, {}, {}});
         runtime.sync();
-        QSignalSpy changed(&runtime, &app::PluginRuntime::jobsChanged);
-        QSignalSpy idle(&runtime, &app::PluginRuntime::idle);
         QVERIFY(runtime.run(QStringLiteral("plugin.com.example.burst.spin")));
-        QTRY_VERIFY_WITH_TIMEOUT(idle.count() >= 1 && runtime.jobs().isEmpty(), 10'000);
-        QVERIFY2(changed.count() >= 2, qPrintable(QStringLiteral("expected begin+end, got %1").arg(changed.count())));
-        QVERIFY2(changed.count() < 50,
-                 qPrintable(QStringLiteral("expected coalesced jobsChanged (< 50), got %1").arg(changed.count())));
+        QTRY_COMPARE_WITH_TIMEOUT(runtime.jobs().size(), 1, 10'000);
+
+        auto *proc = runtime.process(QStringLiteral("com.example.burst"));
+        QVERIFY(proc);
+        QSignalSpy changed(&runtime, &app::PluginRuntime::jobsChanged);
+        for (int i = 1; i <= 500; ++i)
+            emit proc->jobProgress(double(i) / 500.0, QStringLiteral("Step %1").arg(i));
+        QCOMPARE(changed.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 1'000);
+        QTest::qWait(40);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(runtime.jobs().at(0).toMap().value(QStringLiteral("fraction")).toDouble(), 1.0);
+        QCOMPARE(runtime.jobs().at(0).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Step 500"));
+
+        runtime.forceStop(QStringLiteral("com.example.burst"));
+        QTRY_VERIFY(runtime.jobs().isEmpty());
+        QCOMPARE(changed.count(), 2);
     }
 
     void aBackgroundPluginsTimerShowsInTheStatusBarAndStopKeepsItStopped()
