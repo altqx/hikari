@@ -207,6 +207,54 @@ pub(crate) fn apply(line: &mut Line, change: &DraftChange) {
     }
 }
 
+pub(crate) fn apply_owned(line: &mut Line, change: DraftChange) {
+    if let Some(v) = change.text {
+        line.text = v;
+    }
+    if let Some(v) = change.translation {
+        line.translation = v;
+    }
+    if let Some(v) = change.start {
+        line.start.value = v;
+    }
+    if let Some(v) = change.end {
+        line.end.value = v;
+    }
+    if let Some(v) = change.margin_left {
+        line.margin_left.value = v;
+    }
+    if let Some(v) = change.margin_right {
+        line.margin_right.value = v;
+    }
+    if let Some(v) = change.margin_vertical {
+        line.margin_vertical.value = v;
+    }
+    if let Some(v) = change.comment {
+        line.comment = v;
+    }
+    if let Some(v) = change.layer {
+        line.layer.value = v;
+    }
+    if let Some(v) = change.style {
+        line.style = v;
+    }
+    if let Some(v) = change.actor {
+        line.actor = v;
+    }
+    if let Some(v) = change.effect {
+        line.effect = v;
+    }
+    if let Some(v) = change.start_frame {
+        line.start_frame = v;
+    }
+    if let Some(v) = change.end_frame {
+        line.end_frame = v;
+    }
+    if let Some(v) = change.extra {
+        line.extra = v;
+    }
+}
+
 pub(crate) fn problem_of(line: &Line) -> Option<DraftProblem> {
     for margin in [
         line.margin_left.value,
@@ -218,6 +266,23 @@ pub(crate) fn problem_of(line: &Line) -> Option<DraftProblem> {
         }
     }
     if line.end.value < line.start.value {
+        return Some(DraftProblem::EndBeforeStart);
+    }
+    None
+}
+
+pub(crate) fn problem_of_change(line: &Line, change: &DraftChange) -> Option<DraftProblem> {
+    let ml = change.margin_left.unwrap_or(line.margin_left.value);
+    let mr = change.margin_right.unwrap_or(line.margin_right.value);
+    let mv = change.margin_vertical.unwrap_or(line.margin_vertical.value);
+    for margin in [ml, mr, mv] {
+        if !(0..=MARGIN_MAX).contains(&margin) {
+            return Some(DraftProblem::MarginOutOfRange);
+        }
+    }
+    let start = change.start.unwrap_or(line.start.value);
+    let end = change.end.unwrap_or(line.end.value);
+    if end < start {
         return Some(DraftProblem::EndBeforeStart);
     }
     None

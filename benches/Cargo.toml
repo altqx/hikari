@@ -15,6 +15,7 @@ hikari-perf = { path = "../src/perf" }
 
 [dev-dependencies]
 gungraun = "=0.20.1"
+hikari-document = { path = "../src/document" }
 hikari-i18n = { path = "../src/i18n" }
 hikari-icon-cache = { path = "../src/icon-cache" }
 hikari-motion-data = { path = "../src/motion-data" }

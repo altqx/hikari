@@ -3,7 +3,8 @@ mod common;
 use common::{Golden, dump, inputs, repository_root};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_subtitle::{
-    Arranged, AttachmentKind, Document, DocumentTime, Line, LineId, PropertySlot, Record, StyleSlot,
+    Arranged, AttachmentKind, Document, DocumentTime, Line, LineId, PropertySlot, Record,
+    SharedLine, StyleSlot,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -17,9 +18,9 @@ impl Versions {
     }
 }
 
-type SharedDocument = Document<Arc<Line>>;
+type SharedDocument = Document<SharedLine>;
 
-fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> Arc<Line> {
+fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> SharedLine {
     let mut line = Line {
         style: b"Default".to_vec(),
         text: words.as_bytes().to_vec(),
@@ -28,7 +29,7 @@ fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> Arc<Line> {
     line.start.value = DocumentTime::from_microseconds(start_ms * 1000);
     line.end.value = DocumentTime::from_microseconds((start_ms + 1_500) * 1000);
     line.change_version = versions.next();
-    Arc::new(line)
+    SharedLine::new(line)
 }
 
 fn ids(document: &SharedDocument) -> Vec<LineId> {
@@ -50,7 +51,7 @@ fn edit(
     if let Some(version) = version {
         line.change_version = version;
     }
-    document.replace_line(Arc::new(line))
+    document.replace_line(SharedLine::new(line))
 }
 
 fn first_style_fields(document: &SharedDocument) -> Vec<Vec<u8>> {
@@ -113,7 +114,7 @@ fn run_edit_script(document: &mut SharedDocument, v: &mut Versions) -> String {
         let marked = document.line(last).map(|l| {
             let mut line = (**l).clone();
             line.change_version = version;
-            Arc::new(line)
+            SharedLine::new(line)
         });
         note(
             "markLineChanged",
@@ -161,7 +162,7 @@ fn run_edit_script(document: &mut SharedDocument, v: &mut Versions) -> String {
         line.text.extend_from_slice(b"{\\b1}");
         line.edited = true;
         line.change_version = v.next();
-        Some(Arc::new(line))
+        Some(SharedLine::new(line))
     });
     note("editLines", edited > 0);
     let mut seen = 0;
@@ -174,7 +175,7 @@ fn run_edit_script(document: &mut SharedDocument, v: &mut Versions) -> String {
     );
 
     lines = ids(document);
-    let mut order: Vec<Arranged<Arc<Line>>> =
+    let mut order: Vec<Arranged<SharedLine>> =
         lines.iter().rev().map(|id| Arranged::Keep(*id)).collect();
     let middle = order.len() / 2;
     order.insert(middle, Arranged::New(new_line("Arranged in", 3_000, v)));
@@ -397,7 +398,7 @@ fn a_hundred_commits_share_every_unchanged_line() {
         assert_eq!(lines_touched(before, &current.document), current.touched);
     }
     assert_eq!(history.len(), 101);
-    let one_chunk = 256 * std::mem::size_of::<Record<Arc<Line>>>();
+    let one_chunk = 256 * std::mem::size_of::<Record<SharedLine>>();
     assert!(
         history.history_bytes() <= 100 * (one_chunk + 4 * 1024),
         "{} bytes",
@@ -652,7 +653,7 @@ fn only_line_reflects_header_style_attachment_and_line_mutations() {
     let mut added = (**doc.line(mid).expect("mid")).clone();
     added.text = b"Inserted line".to_vec();
     let inserted = doc
-        .insert_line_after(mid, &Arc::new(added))
+        .insert_line_after(mid, &SharedLine::new(added))
         .expect("inserted");
     assert_only_line_matches_remove(&doc, inserted);
     assert_only_line_matches_remove(&doc, mid);

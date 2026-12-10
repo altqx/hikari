@@ -118,6 +118,21 @@ impl<T> Chunked<T> {
             .sum()
     }
 
+    /// Items in chunks whose pointer differs at the same index in `other`.
+    pub fn items_differing_pairwise(&self, other: &Self) -> Option<usize> {
+        if self.chunks.len() != other.chunks.len() {
+            return None;
+        }
+        Some(
+            self.chunks
+                .iter()
+                .zip(other.chunks.iter())
+                .filter(|(a, b)| !Arc::ptr_eq(a, b))
+                .map(|(a, _)| a.len())
+                .sum(),
+        )
+    }
+
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }
@@ -329,5 +344,22 @@ mod tests {
         assert_eq!(after.len(), 1_000);
         assert_eq!(after.chunk_count(), chunks);
         assert!(after.iter().copied().eq((0..1_000).map(|n| n * 2)));
+    }
+
+    #[test]
+    fn items_differing_pairwise_matches_chunk_set_on_in_place_edits() {
+        let base = numbers(1_000);
+        let mut edited = base.clone();
+        edited.set(300, 9_999);
+        let set = ChunkSet::of([&base]);
+        assert_eq!(
+            edited.items_differing_pairwise(&base),
+            Some(edited.items_outside(&set))
+        );
+        let mut shorter = base.clone();
+        for _ in 0..300 {
+            shorter.remove(0);
+        }
+        assert!(shorter.items_differing_pairwise(&base).is_none());
     }
 }

@@ -16,7 +16,9 @@ pub use history::{
     BYTE_BUDGET, History, Jump, LinesTouched, MIN_STEPS, STEP_CAPACITY, Step, StepSelection,
     lines_touched,
 };
-pub use line::{GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, same_line};
+pub use line::{
+    GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, SharedLine, same_line,
+};
 pub use parts::DocumentParts;
 pub use records::{
     Diagnostic, DiagnosticKind, Extradata, ExtradataEntry, FormatRecord, OpaqueRecord,

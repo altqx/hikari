@@ -4,7 +4,7 @@ use crate::loader::WakeFn;
 use crate::session::DocumentSession;
 use crate::state::{AutosaveResult, AutosaveStatus, SaveError};
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_subtitle::{DocumentParts, DocumentTime, Line};
+use hikari_subtitle::{DocumentParts, DocumentTime, SharedLine};
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
 use std::fs;
@@ -374,7 +374,7 @@ impl RecoveryStore {
 pub struct AutosaveRequest {
     pub key: String,
     pub version: u64,
-    pub parts: DocumentParts<Arc<Line>>,
+    pub parts: DocumentParts<SharedLine>,
     pub options: SaveOptions,
     pub title: String,
     pub original_path: String,

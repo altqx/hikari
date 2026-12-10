@@ -2,11 +2,10 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{
     ChangeState, Command, CommandRefusal, DEFAULT_ASS_SCRIPT, DocumentSession, DocumentTime,
     DraftChange, DraftProblem, InvalidCommitPolicy, LineId, PlaybackCursor, Selection,
-    SessionEvent, group_contents, group_members,
+    SessionEvent, SharedLine, group_contents, group_members,
 };
 use hikari_subtitle::GroupMarker;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 fn sample_script() -> &'static [u8] {
     concat!(
@@ -204,10 +203,10 @@ fn command_enforces_protection_revision_and_group_integrity() {
             |doc| {
                 let mut desc = (**doc.line(ids[0]).unwrap()).clone();
                 desc.set_group_markers(Vec::new(), true);
-                doc.replace_line(Arc::new(desc));
+                doc.replace_line(SharedLine::new(desc));
                 let mut member = (**doc.line(ids[1]).unwrap()).clone();
                 member.set_group_markers(vec![GroupMarker::Opened], false);
-                doc.replace_line(Arc::new(member));
+                doc.replace_line(SharedLine::new(member));
                 true
             },
         ))

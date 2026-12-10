@@ -1,6 +1,6 @@
 use crate::attachments::{AttachmentKind, encode_ass_attachment};
 use crate::chunked::{ChunkSet, Chunked};
-use crate::line::{Line, LineFields, LineId};
+use crate::line::{Line, LineFields, LineId, SharedLine};
 use crate::parts::DocumentParts;
 use crate::records::{
     OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
@@ -9,6 +9,7 @@ use crate::records::{
 use crate::time::FrameRate;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 
 /// A Line payload the Document can place. Field changes are the caller's; the Document only stamps where a new Line
@@ -84,6 +85,16 @@ impl LinePayload for Arc<Line> {
     }
 }
 
+impl LinePayload for SharedLine {
+    fn inserted_as(&self, id: LineId, offset: usize) -> Self {
+        SharedLine::new(Line::inserted_as(self, id, offset))
+    }
+
+    fn heap_bytes(&self) -> usize {
+        Line::heap_bytes(self)
+    }
+}
+
 /// The Lines a run of mutations added, removed or changed, and whether any Line moved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Touched {
@@ -120,7 +131,41 @@ struct Place {
     row: usize,
 }
 
-type Index = HashMap<LineId, Place>;
+#[derive(Default)]
+struct LineIdHasher(u64);
+
+impl Hasher for LineIdHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value.wrapping_mul(0x517cc1b727220a95);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct LineIdBuildHasher;
+
+impl BuildHasher for LineIdBuildHasher {
+    type Hasher = LineIdHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> LineIdHasher {
+        LineIdHasher(0)
+    }
+}
+
+type Index = HashMap<LineId, Place, LineIdBuildHasher>;
 
 enum NonLineRecords<L: Clone> {
     Whole(Arc<Section<L>>),
@@ -291,6 +336,39 @@ impl<L: LinePayload> Document<L> {
 
     /// Payload, record and section-list bytes `self` holds that `before` doesn't share, for the undo budget.
     pub fn bytes_not_shared_with(&self, before: &Self, touched: &BTreeSet<LineId>) -> usize {
+        let payloads = touched
+            .iter()
+            .filter_map(|id| self.line(*id))
+            .map(LinePayload::heap_bytes)
+            .sum::<usize>();
+        if self.parts.sections.len() == before.parts.sections.len() {
+            let mut records = 0usize;
+            let mut unshared_sections = 0usize;
+            let mut pairwise_ok = true;
+            for (after_sec, before_sec) in
+                self.parts.sections.iter().zip(before.parts.sections.iter())
+            {
+                if Arc::ptr_eq(after_sec, before_sec) {
+                    continue;
+                }
+                let Some(diff) = after_sec
+                    .records
+                    .items_differing_pairwise(&before_sec.records)
+                else {
+                    pairwise_ok = false;
+                    break;
+                };
+                records += diff * std::mem::size_of::<Record<L>>();
+                unshared_sections += std::mem::size_of::<Section<L>>()
+                    + after_sec.header.capacity()
+                    + after_sec.records.chunk_count() * std::mem::size_of::<usize>();
+            }
+            if pairwise_ok {
+                let sections =
+                    self.parts.sections.len() * std::mem::size_of::<usize>() + unshared_sections;
+                return records + sections + payloads;
+            }
+        }
         let shared = ChunkSet::of(before.parts.sections.iter().map(|s| &s.records));
         let records = self
             .parts
@@ -317,11 +395,6 @@ impl<L: LinePayload> Document<L> {
                         + section.records.chunk_count() * std::mem::size_of::<usize>()
                 })
                 .sum::<usize>();
-        let payloads = touched
-            .iter()
-            .filter_map(|id| self.line(*id))
-            .map(LinePayload::heap_bytes)
-            .sum::<usize>();
         records + sections + payloads
     }
 
@@ -336,7 +409,14 @@ impl<L: LinePayload> Document<L> {
 
     fn index(&self) -> &Index {
         self.index.get_or_init(|| {
-            let mut index = Index::new();
+            let estimate: usize = self
+                .parts
+                .sections
+                .iter()
+                .filter(|s| s.kind == SectionKind::Events)
+                .map(|s| s.records.len())
+                .sum();
+            let mut index = Index::with_capacity_and_hasher(estimate, LineIdBuildHasher);
             for (section, records) in self.parts.sections.iter().enumerate() {
                 for (record, item) in records.records.iter().enumerate() {
                     if let Record::Line(line) = item {

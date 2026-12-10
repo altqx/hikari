@@ -1,5 +1,7 @@
 use crate::records::{Extradata, SourceSpan};
 use crate::time::{DocumentTime, IntField, TimeField};
+use std::borrow::Borrow;
+use std::ops::Deref;
 use std::sync::Arc;
 
 /// Unique within one Document's lifetime; never a row number and never saved.
@@ -264,6 +266,135 @@ impl LineFields for Arc<Line> {
     #[inline]
     fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
         Line::extra(self)
+    }
+}
+
+/// An `Arc<Line>` carrying inline `id`, `span`, and `plain` metadata inside `Record` so index builds and saves avoid
+/// pointer chasing on untouched lines.
+#[derive(Debug, Clone)]
+pub struct SharedLine {
+    line: Arc<Line>,
+    id: LineId,
+    span_offset: usize,
+    span_length: usize,
+    span_terminator: u8,
+    plain: bool,
+}
+
+impl SharedLine {
+    #[inline]
+    pub fn new(line: Line) -> Self {
+        Self::from_arc(Arc::new(line))
+    }
+
+    #[inline]
+    pub fn from_arc(line: Arc<Line>) -> Self {
+        let id = line.id;
+        let span = line.span;
+        let plain = line.is_plain();
+        Self {
+            line,
+            id,
+            span_offset: span.offset,
+            span_length: span.length,
+            span_terminator: span.terminator_length,
+            plain,
+        }
+    }
+
+    #[inline]
+    pub fn as_arc(&self) -> &Arc<Line> {
+        &self.line
+    }
+
+    #[inline]
+    pub fn make_mut(&mut self) -> &mut Line {
+        Arc::make_mut(&mut self.line)
+    }
+
+    /// Recomputes cached inline fields after mutating through [`Self::make_mut`].
+    #[inline]
+    pub fn refresh_meta(&mut self) {
+        self.id = self.line.id;
+        self.span_offset = self.line.span.offset;
+        self.span_length = self.line.span.length;
+        self.span_terminator = self.line.span.terminator_length;
+        self.plain = self.line.is_plain();
+    }
+}
+
+impl From<Line> for SharedLine {
+    #[inline]
+    fn from(line: Line) -> Self {
+        Self::new(line)
+    }
+}
+
+impl From<Arc<Line>> for SharedLine {
+    #[inline]
+    fn from(line: Arc<Line>) -> Self {
+        Self::from_arc(line)
+    }
+}
+
+impl Deref for SharedLine {
+    type Target = Line;
+
+    #[inline]
+    fn deref(&self) -> &Line {
+        &self.line
+    }
+}
+
+impl Borrow<Line> for SharedLine {
+    #[inline]
+    fn borrow(&self) -> &Line {
+        &self.line
+    }
+}
+
+impl PartialEq for SharedLine {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.line, &other.line) || *self.line == *other.line
+    }
+}
+
+impl Eq for SharedLine {}
+
+impl LineFields for SharedLine {
+    #[inline]
+    fn view(&self) -> LineView<'_> {
+        Line::view(&self.line)
+    }
+
+    #[inline]
+    fn id(&self) -> LineId {
+        self.id
+    }
+
+    #[inline]
+    fn span(&self) -> SourceSpan {
+        SourceSpan {
+            offset: self.span_offset,
+            length: self.span_length,
+            terminator_length: self.span_terminator,
+        }
+    }
+
+    #[inline]
+    fn is_plain(&self) -> bool {
+        self.plain
+    }
+
+    #[inline]
+    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
+        Line::outer_groups(&self.line)
+    }
+
+    #[inline]
+    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        Line::extra(&self.line)
     }
 }
 
