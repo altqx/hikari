@@ -281,6 +281,7 @@ dependencies = [
  "hikari-foundation-bridge",
  "hikari-helper-framing-bridge",
  "hikari-keyframes-bridge",
+ "hikari-video-panel-fit-bridge",
 ]
 
 [[package]]
@@ -376,6 +377,20 @@ version = "0.1.0"
 [[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-video-panel-fit"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-video-panel-fit-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-bridge-guard",
+ "hikari-video-panel-fit",
+]
 
 [[package]]
 name = "hikari_qt_qualification"

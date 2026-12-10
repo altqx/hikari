@@ -26,6 +26,8 @@ hikari-helper-framing-bridge = { path = "bridges/helper-framing" }
 hikari-keyframes = { path = "crates/keyframes" }
 hikari-keyframes-bridge = { path = "bridges/keyframes" }
 hikari-subtitle = { path = "crates/subtitle" }
+hikari-video-panel-fit = { path = "crates/video-panel-fit" }
+hikari-video-panel-fit-bridge = { path = "bridges/video-panel-fit" }
 hikari-ass = { path = "crates/ass" }
 
 [workspace.lints.clippy]
