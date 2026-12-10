@@ -70,6 +70,9 @@ dependencies = [
 [[package]]
 name = "hikari-helper-framing"
 version = "0.1.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "hikari-keyframes"
