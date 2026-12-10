@@ -219,11 +219,19 @@ private slots:
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QVERIFY(QDir().mkpath(at(QStringLiteral("honya"))));
-        file.write("[Script Info]\nScriptType: v4.00+\nHonya Project: honya\n\n[Events]\n"
-                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-                   "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\i1}hello{\\i0} there\n"
-                   "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,second?\n"
-                   "Comment: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,a note\n");
+        if (test == QByteArrayLiteral("wholeFileTranslationBatchesRunChangedAndSkipsUnchangedRefreshes")) {
+            QByteArray script = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+            for (int i = 0; i < 300; ++i)
+                script += QByteArray("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,line ") + QByteArray::number(i) + "\n";
+            file.write(script);
+        } else {
+            file.write("[Script Info]\nScriptType: v4.00+\nHonya Project: honya\n\n[Events]\n"
+                       "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                       "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\i1}hello{\\i0} there\n"
+                       "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,second?\n"
+                       "Comment: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,a note\n");
+        }
         file.close();
         QVERIFY(application->openFile(path));
         QTRY_VERIFY(application->agent()->ready());
@@ -637,17 +645,6 @@ private slots:
     void wholeFileTranslationBatchesRunChangedAndSkipsUnchangedRefreshes()
     {
         constexpr int kLines = 300;
-        const QString path = at(QStringLiteral("many.ass"));
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        QByteArray script = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
-                            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
-        for (int i = 0; i < kLines; ++i)
-            script += QByteArray("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,line ") + QByteArray::number(i) + "\n";
-        file.write(script);
-        file.close();
-        QVERIFY(application->openFile(path));
-
         setMode("manual");
         selectAll();
         QSignalSpy runChangedSpy(&inlineAi(), &app::InlineAiController::runChanged);

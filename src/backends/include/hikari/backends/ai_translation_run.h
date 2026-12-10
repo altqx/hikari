@@ -2,6 +2,8 @@
 
 #include "hikari/backends/ai_inline_run.h"
 
+#include <absl/container/flat_hash_set.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -66,7 +68,7 @@ private:
 
     std::vector<Job> m_jobs;
     Wiring m_wiring;
-    std::vector<std::uint64_t> m_dropped;
+    absl::flat_hash_set<std::uint64_t> m_dropped;
     std::optional<application::ai::StreamId> m_stream;
     double m_cost = 0;
     bool m_costKnown = true;

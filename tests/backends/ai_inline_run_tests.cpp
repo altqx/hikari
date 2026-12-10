@@ -374,3 +374,28 @@ TEST_F(InlineRunTest, ThePipelineHandlesLargeBatchAndDroppedKeys)
         EXPECT_EQ(s(r.answer.text), "LINE " + std::to_string(r.key));
     }
 }
+
+TEST_F(InlineRunTest, ThePipelinePrefersBatchLinesDoneCallback)
+{
+    use("t");
+    int batches = 0;
+    std::vector<InlineRun::Result> batched;
+    TranslationRun::Wiring w;
+    w.lines = wiring();
+    w.lines.lineDone = [](const InlineRun::Result &) { ADD_FAILURE() << "lineDone should not run when linesDone is set"; };
+    w.lines.linesDone = [&](const std::vector<InlineRun::Result> &batch) {
+        ++batches;
+        batched.insert(batched.end(), batch.begin(), batch.end());
+    };
+    w.language = "English";
+    w.translator = {"or", "t"};
+    w.reviewer = {"or", "t"};
+    TranslationRun run(translationJobs({u8"one", u8"two", u8"three"}), std::move(w));
+    run.start();
+    ASSERT_TRUE(waitFor([&] { return ended.has_value(); }));
+    EXPECT_EQ(*ended, InlineRun::End::Done);
+    EXPECT_EQ(batches, 1);
+    ASSERT_EQ(batched.size(), 3u);
+    EXPECT_EQ(s(batched[0].answer.text), "ONE");
+    EXPECT_EQ(s(batched[2].answer.text), "THREE");
+}
