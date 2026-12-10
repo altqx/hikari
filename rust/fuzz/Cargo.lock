@@ -195,6 +195,7 @@ dependencies = [
  "hikari-media-protocol",
  "hikari-motion-data",
  "hikari-override-tags",
+ "hikari-peak-pyramid",
  "hikari-settings",
  "hikari-shape",
  "libfuzzer-sys",
@@ -243,6 +244,10 @@ version = "0.1.0"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "hikari-peak-pyramid"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-settings"

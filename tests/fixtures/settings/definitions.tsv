@@ -352,6 +352,7 @@ video.zoomModel		Int	profile	Mapped	0	int:0	0	0
 video.scrollAction		Int	profile	Mapped	0	int:4	0	0
 video.ctrlScrollAction		Int	profile	Mapped	0	int:0	0	0
 video.shiftScrollAction		Int	profile	Mapped	0	int:2	0	0
+video.fitPanelToVideo		Bool	profile	Mapped	0	bool:false	0	0
 video.previewSubtitlesAt		Int	profile	Mapped	0	int:0	0	0
 automation.fillLastAnswers		Bool	profile	Mapped	0	bool:false	0	0
 automation.dialogAnswers		StringList	profile	Mapped	0	list0:	0	0

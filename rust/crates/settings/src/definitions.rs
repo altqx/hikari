@@ -377,6 +377,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("video.scrollAction", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(4)),
     setting("video.ctrlScrollAction", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0)),
     setting("video.shiftScrollAction", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(2)),
+    setting("video.fitPanelToVideo", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false)),
     setting("video.previewSubtitlesAt", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0)),
     setting("automation.fillLastAnswers", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false)),
     setting("automation.dialogAnswers", "", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[])),
