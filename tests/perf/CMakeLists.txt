@@ -147,3 +147,10 @@ add_test(NAME perf.api
     COMMAND hikari_api_perf "${CMAKE_BINARY_DIR}/perf-report-api.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.api PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
+add_executable(hikari_overlay_perf overlay_perf.cpp)
+target_link_libraries(hikari_overlay_perf PRIVATE hikari_perf_harness hikari_application hikari_core)
+add_test(NAME perf.overlay
+    COMMAND hikari_overlay_perf "${CMAKE_BINARY_DIR}/perf-report-overlay.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.overlay PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
