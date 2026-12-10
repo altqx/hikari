@@ -255,9 +255,9 @@ TEST_F(MediaAndFiles, FilesReadMovesReadBufferWithoutCopying)
 
 TEST_F(MediaAndFiles, VideoFrameScaledBase64MatchesOddDimensions)
 {
-    host.media.width = 17;
-    host.media.height = 13;
-    for (const int maxEdge : {5, 7, 11, 17}) {
+    host.media.width = 71;
+    host.media.height = 53;
+    for (const int maxEdge : {17, 19, 31, 61, 71}) {
         const Result result = client.call(
             aiCaller(), "video.frame",
             *Json::parse(R"({"frame": 3, "subtitles": false, "maxEdge": )" + std::to_string(maxEdge) + "}"));
@@ -270,7 +270,7 @@ TEST_F(MediaAndFiles, VideoFrameScaledBase64MatchesOddDimensions)
         std::string expected(static_cast<std::size_t>(w * h * 4), '\0');
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
-                const int sx = int((std::int64_t(x) * 2 + 1) * 17 / (std::int64_t(w) * 2));
+                const int sx = int((std::int64_t(x) * 2 + 1) * 71 / (std::int64_t(w) * 2));
                 const std::size_t dst = (static_cast<std::size_t>(y) * w + x) * 4;
                 expected[dst + 0] = static_cast<char>(sx);
                 expected[dst + 1] = 0;
