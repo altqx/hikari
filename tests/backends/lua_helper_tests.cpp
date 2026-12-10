@@ -64,6 +64,7 @@ struct RunRecord {
     std::optional<LuaScriptHost::RunOutcome> outcome;
     QString message;
     QStringList log;
+    QStringList tasks;
     QList<double> progress;
     int withdrawn = 0;
 };
@@ -86,6 +87,7 @@ protected:
         host->setServiceHandler(std::move(services));
         host->setCompileCache(compileCache);
         QObject::connect(host.get(), &LuaScriptHost::logged, [this](const QString &t) { run.log << t; });
+        QObject::connect(host.get(), &LuaScriptHost::taskChanged, [this](const QString &t) { run.tasks << t; });
         QObject::connect(host.get(), &LuaScriptHost::progressChanged, [this](double p) { run.progress << p; });
         QObject::connect(host.get(), &LuaScriptHost::dialogWithdrawn, [this] { ++run.withdrawn; });
         QObject::connect(host.get(), &LuaScriptHost::finished,
@@ -2646,4 +2648,103 @@ TEST_F(LuaHelper, ARunSentDuringACheckStopsTheCheckAndRuns)
     EXPECT_EQ(finishedChecks, 1);
     EXPECT_FALSE(host->checking());
     EXPECT_FALSE(host->lastChecks()) << "a stopped check has no answers";
+}
+
+TEST_F(LuaHelper, ProgressTaskThrottleAndSkewGradient)
+{
+    using namespace hikari::application;
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString scriptPath = dir.filePath(QStringLiteral("task-flood.lua"));
+    {
+        QFile f(scriptPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("script_name = 'Task flood'\n"
+                "aegisub.register_macro('Flood', '', function()\n"
+                "  for i = 1, 5000 do aegisub.progress.task('step ' .. i) end\n"
+                "end)\n"
+                "aegisub.register_macro('Dialog', '', function()\n"
+                "  aegisub.progress.task('first')\n"
+                "  aegisub.progress.task('before dialog')\n"
+                "  aegisub.dialog.display({ { class = 'label', label = 'ok', x = 0, y = 0 } })\n"
+                "  aegisub.progress.task('after dialog')\n"
+                "end)\n");
+    }
+
+    auto floodHost = load(scriptPath);
+    ASSERT_EQ(floodHost->state(), LuaScriptHost::State::Ready) << floodHost->lastError().toStdString();
+    ASSERT_TRUE(runToEnd(*floodHost, "Flood"));
+    EXPECT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    EXPECT_LE(run.tasks.size(), 20);
+    ASSERT_FALSE(run.tasks.isEmpty());
+    EXPECT_EQ(run.tasks.front(), QStringLiteral("step 1"));
+    EXPECT_EQ(run.tasks.back(), QStringLiteral("step 5000"));
+
+    QString taskAtDialog;
+    floodHost->setDialogHandler([&](const DialogRequest &request, LuaScriptHost::DialogReply reply) {
+        taskAtDialog = run.tasks.isEmpty() ? QString() : run.tasks.back();
+        auto result = initialDialogResult(request);
+        result.pressed = 0;
+        reply(result);
+    });
+    ASSERT_TRUE(runToEnd(*floodHost, "Dialog"));
+    EXPECT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    EXPECT_EQ(taskAtDialog, QStringLiteral("before dialog"));
+    EXPECT_EQ(run.tasks.back(), QStringLiteral("after dialog"));
+
+    std::string ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+                      "[V4+ Styles]\n"
+                      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                      "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                      "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                      "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,"
+                      "2,10,10,10,1\n\n"
+                      "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    for (int i = 0; i < 5000; ++i) {
+        if (i == 2500)
+            ass += "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 854 284 l 860 284 1168 447 1160 "
+                   "447)\\1c&H130EE2&}Skew {\\1c&H20FFFF&}gradient {\\1c&HDAFDFF&}test\n";
+        else
+            ass += "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Plain line\n";
+    }
+    std::vector<std::byte> bytes(ass.size());
+    std::memcpy(bytes.data(), ass.data(), ass.size());
+    EditSession session(hikari::core::loadAss(bytes).document);
+    const auto lines = session.document().lines();
+    ASSERT_EQ(lines.size(), 5000u);
+    const auto selectedId = lines[2500]->id;
+    session.setSelection(Selection{selectedId, {selectedId}});
+
+    const std::string userDir = dir.path().toStdString();
+    auto skewHost = load(QStringLiteral(HIKARI_AUTOLOAD_DIR "/skew gradient.lua"),
+                         [userDir](const HostServiceRequest &r, LuaScriptHost::ServiceReply reply) {
+                             if (r.service == HostService::DecodePath) {
+                                 HostServiceReply out;
+                                 out.strings = {userDir};
+                                 reply(out);
+                                 return;
+                             }
+                             if (r.service == HostService::TextExtents) {
+                                 HostServiceReply out;
+                                 out.numbers = {static_cast<double>(r.strings.at(0).size()) * 24.0, 48.0, 10.0, 0.0};
+                                 reply(out);
+                                 return;
+                             }
+                             reply(HostServiceReply::unavailable());
+                         });
+    ASSERT_EQ(skewHost->state(), LuaScriptHost::State::Ready) << skewHost->lastError().toStdString();
+    skewHost->setDialogHandler([](const DialogRequest &request, LuaScriptHost::DialogReply reply) {
+        auto result = initialDialogResult(request);
+        result.pressed = 0;
+        reply(result);
+    });
+    run = {};
+    const auto snapshot = snapshotForMacro(session);
+    ASSERT_TRUE(snapshot);
+    ASSERT_TRUE(skewHost->run(macro(*skewHost, "Skew gradient"), *snapshot));
+    ASSERT_TRUE(waitFor([&] { return run.outcome.has_value(); }, 30'000));
+    EXPECT_EQ(*run.outcome, LuaScriptHost::RunOutcome::Ok) << run.message.toStdString();
+    EXPECT_EQ(run.tasks.size(), 1);
+    ASSERT_TRUE(skewHost->lastResult());
+    EXPECT_GT(skewHost->lastResult()->dialogues.size(), 5000u);
 }

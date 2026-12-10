@@ -120,3 +120,15 @@ add_test(NAME perf.video_kernels
     COMMAND hikari_video_kernels_perf "${CMAKE_BINARY_DIR}/perf-report-video-kernels.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.video_kernels PROPERTIES LABELS perf TIMEOUT 1200 RUN_SERIAL TRUE)
+
+add_executable(hikari_lualib_perf lualib_perf.cpp)
+target_link_libraries(hikari_lualib_perf PRIVATE hikari_perf_harness hikari_backends Qt6::Core)
+target_compile_definitions(hikari_lualib_perf PRIVATE
+    HIKARI_LUA_HELPER="$<TARGET_FILE:hikari_lua_helper>"
+    HIKARI_LUA_INCLUDE="${HIKARI_AUTOMATION_STAGE}/Include"
+    HIKARI_AUTOLOAD_DIR="${HIKARI_AUTOMATION_STAGE}/Autoload")
+add_dependencies(hikari_lualib_perf hikari_lua_helper hikari_automation_stage)
+add_test(NAME perf.lualib
+    COMMAND hikari_lualib_perf "${CMAKE_BINARY_DIR}/perf-report-lualib.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.lualib PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)

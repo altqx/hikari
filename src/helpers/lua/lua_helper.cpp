@@ -79,6 +79,12 @@ Responder *g_services = nullptr;  // host services: the running request, or the 
 // Below any progress: a run's first set is always sent (set(0) included).
 constexpr int kNoProgress = std::numeric_limits<int>::min();
 int g_lastProgress = kNoProgress;
+using TaskClock = std::chrono::steady_clock;
+constexpr std::chrono::milliseconds kTaskThrottleInterval{50};
+bool g_hasSentTask = false;
+TaskClock::time_point g_lastTaskSent{};
+std::string g_lastTaskText;
+std::optional<std::string> g_pendingTask;
 char g_cancelTag; // its address identifies aegisub.cancel()
 char g_slowTag;   // its address identifies a check past its time budget
 bool g_checking = false;
@@ -456,9 +462,35 @@ int progressSet(lua_State *L)
     return 0;
 }
 
+void flushPendingTask()
+{
+    if (!g_pendingTask || !g_responder)
+        return;
+    send(lua::ProgressEvent::Task, *g_pendingTask);
+    g_hasSentTask = true;
+    g_lastTaskSent = TaskClock::now();
+    g_lastTaskText = std::move(*g_pendingTask);
+    g_pendingTask.reset();
+}
+
 int progressTask(lua_State *L)
 {
-    send(lua::ProgressEvent::Task, stringOrEmpty(L, 1));
+    std::string text = stringOrEmpty(L, 1);
+    const auto now = TaskClock::now();
+    if (!g_hasSentTask || now - g_lastTaskSent >= kTaskThrottleInterval) {
+        if (!g_hasSentTask || text != g_lastTaskText) {
+            send(lua::ProgressEvent::Task, text);
+            g_hasSentTask = true;
+            g_lastTaskSent = now;
+            g_lastTaskText = std::move(text);
+        }
+        g_pendingTask.reset();
+        return 0;
+    }
+    if (text == g_lastTaskText)
+        g_pendingTask.reset();
+    else
+        g_pendingTask = std::move(text);
     return 0;
 }
 
@@ -470,6 +502,8 @@ int progressTitle(lua_State *L)
 
 int progressCancelled(lua_State *L)
 {
+    if (g_pendingTask && TaskClock::now() - g_lastTaskSent >= kTaskThrottleInterval)
+        flushPendingTask();
     lua_pushboolean(L, !g_responder || g_responder->cancelled());
     return 1;
 }
@@ -755,6 +789,7 @@ int dialogDisplay(lua_State *L)
         lua_pop(L, 1);
     }
 
+    flushPendingTask();
     Writer w;
     w.i32(static_cast<std::int32_t>(lua::Service::Dialog));
     auto payload = w.take();
@@ -2501,6 +2536,9 @@ void beginRequest(lua_State *L, Staged &staged, Responder &r)
     g_services = &r;
     hikari::lua_host::beginRun(askOrThrow);
     g_lastProgress = kNoProgress;
+    g_hasSentTask = false;
+    g_lastTaskText.clear();
+    g_pendingTask.reset();
     installSink(L);
     lua_getglobal(L, "aegisub");
     // These three stay in the aegisub table after the run.
@@ -2515,6 +2553,7 @@ void beginRequest(lua_State *L, Staged &staged, Responder &r)
 
 void endRequest()
 {
+    flushPendingTask();
     g_subs = nullptr;
     g_responder = nullptr;
     g_services = nullptr;
