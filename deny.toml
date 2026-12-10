@@ -16,13 +16,11 @@ allow = [
     "ISC",
     "Zlib",
     "MPL-2.0",
+    "Unicode-3.0",
+    "CC0-1.0",
 ]
 confidence-threshold = 0.93
 include-dev = true
-exceptions = [
-    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
-    { crate = "tinystr", allow = ["Unicode-3.0"] },
-]
 
 [licenses.private]
 ignore = true
@@ -32,13 +30,38 @@ multiple-versions = "deny"
 multiple-versions-include-dev = true
 wildcards = "deny"
 allow-wildcard-paths = true
-skip = []
+skip = [
+    { crate = "ashpd@0.13.13", reason = "gpui_platform_linux 0.3.0; oo7 0.7 is on ashpd 0.14" },
+    { crate = "font-types@0.11.3", reason = "read-fonts 0.37 (cosmic-text 0.19); read-fonts 0.41 is on 0.12" },
+    { crate = "fontdb@0.23.0", reason = "cosmic-text 0.19; usvg 0.49/0.51 are on fontdb 0.24" },
+    { crate = "getrandom@0.3.4", reason = "rand_core 0.9.5; ashpd/oo7/tempfile/uuid are on getrandom 0.4" },
+    { crate = "harfrust@0.5.2", reason = "cosmic-text 0.19; usvg 0.49/0.51 are on harfrust 0.12" },
+    { crate = "hashbrown@0.14.5", reason = "zed-xim 0.3.0; indexmap/wgpu are on hashbrown 0.17" },
+    { crate = "hashbrown@0.16.1", reason = "accesskit_consumer/accesskit_windows/gpu-allocator; indexmap/wgpu are on 0.17" },
+    { crate = "miniz_oxide@0.8.9", reason = "exr 1.74 and png 0.18; backtrace/flate2 are on miniz_oxide 0.9" },
+    { crate = "read-fonts@0.37.0", reason = "harfrust 0.5 and skrifa 0.40 (cosmic-text 0.19); usvg is on 0.41" },
+    { crate = "resvg@0.49.0", reason = "gpui 0.3.0; hikari-icon-cache is on resvg 0.51" },
+    { crate = "rustc-hash@1.1.0", reason = "naga/wgpu-core 31.0.1; gpui_util/cosmic-text/taffy are on 2.1" },
+    { crate = "skrifa@0.40.0", reason = "cosmic-text 0.19; swash/usvg are on skrifa 0.44" },
+    { crate = "spin@0.9.9", reason = "flume 0.12; gpui 0.3.0 is on spin 0.10" },
+    { crate = "syn@2.0.119", reason = "gpui-macros/derive_more-impl/enumflags2_derive/enumn; serde_derive/thiserror-impl/zbus_macros are on syn 3" },
+    { crate = "thiserror@1.0.69", reason = "filedescriptor 0.8.3; gpui/wgpu are on thiserror 2.0" },
+    { crate = "thiserror-impl@1.0.69", reason = "thiserror 1.0.69 (filedescriptor 0.8.3)" },
+    { crate = "usvg@0.49.0", reason = "resvg 0.49.0 (gpui 0.3.0); hikari-icon-cache is on usvg 0.51" },
+    { crate = "windows-link@0.2.1", reason = "windows-sys 0.61/windows-core 0.62/jiff/backtrace; windows-sys 0.101 is on 0.101" },
+    { crate = "windows-sys@0.61.2", reason = "async-io/rustix/socket2/tempfile/zbus; polling/async-signal/dirs-sys are on 0.101" },
+    { crate = "zbus@5.19.0", reason = "accesskit_unix/atspi/ashpd 0.13; ashpd 0.14/oo7/notify-rust are on zbus 6.6" },
+    { crate = "zbus_macros@5.19.0", reason = "zbus 5.19.0" },
+]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+allow-git = [
+    "https://github.com/altqx/gpui",
+    "https://github.com/longbridge/gpui-component",
+]
 
 [advisories]
 yanked = "deny"

@@ -8,5 +8,6 @@ fi
 
 cargo fmt --all --check
 python3 tools/rust/check-unsafe.py
+python3 tools/rust/check-layers.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
