@@ -102,7 +102,6 @@ public:
     bool atEnd() const { return m_pos == m_in.size(); }
 
 private:
-    bool need(std::size_t n);
     const std::vector<std::byte> &m_in;
     std::size_t m_pos = 0;
     bool m_ok = true;
