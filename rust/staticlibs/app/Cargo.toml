@@ -13,6 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
+hikari-agent-catalog-bridge.workspace = true
 hikari-base64-bridge.workspace = true
 hikari-document-bridge.workspace = true
 hikari-ffms2-bridge = { workspace = true, optional = true }

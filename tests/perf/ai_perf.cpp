@@ -8,6 +8,7 @@
 #include "hikari/application/ai_providers.h"
 #include "hikari/application/edit_session.h"
 #include "hikari/backends/ai_agent_broker.h"
+#include "hikari/backends/ai_agent_cli.h"
 #include "hikari/backends/ai_sidecar_host.h"
 #include "settings_store.h"
 
@@ -220,6 +221,90 @@ perf::BenchmarkResult benchTranslate(std::string name, int lineCount, int iterat
     return result;
 }
 
+perf::BenchmarkResult benchAgentDiscovery(std::string name, int chunks)
+{
+    QTemporaryDir dir;
+    if (!dir.isValid())
+        std::abort();
+    QStringList fakePathDirs;
+    for (int i = 0; i < 20; ++i) {
+        const QString sub = dir.filePath(QStringLiteral("path/%1").arg(i));
+        QDir().mkpath(sub);
+        fakePathDirs << sub;
+    }
+    const QString bin = dir.filePath(QStringLiteral("path/19"));
+#ifdef Q_OS_WIN
+    const QString agy = bin + QStringLiteral("/agy.cmd");
+#else
+    const QString agy = bin + QStringLiteral("/agy");
+#endif
+    {
+        QFile f(agy);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            std::abort();
+        f.write("#!/bin/sh\n");
+        f.setPermissions(f.permissions() | QFile::ExeOwner);
+    }
+
+    int pathScans = 0;
+    app::AiFeatures::Ports ports;
+    ports.keyStore = [] { return std::make_unique<MemoryKeys>(); };
+    ports.configStore = [] { return std::make_unique<MemoryConfigs>(ai::Config{}); };
+    ports.agents = [](backends::ai::AgentBroker &, application::ai::KeyStore &) {};
+    ports.agentOnPath = [&](const QString &agent) {
+        ++pathScans;
+        return !backends::ai::findAgentCli(agent, fakePathDirs).isEmpty();
+    };
+    ports.acpCli = [&](const QString &command) {
+        ++pathScans;
+        return backends::ai::findAgentCli(command, fakePathDirs);
+    };
+    ports.filesConfined = [] { return true; };
+
+    app::Application::Options options;
+    options.settingsFile = dir.filePath(QStringLiteral("settings.toml"));
+    options.userFolder = dir.filePath(QStringLiteral("user"));
+    options.playbackAudio = false;
+    options.aiPorts = std::move(ports);
+    app::Application application(options);
+
+    auto &agent = *application.agent();
+    (void)agent.ready();
+    (void)agent.models();
+    pathScans = 0;
+
+    std::vector<double> chunkSamplesUs;
+    chunkSamplesUs.reserve(static_cast<std::size_t>(chunks));
+    const auto totalStart = Clock::now();
+    for (int i = 0; i < chunks; ++i) {
+        const auto start = Clock::now();
+        (void)agent.ready();
+        (void)agent.defaultModel();
+        (void)agent.defaultModelText();
+        (void)agent.models();
+        (void)agent.agents();
+        (void)agent.thread();
+        chunkSamplesUs.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+    }
+    const double totalMs = elapsedMs(totalStart);
+
+    const auto churnStart = Clock::now();
+    for (int i = 0; i < 20; ++i) {
+        application.settingsStore()->set(app::AiFeatures::kCachingSetting, (i % 2) == 0);
+        (void)agent.ready();
+        (void)agent.models();
+    }
+    const double settingsChurnMs = elapsedMs(churnStart);
+
+    perf::BenchmarkResult result{std::move(name), std::chrono::milliseconds(0),
+                                 {perf::statsOf(chunkSamplesUs)}, 0.0, {}};
+    result.observations["totalMs"] = totalMs;
+    result.observations["usPerChunk"] = result.runs.front().p50Us;
+    result.observations["settingsChurnMs"] = settingsChurnMs;
+    result.observations["pathScans"] = static_cast<double>(pathScans);
+    return result;
+}
+
 }
 
 int main(int argc, char **argv)
@@ -240,6 +325,8 @@ int main(int argc, char **argv)
         results.push_back(benchTranslate("ai.inline.translate_5k", 5'000, iters));
     if (pass->wants("ai.inline.translate_50k"))
         results.push_back(benchTranslate("ai.inline.translate_50k", 50'000, 1));
+    if (pass->wants("ai.agent.stream_1k_chunks"))
+        results.push_back(benchAgentDiscovery("ai.agent.stream_1k_chunks", 1'000));
 
     const auto host = perf::currentHost();
     const bool calibrated = perf::isCalibrated(host, args[1]);

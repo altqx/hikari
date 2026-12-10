@@ -441,14 +441,15 @@ QString AgentController::modelTextOf(const ai::ModelRef &ref) const
     const ai::Providers *providers = m_wiring.ai.providers();
     if (const ai::Model *m = providers ? modelIn(providers->config(), ref) : nullptr)
         return qs(m->name.empty() ? m->id : m->name);
-    for (const AiFeatures::AcpAgent &acp : m_wiring.ai.acpAgents())
+    const auto &acpAgents = m_wiring.ai.acpAgents();
+    for (const AiFeatures::AcpAgent &acp : acpAgents)
         if (acpRef(acp) == ref)
             return acp.name;
     const auto program = backends::ai::externalAgentOf(ref);
     if (!program)
         return qs(ref.modelId);
     QString name = qs(*program);
-    for (const AiFeatures::AcpAgent &acp : m_wiring.ai.acpAgents())
+    for (const AiFeatures::AcpAgent &acp : acpAgents)
         if (acpRef(acp).providerId == ref.providerId)
             name = acp.name;
     if (const auto agent = std::ranges::find(kAgentModels, *program, [](const AgentModel &a) { return std::string(a.program); });

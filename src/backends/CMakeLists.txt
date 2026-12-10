@@ -107,12 +107,12 @@ target_sources(hikari_backends PRIVATE external_aligner.cpp include/hikari/backe
 target_sources(hikari_backends PRIVATE git_reader.cpp include/hikari/backends/git_reader.h)
 find_package(ZLIB REQUIRED)
 target_include_directories(hikari_ai PUBLIC include)
-target_link_libraries(hikari_ai PUBLIC hikari_application hikari_api hikari_sandbox Qt6::Core Qt6::Network
-    PRIVATE Qt6Keychain::Qt6Keychain ZLIB::ZLIB)
+target_link_libraries(hikari_ai PUBLIC hikari_application hikari_api hikari_sandbox hikari_app_rs Qt6::Core Qt6::Network
+    PRIVATE hikari_rust_headers Qt6Keychain::Qt6Keychain ZLIB::ZLIB)
 # QZipReader is private Qt API.
 find_package(Qt6 ${HIKARI_QT_VERSION} EXACT REQUIRED COMPONENTS CorePrivate)
 target_link_libraries(hikari_ai PRIVATE Qt6::CorePrivate)
 if(NOT WIN32)
     target_link_libraries(hikari_ai PRIVATE Qt6::DBus)
 endif()
-hikari_module(hikari_ai ALLOW hikari_application hikari_api hikari_core hikari_sandbox "Qt6::*" ZLIB::ZLIB)
+hikari_module(hikari_ai ALLOW hikari_application hikari_api hikari_core hikari_sandbox hikari_app_rs hikari_rust_headers "Qt6::*" ZLIB::ZLIB)

@@ -248,6 +248,7 @@ AiFeatures::Ports AiFeatures::defaultPorts(const QString &userFolder, api::Api *
         latest->latest(install, backends::ai::claudeUpdateChannel(QDir::homePath()), std::move(done));
     };
     ports.codexAuthPath = QDir::homePath() + QStringLiteral("/.codex/auth.json");
+    ports.useCatalog = true;
     return ports;
 }
 
@@ -268,6 +269,16 @@ void AiFeatures::settleOffDefault(ui::SettingsStore &settings, const Ports &port
 AiFeatures::AiFeatures(ui::SettingsStore &settings, Ports ports, QObject *parent)
     : QObject(parent), m_settings(settings), m_ports(std::move(ports))
 {
+    if (m_ports.useCatalog) {
+        m_catalog = std::make_unique<backends::ai::AgentCatalog>(this);
+        connect(m_catalog.get(), &backends::ai::AgentCatalog::changed, this, [this] {
+            rebuildAgentCache();
+            m_refusedInProjects = refusedInProjects();
+            if (m_live)
+                addAcpAgents();
+            emit agentsChanged();
+        });
+    }
     connect(&m_settings, &ui::SettingsStore::changed, this, [this](const QString &id) {
         if (id == QLatin1String(kOffSetting))
             apply();
@@ -275,9 +286,14 @@ AiFeatures::AiFeatures(ui::SettingsStore &settings, Ports ports, QObject *parent
             m_live->requests->setCaching(m_settings.boolean(kCachingSetting));
         else if (id == QLatin1String(kWebSearchSetting) || id == QLatin1String(kSearchServiceSetting))
             applyWebSearch();
-        else if (id == QLatin1String(kCustomAgentsSetting) && m_live)
-            addAcpAgents();
-        else if ((id == QLatin1String(kMcpServersSetting) || id == QLatin1String(kPluginMcpServersSetting)) && m_live)
+        else if (id == QLatin1String(kCustomAgentsSetting)) {
+            rebuildAgentCache();
+            if (m_live) {
+                addAcpAgents();
+                if (m_catalog)
+                    refreshAgents();
+            }
+        } else if ((id == QLatin1String(kMcpServersSetting) || id == QLatin1String(kPluginMcpServersSetting)) && m_live)
             m_live->mcp->setServers(mcpServers());
         else if (id == QLatin1String(kAutoUpdateSetting) && m_live) {
             emit componentsChanged();
@@ -329,6 +345,8 @@ void AiFeatures::apply()
         if (m_ports.sidecarUpdater)
             m_live->updater = m_ports.sidecarUpdater();
         startUpdates();
+        if (m_catalog)
+            refreshAgents();
     } else {
         m_live.reset();
     }
@@ -698,23 +716,145 @@ std::size_t AiFeatures::agentSessions(const std::string &agent) const
     return m_live && m_live->agents ? m_live->agents->running(agent) : 0;
 }
 
-std::vector<AiFeatures::AcpAgent> AiFeatures::customAgents() const
+QStringList AiFeatures::allDiscoveryCommands() const
+{
+    QStringList out{QStringLiteral("claude"), QStringLiteral("codex"), QStringLiteral("opencode"), QStringLiteral("agy")};
+    for (const AcpAgent &custom : parseCustomAgentSpecs())
+        if (!out.contains(custom.command))
+            out << custom.command;
+    return out;
+}
+
+std::vector<AiFeatures::AcpAgent> AiFeatures::parseCustomAgentSpecs() const
 {
     std::vector<AcpAgent> out;
+    static const QRegularExpression safeId(QStringLiteral("^custom-[0-9a-z]{1,32}$"));
     for (const QString &entry : m_settings.list(kCustomAgentsSetting)) {
         const QJsonObject o = QJsonDocument::fromJson(entry.toUtf8()).object();
         AcpAgent agent{.id = o.value(QLatin1String("id")).toString(),
                        .name = o.value(QLatin1String("name")).toString(),
                        .command = o.value(QLatin1String("command")).toString(),
                        .arguments = o.value(QLatin1String("arguments")).toString()};
-        static const QRegularExpression safeId(QStringLiteral("^custom-[0-9a-z]{1,32}$"));
         if (!safeId.match(agent.id).hasMatch() || agent.command.isEmpty())
             continue;
-        if (m_ports.acpCli)
-            agent.program = m_ports.acpCli(agent.command);
         out.push_back(std::move(agent));
     }
     return out;
+}
+
+void AiFeatures::ensureAgentCache() const
+{
+    if (m_agentCacheValid)
+        return;
+    if (m_catalog && !m_catalogRequested) {
+        m_catalogRequested = true;
+        m_catalog->refresh(allDiscoveryCommands());
+    }
+    rebuildAgentCache();
+}
+
+void AiFeatures::rebuildAgentCache() const
+{
+    m_agentFoundCache.clear();
+    m_realPathCache.clear();
+    m_customAgentsCache = parseCustomAgentSpecs();
+    m_acpAgentsCache.clear();
+
+    if (m_catalog) {
+        if (m_ports.agentOnPath) {
+            for (const QString &name : {QStringLiteral("claude"), QStringLiteral("codex")})
+                m_agentFoundCache.emplace(name, !m_catalog->path(name).isEmpty());
+        }
+        if (m_ports.acpCli) {
+            for (const auto &[id, name, cli] :
+                 {std::tuple{kOpenCode, "OpenCode", "opencode"}, std::tuple{kAntigravity, "Antigravity", "agy"}}) {
+                const QString command = QLatin1String(cli);
+                if (const auto found = m_catalog->entry(command); found && !found->path.isEmpty()) {
+                    if (!found->realPath.isEmpty())
+                        m_realPathCache.emplace(found->path, found->realPath);
+                    m_acpAgentsCache.push_back(
+                        {.id = QLatin1String(id), .name = QLatin1String(name), .command = command, .program = found->path});
+                }
+            }
+            for (AcpAgent &agent : m_customAgentsCache) {
+                if (const auto found = m_catalog->entry(agent.command); found && !found->path.isEmpty()) {
+                    agent.program = found->path;
+                    if (!found->realPath.isEmpty())
+                        m_realPathCache.emplace(found->path, found->realPath);
+                    m_acpAgentsCache.push_back(agent);
+                }
+            }
+        }
+    } else {
+        if (m_ports.acpCli) {
+            for (const auto &[id, name, cli] :
+                 {std::tuple{kOpenCode, "OpenCode", "opencode"}, std::tuple{kAntigravity, "Antigravity", "agy"}})
+                if (const QString program = m_ports.acpCli(QLatin1String(cli)); !program.isEmpty())
+                    m_acpAgentsCache.push_back({.id = QLatin1String(id),
+                                                .name = QLatin1String(name),
+                                                .command = QLatin1String(cli),
+                                                .program = program});
+            for (AcpAgent &agent : m_customAgentsCache) {
+                agent.program = m_ports.acpCli(agent.command);
+                if (!agent.program.isEmpty())
+                    m_acpAgentsCache.push_back(agent);
+            }
+        }
+    }
+    std::erase_if(m_acpAgentsCache, [this](const AcpAgent &agent) { return !acpRefusal(agent.program).isEmpty(); });
+    m_agentCacheValid = true;
+}
+
+void AiFeatures::refreshProjectRootsCache()
+{
+    m_canonicalProjectRoots.clear();
+    if (!m_projectRoots)
+        return;
+    for (const QString &root : m_projectRoots()) {
+        const QString folder = backends::ai::canonicalAgentPath(root);
+        if (!folder.isEmpty())
+            m_canonicalProjectRoots << folder;
+    }
+}
+
+bool AiFeatures::agentFound(const QString &agent) const
+{
+    if (!m_ports.agentOnPath)
+        return false;
+    ensureAgentCache();
+    if (const auto it = m_agentFoundCache.find(agent); it != m_agentFoundCache.end())
+        return it->second;
+    if (m_catalog)
+        return false;
+    const bool found = m_ports.agentOnPath(agent);
+    m_agentFoundCache.emplace(agent, found);
+    return found;
+}
+
+void AiFeatures::refreshAgents()
+{
+    if (m_catalog) {
+        m_catalogRequested = true;
+        m_catalog->refresh(allDiscoveryCommands());
+        return;
+    }
+    const auto previousFound = m_agentFoundCache;
+    const auto previousAcp = m_acpAgentsCache;
+    rebuildAgentCache();
+    if (m_ports.agentOnPath)
+        for (const auto &[name, _] : previousFound)
+            m_agentFoundCache.emplace(name, m_ports.agentOnPath(name));
+    m_refusedInProjects = refusedInProjects();
+    if (m_live)
+        addAcpAgents();
+    if (m_agentFoundCache != previousFound || m_acpAgentsCache != previousAcp)
+        emit agentsChanged();
+}
+
+const std::vector<AiFeatures::AcpAgent> &AiFeatures::customAgents() const
+{
+    ensureAgentCache();
+    return m_customAgentsCache;
 }
 
 void AiFeatures::setCustomAgents(const std::vector<AcpAgent> &agents)
@@ -727,28 +867,21 @@ void AiFeatures::setCustomAgents(const std::vector<AcpAgent> &agents)
                                                                {QStringLiteral("arguments"), agent.arguments}})
                                          .toJson(QJsonDocument::Compact));
     m_settings.set(kCustomAgentsSetting, entries);
+    rebuildAgentCache();
     m_refusedInProjects = refusedInProjects();
 }
 
-std::vector<AiFeatures::AcpAgent> AiFeatures::acpAgents() const
+const std::vector<AiFeatures::AcpAgent> &AiFeatures::acpAgents() const
 {
-    std::vector<AcpAgent> out;
-    if (!m_ports.acpCli)
-        return out;
-    for (const auto &[id, name, cli] : {std::tuple{kOpenCode, "OpenCode", "opencode"}, std::tuple{kAntigravity, "Antigravity", "agy"}})
-        if (const QString program = m_ports.acpCli(QLatin1String(cli)); !program.isEmpty())
-            out.push_back({.id = QLatin1String(id), .name = QLatin1String(name), .command = QLatin1String(cli),
-                           .program = program});
-    for (AcpAgent &agent : customAgents())
-        if (!agent.program.isEmpty())
-            out.push_back(std::move(agent));
-    std::erase_if(out, [this](const AcpAgent &agent) { return !acpRefusal(agent.program).isEmpty(); });
-    return out;
+    ensureAgentCache();
+    return m_acpAgentsCache;
 }
 
 void AiFeatures::setProjectRoots(std::function<QStringList()> roots)
 {
     m_projectRoots = std::move(roots);
+    refreshProjectRootsCache();
+    rebuildAgentCache();
     m_refusedInProjects = refusedInProjects();
 }
 
@@ -763,6 +896,8 @@ QStringList AiFeatures::refusedInProjects() const
 
 void AiFeatures::projectsChanged()
 {
+    refreshProjectRootsCache();
+    rebuildAgentCache();
     QStringList refused = refusedInProjects();
     if (refused == m_refusedInProjects)
         return;
@@ -815,14 +950,20 @@ QString AiFeatures::acpRefusal(const QString &program) const
         return QStringLiteral("sandbox");
     if (!channelOpens())
         return QStringLiteral("channel");
-    const QString real = QFileInfo(program).canonicalFilePath();
-    if (real.isEmpty() || !m_projectRoots)
+    if (m_canonicalProjectRoots.isEmpty())
         return {};
-    for (const QString &root : m_projectRoots()) {
-        const QString folder = QDir::fromNativeSeparators(QFileInfo(root).canonicalFilePath());
-        if (!folder.isEmpty() && real.startsWith(folder + QLatin1Char('/')))
-            return QStringLiteral("project");
+    QString real;
+    if (const auto it = m_realPathCache.find(program); it != m_realPathCache.end()) {
+        real = it->second;
+    } else {
+        real = backends::ai::canonicalAgentPath(program);
+        m_realPathCache.emplace(program, real);
     }
+    if (real.isEmpty())
+        return {};
+    for (const QString &folder : m_canonicalProjectRoots)
+        if (real.startsWith(folder + QLatin1Char('/')))
+            return QStringLiteral("project");
     return {};
 }
 

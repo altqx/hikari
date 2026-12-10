@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub use hikari_agent_catalog_bridge;
 pub use hikari_base64_bridge;
 pub use hikari_document_bridge;
 #[cfg(feature = "ffms2-bridge")]
