@@ -196,6 +196,7 @@ dependencies = [
  "hikari-motion-data",
  "hikari-override-tags",
  "hikari-settings",
+ "hikari-shape",
  "libfuzzer-sys",
 ]
 
@@ -245,6 +246,10 @@ dependencies = [
 
 [[package]]
 name = "hikari-settings"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-shape"
 version = "0.1.0"
 
 [[package]]

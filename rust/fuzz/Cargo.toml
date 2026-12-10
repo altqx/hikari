@@ -20,6 +20,7 @@ hikari-media-protocol = { path = "../crates/media-protocol" }
 hikari-motion-data = { path = "../crates/motion-data" }
 hikari-override-tags = { path = "../crates/override-tags" }
 hikari-settings = { path = "../crates/settings" }
+hikari-shape = { path = "../crates/shape" }
 
 [workspace]
 members = ["."]
@@ -104,6 +105,13 @@ bench = false
 [[bin]]
 name = "motion_data"
 path = "fuzz_targets/motion_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "drawing"
+path = "fuzz_targets/drawing.rs"
 test = false
 doc = false
 bench = false
