@@ -105,9 +105,8 @@ std::expected<GrantedFile, Error> named(const Context &context, const Json &para
     if ((file != nullptr) == (folderParam != nullptr) || (folderParam != nullptr) != (path != nullptr))
         return fail(errors::kInvalidParams, "Name a file, or a folder and a path.", Json::object({{"pointer", Json("")}}));
     if (file) {
-        for (const GrantedFile &granted : context.files)
-            if (granted.handle == file->asString())
-                return granted;
+        if (const GrantedFile *granted = context.findFile(file->asString()))
+            return *granted;
         return fail(errors::kNotGranted, "No file \"" + file->asString() + "\" was granted to this caller; see files.list.",
                     Json::object({{"file", Json(file->asString())}}));
     }

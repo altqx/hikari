@@ -33,9 +33,9 @@ std::expected<ProgramCall, Error> callOf(const Context &context, const Json &par
         const Json::Array &handles = files->asArray();
         for (std::size_t i = 0; i < handles.size(); ++i) {
             const std::string &handle = handles[i].asString();
-            const auto file = std::ranges::find(context.files, handle, &GrantedFile::handle);
+            const GrantedFile *file = context.findFile(handle);
             const auto folder = std::ranges::find(context.folders, handle, &GrantedFolder::handle);
-            if (file != context.files.end())
+            if (file)
                 call.files.push_back({file->path, file->writable});
             else if (folder != context.folders.end())
                 call.files.push_back({folder->path, folder->writable});

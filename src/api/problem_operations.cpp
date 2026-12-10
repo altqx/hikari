@@ -3,6 +3,7 @@
 #include "hikari/core/text_projection.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 
 #include <algorithm>
 #include <array>
@@ -219,12 +220,15 @@ std::uint64_t noteHash(const application::QcNote &note)
 
 std::vector<QcProblem> qcProblems(const core::Document &document)
 {
-    const auto lines = document.lines();
+    std::vector<application::QcNote> notes = application::documentQcNotes(document);
     std::vector<QcProblem> out;
+    std::vector<const core::LineRecord *> lines;
     std::map<std::string, int> seen;
-    for (application::QcNote &note : application::documentQcNotes(document)) {
+    for (application::QcNote &note : notes) {
         if (note.done)
             continue;
+        if (lines.empty())
+            lines = document.lines();
         std::string id = "q" + hex(noteHash(note));
         if (const int again = seen[id]++)
             id += "-" + std::to_string(again);
@@ -306,9 +310,9 @@ Json problemJson(const HeldProblem &held, const std::string &name)
     return out;
 }
 
-bool current(const HeldProblem &held, const LineIndex &lines)
+bool current(const HeldProblem &held, const core::Document &document)
 {
-    const core::LineRecord *line = lineIn(lines, held.problem.line);
+    const core::LineRecord *line = document.line(held.problem.line);
     return line && application::problemFieldText(*line, held.problem.field) == held.problem.against;
 }
 
@@ -318,15 +322,13 @@ Result problemsList(const Context &context, const Json &params)
     if (!t)
         return std::unexpected(t.error());
     const core::Document &document = t->session->document();
-    const LineIndex lines = indexLines(document);
-    absl::flat_hash_map<std::uint64_t, std::size_t> rows;
-    for (const core::LineRecord *line : document.lines())
-        rows.emplace(line->id.value, rows.size());
-    std::optional<std::vector<std::uint64_t>> only;
+    std::optional<absl::flat_hash_set<std::uint64_t>> only;
     if (const Json *given = params.find("lines")) {
+        const Json::Array &ids = given->asArray();
         only.emplace();
-        for (const Json &line : given->asArray())
-            only->push_back(std::uint64_t(line.asInt()));
+        only->reserve(ids.size());
+        for (const Json &line : ids)
+            only->insert(std::uint64_t(line.asInt()));
     }
     const Json *severity = params.find("severity");
     const ProblemSeverity worst = severity ? severityOf(severity->asString()) : ProblemSeverity::Hint;
@@ -336,7 +338,7 @@ Result problemsList(const Context &context, const Json &params)
             return false;
         if (s > worst)
             return false;
-        return !only || (line && std::ranges::contains(*only, line->value));
+        return !only || (line && only->contains(line->value));
     };
     struct Row {
         std::size_t row;
@@ -345,21 +347,24 @@ Result problemsList(const Context &context, const Json &params)
     };
     constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
     std::vector<Row> out;
-    for (const QcProblem &qc : qcProblems(document))
-        if (wanted(qc.line, ProblemSeverity::Info, application::Problems::kQcSource))
-            out.push_back(Row{qc.line ? rows.at(qc.line->value) : kNone, 0, qcJson(qc)});
+    if ((!source || source->asString() == application::Problems::kQcSource) && ProblemSeverity::Info <= worst)
+        for (const QcProblem &qc : qcProblems(document))
+            if (wanted(qc.line, ProblemSeverity::Info, application::Problems::kQcSource))
+                out.push_back(Row{qc.line ? document.row(*qc.line).value_or(kNone) : kNone, 0, qcJson(qc)});
     if (context.host.problems)
-        for (const HeldProblem &held : context.host.problems->of(t->id))
-            if (current(held, lines) && wanted(held.problem.line, held.problem.severity, held.source))
-                out.push_back(Row{rows.at(held.problem.line.value), held.problem.from.value_or(0),
-                                  problemJson(held, context.host.problems->name(held.source))});
+        context.host.problems->forEach(t->id, [&](const HeldProblem &held, const std::string &sourceName) {
+            if (!wanted(held.problem.line, held.problem.severity, held.source) || !current(held, document))
+                return;
+            if (const auto row = document.row(held.problem.line))
+                out.push_back(Row{*row, held.problem.from.value_or(0), problemJson(held, sourceName)});
+        });
     std::ranges::stable_sort(out, [](const Row &a, const Row &b) { return std::pair(a.row, a.from) < std::pair(b.row, b.from); });
     Json problems = Json::array();
     for (Row &row : out)
         problems.push(std::move(row.problem));
-    return Json::object({{"document", Json(t->id.value)},
-                         {"revision", Json(t->session->revision())},
-                         {"problems", std::move(problems)}});
+    Json result = Json::object({{"document", Json(t->id.value)}, {"revision", Json(t->session->revision())}});
+    result["problems"] = std::move(problems);
+    return result;
 }
 
 Result problemsFix(const Context &context, const Json &params)
@@ -384,7 +389,7 @@ Result problemsFix(const Context &context, const Json &params)
     }
     if (index >= held->problem.fixes.size())
         return invalid("The problem has " + std::to_string(held->problem.fixes.size()) + " fixes.", "/fix");
-    if (!current(*held, indexLines(session.document())))
+    if (!current(*held, session.document()))
         return stale(session, "The Line changed since the problem was set; list the problems again.");
     const application::ProblemFix &fix = held->problem.fixes[index];
     std::vector<application::ProblemEdit> edits = fix.edits;
@@ -411,7 +416,7 @@ Result problemsFix(const Context &context, const Json &params)
                                               {"fields", Json::object({{field, Json(narrow(core::toUtf8(after)))}})}})})}});
     Caller named = context.caller;
     named.label = context.host.problems->name(held->source);
-    const Context renamed{context.host, named, context.files, context.folders, context.grantFile, context.groups};
+    const Context renamed{context.host, named, context.files, context.folders, context.grantFile, context.groups, context.fileIndex};
     return documentApply(renamed, apply);
 }
 

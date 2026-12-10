@@ -429,9 +429,8 @@ Result setKeyframes(const Context &context, const Json &params)
     Json written;
     if (const Json *file = params.find("file")) {
         const std::string &handle = file->asString();
-        const auto granted = std::find_if(context.files.begin(), context.files.end(),
-                                          [&](const GrantedFile &g) { return g.handle == handle; });
-        if (granted == context.files.end())
+        const GrantedFile *granted = context.findFile(handle);
+        if (!granted)
             return fail(errors::kNotGranted, "The file isn't granted to the caller.", Json::object({{"file", Json(handle)}}));
         if (!granted->writable)
             return fail(errors::kReadOnly, "The file is granted read-only.", Json::object({{"file", Json(handle)}}));
