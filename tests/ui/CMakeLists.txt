@@ -587,6 +587,10 @@ hikari_add_qttest(hikari_ui_playing_frame_tests SOURCES playing_frame_tests.cpp 
 target_compile_definitions(hikari_ui_playing_frame_tests PRIVATE
     HIKARI_MEDIA_FIXTURES="${CMAKE_BINARY_DIR}/tests/backends/media-fixtures")
 add_dependencies(hikari_ui_playing_frame_tests hikari_media_fixtures hikari_media_helper)
+hikari_add_qttest(hikari_ui_overlay_drag_tests SOURCES overlay_drag_tests.cpp LIBRARIES hikari_composition Qt6::GuiPrivate)
+target_compile_definitions(hikari_ui_overlay_drag_tests PRIVATE
+    HIKARI_MEDIA_FIXTURES="${CMAKE_BINARY_DIR}/tests/backends/media-fixtures")
+add_dependencies(hikari_ui_overlay_drag_tests hikari_media_fixtures hikari_media_helper)
 hikari_add_spix_test(hikari_ui_tabs_workflow SOURCES tabs_workflow.cpp LIBRARIES hikari_composition)
 hikari_add_qttest(hikari_ui_tab_menu_tests SOURCES tab_menu_tests.cpp LIBRARIES hikari_composition)
 target_compile_definitions(hikari_ui_tab_menu_tests PRIVATE
