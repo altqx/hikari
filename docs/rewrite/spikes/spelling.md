@@ -9,7 +9,7 @@ Measured 2026-12-10. Sections 1–5 are observed facts from running the spike ha
 | Platform | Verdict | Why |
 |---|---|---|
 | Linux | **No-go** | Released `spellbook 0.4.2` fails Korean (`ko_KR`, 4/5 fixtures, 0/400 inflected words) because it ignores `AF` flag aliases under `FLAG num`. Even unreleased `master` (`119625e5b6fb`) still rejects everyday Korean plural+particle and compound-affix words (`친구들과`, `사람들이`, 78/400 inflected words), and suggestion latency is 1.5×–3.2× slower than Hunspell (651 ms p95 on `pl`, 655 ms p95 on `ko_KR`). |
-| Windows | **No-go** | Same platform-independent dictionary logic failures and suggestion latency regressions. Keep Hunspell behind a thin C layer on both platforms. |
+| Windows | **No-go** | Same platform-independent dictionary logic failures and suggestion latency regressions. Keep Hunspell via a direct Rust FFI binding to its own C API (no C/C++ of our own) on both platforms. |
 
 ## 1. Environment, versions, and dictionaries
 
@@ -109,7 +109,7 @@ Fresh-process load time and `VmRSS` delta (via `/proc/self/status`), bulk `check
 
 ## 6. Verdict and Phase 1 recommendation
 
-**Verdict: No-go on both Linux and Windows.** Keep Hunspell behind a thin Rust FFI crate (per Q1149).
+**Verdict: No-go on both Linux and Windows.** Keep Hunspell (Q1149 fallback), bound directly from Rust to Hunspell's own C API with no C or C++ code of our own.
 
 Why:
 1. Korean (`ko_KR`) is a bundled language we ship and test in CI. Released `spellbook 0.4.2` fails our bundled fixture (`안녕하세요`) and rejects all inflected Korean words; even unreleased `master` (`119625e5b6fb`) still fails `COMPOUNDRULE` + `COMPOUNDMORESUFFIXES` (`친구들과`, `사람들이`, 19.5% of inflected Korean corpus) and has an unfixed backtracking bug in `compound_rule_matches`.
@@ -118,7 +118,7 @@ Why:
 
 ### What Phase 1 should build
 
-- **Thin `hunspell-sys` / `hikari-hunspell` crate** binding Hunspell's existing pure-C header (`<hunspell/hunspell.h>`: `Hunspell_create`, `Hunspell_destroy`, `Hunspell_spell`, `Hunspell_suggest`, `Hunspell_add`, `Hunspell_remove`, `Hunspell_get_dic_encoding`, `Hunspell_free_list`) linked against the SDK's vcpkg `hunspell` port via `pkg-config` (Linux) / vcpkg link flags (Windows). **Zero C++ wrapper code is needed** — the C API already exists in upstream Hunspell.
+- **Direct Rust binding to Hunspell's own C API (`hikari-hunspell`) — no C or C++ layer of our own.** Hunspell already exports a complete pure-C API in `<hunspell/hunspell.h>` (`Hunspell_create`, `Hunspell_destroy`, `Hunspell_spell`, `Hunspell_suggest`, `Hunspell_add`, `Hunspell_remove`, `Hunspell_get_dic_encoding`, `Hunspell_free_list`), which is cleaner than writing a custom C/C++ wrapper layer. Link directly against the SDK's vcpkg `hunspell` port via `pkg-config` (Linux) / vcpkg link flags (Windows).
 - Use `encoding_rs` (pure Rust, replaces ICU `ucnv_*` from `legacy_spelling.cpp`) to convert UTF-8 words to/from `Hunspell_get_dic_encoding()` with strict unmappable-char rejection, plus a Windows `\\?\` long-path helper for `Hunspell_create`.
 - Keep the HikariSub `SpellChecker` logic (multi-script dictionary routing, background dictionary loading, `UserDic.udic` + `.hikari/dictionary.txt`, word cache, and #1793 immediate marks on toggle) in pure Rust above the thin Hunspell binding.
 - Revisit `spellbook` only after upstream cuts a release with `COMPOUNDMORESUFFIXES` / affixed `COMPOUNDRULE` support and improved suggestion latency.
