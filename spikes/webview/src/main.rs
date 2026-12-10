@@ -304,6 +304,37 @@ impl SpikeApp {
                 }
             }
         }
+        #[cfg(target_os = "windows")]
+        {
+            let bounds = *self.last_panel_bounds.borrow();
+            let hwnd = self.host.borrow().as_ref().map(|h| h.parent_hwnd);
+            if let (Some(b), Some(hwnd)) = (bounds, hwnd) {
+                let s = self.scale_factor;
+                let x = (f32::from(b.origin.x) * s).round() as i32;
+                let y = (f32::from(b.origin.y) * s).round() as i32;
+                let w = (f32::from(b.size.width) * s).round().max(1.0) as i32;
+                let h = (f32::from(b.size.height) * s).round().max(1.0) as i32;
+                if let Some((rgb, blank)) = snapshot::sample_win32_center_rgb(hwnd, x, y, w, h) {
+                    if is_open {
+                        self.flicker.open_probed += 1;
+                        if blank {
+                            self.flicker.open_flicker_frames += 1;
+                            if self.flicker.open_flicker_frames <= 3 {
+                                println!("FLICKER_SAMPLE_OPEN: rgb={rgb:?}");
+                            }
+                        }
+                    } else {
+                        self.flicker.close_probed += 1;
+                        if blank {
+                            self.flicker.close_flicker_frames += 1;
+                            if self.flicker.close_flicker_frames <= 3 {
+                                println!("FLICKER_SAMPLE_CLOSE: rgb={rgb:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {

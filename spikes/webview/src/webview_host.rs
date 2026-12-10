@@ -33,6 +33,8 @@ pub struct WebViewHost {
     pub blocked_popups: Arc<AtomicUsize>,
     #[cfg(target_os = "linux")]
     pub parent_x_window: u32,
+    #[cfg(target_os = "windows")]
+    pub parent_hwnd: isize,
 }
 
 impl WebViewHost {
@@ -108,9 +110,19 @@ impl WebViewHost {
         };
 
         #[cfg(target_os = "windows")]
-        let webview = builder
-            .build_as_child(window)
-            .map_err(|e| format!("wry build_as_child failed: {e}"))?;
+        let (webview, parent_hwnd) = {
+            let raw = HasWindowHandle::window_handle(window)
+                .map_err(|e| format!("window_handle failed: {e}"))?
+                .as_raw();
+            let hwnd = match raw {
+                RawWindowHandle::Win32(h) => h.hwnd.get(),
+                other => return Err(format!("expected Win32 handle, got {other:?}")),
+            };
+            let wv = builder
+                .build_as_child(window)
+                .map_err(|e| format!("wry build_as_child failed: {e}"))?;
+            (wv, hwnd)
+        };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let webview = builder
@@ -126,6 +138,8 @@ impl WebViewHost {
             blocked_popups,
             #[cfg(target_os = "linux")]
             parent_x_window,
+            #[cfg(target_os = "windows")]
+            parent_hwnd,
         })
     }
 

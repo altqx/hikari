@@ -166,15 +166,17 @@ fn read_png_stream_to_bgra(
     // SAFETY: standard COM `IStream::Seek` / `Read` on our memory stream.
     let bytes = unsafe {
         let mut new_pos = 0u64;
-        stream.Seek(0, STREAM_SEEK_SET, Some(&mut new_pos)).ok()?;
+        stream
+            .Seek(0, STREAM_SEEK_SET, Some(&mut new_pos as *mut u64))
+            .ok()?;
         let mut out = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
             let mut read = 0u32;
             let hr = stream.Read(
-                chunk.as_mut_ptr() as *mut _,
+                chunk.as_mut_ptr().cast(),
                 chunk.len() as u32,
-                Some(&mut read),
+                Some(&mut read as *mut u32),
             );
             if hr.is_err() || read == 0 {
                 break;
@@ -192,6 +194,41 @@ fn read_png_stream_to_bgra(
         px.swap(0, 2);
     }
     render_image_from_bgra(w, h, bgra)
+}
+
+#[cfg(target_os = "windows")]
+pub fn sample_win32_center_rgb(
+    hwnd_raw: isize,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<((u8, u8, u8), bool)> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    // SAFETY: `hwnd` is the live GPUI Win32 window; `GetDC` is paired with `ReleaseDC`.
+    let colorref = unsafe {
+        let hdc = GetDC(Some(hwnd));
+        if hdc.is_invalid() {
+            return None;
+        }
+        let c = GetPixel(hdc, x + w / 2, y + h / 2);
+        ReleaseDC(Some(hwnd), hdc);
+        c
+    };
+    let raw = colorref.0;
+    if raw == 0xFFFF_FFFF {
+        return None;
+    }
+    let r = (raw & 0xFF) as u8;
+    let g = ((raw >> 8) & 0xFF) as u8;
+    let b = ((raw >> 16) & 0xFF) as u8;
+    Some(((r, g, b), is_blank_rgb(r, g, b)))
 }
 
 #[cfg(target_os = "linux")]
