@@ -1,13 +1,25 @@
 #![forbid(unsafe_code)]
 
+mod atomic;
+mod autosave;
 mod draft;
 mod groups;
+mod loader;
 mod session;
 mod state;
+mod store;
 
+pub use atomic::{READ_CHUNK_BYTES, atomic_write, read_file_cancellable};
+pub use autosave::{
+    AutosaveRequest, RecoveryBundle, RecoveryContent, RecoveryStore, start_background_autosave,
+};
 pub use draft::{DraftChange, DraftProblem, InvalidCommitPolicy, MARGIN_MAX, same_line_fields};
 pub use groups::{
     group_breaks, group_contents, group_depth, group_members, group_memberships, group_owners,
+};
+pub use loader::{
+    LoadCompletion, LoadHandle, ReloadTarget, StagedOpen, WakeFn, load_ass_file_sync,
+    start_background_load,
 };
 pub use session::{
     Command, CommandRefusal, Companion, DEFAULT_ASS_SCRIPT, DocumentSession, HistoryStep,
@@ -19,6 +31,7 @@ pub use state::{
     Selection, SessionDiff, SessionEvent, SessionGenerations, SessionSerial, SharedSessionState,
     WriteOutcome,
 };
+pub use store::{ACTIVE_LINE_KEY, DocumentStore, LAYOUT_KEY, SaveCompletion, SavePlan};
 
 pub use hikari_ass::{Loaded, SaveOptions};
 pub use hikari_subtitle::{

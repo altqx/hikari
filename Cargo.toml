@@ -25,6 +25,7 @@ hikari-helper-messages = { path = "src/helper-messages" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-subtitle = { path = "src/subtitle" }
+hikari-task-pool = { path = "src/task-pool" }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
