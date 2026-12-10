@@ -1,5 +1,6 @@
 use crate::records::{Extradata, SourceSpan};
 use crate::time::{DocumentTime, IntField, TimeField};
+use std::sync::Arc;
 
 /// Unique within one Document's lifetime; never a row number and never saved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -203,6 +204,38 @@ impl LineFields for Line {
 }
 
 impl LineFields for Box<Line> {
+    #[inline]
+    fn view(&self) -> LineView<'_> {
+        Line::view(self)
+    }
+
+    #[inline]
+    fn id(&self) -> LineId {
+        self.id
+    }
+
+    #[inline]
+    fn span(&self) -> SourceSpan {
+        self.span
+    }
+
+    #[inline]
+    fn is_plain(&self) -> bool {
+        Line::is_plain(self)
+    }
+
+    #[inline]
+    fn outer_groups(&self) -> impl Iterator<Item = GroupMarker> {
+        Line::outer_groups(self)
+    }
+
+    #[inline]
+    fn extra(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        Line::extra(self)
+    }
+}
+
+impl LineFields for Arc<Line> {
     #[inline]
     fn view(&self) -> LineView<'_> {
         Line::view(self)
