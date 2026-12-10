@@ -364,7 +364,9 @@ mod ffi {
 pub struct CxxLine {
     record: SharedPtr<ffi::LineRecord>,
     id: LineId,
-    span: SourceSpan,
+    span_offset: usize,
+    span_length: usize,
+    span_terminator: u8,
     plain: bool,
 }
 
@@ -385,7 +387,9 @@ impl CxxLine {
         Self {
             record,
             id,
-            span,
+            span_offset: span.offset,
+            span_length: span.length,
+            span_terminator: span.terminator_length,
             plain,
         }
     }
@@ -405,7 +409,7 @@ fn span_in(span: ffi::Span) -> SourceSpan {
     SourceSpan {
         offset: span.offset,
         length: span.length,
-        terminator_length: span.terminator_length,
+        terminator_length: span.terminator_length.min(usize::from(u8::MAX)) as u8,
     }
 }
 
@@ -413,7 +417,7 @@ fn span_out(span: SourceSpan) -> ffi::Span {
     ffi::Span {
         offset: span.offset,
         length: span.length,
-        terminator_length: span.terminator_length,
+        terminator_length: usize::from(span.terminator_length),
     }
 }
 
@@ -491,7 +495,11 @@ impl LineFields for CxxLine {
     }
 
     fn span(&self) -> SourceSpan {
-        self.span
+        SourceSpan {
+            offset: self.span_offset,
+            length: self.span_length,
+            terminator_length: self.span_terminator,
+        }
     }
 
     fn is_plain(&self) -> bool {
@@ -645,7 +653,7 @@ fn diagnostic_out(d: &Diagnostic) -> ffi::DiagnosticOut {
     }
 }
 
-fn to_cxx_parts(parts: DocumentParts<Line>) -> DocumentParts<CxxLine> {
+fn to_cxx_parts(parts: DocumentParts<Box<Line>>) -> DocumentParts<CxxLine> {
     DocumentParts {
         source: parts.source,
         encoding: parts.encoding,
@@ -659,10 +667,7 @@ fn to_cxx_parts(parts: DocumentParts<Line>) -> DocumentParts<CxxLine> {
                 header_span: section.header_span,
                 records: section
                     .records
-                    .iter()
-                    .cloned()
-                    .map(|record| record.map_line(|line| to_cxx(&line)))
-                    .collect(),
+                    .map_into(|record| record.map_line(|line| to_cxx(&line))),
             })
             .collect(),
         extradata: parts.extradata,
@@ -733,29 +738,29 @@ fn push_record(document: &mut DocumentCore, record: ffi::RecordIn) -> Result<(),
         };
         let pushed = match record.kind {
             0 => Record::Line(CxxLine::new(record.line.clone())),
-            1 => Record::Style(StyleRecord {
+            1 => Record::Style(Box::new(StyleRecord {
                 name: record.name.clone(),
                 fields: fields(),
                 span,
                 inserted: record.inserted,
                 edited: record.edited,
-            }),
-            2 => Record::Property(PropertyRecord {
+            })),
+            2 => Record::Property(Box::new(PropertyRecord {
                 key: record.key.clone(),
                 value: record.value.clone(),
                 span,
                 edited: record.edited,
                 inserted: record.inserted,
-            }),
-            3 => Record::Format(FormatRecord {
+            })),
+            3 => Record::Format(Box::new(FormatRecord {
                 fields: fields(),
                 span,
-            }),
+            })),
             _ => Record::Opaque(OpaqueRecord {
                 span,
                 inserted: record
                     .has_inserted_text
-                    .then(|| record.inserted_text.clone()),
+                    .then(|| record.inserted_text.clone().into_boxed_slice()),
             }),
         };
         document.0.push_record(pushed);
@@ -931,7 +936,7 @@ fn record_info(document: &DocumentCore, section: usize, record: usize) -> ffi::R
         Record::Opaque(o) => {
             info.span = span_out(o.span);
             info.has_inserted_text = o.inserted.is_some();
-            info.inserted_text = o.inserted.clone().unwrap_or_default();
+            info.inserted_text = o.inserted.as_deref().map_or_else(Vec::new, <[u8]>::to_vec);
         }
     }
     info
@@ -1293,5 +1298,18 @@ impl DocumentCore {
     fn view_mut(document: &mut Document<CxxLine>) -> &mut DocumentCore {
         // SAFETY: as in `view`; the exclusive borrow carries over unchanged.
         unsafe { &mut *std::ptr::from_mut(document).cast::<DocumentCore>() }
+    }
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod size_tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn bridge_record_sizes_stay_compact() {
+        assert_eq!(size_of::<CxxLine>(), 48);
+        assert_eq!(size_of::<Record<CxxLine>>(), 48);
+        assert_eq!(size_of::<Section<CxxLine>>(), 96);
     }
 }

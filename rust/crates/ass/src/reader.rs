@@ -22,7 +22,7 @@ const CANCEL_STRIDE: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    pub document: DocumentParts,
+    pub document: DocumentParts<Box<Line>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -85,7 +85,7 @@ fn int_field(lexeme: &[u8]) -> IntField {
 struct Loader {
     source: Arc<[u8]>,
     encoding: TextEncoding,
-    sections: Vec<Section>,
+    sections: Vec<Section<Box<Line>>>,
     extradata: Vec<hikari_subtitle::ExtradataEntry>,
     next_line_id: u64,
     diagnostics: Vec<Diagnostic>,
@@ -146,7 +146,7 @@ impl Loader {
             let mut span = SourceSpan {
                 offset: pos,
                 length: end - pos,
-                terminator_length: usize::from(end < b.len()),
+                terminator_length: u8::from(end < b.len()),
             };
             if span.terminator_length == 1 && span.length > 0 && b[end - 1] == b'\r' {
                 span.length -= 1;
@@ -195,7 +195,7 @@ impl Loader {
         }
     }
 
-    fn current(&mut self) -> &mut Section {
+    fn current(&mut self) -> &mut Section<Box<Line>> {
         if self.sections.is_empty() {
             self.sections.push(Section::default());
         }
@@ -217,7 +217,7 @@ impl Loader {
             .filter_map(|record| match record {
                 Record::Line(line) if !line.extradata_ids.is_empty() => {
                     line.extra = resolve_extradata(table, &line.extradata_ids);
-                    Some(line)
+                    Some(line.as_mut())
                 }
                 _ => None,
             });
@@ -292,10 +292,10 @@ impl Loader {
                 find_byte(view, b'=').map(|equals| property(view, equals, span))
             }
             SectionKind::Styles | SectionKind::SsaStyles if view.starts_with(b"Format:") => {
-                Some(Record::Format(FormatRecord {
+                Some(Record::Format(Box::new(FormatRecord {
                     fields: fields(&view[7..]),
                     span,
-                }))
+                })))
             }
             SectionKind::Styles | SectionKind::SsaStyles if view.starts_with(b"Style:") => {
                 let parts = fields(&view[6..]);
@@ -303,19 +303,19 @@ impl Loader {
                     .first()
                     .map(|first| trim(first).to_vec())
                     .unwrap_or_default();
-                Some(Record::Style(StyleRecord {
+                Some(Record::Style(Box::new(StyleRecord {
                     name,
                     fields: parts,
                     span,
                     inserted: false,
                     edited: false,
-                }))
+                })))
             }
             SectionKind::Events if view.starts_with(b"Format:") => {
-                Some(Record::Format(FormatRecord {
+                Some(Record::Format(Box::new(FormatRecord {
                     fields: fields(&view[7..]),
                     span,
-                }))
+                })))
             }
             SectionKind::AegisubExtradata => {
                 if let Some(entry) = parse_extradata_line(view) {
@@ -397,7 +397,7 @@ impl Loader {
             return;
         }
         line.id = self.new_line_id();
-        self.current().records.push(Record::Line(line));
+        self.current().records.push(Record::Line(Box::new(line)));
     }
 
     fn parse_event(&mut self, view: &[u8], span: SourceSpan) -> Line {
@@ -511,17 +511,17 @@ impl Loader {
         merged.unconfirmed = split_all(original_view, b',')
             .get(8)
             .is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
-        self.current().records.push(Record::Line(merged));
+        self.current().records.push(Record::Line(Box::new(merged)));
         true
     }
 }
 
-fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record {
-    Record::Property(PropertyRecord {
+fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<Box<Line>> {
+    Record::Property(Box::new(PropertyRecord {
         key: trim(&view[..separator]).to_vec(),
         value: trim(&view[separator + 1..]).to_vec(),
         span,
         edited: false,
         inserted: false,
-    })
+    }))
 }

@@ -31,6 +31,45 @@ pub fn mixed_ass(lines: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
+/// [`mixed_ass`] with an embedded `[Fonts]` attachment of `font_bytes` raw bytes, matching `core_perf.cpp`.
+pub fn mixed_ass_with_fonts(lines: usize, font_bytes: usize) -> Vec<u8> {
+    let mut out = mixed_ass(lines);
+    if font_bytes == 0 {
+        return out;
+    }
+    out.extend_from_slice(b"\n[Fonts]\nfontname: generated_0.ttf\n");
+    let font: Vec<u8> = (0..font_bytes)
+        .map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let mut col = 0usize;
+    let mut put = |v: u8, out: &mut Vec<u8>| {
+        if col == 80 {
+            out.push(b'\n');
+            col = 0;
+        }
+        out.push((v & 63) + 33);
+        col += 1;
+    };
+    for (pos, chunk) in font.chunks(3).enumerate().map(|(i, c)| (i * 3, c)) {
+        let mut src = [0u8; 3];
+        src[..chunk.len()].copy_from_slice(chunk);
+        let dst = [
+            src[0] >> 2,
+            ((src[0] & 3) << 4) | (src[1] >> 4),
+            ((src[1] & 15) << 2) | (src[2] >> 6),
+            src[2] & 63,
+        ];
+        let chars = (font.len() - pos + 1).min(4);
+        for &d in &dst[..chars] {
+            put(d, &mut out);
+        }
+    }
+    if col > 0 {
+        out.push(b'\n');
+    }
+    out
+}
+
 fn timestamp(ms: u64) -> String {
     format!(
         "{}:{:02}:{:02}.{:02}",
@@ -177,6 +216,12 @@ mod tests {
         assert_eq!(
             hikari_ass::encode_ass(&loaded.document, hikari_ass::SaveOptions::default()),
             bytes
+        );
+        let with_fonts = mixed_ass_with_fonts(10, 256);
+        let loaded_fonts = hikari_ass::load_ass(&with_fonts);
+        assert_eq!(
+            hikari_ass::encode_ass(&loaded_fonts.document, hikari_ass::SaveOptions::default()),
+            with_fonts
         );
     }
 

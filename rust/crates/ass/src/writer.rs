@@ -123,7 +123,7 @@ impl Newlines {
             1 => self.newline = b"\n",
             _ => {}
         }
-        if span.length + span.terminator_length > 0 {
+        if span.full_len() > 0 {
             self.open_end = span.terminator_length == 0;
         }
     }
@@ -162,7 +162,7 @@ impl<L: LineFields + Clone> Writer<'_, L> {
     }
 
     fn copy_terminator(&mut self, span: &SourceSpan) {
-        self.copy(span.end(), span.terminator_length);
+        self.copy(span.end(), usize::from(span.terminator_length));
     }
 
     fn wrap(&mut self, body: &[u8]) {
@@ -238,16 +238,12 @@ fn estimated_capacity<L: LineFields + Clone>(
         {
             continue;
         }
-        bytes += section.header_span.map_or(section.header.len() + 2, |sp| {
-            sp.length + sp.terminator_length
-        });
+        bytes += section
+            .header_span
+            .map_or(section.header.len() + 2, |sp| sp.full_len());
         for record in section.records.iter() {
-            let sp = record_span(record);
-            bytes += if sp.length + sp.terminator_length > 0 {
-                sp.length + sp.terminator_length
-            } else {
-                128
-            };
+            let full_len = record_span(record).full_len();
+            bytes += if full_len > 0 { full_len } else { 128 };
         }
     }
     bytes
@@ -423,10 +419,7 @@ pub fn encode_ass<L: LineFields + Clone>(
 
 fn write_header<L: LineFields + Clone>(w: &mut Writer<'_, L>, section: &Section<L>, added: bool) {
     if let Some(header_span) = &section.header_span {
-        w.copy(
-            header_span.offset,
-            header_span.length + header_span.terminator_length,
-        );
+        w.copy(header_span.offset, header_span.full_len());
         w.newlines.see(header_span);
     } else if added
         && matches!(
@@ -479,7 +472,7 @@ fn write_record<L: LineFields + Clone>(
     let span = record_span(record);
     if matches!(record, Record::Line(line) if line.is_plain()) {
         w.newlines.see(&span);
-        w.copy(span.offset, span.length + span.terminator_length);
+        w.copy(span.offset, span.full_len());
         return Finish::Full;
     }
     let generated: Option<Vec<u8>> = match record {
@@ -494,7 +487,7 @@ fn write_record<L: LineFields + Clone>(
         Record::Style(s) if s.inserted || s.edited => {
             Some([b"Style: ".as_slice(), &s.fields.join(&b","[..])].concat())
         }
-        Record::Opaque(o) => o.inserted.clone(),
+        Record::Opaque(o) => o.inserted.as_deref().map(<[u8]>::to_vec),
         _ => None,
     };
     let inserted = match record {
@@ -626,9 +619,9 @@ fn write_record<L: LineFields + Clone>(
             ass_line_text(line, &tl_original(&v, tl.style, true), &[], &mut original);
             w.append(&original);
             let from = original_span.end();
-            w.copy(from, span.end() + span.terminator_length - from);
+            w.copy(from, span.full_end() - from);
         }
-        _ => w.copy(span.offset, span.length + span.terminator_length),
+        _ => w.copy(span.offset, span.full_len()),
     }
     Finish::Full
 }

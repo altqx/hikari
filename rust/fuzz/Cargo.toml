@@ -22,6 +22,7 @@ hikari-override-tags = { path = "../crates/override-tags" }
 hikari-peak-pyramid = { path = "../crates/peak-pyramid" }
 hikari-settings = { path = "../crates/settings" }
 hikari-shape = { path = "../crates/shape" }
+hikari-thread-store = { path = "../crates/thread-store" }
 
 [workspace]
 members = ["."]
@@ -113,6 +114,13 @@ bench = false
 [[bin]]
 name = "peak_pyramid"
 path = "fuzz_targets/peak_pyramid.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "thread_store_recovery"
+path = "fuzz_targets/thread_store_recovery.rs"
 test = false
 doc = false
 bench = false

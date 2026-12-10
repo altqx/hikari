@@ -22,7 +22,6 @@ interface Outgoing {
     bytes: number;
 }
 
-const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -103,7 +102,7 @@ export class Peer {
             return Promise.reject(new RpcError(ErrorCode.requestCancelled, "cancelled"));
         const id = this.nextId++;
         const line = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-        const bytes = encoder.encode(line).length;
+        const bytes = Buffer.byteLength(line, "utf8");
         if (this.outgoing.size >= this.limits.maxOutstanding ||
             this.outgoingBytes + bytes > this.limits.maxOutstandingBytes || bytes > this.limits.maxMessageBytes)
             return Promise.reject(new RpcError(ErrorCode.busy, "too many requests are outstanding"));

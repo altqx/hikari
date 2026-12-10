@@ -17,7 +17,9 @@ impl Versions {
     }
 }
 
-fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> Line {
+type BoxedDocument = Document<Box<Line>>;
+
+fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> Box<Line> {
     let mut line = Line {
         style: b"Default".to_vec(),
         text: words.as_bytes().to_vec(),
@@ -26,15 +28,15 @@ fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> Line {
     line.start.value = DocumentTime::from_microseconds(start_ms * 1000);
     line.end.value = DocumentTime::from_microseconds((start_ms + 1_500) * 1000);
     line.change_version = versions.next();
-    line
+    Box::new(line)
 }
 
-fn ids(document: &Document) -> Vec<LineId> {
+fn ids(document: &BoxedDocument) -> Vec<LineId> {
     document.lines().map(|line| line.id).collect()
 }
 
 fn edit(
-    document: &mut Document,
+    document: &mut BoxedDocument,
     id: LineId,
     version: Option<u64>,
     change: impl FnOnce(&mut Line),
@@ -50,7 +52,7 @@ fn edit(
     document.replace_line(line)
 }
 
-fn first_style_fields(document: &Document) -> Vec<Vec<u8>> {
+fn first_style_fields(document: &BoxedDocument) -> Vec<Vec<u8>> {
     document
         .parts()
         .sections
@@ -63,7 +65,7 @@ fn first_style_fields(document: &Document) -> Vec<Vec<u8>> {
         .unwrap_or_default()
 }
 
-fn style_count(document: &Document) -> usize {
+fn style_count(document: &BoxedDocument) -> usize {
     document
         .parts()
         .sections
@@ -74,7 +76,7 @@ fn style_count(document: &Document) -> usize {
 }
 
 /// `runEditScript` in tests/core/document_golden_tests.cpp, step for step.
-fn run_edit_script(document: &mut Document, v: &mut Versions) -> String {
+fn run_edit_script(document: &mut BoxedDocument, v: &mut Versions) -> String {
     let mut results = String::new();
     let mut note = |step: &str, ok: bool| results.push_str(&format!("{step} {}\n", u8::from(ok)));
 
@@ -170,7 +172,8 @@ fn run_edit_script(document: &mut Document, v: &mut Versions) -> String {
     );
 
     lines = ids(document);
-    let mut order: Vec<Arranged<Line>> = lines.iter().rev().map(|id| Arranged::Keep(*id)).collect();
+    let mut order: Vec<Arranged<Box<Line>>> =
+        lines.iter().rev().map(|id| Arranged::Keep(*id)).collect();
     let middle = order.len() / 2;
     order.insert(middle, Arranged::New(new_line("Arranged in", 3_000, v)));
     note("arrangeLines", document.arrange_lines(order));
@@ -310,7 +313,7 @@ fn an_undo_step_shares_the_records_it_did_not_change() {
     assert!(edit(&mut after, id, Some(versions.next()), |line| line
         .text =
         b"Edited".to_vec()));
-    let events = |d: &Document| {
+    let events = |d: &BoxedDocument| {
         d.parts()
             .sections
             .iter()
@@ -354,7 +357,7 @@ fn an_undo_step_shares_the_sections_it_did_not_change() {
     assert!(after.bytes_not_shared_with(&before, &BTreeSet::from([id])) < 16 * 1024);
 }
 
-fn generated(lines: usize) -> Document {
+fn generated(lines: usize) -> BoxedDocument {
     let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
     for i in 0..lines {
         script.push_str(&format!(
@@ -392,7 +395,7 @@ fn a_hundred_commits_share_every_unchanged_line() {
         assert_eq!(lines_touched(before, &current.document), current.touched);
     }
     assert_eq!(history.len(), 101);
-    let one_chunk = 256 * std::mem::size_of::<Record<Line>>();
+    let one_chunk = 256 * std::mem::size_of::<Record<Box<Line>>>();
     assert!(
         history.history_bytes() <= 100 * (one_chunk + 4 * 1024),
         "{} bytes",
@@ -430,7 +433,7 @@ fn moves_are_counted_as_the_cpp_diff_counts_them() {
     assert_eq!(current.touched.lines, 2);
 }
 
-fn assert_only_line_matches_remove(doc: &Document, id: LineId) {
+fn assert_only_line_matches_remove(doc: &BoxedDocument, id: LineId) {
     let fast = doc.only_line(id);
     let mut legacy = doc.clone();
     legacy.remove_lines_if(|line| line.id != id);
