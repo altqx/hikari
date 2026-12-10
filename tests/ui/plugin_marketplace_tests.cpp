@@ -5,18 +5,27 @@
 #include "test_signer.h"
 
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QNetworkReply>
+#include <QPointer>
+#include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickAsyncImageProvider>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 using hikari::app::MarketplaceFeed;
 using hikari::app::PluginManager;
@@ -74,6 +83,46 @@ QString versionJson(const Version &v)
         .arg(kBase, v.icon, v.screenshot, v.extra);
 }
 
+class HoldingReply : public QNetworkReply {
+public:
+    HoldingReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent)
+    {
+        setRequest(request);
+        setUrl(request.url());
+        setOperation(QNetworkAccessManager::GetOperation);
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+
+    void abort() override
+    {
+        if (isFinished())
+            return;
+        setError(OperationCanceledError, QStringLiteral("Cancelled"));
+        setFinished(true);
+        emit errorOccurred(OperationCanceledError);
+        emit finished();
+    }
+
+    qint64 readData(char *, qint64) override { return -1; }
+};
+
+class HoldingNetwork : public FakeNetwork {
+public:
+    bool holdMedia = false;
+    int heldMediaRequests = 0;
+
+protected:
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *data) override
+    {
+        if (holdMedia && request.url().path().endsWith(QLatin1String(".png"))) {
+            requests << request;
+            ++heldMediaRequests;
+            return new HoldingReply(request, this);
+        }
+        return FakeNetwork::createRequest(op, request, data);
+    }
+};
+
 }
 
 class PluginMarketplaceTest : public QObject {
@@ -81,7 +130,7 @@ class PluginMarketplaceTest : public QObject {
 
     QTemporaryDir m_dir;
     test::Signer m_market = test::signer(9);
-    std::unique_ptr<FakeNetwork> m_network;
+    std::unique_ptr<HoldingNetwork> m_network;
     std::unique_ptr<PluginManager> m_manager;
     std::unique_ptr<hikari::ui::SettingsStore> m_settings;
     std::unique_ptr<PluginMarketplace> m_marketplace;
@@ -229,7 +278,7 @@ private slots:
     {
         QDir(m_dir.path()).removeRecursively();
         QDir().mkpath(m_dir.path() + QStringLiteral("/user"));
-        m_network = std::make_unique<FakeNetwork>();
+        m_network = std::make_unique<HoldingNetwork>();
         make();
     }
 
@@ -871,6 +920,210 @@ private slots:
         QCOMPARE(reviewed.size(), 1);
         QVERIFY(!reviewed.first().first().toMap().value(QStringLiteral("ok")).toBool());
         QVERIFY(m_network->requests.isEmpty());
+    }
+
+    void pendingImageBeforeDeferredDeleteDoesNotCrashEngineTeardown()
+    {
+        publish(3, {withMedia(kBase + QStringLiteral("i.png"), kBase + QStringLiteral("s.png"))});
+        QVERIFY(refreshed());
+        const QUrl icon = listing().value(QStringLiteral("icon")).toUrl();
+        QVERIFY(icon.isValid());
+        m_network->holdMedia = true;
+
+        auto engine = std::make_unique<QQmlEngine>();
+        attachMarketplaceImages(*engine, *m_marketplace);
+        QQmlComponent component(engine.get());
+        component.setData(
+            QStringLiteral("import QtQuick\nImage { source: '%1'; sourceSize: Qt.size(32, 32) }\n").arg(icon.toString()).toUtf8(),
+            QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QObject *image = component.create();
+        QVERIFY(image);
+        QTRY_VERIFY(m_network->heldMediaRequests >= 1);
+        QTest::qWait(20);
+
+        image->setParent(nullptr);
+        image->deleteLater();
+        engine.reset();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void deletingEngineFromASlotDrainsPendingMarketplaceImages()
+    {
+        publish(3, {withMedia(kBase + QStringLiteral("i.png"), kBase + QStringLiteral("s.png"))});
+        QVERIFY(refreshed());
+        const QUrl icon = listing().value(QStringLiteral("icon")).toUrl();
+        QVERIFY(icon.isValid());
+        m_network->holdMedia = true;
+
+        auto engine = std::make_unique<QQmlEngine>();
+        attachMarketplaceImages(*engine, *m_marketplace);
+        QQmlComponent component(engine.get());
+        component.setData(
+            QStringLiteral("import QtQuick\nImage { source: '%1'; sourceSize: Qt.size(32, 32) }\n").arg(icon.toString()).toUtf8(),
+            QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QObject *image = component.create();
+        QVERIFY(image);
+        QTRY_VERIFY(m_network->heldMediaRequests >= 1);
+        QTest::qWait(20);
+
+        image->setParent(nullptr);
+        image->deleteLater();
+
+        auto *caller = new QObject;
+        QPointer<QObject> guard(caller);
+        caller->deleteLater();
+        bool ran = false;
+        bool callerSurvived = false;
+        QObject trigger;
+        connect(&trigger, &QObject::objectNameChanged, &trigger, [&] {
+            ran = true;
+            engine.reset();
+            callerSurvived = !guard.isNull();
+        });
+        trigger.setObjectName(QStringLiteral("teardown"));
+        QVERIFY(ran);
+        QVERIFY(callerSurvived);
+
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(guard.isNull());
+    }
+
+    void twoEnginesInSequenceWithPendingMarketplaceImages()
+    {
+        publish(3, {withMedia(kBase + QStringLiteral("i.png"), kBase + QStringLiteral("s.png"))});
+        QVERIFY(refreshed());
+        const QUrl icon = listing().value(QStringLiteral("icon")).toUrl();
+        QVERIFY(icon.isValid());
+        m_network->holdMedia = true;
+
+        {
+            auto engine1 = std::make_unique<QQmlEngine>();
+            attachMarketplaceImages(*engine1, *m_marketplace);
+            QQmlComponent viewComp(engine1.get());
+            viewComp.setData(
+                QStringLiteral(
+                    "import QtQuick\n"
+                    "ListView {\n"
+                    "    width: 200; height: 200\n"
+                    "    model: ['%1']\n"
+                    "    delegate: Image { required property string modelData; width: 32; height: 32; source: modelData; sourceSize: Qt.size(32, 32) }\n"
+                    "}\n")
+                    .arg(icon.toString())
+                    .toUtf8(),
+                QUrl());
+            QVERIFY2(viewComp.isReady(), qPrintable(viewComp.errorString()));
+            std::unique_ptr<QObject> view(viewComp.create());
+            QVERIFY(view);
+            QTRY_VERIFY(m_network->heldMediaRequests >= 1);
+            QTest::qWait(20);
+            view->setProperty("model", QVariantList{});
+            view.reset();
+            engine1.reset();
+        }
+
+        auto engine2 = std::make_unique<QQmlEngine>();
+        attachMarketplaceImages(*engine2, *m_marketplace);
+        QQmlComponent mapComp(engine2.get());
+        mapComp.setData("import QtQuick\nQtObject { property var rows: [] }\n", QUrl());
+        QVERIFY2(mapComp.isReady(), qPrintable(mapComp.errorString()));
+        std::unique_ptr<QObject> holder(mapComp.create());
+        QVERIFY(holder);
+        QVariantList rows;
+        for (int i = 0; i < 16; ++i)
+            rows << QVariantMap{{QStringLiteral("id"), QString::number(i)}, {QStringLiteral("name"), QStringLiteral("Item")}};
+        holder->setProperty("rows", rows);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        holder.reset();
+        engine2.reset();
+    }
+
+    void directEngineThreadImageResponseDoesNotBlockTeardown()
+    {
+        publish(3, {withMedia(kBase + QStringLiteral("i.png"), kBase + QStringLiteral("s.png"))});
+        QVERIFY(refreshed());
+        const QUrl icon = listing().value(QStringLiteral("icon")).toUrl();
+        QVERIFY(icon.isValid());
+        m_network->holdMedia = true;
+
+        auto engine = std::make_unique<QQmlEngine>();
+        attachMarketplaceImages(*engine, *m_marketplace);
+        auto *provider = static_cast<QQuickAsyncImageProvider *>(engine->imageProvider(QStringLiteral("marketplace")));
+        QVERIFY(provider);
+        const QString prefix = QStringLiteral("image://marketplace/");
+        const QString id = icon.toString().mid(prefix.size());
+        std::unique_ptr<QQuickImageResponse> response(provider->requestImageResponse(id, QSize(32, 32)));
+        QVERIFY(response);
+        QSignalSpy finished(response.get(), &QQuickImageResponse::finished);
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        engine.reset();
+        QVERIFY2(elapsed.elapsed() < 500, qPrintable(QStringLiteral("Teardown blocked for %1 ms").arg(elapsed.elapsed())));
+        QCOMPARE(finished.size(), 1);
+    }
+
+    void stuckReaderResponseTimesOutAndWarnsOnTeardown()
+    {
+        publish(3, {withMedia(kBase + QStringLiteral("i.png"), kBase + QStringLiteral("s.png"))});
+        QVERIFY(refreshed());
+        const QUrl icon = listing().value(QStringLiteral("icon")).toUrl();
+        QVERIFY(icon.isValid());
+        m_network->holdMedia = true;
+
+        auto engine = std::make_unique<QQmlEngine>();
+        attachMarketplaceImages(*engine, *m_marketplace, std::chrono::milliseconds(50));
+        auto *provider = static_cast<QQuickAsyncImageProvider *>(engine->imageProvider(QStringLiteral("marketplace")));
+        QVERIFY(provider);
+        const QString id = icon.toString().mid(QStringLiteral("image://marketplace/").size());
+
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool created = false;
+        bool release = false;
+        int finishedCount = 0;
+
+        std::thread reader([&] {
+            std::unique_ptr<QQuickImageResponse> response(provider->requestImageResponse(id, QSize(32, 32)));
+            QObject::connect(
+                response.get(), &QQuickImageResponse::finished, response.get(),
+                [&] {
+                    std::lock_guard lock(mutex);
+                    ++finishedCount;
+                },
+                Qt::DirectConnection);
+            {
+                std::lock_guard lock(mutex);
+                created = true;
+            }
+            cv.notify_all();
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [&] { return release; });
+        });
+
+        {
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [&] { return created; });
+        }
+
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(QStringLiteral("timed out waiting for 1 marketplace image response\\(s\\) during engine teardown \\(#1856\\)")));
+        QElapsedTimer elapsed;
+        elapsed.start();
+        engine.reset();
+        const qint64 waitedMs = elapsed.elapsed();
+
+        {
+            std::lock_guard lock(mutex);
+            release = true;
+        }
+        cv.notify_all();
+        reader.join();
+
+        QVERIFY2(waitedMs < 1000, qPrintable(QStringLiteral("Teardown hung for %1 ms").arg(waitedMs)));
+        QCOMPARE(finishedCount, 1);
     }
 };
 

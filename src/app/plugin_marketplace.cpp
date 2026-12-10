@@ -8,6 +8,7 @@
 #include <QCollator>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QImageReader>
 #include <QMutex>
 #include <QNetworkReply>
@@ -15,9 +16,12 @@
 #include <QQmlEngine>
 #include <QQuickAsyncImageProvider>
 #include <QSet>
+#include <QThread>
+#include <QWaitCondition>
 
 #include <algorithm>
 #include <memory>
+#include <unordered_set>
 #include <utility>
 
 namespace hikari::app {
@@ -118,25 +122,58 @@ QImage decodeMedia(const QByteArray &data, bool icon, const QString &path, QSize
     return reader.read();
 }
 
+class MediaResponse;
+
+struct MediaLink {
+    QRecursiveMutex mutex;
+    MediaResponse *response = nullptr;
+};
+
+struct ProviderState {
+    QMutex mutex;
+    QWaitCondition drained;
+    QThread *engineThread = nullptr;
+    bool closing = false;
+    int readerResponses = 0;
+    std::unordered_set<std::shared_ptr<MediaLink>> active;
+};
+
 class MediaResponse : public QQuickImageResponse {
 public:
-    MediaResponse() : m_link(std::make_shared<Link>()) { m_link->response = this; }
+    MediaResponse(std::shared_ptr<ProviderState> state, bool onReaderThread)
+        : m_link(std::make_shared<MediaLink>()), m_state(std::move(state)), m_onReaderThread(onReaderThread)
+    {
+        m_link->response = this;
+    }
     ~MediaResponse() override
     {
-        QMutexLocker lock(&m_link->mutex);
-        m_link->response = nullptr;
+        {
+            QMutexLocker lock(&m_link->mutex);
+            m_link->response = nullptr;
+        }
+        if (m_state) {
+            QMutexLocker lock(&m_state->mutex);
+            m_state->active.erase(m_link);
+            if (m_onReaderThread && --m_state->readerResponses == 0)
+                m_state->drained.wakeAll();
+        }
+    }
+
+    std::shared_ptr<MediaLink> link() const { return m_link; }
+
+    static void deliver(const std::shared_ptr<MediaLink> &link, QImage image)
+    {
+        QMutexLocker lock(&link->mutex);
+        MediaResponse *response = std::exchange(link->response, nullptr);
+        if (!response)
+            return;
+        response->m_image = std::move(image);
+        emit response->finished();
     }
 
     std::function<void(QImage)> receiver() const
     {
-        return [link = m_link](QImage image) {
-            QMutexLocker lock(&link->mutex);
-            MediaResponse *response = std::exchange(link->response, nullptr);
-            if (!response)
-                return;
-            response->m_image = std::move(image);
-            emit response->finished();
-        };
+        return [link = m_link](QImage image) { deliver(link, std::move(image)); };
     }
 
     QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
@@ -144,29 +181,38 @@ public:
     {
         return m_image.isNull() ? QStringLiteral("The marketplace image isn't available") : QString();
     }
-    void cancel() override
-    {
-        QMutexLocker lock(&m_link->mutex);
-        if (std::exchange(m_link->response, nullptr))
-            emit finished();
-    }
+    void cancel() override { deliver(m_link, {}); }
 
 private:
-    struct Link {
-        QRecursiveMutex mutex;
-        MediaResponse *response = nullptr;
-    };
-    std::shared_ptr<Link> m_link;
+    std::shared_ptr<MediaLink> m_link;
+    std::shared_ptr<ProviderState> m_state;
+    bool m_onReaderThread = false;
     QImage m_image;
 };
 
 class MarketplaceImageProvider : public QQuickAsyncImageProvider {
 public:
-    explicit MarketplaceImageProvider(PluginMarketplace &marketplace) : m_marketplace(marketplace) {}
+    MarketplaceImageProvider(PluginMarketplace &marketplace, std::shared_ptr<ProviderState> state)
+        : m_marketplace(marketplace), m_state(std::move(state))
+    {
+    }
 
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &size) override
     {
-        auto *response = new MediaResponse;
+        const bool onReaderThread = QThread::currentThread() != m_state->engineThread;
+        auto *response = new MediaResponse(m_state, onReaderThread);
+        bool closing = false;
+        {
+            QMutexLocker lock(&m_state->mutex);
+            m_state->active.insert(response->link());
+            if (onReaderThread)
+                ++m_state->readerResponses;
+            closing = m_state->closing;
+        }
+        if (closing) {
+            MediaResponse::deliver(response->link(), {});
+            return response;
+        }
         QMetaObject::invokeMethod(
             &m_marketplace, [marketplace = &m_marketplace, id, size, done = response->receiver()] { marketplace->image(id, size, done); },
             Qt::QueuedConnection);
@@ -175,13 +221,37 @@ public:
 
 private:
     PluginMarketplace &m_marketplace;
+    std::shared_ptr<ProviderState> m_state;
 };
 
 }
 
-void attachMarketplaceImages(QQmlEngine &engine, PluginMarketplace &marketplace)
+void attachMarketplaceImages(QQmlEngine &engine, PluginMarketplace &marketplace, std::chrono::milliseconds drainTimeout)
 {
-    engine.addImageProvider(QStringLiteral("marketplace"), new MarketplaceImageProvider(marketplace));
+    auto state = std::make_shared<ProviderState>();
+    state->engineThread = engine.thread();
+    engine.addImageProvider(QStringLiteral("marketplace"), new MarketplaceImageProvider(marketplace, state));
+    QObject::connect(
+        &engine, &QObject::destroyed, &marketplace,
+        [state, drainTimeout] {
+            std::unordered_set<std::shared_ptr<MediaLink>> pending;
+            {
+                QMutexLocker lock(&state->mutex);
+                state->closing = true;
+                pending = state->active;
+            }
+            for (const auto &link : pending)
+                MediaResponse::deliver(link, {});
+            QMutexLocker lock(&state->mutex);
+            QDeadlineTimer limit(drainTimeout);
+            // Wait for QQuickPixmapReader to drain asyncResponses before Qt 6.12.1 bbcaf3f391 quits it (#1856).
+            while (state->readerResponses > 0 && !limit.hasExpired())
+                state->drained.wait(&state->mutex, limit);
+            if (state->readerResponses > 0)
+                qWarning("PluginMarketplace: timed out waiting for %d marketplace image response(s) during engine teardown (#1856)",
+                         state->readerResponses);
+        },
+        Qt::DirectConnection);
 }
 
 MarketplaceFeed MarketplaceFeed::hikarisub()

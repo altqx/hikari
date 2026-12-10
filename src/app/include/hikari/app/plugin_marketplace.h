@@ -15,6 +15,7 @@
 
 #include <QSet>
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <optional>
@@ -169,6 +170,7 @@ private:
 };
 
 // Serves image://marketplace/ from `marketplace`, which must outlive the engine.
-void attachMarketplaceImages(QQmlEngine &engine, PluginMarketplace &marketplace);
+void attachMarketplaceImages(QQmlEngine &engine, PluginMarketplace &marketplace,
+                             std::chrono::milliseconds drainTimeout = std::chrono::seconds(2));
 
 }
