@@ -323,6 +323,18 @@ index 1e993e6..ff20d58 100644
      /// Removes an image from the sprite atlas.
      pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
          self.image_atlas_cache.request_drop(
+diff --git i/gpui_renderer_d3d11-0.3.0/Cargo.toml w/gpui_renderer_d3d11-0.3.0/Cargo.toml
+index 6fe5ff7..51bdad7 100644
+--- i/gpui_renderer_d3d11-0.3.0/Cargo.toml
++++ w/gpui_renderer_d3d11-0.3.0/Cargo.toml
+@@ -27,6 +27,7 @@ repository = "https://github.com/zed-industries/gpui"
+ resolver = "2"
+ 
+ [features]
++headless = ["dep:image"]
+ test-support = [
+     "gpui/test-support",
+     "dep:image",
 diff --git i/gpui_renderer_d3d11-0.3.0/build.rs w/gpui_renderer_d3d11-0.3.0/build.rs
 index 39447c4..153490b 100644
 --- i/gpui_renderer_d3d11-0.3.0/build.rs
@@ -345,10 +357,10 @@ index 39447c4..153490b 100644
  
  /// Pairs of (entry point suffix, compiled file suffix).
 diff --git i/gpui_renderer_d3d11-0.3.0/src/directx_renderer.rs w/gpui_renderer_d3d11-0.3.0/src/directx_renderer.rs
-index 56c05c8..5f7c17c 100644
+index 56c05c8..e5fc85a 100644
 --- i/gpui_renderer_d3d11-0.3.0/src/directx_renderer.rs
 +++ w/gpui_renderer_d3d11-0.3.0/src/directx_renderer.rs
-@@ -9,11 +9,13 @@ use std::{
+@@ -9,12 +9,14 @@ use std::{
  
  use anyhow::{Context, Result};
  use gpui::{
@@ -362,10 +374,12 @@ index 56c05c8..5f7c17c 100644
 +    WindowBackgroundAppearance, quad_depth, quad_depth_scale,
  };
 -use gpui_util::ResultExt;
+-#[cfg(feature = "test-support")]
 +use gpui_util::{ResultExt, collections::FxHashMap};
- #[cfg(feature = "test-support")]
++#[cfg(any(feature = "test-support", feature = "headless"))]
  use windows::Win32::Graphics::Direct3D11::{
      D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
+ };
 @@ -29,7 +31,7 @@ use windows::{
                  D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_SHADER_RESOURCE,
                  D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_INV_SRC1_COLOR,
@@ -438,7 +452,33 @@ index 56c05c8..5f7c17c 100644
                  // Native views are only composited on macOS.
                  PrimitiveBatch::NativeViews(_) => Ok(()),
              }
-@@ -907,6 +921,153 @@ impl D3D11Renderer {
+@@ -514,7 +528,24 @@ impl D3D11Renderer {
+     /// goes through MetalRenderer; this is the Windows analogue). Draws into
+     /// the existing render target, copies it into a `D3D11_USAGE_STAGING`
+     /// texture, maps it, and converts BGRA to RGBA.
+-    #[cfg(feature = "test-support")]
++    #[cfg(any(feature = "test-support", feature = "headless"))]
++    pub fn render_offscreen(
++        &mut self,
++        scene: &Scene,
++        background_appearance: WindowBackgroundAppearance,
++    ) -> Result<()> {
++        anyhow::ensure!(
++            !self.skip_draws,
++            "render_offscreen unavailable while recovering from a lost device"
++        );
++        self.render(scene, background_appearance)?;
++        if let Some(devices) = &self.devices {
++            unsafe { devices.device_context.Flush() };
++        }
++        Ok(())
++    }
++
++    #[cfg(any(feature = "test-support", feature = "headless"))]
+     pub fn render_to_image(
+         &mut self,
+         scene: &Scene,
+@@ -907,6 +938,153 @@ impl D3D11Renderer {
          Ok(())
      }
  
@@ -592,7 +632,7 @@ index 56c05c8..5f7c17c 100644
      /// Returns the specifications of the GPU used by this renderer.
      pub fn gpu_specs(&self) -> Result<GpuSpecs> {
          let devices = self.devices.as_ref().context("devices missing")?;
-@@ -1063,6 +1224,7 @@ impl DirectXRenderPipelines {
+@@ -1063,6 +1241,7 @@ impl DirectXRenderPipelines {
              create_blend_state(device)?,
          )?;
          let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
@@ -600,7 +640,7 @@ index 56c05c8..5f7c17c 100644
  
          Ok(Self {
              shadow_pipeline,
-@@ -1075,6 +1237,7 @@ impl DirectXRenderPipelines {
+@@ -1075,6 +1254,7 @@ impl DirectXRenderPipelines {
              mono_sprites,
              subpixel_sprites,
              poly_sprites,
@@ -608,7 +648,7 @@ index 56c05c8..5f7c17c 100644
          })
      }
  }
-@@ -1152,6 +1315,259 @@ struct BatchParams {
+@@ -1152,6 +1332,259 @@ struct BatchParams {
      _padding: [u32; 3],
  }
  
@@ -868,7 +908,7 @@ index 56c05c8..5f7c17c 100644
  struct StructuredBuffer<T> {
      label: &'static str,
      buffer: ID3D11Buffer,
-@@ -1780,6 +2196,7 @@ pub(crate) mod shader_resources {
+@@ -1780,6 +2213,7 @@ pub(crate) mod shader_resources {
          MonochromeSprite,
          SubpixelSprite,
          PolychromeSprite,
@@ -876,7 +916,7 @@ index 56c05c8..5f7c17c 100644
      }
  
      #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-@@ -1824,6 +2241,12 @@ pub(crate) mod shader_resources {
+@@ -1824,6 +2258,12 @@ pub(crate) mod shader_resources {
              (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
                  compiled_shader!("polychrome_sprite_ps")
              }
@@ -889,6 +929,26 @@ index 56c05c8..5f7c17c 100644
          };
          // The build script emits empty placeholders when it cannot run fxc.exe.
          anyhow::ensure!(
+diff --git i/gpui_renderer_d3d11-0.3.0/src/gpui_renderer_d3d11.rs w/gpui_renderer_d3d11-0.3.0/src/gpui_renderer_d3d11.rs
+index ae8cac6..465b6d5 100644
+--- i/gpui_renderer_d3d11-0.3.0/src/gpui_renderer_d3d11.rs
++++ w/gpui_renderer_d3d11-0.3.0/src/gpui_renderer_d3d11.rs
+@@ -64,6 +64,15 @@ impl D3D11Session {
+         .context("Creating DirectX renderer")
+     }
+ 
++    #[cfg(any(feature = "test-support", feature = "headless"))]
++    pub fn create_renderer_from_raw_hwnd(
++        &self,
++        hwnd: *mut std::ffi::c_void,
++        font_params: FontRenderingParams,
++    ) -> Result<D3D11Renderer> {
++        self.create_renderer(HWND(hwnd), font_params)
++    }
++
+     /// Rebuilds one window's resources using the recovered session's devices.
+     pub fn recover_renderer(&self, renderer: &mut D3D11Renderer) -> Result<()> {
+         renderer.handle_device_lost(&self.devices)
 diff --git i/gpui_renderer_d3d11-0.3.0/src/shaders.hlsl w/gpui_renderer_d3d11-0.3.0/src/shaders.hlsl
 index ae9484a..197865f 100644
 --- i/gpui_renderer_d3d11-0.3.0/src/shaders.hlsl

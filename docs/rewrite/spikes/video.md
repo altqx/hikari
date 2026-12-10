@@ -1,19 +1,19 @@
 # GPUI video playback spike (#1874)
 
-**Status:** Draft — Linux wgpu path (a) and path (b) verified under build load; 5-minute quiet real-GPU owner window (X11 + Wayland) and Windows D3D11 VM window pending.
+**Status:** Draft — Linux Vulkan (`wgpu`) and Windows `D3D11` (Winix VM, WARP software rasterizer) both verified bit-exact; 5-minute quiet real-GPU owner window (X11 + Wayland) pending.
 
-**Decision:** **GO on path (b)** (GPU YUV video primitive in GPUI). **NO-GO on path (a)** (CPU YUV→BGRA into `gpui::RenderImage`), which misses frame budget structurally at 1080p60 and 4K30 due to per-frame texture allocation and UI-thread copies inside `WgpuAtlas`.
+**Decision:** **GO on path (b)** (GPU YUV video primitive in GPUI) on both Linux (`wgpu`) and Windows (`D3D11`). **NO-GO on path (a)** (CPU YUV→BGRA into `gpui::RenderImage`), which misses frame budget structurally at 1080p60 and 4K30 due to per-frame texture allocation and UI-thread copies.
 
-- **Spike code branches (not for merge):** `spike/video` (`8cd5dd4dc`) and `spike/subtitles-over-video` (`6dbf6b68d`)
-- **GPUI patch diff:** [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (10 files, `+1380/-20` against `gpui 0.3.0` + `gpui_renderer_wgpu 0.3.0` + `gpui_renderer_d3d11 0.3.0`; includes `Rgba8Premul` + `dirty_rect` used by #1875; 0 new crates)
+- **Spike code branches (not for merge):** `spike/video` (`8cd5dd4dc`) and `spike/subtitles-over-video` (`966bd860f`)
+- **GPUI patch diff:** [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (12 files, `+1409/-22` against `gpui 0.3.0` + `gpui_renderer_wgpu 0.3.0` + `gpui_renderer_d3d11 0.3.0`; includes `Rgba8Premul` + `dirty_rect` used by #1875 and `headless` verification helpers; 0 new crates)
 
 ## Platform verdict
 
 | Platform / backend | Path (a): CPU BGRA `RenderImage` | Path (b): GPU YUV primitive | Notes |
 |---|---|---|---|
-| Linux X11 (`wgpu` / Vulkan) | **NO-GO** | **GO** (pending quiet 5-min owner window) | Bit-exact on 4 clips; 0.67 ms 1080p / 3.24 ms 4K full GPU completion headless |
+| Linux X11 (`wgpu` / Vulkan) | **NO-GO** | **GO** (pending quiet 5-min owner window) | Bit-exact (`max_diff=0`) on 4 clips; 0.67 ms 1080p / 3.24 ms 4K full GPU completion headless |
 | Linux Wayland (`wgpu` / Vulkan) | **NO-GO** | **Pending** (owner window) | Headless Hyprland (`AQ_BACKENDS=headless`) crashes on NVIDIA host (`CBackend::create() failed!`); uses same `wgpu` renderer |
-| Windows (`D3D11`) | **NO-GO** | **Pending** (VM window) | Sized below (~300 lines across 3 files in `gpui_renderer_d3d11`) |
+| Windows (`D3D11`) | **NO-GO** | **GO** (verified on Winix VM WARP) | Bit-exact (`max_diff=0`) on all 4 clips including 10-bit `R16_UNORM` + strided `1918×1080`; live 4K30 hits 33.6 ms p50 even on software WARP |
 
 ## Machine, adapter, and test conditions
 
@@ -103,9 +103,38 @@ DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh
 | X11 | 1080p24 / 1080p60 / 4K30 | (b) vs (a) | *pending* | *pending* | *pending* | *pending* | *pending* |
 | Wayland | 1080p24 / 1080p60 / 4K30 | (b) vs (a) | *pending* | *pending* | *pending* | *pending* | *pending* |
 
-### Windows D3D11 VM window
+### Windows D3D11 VM window (completed, software WARP adapter)
 
-*D3D11 renderer implementation is coded in `gpui-0.3.0-yuv.patch` (3 files, +503 lines); runtime build and verification pending next Winix VM window.*
+- **Guest:** Windows 11 x64 (`windows-dev`, 6 vCPU, 12 GiB RAM), MSVC 14.51.36231, Windows SDK `fxc.exe` 10.0.26100.0 (`vs_4_1` / `ps_4_1`), `rustc 1.100.1`.
+- **Adapter:** `Microsoft Basic Render Driver` (`driver=Unknown Vendor (ID: 0x1414) (10.0.26100.9818)`) — **WARP software D3D11 rasterizer** (note: `gpu_specs().is_software_emulated` reported `false` because the virtualized Basic Render Driver does not set `DXGI_ADAPTER_FLAG_SOFTWARE`, so all numbers below are explicitly labelled **software / WARP**).
+
+#### D3D11 colour, 10-bit `R16_UNORM`, stride, and z-order verification (`--verify-gpu`, staging readback)
+
+| Clip | Format / Matrix / Range | Strides | D3D11 RGBA | CPU RGB | Max diff | Overlay RGBA |
+|---|---|---|---|---|---:|---|
+| `verify_bt601_lim_8bit.mkv` | 640×360 `Yuv420p8` BT.601 Limited | `[640,320,320]` | `(193,64,32,255)` | `(193,64,32)` | **0** | `(96,64,144,255)` |
+| `verify_bt709_full_8bit.mkv` | 640×360 `Yuv420p8` BT.709 Full | `[640,320,320]` | `(191,62,29,255)` | `(191,62,29)` | **0** | `(95,63,142,255)` |
+| `verify_bt2020_lim_10bit.mkv` | 640×360 `Yuv420p10Le` BT.2020 Limited (`R16_UNORM`) | `[1280,640,640]` | `(193,63,31,255)` | `(193,63,31)` | **0** | `(96,64,143,255)` |
+| `verify_strided_solid_1918x1080.mkv` | 1918×1080 `Yuv420p8` BT.709 Limited | `[1920,960,960]` | `(191,62,30,255)` | `(191,62,30)` | **0** | `(95,63,143,255)` |
+
+#### D3D11 offscreen upload + shader draw (`--bench-gpu`, software WARP, no present)
+
+| Stream (target) | Frame budget | `decode` p50 | `plane_copy` p50 | `d3d11_render` p50 / p95 / p99 | `frame_total` p50 / p99 | Working set HWM |
+|---|---:|---:|---:|---:|---:|---:|
+| 1080p24 (n=60, 2 th) | 41.67 ms | 0.16 ms | 0.29 ms | 7.70 / 11.79 / 17.45 ms | 8.29 / 18.20 ms | 127 MiB |
+| 1080p60 (n=60, 2 th) | 16.67 ms | 0.12 ms | 0.27 ms | 7.31 / 8.77 / 10.96 ms | 7.81 / 11.52 ms | 127 MiB |
+| 4K30 → 1080p (n=30, 4 th) | 33.33 ms | 0.34 ms | 1.61 ms | 10.91 / 15.55 / 22.13 ms | 12.97 / 23.81 ms | 191 MiB |
+
+#### Live 10 s D3D11 window checks (software WARP)
+
+| Stream | Path | `convert`/`copy` p50 | `ui_paint` p50 / p99 | `interval` p50 | Dropped % | `fresh` allocs | CPU mean | Peak WS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `--solid-quad` control | — | — | 0.008 / 0.074 ms | 36.1 ms | 0.42% | 0 | 14.0% | 85 MiB |
+| 1080p24 (2 th) | **(a)** | 0.69 ms | 1.668 / 2.845 ms | 46.2 ms | 2.50% | 235 | 53.2% | 195 MiB |
+| 1080p24 (2 th) | **(b)** | **0.27 ms** | **0.042 / 0.218 ms** | **46.4 ms** | **1.25%** | **3** | 60.6% | **146 MiB** |
+| 4K30 (4 th) | **(b)** | **0.99 ms** | **0.044 / 0.360 ms** | **33.6 ms** | **4.67%** | **4** | 89.2% | **239 MiB** |
+
+Even on CPU-emulated WARP D3D11, path (b) renders bit-exact YUV (including 10-bit `DXGI_FORMAT_R16_UNORM` and strided `1918×1080`), cuts `ui_paint` by **40×** (1.67 ms → 42 µs) and fresh buffer allocations from **235 → 3**, and sustains **~29.8 fps** live at 4K/30 with 239 MiB peak working set. Hardware D3D11 GPUs will drop the WARP pixel-shader cost from 7–11 ms to sub-millisecond.
 
 ## D3D11 renderer implementation
 
