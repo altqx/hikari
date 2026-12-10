@@ -1,0 +1,387 @@
+grid-grid = Grid
+
+grid-editing = Editing: { $arg1 }
+
+grid-no-document-open = No document open
+
+grid-bake-animations = Bake animations
+
+grid-show-subtitles-preview = Show subtitles preview
+
+grid-filtering = Filtering
+
+grid-filter-after-loading-subtitles = Filter after loading subtitles
+
+grid-reverse-filtering = Reverse filtering
+
+grid-do-not-reset-previous-filtering = Do not reset previous filtering
+
+grid-hide-lines-with-styles = Hide lines with styles
+
+grid-start-time = Start time
+
+grid-style = Style
+
+grid-filter-hides-selected-lines = Filter hides selected lines
+
+grid-hide-comments = Hide comments
+
+grid-show-unconfirmed = Show unconfirmed
+
+grid-show-untranslated = Show untranslated
+
+grid-filter = Filter
+
+grid-turn-off-filtering = Turn off filtering
+
+grid-ignore-filtering-in-some-actions = Ignore filtering in some actions
+
+grid-hide-empty-columns = Hide empty columns
+
+grid-reset-column-widths = Reset column widths
+
+grid-copy-columns = Copy columns
+
+grid-paste-columns = Paste columns
+
+grid-delete-text = Delete text
+
+grid-before = Before
+
+grid-after = After
+
+grid-before-at-video-time = Before, at video time
+
+grid-after-at-video-time = After, at video time
+
+grid-before-at-video-frame-time = Before, at video frame time
+
+grid-after-at-video-frame-time = After, at video frame time
+
+grid-duplicate-line-s =
+    { $count ->
+        [one] Duplicate line
+       *[other] Duplicate { $count } lines
+    }
+
+grid-paste-special = Paste special
+
+grid-paste-translation-from-a-file = Paste translation from a file…
+
+grid-join = Join
+
+grid-keep-first = Keep first
+
+grid-keep-last = Keep last
+
+grid-split = Split
+
+grid-at-video-time = At video time
+
+grid-into-frames = Into frames
+
+grid-into-characters = Into characters
+
+grid-into-words = Into words
+
+grid-by-wraps = By wraps
+
+grid-typesetting = Typesetting
+
+grid-interpolate-across-lines = Interpolate across lines…
+
+grid-select-at-least-three-lines = Select at least three lines: the first, the last and the lines between them.
+
+grid-fills-the-lines-between-the = Fills the lines between the first and last selected line with the tag values between theirs
+
+grid-swap-lines = Swap lines
+
+grid-make-times-continuous = Make times continuous
+
+grid-with-the-previous-line = With the previous line
+
+grid-with-the-next-line = With the next line
+
+grid-convert-aegisub-folds-to-line = Convert Aegisub folds to line groups
+
+grid-select-lines-visible-on-video = Select lines visible on video
+
+grid-translation-matching = Translation matching…
+
+grid-delete-line-s =
+    { $count ->
+        [one] Delete line
+       *[other] Delete { $count } lines
+    }
+
+grid-no-lines-match-the-filter = No lines match the filter
+
+# %1 is the translated lines; %n all the lines that aren't comments.
+grid-of-line-s-translated =
+    { $count ->
+        [one] { $arg1 } of { $count } line translated
+       *[other] { $arg1 } of { $count } lines translated
+    }
+
+grid-line-group-description = Line group description
+
+grid-rename = Rename
+
+grid-add-description = Add description
+
+grid-aegisub-folds = Aegisub folds
+
+grid-this-file-has-aegisub-folds =
+    { $count ->
+        [one] This file has { $count } Aegisub fold.
+       *[other] This file has { $count } Aegisub folds.
+    }
+
+grid-convert-to-line-groups = Convert to line groups
+
+grid-aegisub-folds-became-line-groups =
+    { $count ->
+        [one] { $count } Aegisub fold became a line group.
+       *[other] { $count } Aegisub folds became line groups.
+    }
+
+grid-folds-were-skipped-they-overlap =
+    { $count ->
+        [one] { $count } fold was skipped: it overlaps a line group or does not pair.
+       *[other] { $count } folds were skipped: they overlap a line group or do not pair.
+    }
+
+grid-this-would-leave-lines-outside = This would leave lines outside their line group
+
+grid-nothing-was-changed = Nothing was changed.
+
+grid-this-would-break-the-line = This would break the line group “{ $arg1 }”.
+
+grid-nothing-was-changed-remove-the = Nothing was changed. Remove the group (its description line is deleted) and try again, or cancel.
+
+grid-cancel = Cancel
+
+grid-line-group = Line group
+
+grid-columns = Columns
+
+grid-add-selected-line-s =
+    { $count ->
+        [one] Add selected line
+       *[other] Add { $count } selected lines
+    }
+
+grid-copy-line-group = Copy line group
+
+grid-select-the-group-s-lines = Select the group’s lines
+
+grid-change-description = Change description…
+
+grid-ungroup = Ungroup
+
+grid-insert = Insert
+
+grid-make-line-group = Make line group
+
+grid-cut = Cut
+
+grid-remove-group = Remove group
+
+grid-subtitle-lines = Subtitle lines
+
+grid-line = Line { $arg1 }
+
+# disambiguation: A plugin's mark on a Grid row: the plugin's name, then what the mark means
+grid-text-9c9b054a = { $arg1 }: { $arg2 }
+
+grid-layer = Layer
+
+grid-end-time = End time
+
+grid-actor = Actor
+
+grid-left-margin = Left margin
+
+grid-right-margin = Right margin
+
+grid-vertical-margin = Vertical margin
+
+grid-effect = Effect
+
+grid-text-de40cea7 = Text
+
+grid-text-without-tags = Text without tags
+
+grid-text-into-original = Text into original
+
+grid-text-into-translation = Text into translation
+
+grid-start-tag-block = Start tag block
+
+grid-clip-clip-or-iclip = Clip (\clip or \iclip)
+
+grid-only-these-tags = Only these tags
+
+grid-changed = changed
+
+grid-changed-saved = changed, saved
+
+grid-unconfirmed = unconfirmed
+
+grid-bookmarked = bookmarked
+
+grid-qc-note-s =
+    { $count ->
+        [one] { $count } QC note
+       *[other] { $count } QC notes
+    }
+
+grid-marked-by = marked by { $arg1 }
+
+grid-uncommitted = uncommitted
+
+grid-runs-not-placed = runs not placed
+
+grid-selected-hidden =
+    { $count ->
+        [one] { $count } selected, { $arg1 } hidden
+       *[other] { $count } selected, { $arg1 } hidden
+    }
+
+grid-selected =
+    { $count ->
+        [one] { $count } selected
+       *[other] { $count } selected
+    }
+
+grid-original-text = Original text
+
+grid-l = L.
+
+grid-start = Start
+
+grid-end = End
+
+grid-left = Left
+
+grid-right = Right
+
+grid-vert = Vert.
+
+grid-cps = CPS
+
+grid-wraps = Wraps
+
+grid-translation = Translation
+
+grid-characters-per-second = Characters per second
+
+grid-line-wraps = Line wraps
+
+grid-fold-generated-lines = Fold generated lines
+
+grid-generated-lines =
+    { $count ->
+        [one] { $count } generated line
+       *[other] { $count } generated lines
+    }
+
+grid-folded = folded
+
+grid-unfolded = unfolded
+
+grid-paste-the-clipboard-into-these-a30b0dbe = Paste the clipboard into these columns of the selected line:
+
+grid-paste-the-clipboard-into-these-bf955ccc = Paste the clipboard into these columns of the { $arg1 } selected lines:
+
+grid-columns-to-copy-from-the-e239d240 = Columns to copy from the selected line
+
+grid-columns-to-copy-from-the-3dde3264 = Columns to copy from the { $arg1 } selected lines
+
+grid-tags = Tags
+
+grid-paste-puts-each-tag-into = Paste puts each tag into the start block, replacing the same tag.
+
+grid-select-all = Select all
+
+grid-none = None
+
+grid-paste = Paste
+
+grid-copy = Copy
+
+grid-at-tag-blocks = At tag blocks
+
+grid-every-n-frames-or-seconds = Every N frames or seconds…
+
+grid-split-every = Split every
+
+grid-every = Every
+
+grid-piece-length = Piece length
+
+grid-frames = Frames
+
+grid-seconds = Seconds
+
+grid-unit = Unit
+
+grid-frames-need-a-video = Frames need a video.
+
+grid-save-audio-of-selected-lines = Save audio of selected lines…
+
+grid-snap-to-the-scene = Snap to the scene
+
+grid-error-s =
+    { $count ->
+        [one] { $count } error
+       *[other] { $count } errors
+    }
+
+grid-warning-s =
+    { $count ->
+        [one] { $count } warning
+       *[other] { $count } warnings
+    }
+
+grid-info =
+    { $count ->
+        [one] { $count } info
+       *[other] { $count } info
+    }
+
+grid-hint-s =
+    { $count ->
+        [one] { $count } hint
+       *[other] { $count } hints
+    }
+
+# disambiguation: A Grid row's problems: how many, then of each severity
+grid-problem-s-cd0372f4 =
+    { $count ->
+        [one] { $count } problem: { $arg1 }
+       *[other] { $count } problems: { $arg1 }
+    }
+
+grid-filter-the-grid = Filter the Grid
+
+grid-move-lines-up = Move lines up
+
+grid-move-lines-down = Move lines down
+
+grid-delete-text-keep-tags = Delete text, keep tags
+
+# Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid's row
+grid-tags-in-the-grid-show = Tags in the Grid: Show
+
+# Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid's row
+grid-tags-in-the-grid-replace = Tags in the Grid: Replace with symbol
+
+# Status bar after the Cycle tags in the Grid shortcut; the mode is View › Tags in the Grid's row
+grid-tags-in-the-grid-hide = Tags in the Grid: Hide
+
+grid-as-karaoke = As karaoke
+
+grid-by-karaoke-syllables = By karaoke syllables
+
+grid-keep-layout = Keep layout
