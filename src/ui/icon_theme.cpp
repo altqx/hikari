@@ -1,5 +1,7 @@
 #include "icon_theme.h"
 
+#include "hikari-icon-cache-bridge/src/lib.rs.h"
+#include "rust/cxx.h"
 #include "settings_store.h"
 #include "theme.h"
 
@@ -7,18 +9,21 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QHash>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPainter>
-#include <QIcon>
 #include <QPixmap>
-#include <QSvgRenderer>
+#include <QQuickWindow>
+#include <QSGImageNode>
+#include <QSGTexture>
 #include <QWindow>
 #include <QtQml/qqmlengine.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace hikari::ui {
 
@@ -80,7 +85,8 @@ public:
 
     void bump()
     {
-        ++generation;
+        generation.fetch_add(1, std::memory_order_release);
+        icons::clearCache();
         emit changed();
     }
 
@@ -88,7 +94,7 @@ public:
     QHash<QString, QByteArray> own;
     QPointer<SettingsStore> settings;
     std::optional<QString> previewId;
-    int generation = 0;
+    std::atomic<int> generation{0};
 
 signals:
     void changed();
@@ -178,7 +184,7 @@ void endPreview()
 
 int generation()
 {
-    return Hub::get().generation;
+    return Hub::get().generation.load(std::memory_order_acquire);
 }
 
 void onChanged(QObject *context, std::function<void()> slot)
@@ -213,6 +219,7 @@ bool mirrors(const QString &role)
 
 QByteArray source(const QString &role)
 {
+    static std::mutex mutex;
     static QHash<QString, QByteArray> cache;
     if (const auto own = Hub::get().own.constFind(role); own != Hub::get().own.cend())
         return *own;
@@ -221,6 +228,7 @@ QByteArray source(const QString &role)
     if (const PluginIconTheme *theme = Hub::get().active())
         if (const auto icon = theme->icons.constFind(role); icon != theme->icons.cend())
             return *icon;
+    std::lock_guard lock(mutex);
     auto it = cache.find(role);
     if (it == cache.end()) {
         QFile file(resourcePath(role));
@@ -229,36 +237,85 @@ QByteArray source(const QString &role)
     return *it;
 }
 
-QByteArray tint(const QByteArray &svg, const QColor &colour, const QColor &accent)
+namespace {
+
+constexpr std::size_t kDefaultCacheBytes = 8 * 1024 * 1024;
+constexpr int kMaxIconSide = 1024;
+
+std::uint32_t colourRgb(const QColor &c)
 {
-    static const QByteArray kCurrent("currentColor");
-    static const QByteArray kAccentOpen("<g id=\"accent\">");
-    const QByteArray base = colour.name(QColor::HexRgb).toLatin1();
-    const QByteArray layer = accent.name(QColor::HexRgb).toLatin1();
-    QByteArray out = svg;
-    if (const auto start = out.indexOf(kAccentOpen); start >= 0) {
-        const auto end = out.indexOf("</g>", start);
-        if (end > start) {
-            QByteArray group = out.mid(start + kAccentOpen.size(), end - start - kAccentOpen.size());
-            group.replace(kCurrent, layer);
-            out = out.left(start) + "<g id=\"accent\" stroke=\"" + layer + "\">" + group + out.mid(end);
-        }
-    }
-    out.replace(kCurrent, base);
-    return out;
+    return (static_cast<std::uint32_t>(c.red()) << 16) | (static_cast<std::uint32_t>(c.green()) << 8)
+         | static_cast<std::uint32_t>(c.blue());
 }
 
-QImage render(const QString &role, QSize pixels, const QColor &colour, const QColor &accent)
+const ::rust::Box<hikari::rust::icon_cache::IconCache> &iconCache()
 {
-    QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QSvgRenderer renderer(tint(source(role), colour, accent));
-    if (!renderer.isValid())
+    static const ::rust::Box<hikari::rust::icon_cache::IconCache> cache =
+        hikari::rust::icon_cache::new_cache(kDefaultCacheBytes);
+    return cache;
+}
+
+}
+
+QByteArray tint(const QByteArray &svg, const QColor &colour, const QColor &accent)
+{
+    try {
+        const ::rust::Slice<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t *>(svg.constData()),
+                                                      static_cast<std::size_t>(svg.size()));
+        const ::rust::Vec<std::uint8_t> out = hikari::rust::icon_cache::tint_svg(bytes, colourRgb(colour), colourRgb(accent));
+        return QByteArray(reinterpret_cast<const char *>(out.data()), static_cast<qsizetype>(out.size()));
+    } catch (const ::rust::Error &) {
+        return {};
+    }
+}
+
+QImage render(const QString &role, QSize pixels, const QColor &colour, const QColor &accent, bool mirrored)
+{
+    if (pixels.width() <= 0 || pixels.height() <= 0 || pixels.width() > kMaxIconSide || pixels.height() > kMaxIconSide)
+        return {};
+    QImage image(pixels, QImage::Format_RGBA8888_Premultiplied);
+    const auto expected = static_cast<std::size_t>(pixels.width()) * static_cast<std::size_t>(pixels.height()) * 4;
+    if (image.isNull() || static_cast<std::size_t>(image.sizeInBytes()) != expected)
+        return {};
+    const QByteArray roleUtf8 = role.toUtf8();
+    const ::rust::Str roleStr(roleUtf8.constData(), static_cast<std::size_t>(roleUtf8.size()));
+    const hikari::rust::icon_cache::IconKey key{colourRgb(colour), colourRgb(accent),
+                                                static_cast<std::uint16_t>(pixels.width()),
+                                                static_cast<std::uint16_t>(pixels.height()), mirrored};
+    ::rust::Slice<std::uint8_t> out(image.bits(), expected);
+    try {
+        const auto &cache = iconCache();
+        if (hikari::rust::icon_cache::lookup(*cache, roleStr, key, out))
+            return image;
+        const QByteArray svg = source(role);
+        if (svg.isEmpty())
+            return {};
+        const ::rust::Slice<const std::uint8_t> svgBytes(reinterpret_cast<const std::uint8_t *>(svg.constData()),
+                                                         static_cast<std::size_t>(svg.size()));
+        if (!hikari::rust::icon_cache::render_and_insert(*cache, roleStr, key, svgBytes, out))
+            return {};
         return image;
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    renderer.render(&painter, QRectF(QPointF(0, 0), QSizeF(pixels)));
-    return image;
+    } catch (const ::rust::Error &) {
+        return {};
+    }
+}
+
+CacheStats cacheStats()
+{
+    try {
+        const auto s = hikari::rust::icon_cache::stats(*iconCache());
+        return {s.hits, s.misses, s.renders, s.evictions, s.entries, s.bytes};
+    } catch (const ::rust::Error &) {
+        return {};
+    }
+}
+
+void clearCache()
+{
+    try {
+        hikari::rust::icon_cache::clear(*iconCache());
+    } catch (const ::rust::Error &) {
+    }
 }
 
 }
@@ -312,8 +369,11 @@ void IconTheme::setWindowIcon(QObject *object, const QString &role)
 void IconTheme::applyWindowIcon(QWindow *window, const QString &role) const
 {
     QIcon icon;
-    for (const int side : {16, 20, 24, 32, 40, 48, 64})
-        icon.addPixmap(QPixmap::fromImage(icons::render(role, QSize(side, side), normal(), accent())));
+    for (const int side : {16, 20, 24, 32, 40, 48, 64}) {
+        const QImage rendered = icons::render(role, QSize(side, side), normal(), accent());
+        if (!rendered.isNull())
+            icon.addPixmap(QPixmap::fromImage(rendered));
+    }
     window->setIcon(icon);
 }
 
@@ -354,15 +414,118 @@ QImage IconImageProvider::requestImage(const QString &id, QSize *size, const QSi
         return blank;
     }
     const auto colour = [](const QString &hex) { return QColor(QLatin1Char('#') + hex); };
-    QImage image = icons::render(parts[0], pixels, colour(parts[1]), colour(parts[2]));
-    if (parts[3] == QLatin1String("1"))
-        image = image.flipped(Qt::Horizontal);
+    QImage image = icons::render(parts[0], pixels, colour(parts[1]), colour(parts[2]), parts[3] == QLatin1String("1"));
+    if (image.isNull()) {
+        image = QImage(pixels, QImage::Format_RGBA8888_Premultiplied);
+        image.fill(Qt::transparent);
+    }
     return image;
 }
 
-TintedSvg::TintedSvg(QQuickItem *parent) : QQuickPaintedItem(parent)
+namespace {
+
+struct TextureKey {
+    QString role;
+    std::uint32_t colour = 0;
+    std::uint32_t accent = 0;
+    int width = 0;
+    int height = 0;
+    bool mirrored = false;
+    bool operator==(const TextureKey &) const = default;
+};
+
+std::size_t qHash(const TextureKey &k, std::size_t seed = 0) noexcept
 {
-    icons::onChanged(this, [this] { rebuild(); });
+    return qHashMulti(seed, k.role, k.colour, k.accent, k.width, k.height, k.mirrored);
+}
+
+struct WindowTextures {
+    int generation = -1;
+    QHash<TextureKey, QSGTexture *> current;
+    std::vector<QSGTexture *> retired;
+
+    ~WindowTextures()
+    {
+        qDeleteAll(current);
+        qDeleteAll(retired);
+    }
+};
+
+struct TextureStore {
+    std::mutex mutex;
+    QHash<QQuickWindow *, WindowTextures *> windows;
+
+    ~TextureStore() { qDeleteAll(windows); }
+
+    static TextureStore &get()
+    {
+        static TextureStore store;
+        return store;
+    }
+
+    void erase(QQuickWindow *window)
+    {
+        std::unique_ptr<WindowTextures> removed;
+        {
+            std::lock_guard lock(mutex);
+            if (auto it = windows.find(window); it != windows.end()) {
+                removed.reset(*it);
+                windows.erase(it);
+            }
+        }
+    }
+
+    QSGTexture *textureFor(QQuickWindow *window, const QString &role, QSize pixels, const QColor &colour,
+                           const QColor &accent, bool mirrored)
+    {
+        const TextureKey key{role,
+                             (static_cast<std::uint32_t>(colour.red()) << 16)
+                                 | (static_cast<std::uint32_t>(colour.green()) << 8)
+                                 | static_cast<std::uint32_t>(colour.blue()),
+                             (static_cast<std::uint32_t>(accent.red()) << 16)
+                                 | (static_cast<std::uint32_t>(accent.green()) << 8)
+                                 | static_cast<std::uint32_t>(accent.blue()),
+                             pixels.width(), pixels.height(), mirrored};
+        const int gen = icons::generation();
+        WindowTextures *wt = nullptr;
+        {
+            std::lock_guard lock(mutex);
+            auto it = windows.find(window);
+            if (it == windows.end()) {
+                wt = new WindowTextures;
+                wt->generation = gen;
+                windows.insert(window, wt);
+                QObject::connect(window, &QQuickWindow::sceneGraphInvalidated, window,
+                                 [window] { TextureStore::get().erase(window); }, Qt::DirectConnection);
+            } else {
+                wt = *it;
+            }
+        }
+        if (wt->generation != gen) {
+            for (QSGTexture *tex : std::as_const(wt->current))
+                wt->retired.push_back(tex);
+            wt->current.clear();
+            wt->generation = gen;
+        }
+        if (auto it = wt->current.find(key); it != wt->current.end())
+            return *it;
+        const QImage image = icons::render(role, pixels, colour, accent, mirrored);
+        if (image.isNull())
+            return nullptr;
+        QSGTexture *tex = window->createTextureFromImage(image, QQuickWindow::TextureCanUseAtlas);
+        if (!tex)
+            return nullptr;
+        wt->current.insert(key, tex);
+        return tex;
+    }
+};
+
+}
+
+TintedSvg::TintedSvg(QQuickItem *parent) : QQuickItem(parent)
+{
+    setFlag(ItemHasContents, true);
+    icons::onChanged(this, [this] { update(); });
 }
 
 TintedSvg::~TintedSvg() = default;
@@ -372,7 +535,7 @@ void TintedSvg::setIconRole(const QString &role)
     if (role == m_role)
         return;
     m_role = role;
-    rebuild();
+    update();
     emit iconRoleChanged();
 }
 
@@ -381,7 +544,7 @@ void TintedSvg::setColor(const QColor &colour)
     if (colour == m_colour)
         return;
     m_colour = colour;
-    rebuild();
+    update();
     emit colorChanged();
 }
 
@@ -390,7 +553,7 @@ void TintedSvg::setAccentColor(const QColor &colour)
     if (colour == m_accent)
         return;
     m_accent = colour;
-    rebuild();
+    update();
     emit accentColorChanged();
 }
 
@@ -403,26 +566,46 @@ void TintedSvg::setMirrored(bool mirrored)
     emit mirroredChanged();
 }
 
-void TintedSvg::rebuild()
+void TintedSvg::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
 {
-    const QByteArray svg = icons::source(m_role);
-    if (svg.isEmpty())
-        m_renderer.reset();
-    else
-        m_renderer = std::make_unique<QSvgRenderer>(icons::tint(svg, m_colour, m_accent));
-    update();
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size())
+        update();
 }
 
-void TintedSvg::paint(QPainter *painter)
+void TintedSvg::itemChange(ItemChange change, const ItemChangeData &value)
 {
-    if (!m_renderer || !m_renderer->isValid())
-        return;
-    painter->setRenderHint(QPainter::Antialiasing);
-    if (m_mirrored) {
-        painter->translate(width(), 0);
-        painter->scale(-1, 1);
+    QQuickItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange || change == ItemVisibleHasChanged)
+        update();
+}
+
+QSGNode *TintedSvg::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
+{
+    QQuickWindow *win = window();
+    if (!win || width() <= 0 || height() <= 0 || !icons::exists(m_role)) {
+        delete oldNode;
+        return nullptr;
     }
-    m_renderer->render(painter, QRectF(0, 0, width(), height()));
+    const qreal dpr = win->effectiveDevicePixelRatio();
+    const QSize pixels(std::max(1, qRound(width() * dpr)), std::max(1, qRound(height() * dpr)));
+    QSGTexture *texture = TextureStore::get().textureFor(win, m_role, pixels, m_colour, m_accent, m_mirrored);
+    if (!texture) {
+        delete oldNode;
+        return nullptr;
+    }
+    auto *node = static_cast<QSGImageNode *>(oldNode);
+    if (!node) {
+        node = win->createImageNode();
+        node->setOwnsTexture(false);
+        node->setFiltering(QSGTexture::Linear);
+    }
+    if (node->texture() != texture)
+        node->setTexture(texture);
+    const QRectF rect = boundingRect();
+    if (node->rect() != rect)
+        node->setRect(rect);
+    return node;
 }
 
 }

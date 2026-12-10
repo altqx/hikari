@@ -7,7 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQuickImageProvider>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
 #include <QUrl>
 #include <QWindow>
 #include <QString>
@@ -17,6 +17,8 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -25,7 +27,6 @@
 
 class QQmlEngine;
 class QJSEngine;
-class QSvgRenderer;
 
 namespace hikari::ui {
 
@@ -65,8 +66,19 @@ bool exists(const QString &role);
 QString label(const QString &role);
 bool mirrors(const QString &role);
 QByteArray source(const QString &role);
+struct CacheStats {
+    std::uint64_t hits = 0;
+    std::uint64_t misses = 0;
+    std::uint64_t renders = 0;
+    std::uint64_t evictions = 0;
+    std::size_t entries = 0;
+    std::size_t bytes = 0;
+};
+
 QByteArray tint(const QByteArray &svg, const QColor &colour, const QColor &accent);
-QImage render(const QString &role, QSize pixels, const QColor &colour, const QColor &accent);
+QImage render(const QString &role, QSize pixels, const QColor &colour, const QColor &accent, bool mirrored = false);
+CacheStats cacheStats();
+void clearCache();
 
 }
 
@@ -114,7 +126,7 @@ public:
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 };
 
-class TintedSvg : public QQuickPaintedItem {
+class TintedSvg : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString iconRole READ iconRole WRITE setIconRole NOTIFY iconRoleChanged FINAL)
@@ -136,22 +148,22 @@ public:
     void setMirrored(bool mirrored);
     bool valid() const { return icons::exists(m_role); }
 
-    void paint(QPainter *painter) override;
-
 signals:
     void iconRoleChanged();
     void colorChanged();
     void accentColorChanged();
     void mirroredChanged();
 
-private:
-    void rebuild();
+protected:
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
 
+private:
     QString m_role;
     QColor m_colour = Qt::black;
     QColor m_accent = Qt::black;
     bool m_mirrored = false;
-    std::unique_ptr<QSvgRenderer> m_renderer;
 };
 
 }

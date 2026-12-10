@@ -624,17 +624,17 @@ public:
         const themes::Resolved look = resolved(next.id, next.choice);
         next.roles = rolesOf(look);
         next.content = contentOf(look);
-        const bool same = !themeListChanged && next.id == state.id && next.choice == state.choice && next.roles == state.roles;
-        themeListChanged = false;
+        const bool lookSame = next.id == state.id && next.choice == state.choice && next.roles == state.roles;
+        const bool listChanged = std::exchange(themeListChanged, false);
         state = std::move(next);
-        if (settings && (force || !same))
+        if (settings && (force || !lookSame))
             QGuiApplication::setPalette(palette(state.roles));
         if (!state.choice.followSystem)
             requestScheme(themes::isDark(state.type) ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
         style::StyleColours::set(settings ? styleColours(state.roles, state.type) : style::StyleColours::Colours{});
         // Qt resets the title bars from its own scheme on every system change.
         themeTitleBars(QGuiApplication::topLevelWindows());
-        if (force || !same)
+        if (force || !lookSame || listChanged)
             emit changed();
     }
 
@@ -767,10 +767,40 @@ void install(Entry entry)
 {
     auto &list = registry().entries;
     const auto it = std::ranges::find(list, entry.id, &Entry::id);
-    if (it != list.end())
+    if (it != list.end()) {
+        if (*it == entry)
+            return;
         *it = std::move(entry);
-    else
+    } else {
         list.push_back(std::move(entry));
+    }
+    Hub::get().themeListChanged = true;
+    Hub::get().refresh();
+}
+
+void setPluginThemes(std::vector<Entry> pluginThemes)
+{
+    auto &list = registry().entries;
+    std::vector<Entry> next;
+    next.reserve(list.size() + pluginThemes.size());
+    for (const Entry &entry : list)
+        if (entry.plugin.isEmpty())
+            next.push_back(entry);
+    for (Entry &entry : pluginThemes) {
+        if (codeFromName(entry.id) || entry.plugin.isEmpty())
+            continue;
+        const auto it = std::ranges::find(next, entry.id, &Entry::id);
+        if (it != next.end())
+            *it = std::move(entry);
+        else
+            next.push_back(std::move(entry));
+    }
+    for (const Entry &entry : list)
+        if (!entry.plugin.isEmpty() && std::ranges::find(next, entry.id, &Entry::id) == next.end())
+            fallBackFrom(entry.id, entry.file.type);
+    if (next == list)
+        return;
+    list = std::move(next);
     Hub::get().themeListChanged = true;
     Hub::get().refresh();
 }

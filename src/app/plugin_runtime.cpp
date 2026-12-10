@@ -242,6 +242,9 @@ PluginRuntime::PluginRuntime(Wiring wiring, QObject *parent) : QObject(parent), 
     });
     wireQmlPanels();
     wirePrograms();
+    m_jobsProgressTimer.setSingleShot(true);
+    m_jobsProgressTimer.setInterval(16);
+    connect(&m_jobsProgressTimer, &QTimer::timeout, this, &PluginRuntime::jobsChanged);
 }
 
 void PluginRuntime::wirePrograms()
@@ -791,14 +794,17 @@ std::unique_ptr<PluginRuntime::Running> PluginRuntime::launch(const std::string 
         Job job{raw->id, qs(raw->manifest.name), title.isEmpty() ? what : title, {}, -1, false, false, {}};
         endJob(raw->id);
         m_jobs.push_back(std::move(job));
-        emit jobsChanged();
+        notifyJobsNow();
     });
     connect(process, &PluginProcess::jobProgress, this, [this, raw](double fraction, const QString &text) {
         for (Job &job : m_jobs)
             if (job.plugin == raw->id) {
+                if (job.fraction == fraction && job.text == text)
+                    continue;
                 job.fraction = fraction;
                 job.text = text;
-                emit jobsChanged();
+                if (!m_jobsProgressTimer.isActive())
+                    m_jobsProgressTimer.start();
             }
     });
     connect(process, &PluginProcess::jobEnded, this, [this, raw] { endJob(raw->id); });
@@ -912,9 +918,9 @@ void PluginRuntime::serve(Running &plugin, const PluginProcess::ServiceRequest &
         const std::uint64_t subscription =
             m_wiring.api->subscribe(plugin.caller, {request.name}, [this, process, id = plugin.id](const api::Event &event) {
                 if (event.name.starts_with("program."))
-                    process->deliver(event.name, event.data.dump(), {});
+                    process->deliver(event.name, event.dumped(), {});
                 else if (onIn(qs(id), m_wiring.activeWindow ? m_wiring.activeWindow() : 0))
-                    process->push(event.name, event.data.dump());
+                    process->push(event.name, event.dumped());
             });
         if (subscription == 0) {
             reply("there is no event \xE2\x80\x9C" + request.name + "\xE2\x80\x9D");
@@ -1032,11 +1038,11 @@ void PluginRuntime::cancelJob(const QString &pluginId)
     connect(job->grace.get(), &QTimer::timeout, this, [this, id] {
         if (const auto stuck = std::ranges::find(m_jobs, id, &Job::plugin); stuck != m_jobs.end()) {
             stuck->stuck = true;
-            emit jobsChanged();
+            notifyJobsNow();
         }
     });
     job->grace->start(m_wiring.jobGraceMs);
-    emit jobsChanged();
+    notifyJobsNow();
 }
 
 QVariantList PluginRuntime::marks(const QString &pluginId) const
@@ -1109,10 +1115,16 @@ void PluginRuntime::clearMarks(const QString &pluginId, double document)
         m_wiring.marks->clear("plugin:" + pluginId.toStdString(), application::DocumentId{std::uint64_t(document)});
 }
 
+void PluginRuntime::notifyJobsNow()
+{
+    m_jobsProgressTimer.stop();
+    emit jobsChanged();
+}
+
 void PluginRuntime::endJob(const std::string &plugin)
 {
     if (std::erase_if(m_jobs, [&](const Job &job) { return job.plugin == plugin; }) > 0)
-        emit jobsChanged();
+        notifyJobsNow();
 }
 
 void PluginRuntime::endAccess(Running &plugin)

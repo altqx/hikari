@@ -1,6 +1,6 @@
 #include "hikari/application/problems.h"
 
-#include <absl/container/flat_hash_map.h>
+#include "hikari/core/document_core.h"
 
 #include <algorithm>
 #include <charconv>
@@ -10,12 +10,38 @@ namespace hikari::application {
 namespace {
 
 constexpr std::string_view kIdPrefix = "p";
+constexpr std::u8string_view kQcKeyPrefix = u8"Hikari QC ";
 
 std::vector<QcNote> openNotes(const core::Document &document)
 {
     std::vector<QcNote> notes = documentQcNotes(document);
     std::erase_if(notes, [](const QcNote &note) { return note.done; });
     return notes;
+}
+
+std::vector<std::pair<std::u8string, std::u8string>> rawQcProperties(const core::Document &document)
+{
+    namespace bridge = hikari::rust::document;
+    const auto &doc = core::DocumentCoreAccess::core(document);
+    std::vector<std::pair<std::u8string, std::u8string>> out;
+    const std::size_t sectionCount = bridge::section_count(doc);
+    for (std::size_t s = 0; s < sectionCount; ++s) {
+        const auto section = bridge::section_info(doc, s);
+        if (static_cast<core::SectionKind>(section.kind) != core::SectionKind::ScriptInfo)
+            continue;
+        for (std::size_t r = 0; r < section.record_count; ++r) {
+            const auto record = bridge::record_info(doc, s, r);
+            if (record.kind != 2)
+                continue;
+            const std::u8string_view key(reinterpret_cast<const char8_t *>(record.key.data()), record.key.size());
+            if (!key.starts_with(kQcKeyPrefix))
+                continue;
+            out.emplace_back(
+                std::u8string(key),
+                std::u8string(reinterpret_cast<const char8_t *>(record.value.data()), record.value.size()));
+        }
+    }
+    return out;
 }
 
 }
@@ -108,19 +134,12 @@ void Problems::keepOnly(const std::vector<DocumentId> &open)
         it = it->second.documents.empty() ? m_sources.erase(it) : std::next(it);
     }
     std::erase_if(m_openNotes, [&](const auto &entry) { return closed(entry.first); });
+    std::erase_if(m_qcProperties, [&](const auto &entry) { return closed(entry.first); });
 }
 
 void Problems::refresh(DocumentId id, const core::Document &document)
 {
     std::vector<std::string> sources;
-    absl::flat_hash_map<std::uint64_t, const core::LineRecord *> lines;
-    const auto lineOf = [&](core::LineId line) -> const core::LineRecord * {
-        if (lines.empty())
-            for (const core::LineRecord *record : document.lines())
-                lines.emplace(record->id.value, record);
-        const auto found = lines.find(line.value);
-        return found == lines.end() ? nullptr : found->second;
-    };
     for (auto it = m_sources.begin(); it != m_sources.end();) {
         const auto doc = it->second.documents.find(id.value);
         if (doc == it->second.documents.end()) {
@@ -130,7 +149,7 @@ void Problems::refresh(DocumentId id, const core::Document &document)
         bool dropped = false;
         for (auto s = doc->second.begin(); s != doc->second.end();) {
             dropped |= std::erase_if(s->second, [&](const HeldProblem &held) {
-                           const core::LineRecord *line = lineOf(held.problem.line);
+                           const core::LineRecord *line = document.line(held.problem.line);
                            return !line || problemFieldText(*line, held.problem.field) != held.problem.against;
                        }) > 0;
             s = s->second.empty() ? doc->second.erase(s) : std::next(s);
@@ -141,10 +160,15 @@ void Problems::refresh(DocumentId id, const core::Document &document)
             it->second.documents.erase(doc);
         it = it->second.documents.empty() ? m_sources.erase(it) : std::next(it);
     }
-    std::vector<QcNote> notes = openNotes(document);
-    if (std::vector<QcNote> &seen = m_openNotes[id.value]; seen != notes) {
-        seen = std::move(notes);
-        sources.emplace_back(kQcSource);
+    auto raw = rawQcProperties(document);
+    const auto cached = m_qcProperties.find(id.value);
+    if (cached == m_qcProperties.end() || cached->second != raw) {
+        m_qcProperties.insert_or_assign(id.value, std::move(raw));
+        std::vector<QcNote> notes = openNotes(document);
+        if (std::vector<QcNote> &seen = m_openNotes[id.value]; seen != notes) {
+            seen = std::move(notes);
+            sources.emplace_back(kQcSource);
+        }
     }
     if (!sources.empty())
         changed(id, std::move(sources));
