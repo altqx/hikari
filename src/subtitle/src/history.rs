@@ -289,11 +289,7 @@ impl<L: LinePayload> History<L> {
             self.history_bytes += step.added_bytes;
             return;
         }
-        while self.steps.len() > self.cursor + 1 {
-            if let Some(step) = self.steps.pop_back() {
-                self.history_bytes -= step.added_bytes;
-            }
-        }
+        self.truncate_to_cursor();
         let content = self.take_content();
         let before = &self.steps[self.cursor].document;
         let mut step = Step {
@@ -365,6 +361,15 @@ impl<L: LinePayload> History<L> {
         Jump::Moved(selection)
     }
 
+    /// Drops every redo step after the cursor, updating the tracked byte budget.
+    pub fn truncate_to_cursor(&mut self) {
+        while self.steps.len() > self.cursor + 1 {
+            if let Some(step) = self.steps.pop_back() {
+                self.history_bytes -= step.added_bytes;
+            }
+        }
+    }
+
     /// Makes the steps after `base` up to `last` one step named `name`. False when either left history, `last`
     /// doesn't come after `base`, or the cursor is between them.
     pub fn fold_steps(&mut self, base: u64, last: u64, name: Vec<u8>) -> bool {
@@ -407,5 +412,48 @@ mod tests {
             vec![true, false, false, false]
         );
         assert!(outside_longest_increasing_run(&[]).is_empty());
+    }
+
+    #[test]
+    fn truncate_to_cursor_drops_redo_steps_and_bytes() {
+        use crate::{DocumentParts, Line, Record, Section, SectionKind};
+        use std::sync::Arc;
+
+        let line = Arc::new(Line {
+            id: LineId(1),
+            text: b"a".to_vec(),
+            ..Line::default()
+        });
+        let section = Section {
+            kind: SectionKind::Events,
+            header: b"[Events]".to_vec(),
+            header_span: None,
+            records: vec![Record::Line(line)].into(),
+        };
+        let doc = Document::new(DocumentParts {
+            source: Arc::from([]),
+            encoding: crate::TextEncoding::Utf8,
+            format: crate::SubtitleFormat::Ass,
+            sections: vec![section].into(),
+            extradata: Vec::new(),
+            next_line_id: 2,
+            frame_rate: None,
+        });
+        let mut history = History::new(doc, b"Open".to_vec());
+        for text in [b"b".as_slice(), b"c".as_slice()] {
+            let mut next = history.document().clone();
+            let mut updated = (**next.line(LineId(1)).unwrap()).clone();
+            updated.text = text.to_vec();
+            next.replace_line(Arc::new(updated));
+            history.push(next, b"Edit".to_vec(), StepSelection::default(), None);
+        }
+        assert_eq!(history.len(), 3);
+        assert!(history.undo().is_some());
+        assert_eq!(history.cursor(), 1);
+        let bytes_before = history.history_bytes();
+        history.truncate_to_cursor();
+        assert_eq!(history.len(), 2);
+        assert!(history.redo().is_none());
+        assert!(history.history_bytes() <= bytes_before);
     }
 }
