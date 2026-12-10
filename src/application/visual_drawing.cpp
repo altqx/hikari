@@ -184,9 +184,8 @@ std::optional<core::LineRecord> activeRecord(const VisualHost &host)
         return std::nullopt;
     if (const auto draft = session->draftRecord(); draft && draft->id == *active)
         return draft;
-    for (const auto *line : session->document().lines())
-        if (line->id == *active)
-            return *line;
+    if (const auto *line = session->document().line(*active))
+        return *line;
     return std::nullopt;
 }
 
@@ -642,9 +641,8 @@ std::optional<core::LineRecord> recordOf(const VisualHost &host, core::LineId id
         return std::nullopt;
     if (const auto draft = session->draftRecord(); draft && draft->id == id)
         return draft;
-    for (const auto *line : session->document().lines())
-        if (line->id == id)
-            return *line;
+    if (const auto *line = session->document().line(id))
+        return *line;
     return std::nullopt;
 }
 

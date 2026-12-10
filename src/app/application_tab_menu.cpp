@@ -541,9 +541,12 @@ QVariantMap Application::openForwarded(const QStringList &paths, int request)
     }
     if (files.isEmpty())
         return openResult(QString());
-    if (!folder && request == static_cast<int>(application::WindowRequest::New) &&
-        !openWindowBeside(m_workspace.activeWindow()))
-        return openResult(QString());
+    if (!folder && request == static_cast<int>(application::WindowRequest::New)) {
+        const auto opened = openWindowBeside(m_workspace.activeWindow());
+        if (!opened)
+            return openResult(QString());
+        activateShellWindow(*opened);
+    }
     const auto before = m_workspace.documents();
     bool accepted = false;
     auto ended = qScopeGuard([&] {

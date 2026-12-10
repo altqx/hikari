@@ -1,0 +1,193 @@
+#![forbid(unsafe_code)]
+
+use hikari_helper_framing::{Header, encode};
+
+/// The "Mixed" script of `tests/support/perf/generated_scripts.cpp`, byte for byte.
+pub fn mixed_ass(lines: usize) -> Vec<u8> {
+    let mut s = String::from(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
+         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
+         BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, \
+         Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,\
+         2,20,20,20,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..lines {
+        let start = i as u64 * 1_000;
+        s += if i.is_multiple_of(50) {
+            "Comment: 0,"
+        } else {
+            "Dialogue: 0,"
+        };
+        s += &format!(
+            "{},{},Default,,0,0,0,,",
+            timestamp(start),
+            timestamp(start + 900)
+        );
+        s += &mixed_text(i);
+        s.push('\n');
+    }
+    s.into_bytes()
+}
+
+fn timestamp(ms: u64) -> String {
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1_000 % 60,
+        ms / 10 % 100
+    )
+}
+
+fn mixed_text(i: usize) -> String {
+    let mut text = String::new();
+    if i.is_multiple_of(10) {
+        text += &format!(
+            "{{\\pos({},{})\\c&H{}&}}",
+            320 + i % 640,
+            40 + i % 600,
+            100_000 + i % 800_000
+        );
+    }
+    if i.is_multiple_of(13) {
+        text += &format!("{{hidden note {i}}}");
+    }
+    text += &format!("{{\\i1}}Line {i}{{\\i0}} with some text");
+    if i.is_multiple_of(7) {
+        for _ in 0..6 {
+            text += " and a longer clause that wraps across the Grid column";
+        }
+    }
+    if i.is_multiple_of(17) {
+        text += "\\Nsecond row";
+    }
+    text
+}
+
+/// An Aegisub keyframe file listing every 12th of `frames` frames.
+pub fn aegisub_keyframes(frames: usize) -> Vec<u8> {
+    let mut s = String::from("# keyframe format v1\nfps 0\n");
+    for frame in (0..frames).step_by(12) {
+        s += &format!("{frame}\n");
+    }
+    s.into_bytes()
+}
+
+/// `frames` helper frames back to back, each with a `payload_len`-byte payload.
+pub fn framed_stream(frames: usize, payload_len: usize) -> Vec<u8> {
+    let payload: Vec<u8> = (0..payload_len).map(|i| i as u8).collect();
+    (0..frames)
+        .flat_map(|i| {
+            let header = Header {
+                kind: 1,
+                code: (i % 7) as u16,
+                session: 1,
+                run: 2,
+                request: i as u64,
+            };
+            encode(&header, &payload).expect("a small payload fits")
+        })
+        .collect()
+}
+
+/// `lines` styled ASS dialogue texts with override blocks, transforms and inline formatting.
+pub fn tagged_lines(lines: usize) -> Vec<String> {
+    (0..lines)
+        .map(|i| {
+            format!(
+                "{{\\an8\\pos({},{})\\bord2\\blur1.5\\c&H{:06X}&\\t(0,500,\\fscx120\\blur3)}}Line {i} {{\\i1}}styled{{\\i0}}{{note}}",
+                320 + i % 640,
+                40 + i % 600,
+                (i * 7919) & 0xFF_FFFF
+            )
+        })
+        .collect()
+}
+
+/// One `bytes`-byte JSON line followed by `\n`, for chunked line-framing benchmarks.
+pub fn long_json_line(bytes: usize) -> Vec<u8> {
+    let mut out = vec![b'x'; bytes];
+    out.push(b'\n');
+    out
+}
+
+/// `lines` newline-delimited JSON-RPC notifications concatenated into one burst buffer.
+pub fn json_lines_burst(lines: usize) -> Vec<u8> {
+    let line =
+        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"text\":\"ok\"}}\n";
+    let mut out = Vec::with_capacity(lines * line.len());
+    for _ in 0..lines {
+        out.extend_from_slice(line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mixed_script_round_trips_and_matches_the_cpp_generator() {
+        let bytes = mixed_ass(100);
+        let text = String::from_utf8(bytes.clone()).expect("ASCII");
+        assert!(text.contains(
+            "\nComment: 0,0:00:00.00,0:00:00.90,Default,,0,0,0,,{\\pos(320,40)\\c&H100000&}{hidden note 0}\
+             {\\i1}Line 0{\\i0} with some text"
+        ));
+        assert!(text.contains(
+            "\nDialogue: 0,0:00:01.00,0:00:01.90,Default,,0,0,0,,{\\i1}Line 1{\\i0} with some text\n"
+        ));
+        assert_eq!(
+            text.lines()
+                .filter(|l| l.starts_with("Dialogue: ") || l.starts_with("Comment: "))
+                .count(),
+            100
+        );
+        let loaded = hikari_ass::load_ass(&bytes);
+        assert_eq!(
+            hikari_ass::encode_ass(&loaded.document, hikari_ass::SaveOptions::default()),
+            bytes
+        );
+    }
+
+    #[test]
+    fn every_input_parses_in_full() {
+        assert_eq!(
+            hikari_keyframes::parse(&aegisub_keyframes(120)).len(),
+            10 + 1
+        );
+        let stream = framed_stream(5, 16);
+        let mut decoder = hikari_helper_framing::Decoder::new();
+        decoder.feed(&stream);
+        let mut frames = 0;
+        while decoder.take_frame().is_some() {
+            frames += 1;
+        }
+        assert_eq!(frames, 5);
+        assert!(!decoder.failed());
+        let lines = tagged_lines(5);
+        assert_eq!(lines.len(), 5);
+        assert!(!hikari_override_tags::tokenize(&lines[0]).is_empty());
+
+        let long = long_json_line(256);
+        let mut framer = hikari_helper_framing::LineFramer::new(1024);
+        for chunk in long.chunks(64) {
+            framer.feed(chunk);
+            while let Some(item) = framer.take_line() {
+                assert_eq!(framer.line(&item).len(), 256);
+            }
+        }
+        assert!(!framer.exceeded());
+
+        let burst = json_lines_burst(5);
+        framer.reset();
+        framer.feed(&burst);
+        let mut seen = 0;
+        while framer.take_line().is_some() {
+            seen += 1;
+        }
+        assert_eq!(seen, 5);
+    }
+}

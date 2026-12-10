@@ -24,10 +24,7 @@ std::vector<const core::LineRecord *> linesOf(const EditSession &s)
 
 const core::LineRecord *find(const EditSession &s, core::LineId id)
 {
-    for (const auto *l : s.document().lines())
-        if (l->id == id)
-            return l;
-    return nullptr;
+    return s.document().line(id);
 }
 
 bool isDescription(const EditSession &s, core::LineId id)

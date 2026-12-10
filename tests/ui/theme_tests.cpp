@@ -482,8 +482,8 @@ private slots:
         QTRY_COMPARE(early.scheme(), S::Dark);
         QCOMPARE(portal.reads.load(), 1);
         PortalColourScheme scheme(client);
+        QTRY_COMPARE(scheme.scheme(), S::Dark);
         QCOMPARE(portal.reads.load(), 2);
-        QCOMPARE(scheme.scheme(), S::Dark);
 
         // The offscreen platform theme, like the generic one, reports no colour scheme.
         ui::theme::forceSystemScheme(std::nullopt);
@@ -553,7 +553,8 @@ private slots:
         fakes << old;
         QVERIFY(registerOnItsThread(old, QDBusConnection::ExportAllSlots));
         QDBusConnection client2 = QDBusConnection::connectToBus(bus.address, QStringLiteral("k2-portal-client2"));
-        QCOMPARE(PortalColourScheme(client2).scheme(), S::Light);
+        PortalColourScheme oldScheme(client2);
+        QTRY_COMPARE(oldScheme.scheme(), S::Light);
 
         server.unregisterObject(path);
         auto *slow = new FakeSlowSettingsPortal;
@@ -567,6 +568,130 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(late.scheme(), S::Light, 5000);
         QCOMPARE(ui::theme::current().id, ui::theme::codeName(Code::Light));
         ui::theme::followPortal(nullptr);
+#endif
+    }
+
+    void portalReadDoesNotBlockTheGuiThread()
+    {
+#ifndef HIKARI_COLOUR_SCHEME_PORTAL
+        QSKIP("the XDG settings portal is read on Linux only");
+#else
+        using S = Qt::ColorScheme;
+        using ui::theme::PortalColourScheme;
+        PrivateBus bus;
+        if (!bus.start())
+            QSKIP("dbus-daemon is not installed");
+        QDBusConnection server = QDBusConnection::connectToBus(bus.address, QStringLiteral("k2-portal-server"));
+        QDBusConnection client = QDBusConnection::connectToBus(bus.address, QStringLiteral("k2-portal-client"));
+        QVERIFY(server.isConnected() && client.isConnected());
+        const QString path = QStringLiteral("/org/freedesktop/portal/desktop");
+        const QString service = QStringLiteral("org.freedesktop.portal.Desktop");
+
+        QThread portalThread;
+        portalThread.start();
+        auto *slow = new FakeSlowSettingsPortal;
+        slow->moveToThread(&portalThread);
+        auto stop = qScopeGuard([&] {
+            server.unregisterObject(path);
+            QMetaObject::invokeMethod(slow, [slow] { delete slow; }, Qt::BlockingQueuedConnection);
+            portalThread.quit();
+            portalThread.wait();
+        });
+        bool registered = false;
+        QMetaObject::invokeMethod(
+            slow, [&] { registered = server.registerObject(path, slow, QDBusConnection::ExportAllSlots); },
+            Qt::BlockingQueuedConnection);
+        QVERIFY(registered);
+        QVERIFY(server.registerService(service));
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        PortalColourScheme late(client);
+        const qint64 constructMs = elapsed.elapsed();
+        QVERIFY2(constructMs < 200, qPrintable(QStringLiteral("PortalColourScheme blocked for %1 ms").arg(constructMs)));
+        QCOMPARE(late.scheme(), S::Unknown);
+        QTRY_COMPARE_WITH_TIMEOUT(late.scheme(), S::Light, 5000);
+#endif
+    }
+
+    void portalIsSkippedWhenNotFollowingSystemAndUsesCachedScheme()
+    {
+#ifndef HIKARI_COLOUR_SCHEME_PORTAL
+        QSKIP("the XDG settings portal is read on Linux only");
+#else
+        using S = Qt::ColorScheme;
+        using ui::theme::PortalColourScheme;
+        PrivateBus bus;
+        if (!bus.start())
+            QSKIP("dbus-daemon is not installed");
+        QDBusConnection server = QDBusConnection::connectToBus(bus.address, QStringLiteral("k2-portal-server"));
+        QDBusConnection client = QDBusConnection::connectToBus(bus.address, QStringLiteral("k2-portal-client"));
+        QVERIFY(server.isConnected() && client.isConnected());
+        const QString path = QStringLiteral("/org/freedesktop/portal/desktop");
+        const QString service = QStringLiteral("org.freedesktop.portal.Desktop");
+
+        QThread portalThread;
+        portalThread.start();
+        auto *fake = new FakeSettingsPortal;
+        fake->colourScheme = QVariant::fromValue(quint32(1));
+        fake->moveToThread(&portalThread);
+        auto stop = qScopeGuard([&] {
+            server.unregisterObject(path);
+            QMetaObject::invokeMethod(fake, [fake] { delete fake; }, Qt::BlockingQueuedConnection);
+            portalThread.quit();
+            portalThread.wait();
+        });
+        bool registered = false;
+        QMetaObject::invokeMethod(
+            fake, [&] { registered = server.registerObject(path, fake, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals); },
+            Qt::BlockingQueuedConnection);
+        QVERIFY(registered);
+        QVERIFY(server.registerService(service));
+
+        QTemporaryDir cacheDir;
+        QVERIFY(cacheDir.isValid());
+        const QString cacheFile = cacheDir.filePath(QStringLiteral("portal-scheme.txt"));
+        {
+            QFile out(cacheFile);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write("light\n");
+        }
+
+        int created = 0;
+        S initialSeen = S::Unknown;
+        ui::theme::useSchemeCache(cacheFile);
+        ui::theme::forceSystemScheme(std::nullopt);
+        ui::theme::forcePlatformScheme(S::Unknown);
+        ui::theme::setPortalFactory([&](QObject *parent, S initial) {
+            ++created;
+            initialSeen = initial;
+            return new PortalColourScheme(client, parent, initial);
+        });
+        auto restore = qScopeGuard([] {
+            ui::theme::setPortalFactory({});
+            ui::theme::useSchemeCache({});
+            ui::theme::forcePlatformScheme(std::nullopt);
+            ui::theme::useSettings(nullptr);
+            ui::theme::forceSystemScheme(Qt::ColorScheme::Unknown);
+        });
+
+        ui::SettingsStore store;
+        store.setValue(QLatin1String(ui::theme::kFollowSystemSetting), false);
+        store.setValue(QLatin1String(ui::theme::kThemeSetting), ui::theme::codeName(Code::Dark));
+        ui::theme::useSettings(&store);
+        QCOMPARE(created, 0);
+        QCOMPARE(fake->reads.load(), 0);
+        QCOMPARE(ui::theme::current().id, ui::theme::codeName(Code::Dark));
+
+        store.setValue(QLatin1String(ui::theme::kFollowSystemSetting), true);
+        QCOMPARE(created, 1);
+        QCOMPARE(initialSeen, S::Light);
+        QCOMPARE(ui::theme::current().id, ui::theme::codeName(Code::Light));
+        QTRY_COMPARE(ui::theme::current().id, ui::theme::codeName(Code::Dark));
+        QCOMPARE(fake->reads.load(), 1);
+        QFile cached(cacheFile);
+        QVERIFY(cached.open(QIODevice::ReadOnly));
+        QCOMPARE(cached.readAll(), QByteArray("dark\n"));
 #endif
     }
 

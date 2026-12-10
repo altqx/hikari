@@ -9,32 +9,25 @@ on:
       - CMakePresets.json
       - vcpkg.json
       - vcpkg-configuration.json
-      - cmake/provision/**
-      - cmake/locks/**
-      - cmake/HikariDependencies.cmake
-      - cmake/HikariTesting.cmake
+      - cmake/**
       - rust-toolchain.toml
       - rust/**
-      - cmake/HikariRust.cmake
-      - Thirdparty/corrosion/**
-      - tests/rust/**
-      - tools/rust/**
-      - cmake/quicktest_main.cpp
+      - Thirdparty/corrosion
+      - Thirdparty/cxx-qt-cmake
       - ports/**
       - triplets/**
       - src/**
-      - tests/dependency-load/**
-      - tests/runners/**
-      - tests/support/**
-      - tests/perf/**
-      - tests/references/**
-      - tests/modules/**
-      - tests/core/**
-      - tests/application/**
-      - tests/backends/**
-      - tests/ui/**
-      - tests/fixtures/**
+      - i18n/**
+      - tests/**
+      - tools/**
+      - Automation/**
       - docs/fixtures/**
+      - docs/examples/**
+      - docs/types/**
+      - docs/api-reference.md
+      - docs/proposals/settings-migration-map/**
+      - packaging/qt-deployment.json
+      - winix.yaml
       - .gitattributes
       - .github/workflows/fedora.yml
   workflow_dispatch:

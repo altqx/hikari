@@ -760,9 +760,8 @@ std::expected<void, CommandRefusal> align(EditSession &session, Edge edge, Relat
     if (to == RelativeTo::VideoFrame) {
         reference = Box{0, 0, static_cast<double>(g.width), static_cast<double>(g.height)};
     } else if (const auto active = session.selection().active) {
-        for (const auto *l : session.document().lines())
-            if (l->id == *active)
-                reference = box(*l, g);
+        if (const auto *l = session.document().line(*active))
+            reference = box(*l, g);
     }
     if (!reference)
         return std::unexpected(CommandRefusal::Invalid);

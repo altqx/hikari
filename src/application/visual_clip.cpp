@@ -98,9 +98,8 @@ std::optional<core::LineRecord> activeRecord(const VisualHost &host)
         return std::nullopt;
     if (const auto draft = session->draftRecord(); draft && draft->id == *active)
         return draft;
-    for (const auto *line : session->document().lines())
-        if (line->id == *active)
-            return *line;
+    if (const auto *line = session->document().line(*active))
+        return *line;
     return std::nullopt;
 }
 

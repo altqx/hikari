@@ -152,6 +152,20 @@ TEST(SplitLines, MoveTimesAreRelativeToTheLine)
     EXPECT_EQ(legacy::floatText(3.0f), u8"3");
 }
 
+TEST(SplitLines, AppendFloatTextMatchesFloatTextOnEdgeValues)
+{
+    const std::pair<float, std::u8string_view> cases[] = {
+        {0.0f, u8"0"},          {-0.0f, u8"-0"},       {1.5f, u8"1.5"},
+        {1234.5678f, u8"1234.568"}, {0.0005f, u8"0.001"}, {-12.25f, u8"-12.25"},
+    };
+    for (const auto &[value, expected] : cases) {
+        EXPECT_EQ(legacy::floatText(value), expected);
+        std::u8string appended = u8"v=";
+        legacy::appendFloatText(appended, value);
+        EXPECT_EQ(appended, u8"v=" + std::u8string(expected));
+    }
+}
+
 namespace {
 
 struct FakeMeasure : TextMeasurePort {

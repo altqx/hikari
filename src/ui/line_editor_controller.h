@@ -279,6 +279,7 @@ public:
     void selectInBox(int role, int start, int end);
     std::pair<int, int> displaySpan(int role, int start, int end) const;
     void reloadFromSession();
+    void retranslate();
     void setVideoTimeSource(std::function<std::optional<std::int64_t>()> source) { m_videoTime = std::move(source); }
     Q_INVOKABLE bool toggleUnconfirmedAndAdvance();
     Q_INVOKABLE bool toggleUnconfirmed();
@@ -316,8 +317,25 @@ signals:
 private:
     application::EditSession *session() const;
     // MUST KILL: record() strips the carried tags from the translation, sessionRecord() keeps them
-    std::optional<core::LineRecord> record() const;
-    std::optional<core::LineRecord> sessionRecord() const;
+    const std::optional<core::LineRecord> &record() const;
+    const std::optional<core::LineRecord> &sessionRecord() const;
+    struct ActiveLine {
+        using Key = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, std::optional<core::LineId>, bool>;
+        Key key;
+        std::optional<core::LineRecord> session, committed, shown;
+    };
+    const ActiveLine &activeLine() const;
+    mutable std::optional<ActiveLine> m_activeLine;
+    using VersionKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
+    VersionKey versionKey() const;
+    struct StyleLists {
+        VersionKey key;
+        std::vector<core::StyleValues> styles;
+        QStringList sortedNames;
+    };
+    const StyleLists &styleLists() const;
+    mutable std::optional<StyleLists> m_styleLists;
+    mutable std::optional<std::pair<VersionKey, QVariantList>> m_historySteps;
     std::pair<const core::LineRecord *, const application::DraftChange *> videoLine() const;
     struct Carry {
         core::OriginalTags tags;
@@ -418,7 +436,7 @@ private:
     Options options() const { return m_options ? m_options() : Options{}; }
     MeasureOptions measureOptions() const;
     double cpsSeverity() const;
-    std::optional<core::LineRecord> committedRecord() const;
+    const std::optional<core::LineRecord> &committedRecord() const;
     core::LineRecord withoutCarry(core::LineRecord line) const;
     QString fieldText(const core::LineRecord &line, int role) const;
     // MUST KILL: visual keeps the time fields' warning colour

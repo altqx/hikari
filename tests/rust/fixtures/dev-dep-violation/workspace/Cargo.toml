@@ -1,0 +1,16 @@
+[package]
+name = "fixture-app"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+dup = { path = "../external/dup-1" }
+
+[dev-dependencies]
+bad-license = { path = "../external/bad-license" }
+dup2 = { package = "dup", path = "../external/dup-2" }
+
+[workspace]
+members = ["."]

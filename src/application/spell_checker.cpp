@@ -56,10 +56,7 @@ bool fileExists(const fs::path &p)
 
 const core::LineRecord *findLine(const core::Document &document, core::LineId id)
 {
-    for (const auto *line : document.lines())
-        if (line->id == id)
-            return line;
-    return nullptr;
+    return document.line(id);
 }
 
 // Outside the table: the script of most of the .aff's TRY letters when it is UTF-8, else Latin.

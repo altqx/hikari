@@ -301,6 +301,7 @@ bool EditSession::editDraft(core::LineId line, const DraftChange &change)
     if (!m_draft)
         m_draft = Draft{line, {}};
     const DraftChange before = m_draft->change;
+    ++m_version;
     merge(m_draft->change, change);
     unmark(m_draft->own, change, before);
     m_selection.active = line;
@@ -355,6 +356,7 @@ void EditSession::pushState(core::Document document, std::string name, std::opti
         m_history->refresh(before.value, contentId().value);
     m_history->prune();
     ++m_revision;
+    ++m_version;
 }
 
 bool EditSession::commitDraft()
@@ -374,6 +376,7 @@ bool EditSession::commit(bool leaving, std::string name, std::optional<ContentId
     auto record = draftRecord();
     if (!record) {
         m_draft.reset();
+        ++m_version;
         return false;
     }
     if (problemOf(*record)) {
@@ -387,6 +390,7 @@ bool EditSession::commit(bool leaving, std::string name, std::optional<ContentId
     }
     const core::LineId id = m_draft->line;
     m_draft.reset();
+    ++m_version;
     const auto *current = findLine(document(), id);
     if (sameFields(*current, *record))
         return false;
@@ -422,6 +426,7 @@ bool EditSession::commitDraftToSelected(std::string name, bool leaving, const Co
     auto record = draftRecord();
     if (!record) {
         m_draft.reset();
+        ++m_version;
         return false;
     }
     if (problemOf(*record)) {
@@ -436,6 +441,7 @@ bool EditSession::commitDraftToSelected(std::string name, bool leaving, const Co
     const DraftChange own = m_draft->own;
     const core::LineId edited = m_draft->line;
     m_draft.reset();
+    ++m_version;
     core::Document next = document();
     bool changed = false;
     for (const auto *line : document().lines()) {
@@ -509,12 +515,15 @@ bool EditSession::commitDraftToSelected(std::string name, bool leaving, const Co
 void EditSession::discardDraft()
 {
     m_draft.reset();
+    ++m_version;
 }
 
 void EditSession::keepDraftFieldsToItsLine(const DraftChange &fields)
 {
-    if (m_draft)
+    if (m_draft) {
         merge(m_draft->own, fields);
+        ++m_version;
+    }
 }
 
 std::expected<void, CommandRefusal> EditSession::run(const Command &command)
@@ -562,6 +571,7 @@ bool EditSession::jumped(const bridge::JumpOut &jump)
 {
     if (jump.kind == 0)
         return false;
+    ++m_version;
     if (jump.kind == 2) {
         m_selection = selectionIn(jump.selection);
         ++m_revision;
@@ -590,6 +600,7 @@ bool EditSession::foldSteps(ContentId base, ContentId last, std::string name)
 {
     const bool folded = bridge::history_fold(*m_history->core, base.value, last.value, bytes(name));
     m_history->prune();
+    ++m_version;
     return folded;
 }
 
@@ -661,6 +672,7 @@ bool EditSession::amendScriptInfo(std::u8string_view key, std::u8string value)
 {
     const bool changed = bridge::set_script_info(bridge::history_document_mut(*m_history->core), bytes(key), bytes(value));
     m_history->refresh(contentId().value, contentId().value);
+    ++m_version;
     return changed;
 }
 
@@ -668,6 +680,7 @@ bool EditSession::amendHikariProperty(std::u8string_view key, std::u8string valu
 {
     const bool changed = bridge::set_hikari_property(bridge::history_document_mut(*m_history->core), bytes(key), bytes(value));
     m_history->refresh(contentId().value, contentId().value);
+    ++m_version;
     return changed;
 }
 
@@ -675,6 +688,7 @@ bool EditSession::amendProjectGarbage(std::u8string_view key, std::u8string valu
 {
     const bool changed = bridge::set_project_garbage(bridge::history_document_mut(*m_history->core), bytes(key), bytes(value));
     m_history->refresh(contentId().value, contentId().value);
+    ++m_version;
     return changed;
 }
 

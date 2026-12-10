@@ -263,7 +263,7 @@ export class CodexSession {
             const started = await this.peer!.request("turn/start",
                 { threadId: this.thread, input: input(params.prompt), ...await this.turnModel() }) as { turn: { id: string } };
             turn.id = started.turn.id;
-            if (turn.cancelled)
+            if (turn.cancelled && this.turn === turn)
                 this.interrupt(turn);
         } catch (error) {
             if (this.turn === turn)

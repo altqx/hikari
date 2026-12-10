@@ -8,10 +8,9 @@
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
-#include <map>
+#include <cstdint>
 #include <memory>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -42,26 +41,21 @@ private:
 
 class QtTextMeasurePort : public application::TextMeasurePort {
 public:
-    QtTextMeasurePort() = default;
+    QtTextMeasurePort();
     QtTextMeasurePort(const QtTextMeasurePort &) = delete;
     QtTextMeasurePort &operator=(const QtTextMeasurePort &) = delete;
     ~QtTextMeasurePort() override;
     std::optional<application::TextExtents> measure(const std::vector<std::string> &style,
                                                     const std::string &text) override;
+    std::vector<std::optional<application::TextExtents>> measureMany(const std::vector<std::string> &style,
+                                                                     const std::vector<std::string> &texts) override;
+
+    static std::uint64_t shapedCalls();
+    static void clearSharedCache();
 
 private:
-    std::map<std::tuple<std::string, std::string, bool, bool, int>, int> m_points;
-#ifdef _WIN32
-    struct GdiFont {
-        void *handle = nullptr;
-        long descent = 0, externalLeading = 0;
-    };
-    void dropFonts();
-    unsigned m_gdiFontsSeen = 0;
-    void *m_dc = nullptr;
-    void *m_dcFont = nullptr;
-    std::map<std::tuple<std::wstring, long, long, int, int, int, int>, GdiFont> m_fonts;
-#endif
+    struct Cache;
+    std::unique_ptr<Cache> m_cache;
 };
 
 // A wx wildcard ("Label|*.a;*.b|...") from a script, as Qt name filters.

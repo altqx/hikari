@@ -109,6 +109,8 @@ QVariantList Application::windowTabs(int shellWindow) const
 {
     QVariantList rows;
     const auto target = m_workspace.currentTab(shellWindow);
+    const int chars = m_settings->integer("program.tabTextMaxChars");
+    const int maxChars = chars > 19 ? chars : 40;
     for (const auto id : m_workspace.tabs(shellWindow)) {
         const std::string *title = m_workspace.title(id);
         const QString name = title ? qs(*title) : QString();
@@ -117,7 +119,7 @@ QVariantList Application::windowTabs(int shellWindow) const
         const bool modified = session && session->isDirty();
         if (modified)
             label = QStringLiteral("%1*%2").arg(session->historyCursor()).arg(name);
-        label.truncate(m_tabTextMax);
+        label.truncate(maxChars);
         QString video;
         if (const auto it = m_tabMedia.find(id.value); it != m_tabMedia.end() && !it->second.video.isEmpty())
             video = QFileInfo(it->second.video).fileName();
@@ -159,6 +161,7 @@ void Application::activateShellWindow(int shellWindow)
         refreshViews();
         if (m_agent)
             m_agent->projectChanged();
+        checkShownVideo(activeMedia());
     }
 }
 
@@ -976,8 +979,11 @@ void Application::applySession()
     std::vector<int> windows{pending.intoWindow.value_or(0)};
     if (QQmlEngine *engine = m_firstWindow && !pending.intoWindow ? qmlEngine(m_firstWindow.data()) : nullptr)
         for (std::size_t k = 1; k < pending.windows.size(); ++k)
-            if (const auto opened = shellWindowOf(openShellWindow(*engine)))
-                windows.push_back(*opened);
+            windows.push_back(openShellWindow(*engine, [this, saved = pending.windows[k]](QQuickWindow &window) {
+                placeShellWindow(window, saved);
+                if (const auto id = shellWindowOf(&window); id && m_workspace.activeWindow() == *id)
+                    window.requestActivate();
+            }));
     std::vector<application::DocumentId> opened;
     std::optional<application::DocumentId> last, active;
     for (std::size_t i = 0; i < pending.tabs.size(); ++i) {

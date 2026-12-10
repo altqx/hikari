@@ -326,29 +326,38 @@ class Symbolize(unittest.TestCase):
         self.assertEqual(stacks, {symbolize.MAIN: [("hikarisub", 0x1316E0)]})
         self.assertEqual(version, "0.1.0")
 
-    @unittest.skipUnless(shutil.which("rustc") and shutil.which("nm") and
-                         (shutil.which("llvm-symbolizer") or shutil.which("addr2line")),
-                         "needs rustc, nm and llvm-symbolizer or addr2line")
+    @unittest.skipUnless(shutil.which("rustc") and (shutil.which("llvm-symbolizer") if os.name == "nt" else
+                                                    shutil.which("nm") and (shutil.which("llvm-symbolizer") or
+                                                                            shutil.which("addr2line"))),
+                         "needs rustc and llvm-symbolizer, or rustc, nm and addr2line off Windows")
     def test_a_rust_frame_symbolizes_to_its_path(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "main.rs").write_text(
                 "mod parser {\n    #[inline(never)]\n    pub fn read_frame(bytes: &[u8]) -> usize {\n"
                 "        bytes.iter().filter(|b| **b == b'H').count()\n    }\n}\n"
-                "fn main() {\n    println!(\"{}\", parser::read_frame(std::env::args().next().unwrap().as_bytes()));\n}\n")
-            subprocess.run(["rustc", "--edition=2024", "-Copt-level=2", "-Cdebuginfo=2", "-o", "program", "main.rs"],
+                "#[cfg(windows)]\nunsafe extern \"C\" {\n    static __ImageBase: u8;\n}\n"
+                "fn main() {\n    println!(\"{}\", parser::read_frame(std::env::args().next().unwrap().as_bytes()));\n"
+                "    #[cfg(windows)]\n    println!(\"{:x}\", (parser::read_frame as fn(&[u8]) -> usize) as usize"
+                " - (&raw const __ImageBase) as usize);\n}\n")
+            program = "program.exe" if os.name == "nt" else "program"
+            subprocess.run(["rustc", "--edition=2024", "-Copt-level=2", "-Cdebuginfo=2", "-o", program, "main.rs"],
                            cwd=root, check=True)
-            names = subprocess.run(["nm", "-C", str(root / "program")], capture_output=True, text=True,
-                                   check=True).stdout
-            address = next(int(line.split()[0], 16) for line in names.splitlines()
-                           if "parser::read_frame" in line)
+            if os.name == "nt":
+                # An MSVC binary keeps its symbols in the PDB, which nm cannot read; the program prints the RVA.
+                printed = subprocess.run([str(root / program)], capture_output=True, text=True, check=True).stdout
+                offset = int(printed.split()[-1], 16)
+            else:
+                names = subprocess.run(["nm", "-C", str(root / program)], capture_output=True, text=True,
+                                       check=True).stdout
+                address = next(int(line.split()[0], 16) for line in names.splitlines()
+                               if "parser::read_frame" in line)
+                offset = address - symbolize.first_load_vaddr(root / program)
             out = io.StringIO()
-            resolved = symbolize.symbolize([("program", address - symbolize.first_load_vaddr(root / "program"))],
-                                           root, out)
+            resolved = symbolize.symbolize([(program, offset)], root, out)
         self.assertEqual(resolved, 1, out.getvalue())
         self.assertIn("parser::read_frame", out.getvalue())
         self.assertIn("main.rs:", out.getvalue())
-
 
 if __name__ == "__main__":
     unittest.main()

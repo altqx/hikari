@@ -12,7 +12,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
+
+#ifdef Q_OS_UNIX
+#include <sys/un.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -100,6 +105,34 @@ protected:
     QTemporaryDir m_root;
     std::string m_ending;
 };
+
+#ifdef Q_OS_UNIX
+class ShortBusSocket {
+public:
+    explicit ShortBusSocket(const QString &preferred)
+    {
+        if (fitsUnixPath(preferred)) {
+            m_path = preferred;
+            return;
+        }
+        m_fallback.emplace(QStringLiteral("/tmp/hk-sb-XXXXXX"));
+        if (m_fallback->isValid())
+            m_path = m_fallback->filePath(QStringLiteral("b"));
+    }
+
+    static bool fitsUnixPath(const QString &candidate)
+    {
+        constexpr qsizetype kMax = sizeof(sockaddr_un::sun_path) - 1;
+        return candidate.toUtf8().size() <= kMax;
+    }
+
+    const QString &path() const { return m_path; }
+
+private:
+    std::optional<QTemporaryDir> m_fallback;
+    QString m_path;
+};
+#endif
 
 #ifdef _WIN32
 bool aceFor(const QString &path, const QString &sidText)
@@ -221,9 +254,11 @@ TEST_F(Sandbox, NoNetworkReachesNoServer)
     ASSERT_TRUE(launcher.coverage().network) << launcher.coverage().missing.toStdString();
     QStringList arguments{QStringLiteral("tcp"), QStringLiteral("127.0.0.1"), QString::number(server.serverPort())};
 #ifndef _WIN32
+    ShortBusSocket busPath(path("outside/bus"));
+    ASSERT_FALSE(busPath.path().isEmpty());
     QLocalServer bus;
     bus.setSocketOptions(QLocalServer::UserAccessOption);
-    ASSERT_TRUE(bus.listen(QDir(m_root.path()).filePath(QStringLiteral("outside/bus"))));
+    ASSERT_TRUE(bus.listen(busPath.path())) << busPath.path().toStdString() << ": " << bus.errorString().toStdString();
     arguments << QStringLiteral("unix") << bus.fullServerName() << QStringLiteral("uring");
 #endif
     const QStringList lines = run(launcher, arguments);
@@ -239,9 +274,11 @@ TEST_F(Sandbox, AnyNetworkReachesTheNetwork)
 {
     QTcpServer server;
     ASSERT_TRUE(server.listen(QHostAddress::LocalHost));
+    ShortBusSocket busPath(path("outside/bus"));
+    ASSERT_FALSE(busPath.path().isEmpty());
     QLocalServer bus;
     bus.setSocketOptions(QLocalServer::UserAccessOption);
-    ASSERT_TRUE(bus.listen(path("outside/bus")));
+    ASSERT_TRUE(bus.listen(busPath.path())) << busPath.path().toStdString() << ": " << bus.errorString().toStdString();
     Launcher launcher(profile(Network::Any));
     ASSERT_TRUE(launcher.coverage().network) << launcher.coverage().missing.toStdString();
     const QStringList lines = run(launcher, {QStringLiteral("tcp"), QStringLiteral("127.0.0.1"),
@@ -249,6 +286,23 @@ TEST_F(Sandbox, AnyNetworkReachesTheNetwork)
                                              bus.fullServerName()});
     EXPECT_TRUE(ok(lines, QStringLiteral("tcp"))) << lines.join(QLatin1Char('\n')).toStdString();
     EXPECT_TRUE(denied(lines, QStringLiteral("unix"))) << lines.join(QLatin1Char('\n')).toStdString();
+}
+
+TEST_F(Sandbox, LongBusPathFallsBackToAShortSocketPath)
+{
+    const QString tooLong = path("outside") + QLatin1Char('/') + QString(120, QLatin1Char('a')) + QStringLiteral("/bus");
+    ASSERT_FALSE(ShortBusSocket::fitsUnixPath(tooLong));
+    QString createdDir;
+    {
+        ShortBusSocket busPath(tooLong);
+        ASSERT_FALSE(busPath.path().isEmpty());
+        EXPECT_TRUE(ShortBusSocket::fitsUnixPath(busPath.path())) << busPath.path().toStdString();
+        createdDir = QFileInfo(busPath.path()).absolutePath();
+        QLocalServer bus;
+        bus.setSocketOptions(QLocalServer::UserAccessOption);
+        ASSERT_TRUE(bus.listen(busPath.path())) << busPath.path().toStdString() << ": " << bus.errorString().toStdString();
+    }
+    EXPECT_FALSE(QFileInfo::exists(createdDir));
 }
 
 TEST_F(Sandbox, NoNewNamespaces)

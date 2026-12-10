@@ -1,5 +1,8 @@
 #include "hikari/app/main_incubation.h"
 
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QLoggingCategory>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlIncubationController>
@@ -14,6 +17,25 @@ namespace {
 
 constexpr int kSliceMs = 8;
 
+Q_LOGGING_CATEGORY(incubationLog, "hikari.incubation")
+
+}
+
+int drainIncubation(QQmlEngine &engine, std::chrono::milliseconds cap)
+{
+    QQmlIncubationController *controller = engine.incubationController();
+    if (!controller)
+        return 0;
+    const int pending = controller->incubatingObjectCount();
+    QElapsedTimer spent;
+    spent.start();
+    while (controller->incubatingObjectCount() > 0 && spent.elapsed() < cap.count())
+        controller->incubateFor(kSliceMs);
+    const int left = controller->incubatingObjectCount();
+    qCDebug(incubationLog) << "drained" << pending - left << "of" << pending << "objects in" << spent.elapsed() << "ms";
+    if (left > 0)
+        qWarning() << "Still incubating" << left << "objects as the engine goes";
+    return left;
 }
 
 class MainIncubation::Controller : public QObject, public QQmlIncubationController {
@@ -65,6 +87,7 @@ private:
 
 MainIncubation::MainIncubation(QQmlEngine &engine, QVariantMap properties, Hooks hooks)
     : m_engine(engine)
+    , m_engineAlive(&engine)
     , m_properties(std::move(properties))
     , m_hooks(std::move(hooks))
     , m_controller(std::make_unique<Controller>())
@@ -73,10 +96,21 @@ MainIncubation::MainIncubation(QQmlEngine &engine, QVariantMap properties, Hooks
     m_properties.insert(QStringLiteral("building"), true);
 }
 
-MainIncubation::~MainIncubation() = default;
+MainIncubation::~MainIncubation()
+{
+    if (!m_engineAlive) {
+        // QQmlIncubator and QQmlComponent reach into their engine when destroyed.
+        static_cast<void>(m_incubator.release());
+        static_cast<void>(m_component.release());
+        return;
+    }
+    if (m_engine.incubationController() == m_controller.get())
+        m_engine.setIncubationController(m_previousController);
+}
 
 void MainIncubation::start()
 {
+    m_previousController = m_engine.incubationController();
     m_engine.setIncubationController(m_controller.get());
     m_component = std::make_unique<QQmlComponent>(&m_engine);
     connect(m_component.get(), &QQmlComponent::statusChanged, this, [this](QQmlComponent::Status status) {
@@ -112,15 +146,19 @@ void MainIncubation::finish()
         return;
     }
     m_window.reset(window);
-    m_engine.setIncubationController(window->incubationController());
+    m_engine.setIncubationController(m_previousController ? m_previousController : window->incubationController());
     if (m_hooks.complete)
         m_hooks.complete(*window);
     window->setProperty("building", false);
     window->setVisible(true);
+    if (m_hooks.shown)
+        m_hooks.shown(*window);
 }
 
 void MainIncubation::fail(const QList<QQmlError> &errors)
 {
+    if (m_engine.incubationController() == m_controller.get())
+        m_engine.setIncubationController(m_previousController);
     for (const QQmlError &error : errors)
         qWarning().noquote() << error.toString();
     if (m_hooks.failed)

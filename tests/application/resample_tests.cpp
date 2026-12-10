@@ -620,3 +620,42 @@ TEST(Resample, ThePreviewShowsWhatEachChoiceDoes)
 
     EXPECT_TRUE(resolutionPreviewScript({0, 360}, {1280, 720}, ResolutionChoice::Resample, u8"a", u8"b").empty());
 }
+
+TEST(Resample, EditLinesPreservesPlainLinesTransformsTrailingGarbageAndUnchangedVersions)
+{
+    constexpr std::string_view kEdge =
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,15,10,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Plain line without overrides\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,10,0,0,,Plain line with margin\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\t(0,500,\\fs20)\\fs15abc\\fscy100}hello\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\fscy100}unchanged tag\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(10,bad)}warn\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\p1}m 0 0 l 4 6c{\\p0}\n";
+    auto d = load(kEdge);
+    const auto v0Before = d.lines()[0]->changeVersion;
+    const auto v3Before = d.lines()[3]->changeVersion;
+    std::vector<std::tuple<int, std::u16string, std::u16string>> warnings;
+    resizeSubtitles(d, 2.f, 2.f, false,
+                    [&](int row, const std::u16string &val, const std::u16string &tag) {
+                        warnings.emplace_back(row, val, tag);
+                    });
+    EXPECT_EQ(d.lines()[0]->changeVersion, v0Before);
+    EXPECT_FALSE(d.lines()[0]->edited);
+    EXPECT_EQ(text(d, 0), "Plain line without overrides");
+    EXPECT_EQ(d.lines()[1]->marginLeft.value, 20);
+    EXPECT_TRUE(d.lines()[1]->edited);
+    EXPECT_EQ(text(d, 2), "{\\t(0,500,\\fs40)\\fs30abc\\fscy100}hello");
+    EXPECT_EQ(d.lines()[3]->changeVersion, v3Before);
+    EXPECT_FALSE(d.lines()[3]->edited);
+    EXPECT_EQ(text(d, 4), "{\\pos(20,bad)}warn");
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(std::get<0>(warnings[0]), 5);
+    EXPECT_EQ(std::get<1>(warnings[0]), u"bad");
+    EXPECT_EQ(std::get<2>(warnings[0]), u"pos");
+    EXPECT_EQ(text(d, 5), "{\\p1}m 0 0 l 8 12c{\\p0}");
+}

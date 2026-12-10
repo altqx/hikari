@@ -1,0 +1,276 @@
+# Recorded goldens for hikari-override-tags (53-tag table matching tag_cleanup.cpp / override_blocks.cpp).
+# Stanza format: "in: <line>" followed by indented tokens:
+#   O (BlockOpen), C (BlockClose), P:<plain>, R:<raw comment>, T:<TagName|?>:<name>=<value>
+
+in: 
+
+in: Hello world
+  P:Hello world
+
+in: Hello 世界 😀
+  P:Hello 世界 😀
+
+in: {}a
+  O
+  C
+  P:a
+
+in: {comment only}a
+  O
+  R:comment only
+  C
+  P:a
+
+in: {note\b1}a
+  O
+  R:note
+  T:b:b=1
+  C
+  P:a
+
+in: a{\b1
+  P:a{\b1
+
+in: a}b{\i1}c}d
+  P:a}b
+  O
+  T:i:i=1
+  C
+  P:c}d
+
+in: {a{b\c&H1&}c
+  O
+  R:a{b
+  T:c:c=&H1&
+  C
+  P:c
+
+in: {\c&HFF&\b1}a{\3c&H00FF00&}b{\1c&H0&}c
+  O
+  T:c:c=&HFF&
+  T:b:b=1
+  C
+  P:a
+  O
+  T:3c:3c=&H00FF00&
+  C
+  P:b
+  O
+  T:1c:1c=&H0&
+  C
+  P:c
+
+in: {\pos(100,50)\bord2\fs20\clip(m 0 0 l 10 0 10 10)}a{\p1}m 0 0 l 4 4{\p0}
+  O
+  T:pos:pos=(100,50)
+  T:bord:bord=2
+  T:fs:fs=20
+  T:clip:clip=(m 0 0 l 10 0 10 10)
+  C
+  P:a
+  O
+  T:p:p=1
+  C
+  P:m 0 0 l 4 4
+  O
+  T:p:p=0
+  C
+
+in: {\fscx120\fscy80\fs30\fsp2\frx10\fry20\frz30\fr40\fax0.5\fay-0.5\fade(0,255,0,0,100,200,300)\fad(100,200)}x
+  O
+  T:fscx:fscx=120
+  T:fscy:fscy=80
+  T:fs:fs=30
+  T:fsp:fsp=2
+  T:frx:frx=10
+  T:fry:fry=20
+  T:frz:frz=30
+  T:fr:fr=40
+  T:fax:fax=0.5
+  T:fay:fay=-0.5
+  T:fade:fade=(0,255,0,0,100,200,300)
+  T:fad:fad=(100,200)
+  C
+  P:x
+
+in: {\iclip(1,2,3,4)\i1\alpha&H80&\an8\a2\xbord1\ybord2\xshad3\yshad4\shad5\blur1.5\be2}x
+  O
+  T:iclip:iclip=(1,2,3,4)
+  T:i:i=1
+  T:alpha:alpha=&H80&
+  T:an:an=8
+  T:a:a=2
+  T:xbord:xbord=1
+  T:ybord:ybord=2
+  T:xshad:xshad=3
+  T:yshad:yshad=4
+  T:shad:shad=5
+  T:blur:blur=1.5
+  T:be:be=2
+  C
+  P:x
+
+in: {\1c&H1&\2c&H2&\3c&H3&\4c&H4&\1a&H10&\2a&H20&\3a&H30&\4a&H40&}x
+  O
+  T:1c:1c=&H1&
+  T:2c:2c=&H2&
+  T:3c:3c=&H3&
+  T:4c:4c=&H4&
+  T:1a:1a=&H10&
+  T:2a:2a=&H20&
+  T:3a:3a=&H30&
+  T:4a:4a=&H40&
+  C
+  P:x
+
+in: {\kf10\ko20\kt30\k40\K50}kara
+  O
+  T:kf:kf=10
+  T:ko:ko=20
+  T:kt:kt=30
+  T:k:k=40
+  T:K:K=50
+  C
+  P:kara
+
+in: {\fnArial Black\fe1\rDefault Style\u1\s1\q2\pbo-5\org(1,2)\move(1,2,3,4,0,500)}x
+  O
+  T:fn:fn=Arial Black
+  T:fe:fe=1
+  T:r:r=Default Style
+  T:u:u=1
+  T:s:s=1
+  T:q:q=2
+  T:pbo:pbo=-5
+  T:org:org=(1,2)
+  T:move:move=(1,2,3,4,0,500)
+  C
+  P:x
+
+in: {\t(0,100,\bord2\blur3)}a
+  O
+  T:t:t=(0,100,\bord2\blur3)
+  C
+  P:a
+
+in: {\b1\t(0,500,2,\clip(1,2,3,4)\blur3)\i1}a
+  O
+  T:b:b=1
+  T:t:t=(0,500,2,\clip(1,2,3,4)\blur3)
+  T:i:i=1
+  C
+  P:a
+
+in: {\t(\blur2}a
+  O
+  T:t:t=(\blur2
+  C
+  P:a
+
+in: {\t(0,100,\bord2)extra\i1}a
+  O
+  T:t:t=(0,100,\bord2)extra
+  T:i:i=1
+  C
+  P:a
+
+in: {\an8\pos(1,2)}Hello {\i1}world{\i0}{note}{\jitter(1,2,3,4)}
+  O
+  T:an:an=8
+  T:pos:pos=(1,2)
+  C
+  P:Hello 
+  O
+  T:i:i=1
+  C
+  P:world
+  O
+  T:i:i=0
+  C
+  O
+  R:note
+  C
+  O
+  T:?:jitter=(1,2,3,4)
+  C
+
+in: {TS 0:01}{\b1}a{note}b{}c{\N}d
+  O
+  R:TS 0:01
+  C
+  O
+  T:b:b=1
+  C
+  P:a
+  O
+  R:note
+  C
+  P:b
+  O
+  C
+  P:c
+  O
+  T:?:N=
+  C
+  P:d
+
+in: {\\}a
+  O
+  T:?:=
+  T:?:=
+  C
+  P:a
+
+in: {\5c&HFF&\foo123}a
+  O
+  T:?:=5c&HFF&
+  T:?:foo=123
+  C
+  P:a
+
+in: {\fs20\fs+5\fs-3}a
+  O
+  T:fs:fs=20
+  T:fs:fs=+5
+  T:fs:fs=-3
+  C
+  P:a
+
+in: {\b1}{\i1}{\k10}a{\u1}{note}{\s1}b
+  O
+  T:b:b=1
+  C
+  O
+  T:i:i=1
+  C
+  O
+  T:k:k=10
+  C
+  P:a
+  O
+  T:u:u=1
+  C
+  O
+  R:note
+  C
+  O
+  T:s:s=1
+  C
+  P:b
+
+in: {\fnNoto Sans JP\c&H001122&}日本語{\r}
+  O
+  T:fn:fn=Noto Sans JP
+  T:c:c=&H001122&
+  C
+  P:日本語
+  O
+  T:r:r=
+  C
+
+in: {\bord2)\i1}a
+  O
+  T:bord:bord=2)
+  T:i:i=1
+  C
+  P:a
