@@ -276,12 +276,14 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 name = "hikari-app-rs"
 version = "0.1.0"
 dependencies = [
+ "hikari-base64-bridge",
  "hikari-document-bridge",
  "hikari-ffms2-bridge",
  "hikari-foundation-bridge",
  "hikari-helper-framing-bridge",
  "hikari-helper-messages-bridge",
  "hikari-keyframes-bridge",
+ "hikari-video-panel-fit-bridge",
 ]
 
 [[package]]
@@ -289,6 +291,20 @@ name = "hikari-ass"
 version = "0.1.0"
 dependencies = [
  "hikari-subtitle",
+]
+
+[[package]]
+name = "hikari-base64"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-base64-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-base64",
+ "hikari-bridge-guard",
 ]
 
 [[package]]
@@ -402,6 +418,20 @@ version = "0.1.0"
 [[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-video-panel-fit"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-video-panel-fit-bridge"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "hikari-bridge-guard",
+ "hikari-video-panel-fit",
+]
 
 [[package]]
 name = "hikari_qt_qualification"

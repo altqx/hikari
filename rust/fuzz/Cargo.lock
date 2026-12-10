@@ -51,10 +51,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-base64"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-fuzz"
 version = "0.0.0"
 dependencies = [
  "hikari-ass",
+ "hikari-base64",
  "hikari-helper-framing",
  "hikari-helper-messages",
  "hikari-keyframes",

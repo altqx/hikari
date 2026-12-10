@@ -92,14 +92,10 @@ Path Path::fromDrawing(std::string_view drawing, double divisor)
     char command = 0;
     std::vector<Point> spline;
     const auto flushSpline = [&] {
-        if (spline.size() >= 4)
-            for (std::size_t s = 0; s + 3 < spline.size(); ++s) {
-                const Point p0 = spline[s], p1 = spline[s + 1], p2 = spline[s + 2], p3 = spline[s + 3];
-                if (s == 0)
-                    path.moveTo((p0 + p1 * 4 + p2) * (1.0 / 6));
-                path.cubicTo((p1 * 2 + p2) * (1.0 / 3), (p1 + p2 * 2) * (1.0 / 3), (p1 + p2 * 4 + p3) * (1.0 / 6));
-            }
-        spline.clear();
+        if (!spline.empty()) {
+            path.splineTo(spline);
+            spline.clear();
+        }
     };
     while (i < drawing.size()) {
         const char c = drawing[i];
@@ -130,8 +126,6 @@ Path Path::fromDrawing(std::string_view drawing, double divisor)
             for (std::size_t at = 0; at + 5 < v.size(); at += 6)
                 path.cubicTo(pt(at), pt(at + 2), pt(at + 4));
         } else if (command == 's' || command == 'p') {
-            if (spline.empty() && path.m_pen)
-                spline.push_back(*path.m_pen);
             for (std::size_t at = 0; at + 1 < v.size(); at += 2)
                 spline.push_back(pt(at));
         }
@@ -172,6 +166,23 @@ void Path::cubicTo(Point c1, Point c2, Point to)
     s.p[3] = to;
     s.cubic = true;
     push(std::move(s));
+}
+
+void Path::splineTo(std::span<const Point> points)
+{
+    std::vector<Point> control;
+    control.reserve(points.size() + (m_pen ? 1 : 0));
+    if (m_pen)
+        control.push_back(*m_pen);
+    control.insert(control.end(), points.begin(), points.end());
+    if (control.size() < 4)
+        return;
+    for (std::size_t s = 0; s + 3 < control.size(); ++s) {
+        const Point p0 = control[s], p1 = control[s + 1], p2 = control[s + 2], p3 = control[s + 3];
+        if (s == 0)
+            moveTo((p0 + p1 * 4 + p2) * (1.0 / 6));
+        cubicTo((p1 * 2 + p2) * (1.0 / 3), (p1 + p2 * 2) * (1.0 / 3), (p1 + p2 * 4 + p3) * (1.0 / 6));
+    }
 }
 
 void Path::push(Segment segment)
