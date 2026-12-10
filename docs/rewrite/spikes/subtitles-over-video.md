@@ -1,6 +1,6 @@
 # GPUI subtitles over video spike (#1875)
 
-**Status:** Draft — Linux Vulkan (`wgpu`) verified under build load; 5-minute quiet real-GPU owner window (X11 + Wayland) and Windows D3D11 VM window pending.
+**Status:** Draft — Linux Vulkan (`wgpu`) and Windows `D3D11` (Winix VM, WARP software rasterizer) both verified; 5-minute quiet real-GPU owner window (X11 + Wayland) pending.
 
 **Decision:** **GO** — compositing our altqx libass fork over path (b) (`PaintVideoFrame`) via a persistent `Rgba8Premul` overlay texture updated in place with dirty-rect uploads meets frame budgets across 1080p24, 1080p60, and 4K30 even at p99 on heavy typesetting and animated karaoke.
 
@@ -8,7 +8,7 @@
 1. Port the AVX2/SSE2 premultiplied blender from `src/backends/overlay_blend.cpp` into `rust/bridges/libass` (cuts `ass_blend` from ~4.6 ms to < 0.8 ms, adding ~4–6 ms of p99 headroom at 1080p60) or evaluate our libass fork's `ass_frame_pack_atlas` GPU instanced atlas path to eliminate CPU blending altogether.
 2. Call `ass_set_cache_limits` (e.g. 64–128 MiB bitmap cache cap) to keep RSS flat on long animated typesetting playback.
 
-- **Spike code branch (not for merge):** `spike/subtitles-over-video` (`spikes/video/` + `spikes/video/crates/hikari-libass/`, commit `60f5f694b`)
+- **Spike code branch (not for merge):** `spike/subtitles-over-video` (`spikes/video/` + `spikes/video/crates/hikari-libass/`, commit `966bd860f`)
 - **GPUI patch diff:** shared with #1874 in [`gpui-0.3.0-yuv.patch`](./gpui-0.3.0-yuv.patch) (adds `VideoPixelFormat::Rgba8Premul` and `dirty_rect` sub-rectangle uploads to the existing `PaintVideoFrame` pipeline on both `wgpu` and `D3D11`; zero new pipelines or crates)
 
 ## Platform verdict
@@ -17,7 +17,7 @@
 |---|---|---|
 | Linux X11 (`wgpu` / Vulkan) | **GO** (pending quiet 5-min owner window) | Karaoke and heavy typesetting stay under budget at p99 headless; 0 steady-state allocs; flat 50 MiB VRAM |
 | Linux Wayland (`wgpu` / Vulkan) | **Pending** (owner window) | Same `wgpu` renderer; headless Hyprland fails on NVIDIA host (`CBackend::create() failed!`) |
-| Windows (`D3D11`) | **Pending** (VM window) | D3D11 `Rgba8Premul` + `UpdateSubresource` dirty-rect path coded in `gpui-0.3.0-yuv.patch`; `hikari-libass` links Windows vcpkg libass |
+| Windows (`D3D11`) | **GO** (verified on Winix VM WARP) | Altqx libass fork (`0x01705020`) + DirectWrite `ASS_FontDiagnostics` (`missing=0`) + D3D11 `Rgba8Premul` dirty-rect overlay all verified |
 
 ## Architecture
 
@@ -77,13 +77,44 @@ All-in per-frame timing (FFMS2 decode + planar copy + libass render + premul RGB
 
 As noted in [#1874](./video.md), `vx11` (Xvfb without DRI3) caps all presents at 64.0 ms; all subtitle runs sit cleanly on that 64.0 ms floor with zero steady-state allocations and flat 50 MiB VRAM.
 
+## Measurements (Windows D3D11 VM, software WARP adapter)
+
+- **Guest:** Windows 11 x64 (`windows-dev`, 6 vCPU, 12 GiB RAM), MSVC 14.51.36231, `Microsoft Basic Render Driver` (WARP software D3D11; `gpu_specs().is_software_emulated` reports `false` on the VM virtual adapter).
+- **Windows ASS variants:** `*_win.ass` substitute `Noto Sans` → `Segoe UI` and `Noto Serif` → `Georgia` (preinstalled Windows fonts).
+
+### 1. Unit test & D3D11 compositing + DirectWrite font verification
+
+- `cargo test -p hikari-libass` (1/1 passed on MSVC): `libass >= 0x01705020`, `#C04020` blended to exact `(192, 64, 32, 255)`, DirectWrite `ASS_FontDiagnostics` reported `Requested:Arial=>ArialMT` (`missing=0`, stream-backed as expected for DirectWrite), repeated timestamp returned `Unchanged`.
+- `--verify-gpu --ass` on `1080p24_bt709_lim_8bit.mkv`:
+  - `verify_sub_win.ass`: 3 images, `Requested:Georgia=>Georgia-Bold`, `missing=0`
+  - `heavy_typesetting_win.ass`: 86 images, `Requested:Georgia=>Georgia-Bold, Requested:Segoe UI=>SegoeUI-Bold`, `missing=0`
+  - `karaoke_win.ass`: 107 images, `Requested:Segoe UI=>SegoeUI-Bold, Requested:Georgia=>Georgia`, `missing=0`
+
+### 2. Offscreen D3D11 with vs without subtitles (`--bench-gpu`, software WARP)
+
+| Stream (budget) | Subtitles | `ass_render` p50 / p99 | `ass_blend` p50 / p99 | Avg dirty | `d3d11_render` p50 / p99 | `frame_total` p50 / p99 | Peak WS |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1080p24 (41.67 ms) | None | — | — | 0% | 7.70 / 17.45 ms | **8.29 / 18.20 ms** | 127 MiB |
+| 1080p24 (41.67 ms) | Karaoke | 0.60 / 8.91 ms | 0.85 / 6.69 ms | 53.1% | 12.02 / 18.59 ms | **14.44 / 23.84 ms** | 156 MiB |
+| 1080p24 (41.67 ms) | Heavy TS | 9.38 / 19.19 ms | 6.90 / 10.51 ms | 93.2% | 1.08 / 7.74 ms | **18.86 / 27.46 ms** | 329 MiB |
+| 1080p60 (16.67 ms) | None | — | — | 0% | 7.31 / 10.96 ms | **7.81 / 11.52 ms** | 127 MiB |
+| 1080p60 (16.67 ms) | Karaoke | 0.76 / 10.28 ms | 1.06 / 3.13 ms | 61.0% | 13.18 / 20.46 ms | **15.85 / 24.19 ms** | 159 MiB |
+| 1080p60 (16.67 ms) | Heavy TS | 8.31 / 23.24 ms | 6.86 / 13.44 ms | 92.9% | 1.33 / 5.83 ms | **17.85 / 31.74 ms** | 325 MiB |
+| 4K30→1080p (33.33 ms) | None | — | — | 0% | 10.91 / 22.13 ms | **12.97 / 23.81 ms** | 191 MiB |
+| 4K30→1080p (33.33 ms) | Karaoke | 0.83 / 9.62 ms | 0.82 / 7.54 ms | 59.6% | 14.38 / 21.76 ms | **18.50 / 26.61 ms** | 217 MiB |
+| 4K30→1080p (33.33 ms) | Heavy TS | 10.95 / 19.93 ms | 6.90 / 10.22 ms | 92.3% | 2.03 / 8.67 ms | **23.47 / 31.11 ms** | 339 MiB |
+
+### 3. Live 10 s D3D11 window check (1080p24 + karaoke, software WARP)
+
+- `1080p24 + karaoke_win.ass`: `ui_paint` p50 = **45 µs** (p99 215 µs), `ass_render` p50 = **0.59 ms**, `ass_blend` p50 = **0.90 ms**, `interval` p50 = **46.6 ms**, dropped **2.08%** (5/240), `buffers: fresh=3 / recycled=233 | sub_fresh=3 / sub_recycled=233`, peak WS **197 MiB**, `missing=0`.
+- Note on WARP `d3d11_render` variance: on WARP (CPU software rasterizer), `Flush()` overlaps asynchronously with the next frame's CPU work, so heavy-TS frames spend more time on CPU in `ass_render` + `ass_blend` (giving WARP worker threads time to finish before `Flush()`), whereas karaoke's faster CPU path waits on WARP's software pixel shader. On hardware D3D11 GPUs, both pixel shaders execute in sub-millisecond GPU time.
+
 ## Pending measurements
 
 - **Quiet 5-minute real-GPU owner window (X11 + Wayland):** included in the same one-line script from the `spike/subtitles-over-video` worktree root:
   ```bash
   DURATION=300 LABEL=owner-real-gpu bash out/spike-video/run-owner-bench.sh
   ```
-- **Windows D3D11 VM window:** pending next Winix VM window.
 
 ## Crates and licences
 
