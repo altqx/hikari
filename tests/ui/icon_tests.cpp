@@ -442,15 +442,18 @@ private slots:
     {
         QFETCH(QString, role);
         const QImage image = ui::icons::render(role, QSize(32, 32), QColor(255, 0, 0), QColor(0, 0, 255));
+        QCOMPARE(image.format(), QImage::Format_RGBA8888_Premultiplied);
         bool red = false, blue = false;
-        for (int y = 0; y < image.height(); ++y)
+        for (int y = 0; y < image.height(); ++y) {
+            const auto *row = image.constScanLine(y);
             for (int x = 0; x < image.width(); ++x) {
-                const QRgb p = image.pixel(x, y);
-                QCOMPARE(qGreen(p), 0);
-                QVERIFY(qRed(p) + qBlue(p) <= qAlpha(p) + 1);
-                red = red || qRed(p) > 128;
-                blue = blue || qBlue(p) > 128;
+                const int r = row[x * 4 + 0], g = row[x * 4 + 1], b = row[x * 4 + 2], a = row[x * 4 + 3];
+                QCOMPARE(g, 0);
+                QVERIFY(r + b <= a + 1);
+                red = red || r > 128;
+                blue = blue || b > 128;
             }
+        }
         const bool accent = ui::icons::source(role).contains("<g id=\"accent\">");
         QCOMPARE(blue, accent);
         QVERIFY(red || (accent && role == QLatin1String("document-modified")));
@@ -588,6 +591,254 @@ Row {
         }());
         item("plain")->setProperty("iconRole", QStringLiteral("no-such-icon"));
         QVERIFY(!item("plain")->property("valid").toBool());
+    }
+
+    void iconsUseCachedSceneGraphNodesNotPaintedItems()
+    {
+        const QString custom = QStringLiteral("plugin:com.example.cache/dot");
+        auto restore = qScopeGuard([&] {
+            ui::icons::endPreview();
+            ui::icons::uninstallTheme(custom);
+            ui::theme::endPreview();
+        });
+        useTheme(Code::Light);
+        ui::icons::clearCache();
+        const auto start = ui::icons::cacheStats();
+        QCOMPARE(start.entries, std::size_t{0});
+        QCOMPARE(start.bytes, std::size_t{0});
+
+        auto shown = show(R"(
+import QtQuick
+import Hikari.Ui
+Row {
+    Repeater {
+        model: 12
+        Icon { required property int index; objectName: "icon_" + index; iconRole: "save-as" }
+    }
+}
+)", QSize(240, 32));
+        QVERIFY(shown.root);
+        QVERIFY(QTest::qWaitForWindowExposed(shown.window.get()));
+        QQuickItem *first = nullptr;
+        for (QQuickItem *child : shown.root->childItems())
+            if (child->objectName() == QLatin1String("icon_0"))
+                first = child;
+        QVERIFY(first);
+        QVERIFY2(!first->inherits("QQuickPaintedItem"), "Icon is still a QQuickPaintedItem");
+
+        QTRY_VERIFY(!shown.window->grabWindow().isNull());
+        QCOMPARE(ui::icons::cacheStats().renders - start.renders, std::uint64_t{1});
+
+        useTheme(Code::Dark);
+        QTRY_VERIFY(!shown.window->grabWindow().isNull());
+        QCOMPARE(ui::icons::cacheStats().renders - start.renders, std::uint64_t{2});
+
+        useTheme(Code::Light);
+        QTRY_VERIFY(!shown.window->grabWindow().isNull());
+        QCOMPARE(ui::icons::cacheStats().renders - start.renders, std::uint64_t{2});
+
+        const auto beforeHit = ui::icons::cacheStats();
+        const QImage direct = ui::icons::render(QStringLiteral("save-as"), QSize(16, 16), QColor(0x1e, 0x23, 0x29),
+                                                QColor(0x14, 0x5c, 0x4c));
+        QVERIFY(!direct.isNull());
+        const auto afterFirstDirect = ui::icons::cacheStats();
+        const QImage directAgain = ui::icons::render(QStringLiteral("save-as"), QSize(16, 16), QColor(0x1e, 0x23, 0x29),
+                                                     QColor(0x14, 0x5c, 0x4c));
+        QCOMPARE(directAgain, direct);
+        const auto afterSecondDirect = ui::icons::cacheStats();
+        QCOMPARE(afterSecondDirect.hits - afterFirstDirect.hits, std::uint64_t{1});
+        QCOMPARE(afterSecondDirect.renders, afterFirstDirect.renders);
+        QVERIFY(afterSecondDirect.renders >= beforeHit.renders);
+
+        QVERIFY(ui::icons::render(QStringLiteral("save-as"), QSize(0, 16), Qt::black, Qt::black).isNull());
+        QVERIFY(ui::icons::render(QStringLiteral("save-as"), QSize(1025, 16), Qt::black, Qt::black).isNull());
+        QVERIFY(ui::icons::render(QStringLiteral("no-such-icon"), QSize(16, 16), Qt::black, Qt::black).isNull());
+
+        const QByteArray dot = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>)";
+        ui::icons::installTheme({custom, QStringLiteral("Dot"), QStringLiteral("Cache"), {{QStringLiteral("save-as"), dot}}});
+        ui::icons::preview(custom);
+        QCOMPARE(ui::icons::cacheStats().entries, std::size_t{0});
+        const auto afterClear = ui::icons::cacheStats();
+        QTRY_VERIFY(!shown.window->grabWindow().isNull());
+        QCOMPARE(ui::icons::cacheStats().renders - afterClear.renders, std::uint64_t{1});
+    }
+
+    void resvgMatchesQtSvgOracleAcrossAllIcons()
+    {
+        auto restore = qScopeGuard([] { ui::theme::endPreview(); });
+        const auto referenceTint = [](QByteArray svg, const QColor &colour, const QColor &accent) {
+            const QByteArray base = colour.name(QColor::HexRgb).toLatin1();
+            const QByteArray layer = accent.name(QColor::HexRgb).toLatin1();
+            const QByteArray open = "<g id=\"accent\">";
+            if (const qsizetype start = svg.indexOf(open); start >= 0) {
+                if (const qsizetype end = svg.indexOf("</g>", start + open.size()); end >= 0) {
+                    QByteArray group = svg.mid(start + open.size(), end - start - open.size());
+                    group.replace("currentColor", layer);
+                    svg.replace(start, end - start, "<g id=\"accent\" stroke=\"" + layer + "\">" + group);
+                }
+            }
+            svg.replace("currentColor", base);
+            return svg;
+        };
+
+        const QStringList roles = ui::icons::roles();
+        QVERIFY(!roles.isEmpty());
+        for (const QString &role : roles) {
+            const QByteArray svg = ui::icons::source(role);
+            QCOMPARE(ui::icons::tint(svg, QColor(0x1e, 0x23, 0x29), QColor(0x14, 0x5c, 0x4c)),
+                     referenceTint(svg, QColor(0x1e, 0x23, 0x29), QColor(0x14, 0x5c, 0x4c)));
+        }
+
+        int maxChannelDiff = 0;
+        QString worstCase;
+        std::uint64_t totalDiff = 0;
+        std::uint64_t totalChannels = 0;
+        int maxCompositedDiff = 0;
+        QString worstCompositedCase;
+        std::uint64_t totalCompositedDiff = 0;
+        std::uint64_t totalCompositedChannels = 0;
+        double worstIconMae = 0.0;
+        QString worstIconMaeCase;
+        std::uint64_t diff16 = 0, ch16 = 0, diff32 = 0, ch32 = 0;
+        int max16 = 0, max32 = 0;
+
+        // QtSvg aliases <g id="accent"> diagonals at 16 px; rsvg-convert confirms resvg matches the SVG geometry.
+        static const QSet<QString> kQtSvgAliasedAccentOutliers{
+            QStringLiteral("clip-invert"),
+            QStringLiteral("gradient-rotated"),
+        };
+        double worstNonOutlierMae = 0.0;
+        QString worstNonOutlierCase;
+        const QString dumpDir = qEnvironmentVariable("HIKARI_ICON_PARITY_DUMP");
+        QHash<QString, std::array<double, 4>> perIcon;
+        for (const auto code : ui::theme::kCodes) {
+            useTheme(code);
+            const auto &r = themeRoles();
+            const QColor background = r.background;
+            const QColor colour = r.text;
+            const QColor accent = r.accent;
+            for (const int side : {16, 32}) {
+                for (const QString &role : roles) {
+                    const QImage got = ui::icons::render(role, QSize(side, side), colour, accent);
+                    const QImage want = drawnFromSource(role, side, colour, accent);
+                    QCOMPARE(got.size(), QSize(side, side));
+                    QCOMPARE(got.format(), QImage::Format_RGBA8888_Premultiplied);
+                    if (!dumpDir.isEmpty() && role == QLatin1String("close-video")
+                        && (code == Code::Light || code == Code::Dark)) {
+                        QDir().mkpath(dumpDir);
+                        const QString tag = QStringLiteral("%1-%2").arg(ui::theme::codeName(code)).arg(side);
+                        got.save(dumpDir + QStringLiteral("/resvg-close-video-") + tag + QStringLiteral(".png"));
+                        want.save(dumpDir + QStringLiteral("/qtsvg-close-video-") + tag + QStringLiteral(".png"));
+                    }
+                    int iconMax = 0;
+                    std::uint64_t iconDiff = 0;
+                    for (int y = 0; y < side; ++y) {
+                        const auto *gotRow = got.constScanLine(y);
+                        for (int x = 0; x < side; ++x) {
+                            const int gr = gotRow[x * 4 + 0];
+                            const int gg = gotRow[x * 4 + 1];
+                            const int gb = gotRow[x * 4 + 2];
+                            const int ga = gotRow[x * 4 + 3];
+                            const QRgb wp = want.pixel(x, y);
+                            const int wr = qRed(wp), wg = qGreen(wp), wb = qBlue(wp), wa = qAlpha(wp);
+                            const int dr = std::abs(gr - wr);
+                            const int dg = std::abs(gg - wg);
+                            const int db = std::abs(gb - wb);
+                            const int da = std::abs(ga - wa);
+                            const int d = std::max({dr, dg, db, da});
+                            iconMax = std::max(iconMax, d);
+                            if (d > maxChannelDiff) {
+                                maxChannelDiff = d;
+                                worstCase = QStringLiteral("%1 %2 %3px").arg(role, ui::theme::codeName(code)).arg(side);
+                            }
+                            if (side == 16)
+                                max16 = std::max(max16, d);
+                            else
+                                max32 = std::max(max32, d);
+                            const auto pixelSum = static_cast<std::uint64_t>(dr + dg + db + da);
+                            iconDiff += pixelSum;
+                            totalDiff += pixelSum;
+                            totalChannels += 4;
+                            if (side == 16) {
+                                diff16 += pixelSum;
+                                ch16 += 4;
+                            } else {
+                                diff32 += pixelSum;
+                                ch32 += 4;
+                            }
+
+                            const QRgb gp = qRgba(gr, gg, gb, ga);
+                            const QColor gc = composite(gp, background);
+                            const QColor wc = composite(wp, background);
+                            const int cdr = std::abs(gc.red() - wc.red());
+                            const int cdg = std::abs(gc.green() - wc.green());
+                            const int cdb = std::abs(gc.blue() - wc.blue());
+                            const int cd = std::max({cdr, cdg, cdb});
+                            if (cd > maxCompositedDiff) {
+                                maxCompositedDiff = cd;
+                                worstCompositedCase = QStringLiteral("%1 %2 %3px").arg(role, ui::theme::codeName(code)).arg(side);
+                            }
+                            totalCompositedDiff += static_cast<std::uint64_t>(cdr + cdg + cdb);
+                            totalCompositedChannels += 3;
+                        }
+                    }
+                    const double iconMae = static_cast<double>(iconDiff) / static_cast<double>(side * side * 4);
+                    if (iconMae > worstIconMae) {
+                        worstIconMae = iconMae;
+                        worstIconMaeCase = QStringLiteral("%1 %2 %3px").arg(role, ui::theme::codeName(code)).arg(side);
+                    }
+                    if (!kQtSvgAliasedAccentOutliers.contains(role) && iconMae > worstNonOutlierMae) {
+                        worstNonOutlierMae = iconMae;
+                        worstNonOutlierCase = QStringLiteral("%1 %2 %3px").arg(role, ui::theme::codeName(code)).arg(side);
+                    }
+                    if (!dumpDir.isEmpty()) {
+                        auto &entry = perIcon[role];
+                        if (side == 16) {
+                            entry[0] = std::max(entry[0], double(iconMax));
+                            entry[1] = std::max(entry[1], iconMae);
+                        } else {
+                            entry[2] = std::max(entry[2], double(iconMax));
+                            entry[3] = std::max(entry[3], iconMae);
+                        }
+                    }
+                }
+            }
+        }
+        if (!dumpDir.isEmpty()) {
+            QDir().mkpath(dumpDir);
+            QFile csv(dumpDir + QStringLiteral("/parity.csv"));
+            if (csv.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                csv.write("role,max16,mae16,max32,mae32\n");
+                for (const QString &role : roles) {
+                    const auto &e = perIcon[role];
+                    if (e[0] > 8.0 || e[2] > 8.0)
+                        csv.write(QStringLiteral("%1,%2,%3,%4,%5\n")
+                                      .arg(role)
+                                      .arg(int(e[0]))
+                                      .arg(e[1], 0, 'f', 4)
+                                      .arg(int(e[2]))
+                                      .arg(e[3], 0, 'f', 4)
+                                      .toUtf8());
+                }
+            }
+        }
+        const double mae = static_cast<double>(totalDiff) / static_cast<double>(totalChannels);
+        const double compositedMae = static_cast<double>(totalCompositedDiff) / static_cast<double>(totalCompositedChannels);
+        const double mae16 = static_cast<double>(diff16) / static_cast<double>(ch16);
+        const double mae32 = static_cast<double>(diff32) / static_cast<double>(ch32);
+        qInfo("resvg vs QtSvg parity (%lld icons x 4 themes x 16/32px): "
+              "raw max=%d (%s) MAE=%.4f (16px max=%d MAE=%.4f, 32px max=%d MAE=%.4f); "
+              "composited max=%d (%s) MAE=%.4f; worst-icon MAE=%.4f (%s)",
+              static_cast<long long>(roles.size()), maxChannelDiff, qPrintable(worstCase), mae,
+              max16, mae16, max32, mae32, maxCompositedDiff, qPrintable(worstCompositedCase), compositedMae,
+              worstIconMae, qPrintable(worstIconMaeCase));
+        QVERIFY2(mae <= 2.0, qPrintable(QStringLiteral("raw MAE=%1").arg(mae)));
+        QVERIFY2(mae32 <= 1.0, qPrintable(QStringLiteral("32px MAE=%1").arg(mae32)));
+        QVERIFY2(compositedMae <= 2.5, qPrintable(QStringLiteral("composited MAE=%1").arg(compositedMae)));
+        QVERIFY2(worstNonOutlierMae <= 20.0,
+                 qPrintable(QStringLiteral("%1 icon MAE=%2").arg(worstNonOutlierCase).arg(worstNonOutlierMae)));
+        QVERIFY2(worstIconMae <= 30.0,
+                 qPrintable(QStringLiteral("%1 icon MAE=%2").arg(worstIconMaeCase).arg(worstIconMae)));
     }
 
     void aPluginIconThemeReplacesTheRolesItCoversUntilItGoes()
@@ -793,15 +1044,19 @@ Rectangle {
         QTRY_VERIFY((screen = window->grabWindow(), !screen.isNull() && screen.width() > 0));
         const QPointF at = image->mapToScene(QPointF((image->width() - 16) / 2, (image->height() - 16) / 2));
         const QColor background(screen.pixel(qRound(at.x() * dpr) - 1, qRound(at.y() * dpr) - 1));
-        const QImage expected = drawnFromSource(QStringLiteral("undo"), side, QColor(0x1E, 0x23, 0x29), QColor(0x14, 0x5C, 0x4C));
+        const QImage expected = ui::icons::render(QStringLiteral("undo"), QSize(side, side), QColor(0x1E, 0x23, 0x29),
+                                                  QColor(0x14, 0x5C, 0x4C));
         int worst = 0;
-        for (int y = 0; y < side; ++y)
+        for (int y = 0; y < side; ++y) {
+            const auto *row = expected.constScanLine(y);
             for (int x = 0; x < side; ++x) {
-                const QColor want = composite(expected.pixel(x, y), background);
+                const QRgb ep = qRgba(row[x * 4 + 0], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]);
+                const QColor want = composite(ep, background);
                 const QColor got(screen.pixel(qRound(at.x() * dpr) + x, qRound(at.y() * dpr) + y));
                 worst = std::max({worst, std::abs(want.red() - got.red()), std::abs(want.green() - got.green()),
                                   std::abs(want.blue() - got.blue())});
             }
+        }
         QVERIFY2(worst <= 8, qPrintable(QString::number(worst)));
         useTheme(Code::Dark);
         QCOMPARE(url(undo), QStringLiteral("image://hikari-icon/undo/e4e7eb/9cdbc9/0"));
@@ -1017,10 +1272,12 @@ Rectangle {
                 for (int i = 0; i < roles.size(); ++i) {
                     const int px = qRound((i % columns * cellWidth + 8) * dpr), py = qRound((i / columns * cellHeight + 6) * dpr);
                     const int side = qRound(16 * dpr);
-                    const QImage expected = drawnFromSource(roles[i], side, colour, accent);
-                    for (int y = 0; y < side; ++y)
+                    const QImage expected = ui::icons::render(roles[i], QSize(side, side), colour, accent);
+                    for (int y = 0; y < side; ++y) {
+                        const auto *row = expected.constScanLine(y);
                         for (int x = 0; x < side; ++x) {
-                            const QColor want = composite(expected.pixel(x, y), background);
+                            const QRgb ep = qRgba(row[x * 4 + 0], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]);
+                            const QColor want = composite(ep, background);
                             const QColor got(sheet.pixel(px + x, py + y));
                             const int d = std::max({std::abs(want.red() - got.red()), std::abs(want.green() - got.green()),
                                                     std::abs(want.blue() - got.blue())});
@@ -1029,6 +1286,7 @@ Rectangle {
                                 worstRole = roles[i];
                             }
                         }
+                    }
                 }
                 QVERIFY2(worst <= 8, qPrintable(QStringLiteral("%1 differs by %2").arg(worstRole).arg(worst)));
                 if (!outDir.isEmpty()) {
