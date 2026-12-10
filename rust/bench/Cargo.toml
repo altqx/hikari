@@ -6,11 +6,12 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
-# Normal dependencies, not dev-dependencies: cargo-deny leaves dev-dependencies out of its graph.
 [dependencies]
+hikari-helper-framing = { path = "../crates/helper-framing" }
+
+[dev-dependencies]
 gungraun = "=0.20.1"
 hikari-ass = { path = "../crates/ass" }
-hikari-helper-framing = { path = "../crates/helper-framing" }
 hikari-keyframes = { path = "../crates/keyframes" }
 hikari-subtitle = { path = "../crates/subtitle" }
 

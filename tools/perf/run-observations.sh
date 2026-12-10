@@ -4,7 +4,7 @@
 #
 #   tools/perf/run-observations.sh [--build-dir DIR] [--out DIR] [--label NAME]
 #                                  [--only NAMES] [--diagnostics] [--drop-caches]
-#                                  [--wait-idle SECONDS] [--shell-only GROUPS]
+#                                  [--wait-idle SECONDS [--run-if-busy]] [--shell-only GROUPS]
 #
 # Workloads: perf.core, perf.ui, perf.subtitles, perf.spelling, perf.app, perf.app.rs (the Rust runner's
 # startups, while both runners exist) and perf.shell (--only perf.core,perf.app picks some). The in-process ones run five
@@ -15,16 +15,17 @@
 # workload cold (needs sudo -n).
 # --wait-idle waits up to SECONDS for load1 < 1.5 and no fossilize_replay
 # before starting, records the wait in environment.txt, and exits 3 if the
-# host stays busy.
+# host stays busy; with --run-if-busy it runs anyway and records that.
 # --shell-only passes --only GROUPS to perf.shell (tabs,overlay runs two).
 # --diagnostics adds the single-shot timing observations printed by backend
 # tests (helper startup, frame transfer, simulated-device audition tail);
 # they are not harness workloads.
 #
-# A sampler records the load average, CPU pressure and the busiest other
-# processes every two seconds. tools/perf/summarize-observations.py marks a
-# run contaminated when other work competed for the CPU, and compares each
-# workload with docs/performance.md. Every result is an uncalibrated
+# A sampler (tools/perf/sampler.sh) records the load average, CPU pressure and
+# the busiest processes every two seconds, marking the workload's own process
+# tree. tools/perf/summarize-observations.py marks a run contaminated when work
+# outside that tree competed for the CPU, and compares each workload with
+# docs/performance.md. Every result is an uncalibrated
 # observation unless the host is calibrated (tests/perf/reference-hosts.json).
 set -uo pipefail
 
@@ -36,6 +37,7 @@ ONLY=""
 DIAGNOSTICS=0
 DROP_CACHES=0
 WAIT_IDLE=""
+RUN_IF_BUSY=0
 SHELL_ONLY=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -46,9 +48,9 @@ while [[ $# -gt 0 ]]; do
     --diagnostics) DIAGNOSTICS=1 ;;
     --drop-caches) DROP_CACHES=1 ;;
     --wait-idle) WAIT_IDLE="$2"; shift ;;
+    --run-if-busy) RUN_IF_BUSY=1 ;;
     --shell-only) SHELL_ONLY=(--only "$2"); shift ;;
-    # MUST KILL: --help prints this file's header lines 2-28
-    -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) awk 'NR > 1 && !/^#/ {exit} NR > 1' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -76,35 +78,22 @@ busy_reasons() {
 IDLE_WAIT="not requested"
 if [[ -n "$WAIT_IDLE" ]]; then
     wait_start=$SECONDS
+    still_busy=""
     while busy="$(busy_reasons)"; [[ -n "$busy" ]]; do
         if ((SECONDS - wait_start >= WAIT_IDLE)); then
             echo "host still busy after ${WAIT_IDLE}s: ${busy//$'\n'/, }" >&2
-            exit 3
+            ((RUN_IF_BUSY)) || exit 3
+            still_busy=", still busy (${busy//$'\n'/, }), ran anyway"
+            break
         fi
         echo "waiting for an idle host: ${busy//$'\n'/, }"
         sleep 10
     done
-    IDLE_WAIT="$((SECONDS - wait_start))s (limit ${WAIT_IDLE}s), load $(cut -d' ' -f1-3 /proc/loadavg) at the start"
+    IDLE_WAIT="$((SECONDS - wait_start))s (limit ${WAIT_IDLE}s), load $(cut -d' ' -f1-3 /proc/loadavg) at the start$still_busy"
 fi
 mkdir -p "$OUT/raw"
 
-snapshot() {
-    local la psi temp top
-    read -r la < /proc/loadavg
-    psi="$(sed -n 's/^some avg10=\([0-9.]*\).*/\1/p' /proc/pressure/cpu 2>/dev/null)"
-    temp="$(sensors 2>/dev/null | grep -E '^(Tctl|Package id 0):' | head -n 1 | awk '{print $2}' | tr -d '+°C')"
-    # top's second iteration measures the last second, not the process lifetime.
-    top="$(top -b -n 2 -d 1 -w 512 -o %CPU 2>/dev/null | awk '/^top -/{n++} n == 2 && $1 ~ /^[0-9]+$/ && $9+0 >= 5 {print $1 "\t" $9 "\t" $12}' | head -n 8 |
-        jq -R -s '[split("\n")[] | select(length > 0) | split("\t") | {pid: (.[0] | tonumber), cpu: (.[1] | tonumber), command: .[2]}]')"
-    jq -n -c --arg at "$(date --iso-8601=ns)" --arg la "$la" --arg psi "${psi:-}" --arg temp "${temp:-}" --argjson top "${top:-[]}" \
-        '{at: $at, load1: ($la | split(" ")[0] | tonumber), load5: ($la | split(" ")[1] | tonumber), load15: ($la | split(" ")[2] | tonumber),
-          cpuPressureSome10: (if $psi == "" then null else ($psi | tonumber) end), cpuTempC: (if $temp == "" then null else ($temp | tonumber) end),
-          busiest: $top}'
-}
-
-sampler() { # <file> <stop file>
-    until [[ -e "$2" ]]; do snapshot >>"$1"; sleep 1; done
-}
+source "$ROOT/tools/perf/sampler.sh"
 
 run_workload() { # <name> <binary> [env... --] [arguments...]
     local name="$1" bin="$2" env=() args=()
@@ -118,12 +107,12 @@ run_workload() { # <name> <binary> [env... --] [arguments...]
     echo "== $name ($(date +%T)), load $(cut -d' ' -f1-3 /proc/loadavg)"
     snapshot >"$OUT/raw/$name-before.json"
     rm -f "$stop"
-    sampler "$samples" "$stop" &
-    spid=$!
     started="$(date --iso-8601=ns)"
     env "${env[@]}" "$bin" "$OUT/raw/$name-report.json" "$REFERENCE_HOSTS" "${args[@]}" >"$OUT/raw/$name.stdout" 2>"$OUT/raw/$name.stderr" &
     pid=$!
     echo "$pid" >"$OUT/raw/$name.pid"
+    sampler "$samples" "$stop" "$pid" &
+    spid=$!
     wait "$pid"
     code=$?
     ended="$(date --iso-8601=ns)"

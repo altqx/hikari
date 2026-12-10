@@ -6,7 +6,7 @@ interface Script {
     reply?: string;
     /** The reply's line reaches stdout in two writes, cut inside its first multibyte character. */
     splitReply?: boolean;
-    calls?: { tool: string; arguments: unknown }[];
+    calls?: { tool: string; arguments: unknown; waitForInterrupt?: boolean }[];
     /** A built-in file change, which Codex asks the client to approve first. */
     fileChange?: string;
     /** The turn fails with this error after printing `stderr`. */
@@ -29,6 +29,10 @@ const token = process.env[setting("mcp_servers.hikari.bearer_token_env_var") ?? 
 let mcpId = 0;
 let turns = 0;
 let interrupted = false;
+let onInterrupt: (() => void) | undefined;
+const waitInterrupted = () => interrupted ? Promise.resolve() : new Promise<void>((resolve) => {
+    onInterrupt = resolve;
+});
 let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0,
     reasoningOutputTokens: 0 };
 
@@ -76,6 +80,8 @@ async function run(threadId: string, turnId: string, script: Script): Promise<vo
         const failed = answer.error !== undefined || (answer.result as { isError?: boolean }).isError === true;
         notify("item/completed", { threadId, turnId, item: { ...item, status: failed ? "failed" : "completed",
             result: answer.error ? null : answer.result, error: answer.error ? { message: answer.error.message } : null } });
+        if (call.waitForInterrupt)
+            await waitInterrupted();
     }
     if (!interrupted && script.reply) {
         const id = `msg-${turnId}`;
@@ -127,6 +133,7 @@ process.stdin.on("data", (chunk: Buffer) => {
         case "turn/start": {
             const turnId = `turn-${++turns}`;
             interrupted = false;
+            onInterrupt = undefined;
             answer({ turn: { id: turnId, status: "inProgress", items: [], error: null } });
             const text = (message.params!.input as { text: string }[])[0]!.text;
             if (text === "exit")
@@ -147,6 +154,8 @@ process.stdin.on("data", (chunk: Buffer) => {
             break;
         case "turn/interrupt":
             interrupted = true;
+            onInterrupt?.();
+            onInterrupt = undefined;
             answer({});
             break;
         default:

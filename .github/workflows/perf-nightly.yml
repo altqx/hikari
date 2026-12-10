@@ -82,7 +82,7 @@ jobs:
           # The runner has no sound card: a null ALSA PCM gives the app an audio device.
           printf 'pcm.hikari_null {\n    type null\n}\n' >> "$HOME/.asoundrc"
           tools/perf/run-observations.sh --build-dir "$PWD/out/build/ubuntu-x64-release" \
-            --out "$PWD/out/perf-nightly/runs/nightly" --label nightly
+            --out "$PWD/out/perf-nightly/runs/nightly" --label nightly --wait-idle 300 --run-if-busy
           python3 -I tools/perf/summarize-observations.py out/perf-nightly/runs
 
       - name: p95 over 1.25× baseline

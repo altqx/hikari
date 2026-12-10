@@ -62,6 +62,9 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   `\org` and clip are worked out for each Line from its own alignment,
   margins and the Document's PlayRes; upstream hands the first Line's to
   every later Line with the same style, across runs and Documents.
+- `automation/Autoload/skew gradient.lua` (marked `HikariSub (#1706)`) reports
+  `aegisub.progress.task` only for lines matching the selected/style/all
+  filter instead of every line in the file.
 - `automation/include/moonscript.lua` is MoonScript 0.7.0, from
   `TypesettingTools/Aegisub` `43af875ea01e` (what Aegisub 3.5 ships). The
   released package's 0.3.0 cannot compile DependencyControl 0.9's Toolbox.
