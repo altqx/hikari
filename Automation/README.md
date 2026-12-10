@@ -73,6 +73,9 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
 - `automation/Autoload/skew gradient.lua` (marked `HikariSub (#1706)`) reports
   `aegisub.progress.task` only for lines matching the selected/style/all
   filter instead of every line in the file.
+- `automation/Autoload/BezierToText.lua` (marked `HikariSub (#1706)`) samples
+  the 10,000-point Bezier curve once per clip and buffers override tag chunks
+  instead of rebuilding the curve arrays on every character.
 - `automation/include/moonscript.lua` is MoonScript 0.7.0, from
   `TypesettingTools/Aegisub` `43af875ea01e` (what Aegisub 3.5 ships). The
   released package's 0.3.0 cannot compile DependencyControl 0.9's Toolbox.
