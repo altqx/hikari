@@ -1,9 +1,11 @@
 #include "hikari/application/visual_text_on_path.h"
 
 #include "hikari/application/grid_split.h"
+#include "hikari/application/subtitle_render.h"
 #include "hikari/application/visual_clip.h"
 #include "hikari/application/visual_transform.h"
 
+#include "hikari/core/style.h"
 #include "hikari/core/text_projection.h"
 
 #include <algorithm>
@@ -23,12 +25,6 @@ constexpr std::uint32_t kNoticeText = 0xFFFFD54F;
 constexpr int kEditorModes = 4;
 constexpr int kEditorModeOf[kEditorModes] = {VectorEditor::Drag, VectorEditor::Line, VectorEditor::Bezier,
                                              VectorEditor::Delete};
-
-std::string utf8(std::u16string_view text)
-{
-    const std::u8string out = core::toUtf8(text);
-    return {out.begin(), out.end()};
-}
 
 std::u8string u8(const std::string &text)
 {
@@ -56,6 +52,60 @@ std::optional<core::LineRecord> targetLine(const VisualHost &host)
     if (const core::LineRecord *line = transform::findLine(session->document(), *active))
         return *line;
     return std::nullopt;
+}
+
+bool samePathGeometry(const std::vector<VectorPoint> &a, const std::vector<VectorPoint> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].type != b[i].type || a[i].start != b[i].start)
+            return false;
+    return true;
+}
+
+text_on_path::Path pathFromVectorPoints(const std::vector<VectorPoint> &points, double divisor)
+{
+    text_on_path::Path path;
+    const double k = divisor > 0 ? 1.0 / divisor : 1.0;
+    std::vector<text_on_path::Point> bezier;
+    std::vector<text_on_path::Point> spline;
+    const auto flushBezier = [&] {
+        for (std::size_t at = 0; at + 2 < bezier.size(); at += 3)
+            path.cubicTo(bezier[at], bezier[at + 1], bezier[at + 2]);
+        bezier.clear();
+    };
+    const auto flushSpline = [&] {
+        if (!spline.empty()) {
+            path.splineTo(spline);
+            spline.clear();
+        }
+    };
+    for (const VectorPoint &pos : points) {
+        const text_on_path::Point pt{static_cast<double>(pos.x) * k, static_cast<double>(pos.y) * k};
+        if (!bezier.empty() && !pos.start) {
+            bezier.push_back(pt);
+            continue;
+        }
+        if (!spline.empty() && !pos.start) {
+            spline.push_back(pt);
+            continue;
+        }
+        flushSpline();
+        if (pos.type != u'b')
+            flushBezier();
+        if (pos.type == u'm')
+            path.moveTo(pt);
+        else if (pos.type == u'l')
+            path.lineTo(pt);
+        else if (pos.type == u'b')
+            bezier.push_back(pt);
+        else if (pos.type == u's')
+            spline.push_back(pt);
+    }
+    flushBezier();
+    flushSpline();
+    return path;
 }
 
 }
@@ -134,8 +184,7 @@ void TextOnPathTool::refresh(VisualHost &host)
     m_target = line ? std::optional(line->id) : std::nullopt;
     if (!line)
         return;
-    const auto path = text_on_path::Path::fromDrawing(utf8(serializeVectorPoints(m_editor.points, kClipPointFormat)),
-                                                      m_divisor);
+    const auto path = pathFromVectorPoints(m_editor.points, m_divisor);
     if (path.empty()) {
         m_problem = Problem::NoPath;
         return;
@@ -147,10 +196,23 @@ void TextOnPathTool::refresh(VisualHost &host)
     }
     const transform::Context ctx = transform::context(host);
     const core::StyleValues style = transform::lineStyle(ctx, line->style);
-    const auto units = text_on_path::units(
-        std::string(line->text.begin(), line->text.end()),
-        [&](std::string_view raw) { return taggedTextWidth(*measure, style, core::toUtf16(u8(std::string(raw)))); },
-        m_options.rotate);
+    const std::vector<std::u8string> styleFields = core::legacy::styleRawFields(style);
+    const std::uint64_t fontReloads = subtitleFontsReloads();
+    if (!m_unitsCache.valid || m_unitsCache.text != line->text || m_unitsCache.styleFields != styleFields ||
+        m_unitsCache.rotate != m_options.rotate || m_unitsCache.measure != measure ||
+        m_unitsCache.fontReloads != fontReloads) {
+        m_unitsCache.units = text_on_path::units(
+            std::string(line->text.begin(), line->text.end()),
+            [&](std::string_view raw) { return taggedTextWidth(*measure, style, core::toUtf16(u8(std::string(raw)))); },
+            m_options.rotate);
+        m_unitsCache.text = line->text;
+        m_unitsCache.styleFields = styleFields;
+        m_unitsCache.rotate = m_options.rotate;
+        m_unitsCache.measure = measure;
+        m_unitsCache.fontReloads = fontReloads;
+        m_unitsCache.valid = true;
+    }
+    const auto &units = m_unitsCache.units;
     if (std::ranges::none_of(units, [](const auto &u) { return !u.space; })) {
         m_problem = Problem::NoText;
         return;
@@ -201,9 +263,14 @@ void TextOnPathTool::pointer(const Pointer &event, VisualHost &host)
         host.toolChanged();
         return;
     }
-    m_editor.pointer(event, frame(host), callbacks(host));
+    const std::vector<VectorPoint> before = m_editor.points;
+    bool applied = false;
+    VectorEditor::Callbacks cb = callbacks(host);
+    cb.apply = [&](bool) { applied = true; };
+    m_editor.pointer(event, frame(host), cb);
     m_editor.normaliseFirst();
-    refresh(host);
+    if (applied || !samePathGeometry(before, m_editor.points))
+        refresh(host);
     host.toolChanged();
 }
 
@@ -225,9 +292,12 @@ bool TextOnPathTool::key(const Key &event, VisualHost &host)
     }
     if (event.release)
         return isArrowKey(event.key);
-    const bool used = m_editor.key(event, frame(host), callbacks(host));
+    bool applied = false;
+    VectorEditor::Callbacks cb = callbacks(host);
+    cb.apply = [&](bool) { applied = true; };
+    const bool used = m_editor.key(event, frame(host), cb);
     m_editor.normaliseFirst();
-    if (used) {
+    if (used || applied) {
         refresh(host);
         host.toolChanged();
     }

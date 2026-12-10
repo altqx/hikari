@@ -4,6 +4,7 @@
 #include "hikari/application/visual_tools.h"
 #include "hikari/application/visual_vector.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -45,6 +46,16 @@ private:
     VectorEditor::Callbacks callbacks(VisualHost &host);
     void refresh(VisualHost &host);
 
+    struct UnitsCache {
+        std::u8string text;
+        std::vector<std::u8string> styleFields;
+        bool rotate = true;
+        const TextMeasurePort *measure = nullptr;
+        std::uint64_t fontReloads = 0;
+        std::vector<text_on_path::Unit> units;
+        bool valid = false;
+    };
+
     VectorEditor m_editor;
     double m_divisor = 1;
     text_on_path::Options m_options;
@@ -55,6 +66,7 @@ private:
     double m_overflow = 0;
     std::vector<core::LineRecord> m_preview;
     std::vector<Replacement> m_copies;
+    UnitsCache m_unitsCache;
 };
 
 std::u16string_view textOnPathProblemText(TextOnPathTool::Problem problem);
