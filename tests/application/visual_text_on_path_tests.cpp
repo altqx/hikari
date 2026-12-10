@@ -31,8 +31,10 @@ core::Document load(std::string_view text)
 
 class FixedMeasure : public TextMeasurePort {
 public:
+    mutable int calls = 0;
     std::optional<TextExtents> measure(const std::vector<std::string> &style, const std::string &text) override
     {
+        ++calls;
         const double fs = std::strtod(style[2].c_str(), nullptr);
         const std::u16string u = core::toUtf16(std::u8string(text.begin(), text.end()));
         TextExtents e;
@@ -252,4 +254,83 @@ TEST(VisualTextOnPath, EscDropsThePreview)
     EXPECT_FALSE(f.tool.hasPending());
     EXPECT_TRUE(f.tool.previewLines(f.host).empty());
     EXPECT_EQ(f.count(), 1u);
+}
+
+TEST(VisualTextOnPath, HoverDoesNotRemeasureOrRebuild)
+{
+    Fixture f("{\\clip(m 100 300 l 500 300)}Sign text on a path");
+    ASSERT_TRUE(f.tool.hasPending());
+    f.host.measurer.calls = 0;
+    for (int i = 0; i < 20; ++i)
+        f.tool.pointer({Pointer::Kind::Move, 150 + i * 5, 100}, f.host);
+    EXPECT_EQ(f.host.measurer.calls, 0);
+}
+
+TEST(VisualTextOnPath, HandleDragReusesMeasuredUnits)
+{
+    Fixture f("{\\clip(m 100 300 l 500 300)}Sign text on a path");
+    ASSERT_TRUE(f.tool.hasPending());
+    ASSERT_TRUE(f.tool.setOption("mode0", 1, f.host));
+    const auto before = f.tool.previewLines(f.host);
+    ASSERT_FALSE(before.empty());
+    f.host.measurer.calls = 0;
+
+    f.tool.pointer({Pointer::Kind::Press, 100, 300, Pointer::Button::Left, true}, f.host);
+    for (int i = 1; i <= 10; ++i)
+        f.tool.pointer({Pointer::Kind::Move, 100 + i * 4, 300 - i * 2, Pointer::Button::None, true}, f.host);
+    f.tool.pointer({Pointer::Kind::Release, 140, 280, Pointer::Button::Left, false}, f.host);
+
+    EXPECT_EQ(f.host.measurer.calls, 0);
+    const auto after = f.tool.previewLines(f.host);
+    ASSERT_EQ(after.size(), before.size());
+    EXPECT_NE(after.front().text, before.front().text);
+}
+
+TEST(VisualTextOnPath, SplineAndCubicPathsPlaceIdentically)
+{
+    Fixture cubic("{\\clip(m 60 300 b 160 120 340 120 460 300)}Sign");
+    const auto cubicPreview = cubic.tool.previewLines(cubic.host);
+    ASSERT_EQ(cubicPreview.size(), 4u);
+
+    const auto pathCubic = text_on_path::Path::fromDrawing("m 60 300 b 160 120 340 120 460 300");
+    const auto unitsCubic = text_on_path::units(
+        "{\\clip(m 60 300 b 160 120 340 120 460 300)}Sign",
+        [&](std::string_view raw) {
+            const auto text = core::toUtf16(std::u8string(raw.begin(), raw.end()));
+            return static_cast<double>(text.size()) * 20.0;
+        },
+        true);
+    const auto placedCubic = text_on_path::place(pathCubic, unitsCubic, {});
+    ASSERT_EQ(placedCubic.glyphs.size(), 4u);
+    for (std::size_t i = 0; i < 4; ++i)
+        EXPECT_EQ(std::string(cubicPreview[i].text.begin(), cubicPreview[i].text.end()),
+                  text_on_path::glyphText(unitsCubic[placedCubic.glyphs[i].unit], placedCubic.glyphs[i], true));
+
+    Fixture spline("{\\clip(m 60 300 s 160 120 340 120 460 300 c)}Sign");
+    const auto splinePreview = spline.tool.previewLines(spline.host);
+    ASSERT_EQ(splinePreview.size(), 4u);
+    const auto pathSpline = text_on_path::Path::fromDrawing("m 60 300 s 160 120 340 120 460 300 c");
+    const auto placedSpline = text_on_path::place(pathSpline, unitsCubic, {});
+    ASSERT_EQ(placedSpline.glyphs.size(), 4u);
+    for (std::size_t i = 0; i < 4; ++i)
+        EXPECT_EQ(std::string(splinePreview[i].text.begin(), splinePreview[i].text.end()),
+                  text_on_path::glyphText(unitsCubic[placedSpline.glyphs[i].unit], placedSpline.glyphs[i], true));
+}
+
+TEST(VisualTextOnPath, RotateAndTextChangeInvalidateCachedUnits)
+{
+    Fixture f("{\\clip(m 100 300 l 500 300)\\frz30}Sign");
+    f.host.measurer.calls = 0;
+    ASSERT_TRUE(f.tool.setOption("align1", 1, f.host));
+    EXPECT_EQ(f.host.measurer.calls, 0);
+
+    ASSERT_TRUE(f.tool.setOption("rotate", 0, f.host));
+    EXPECT_GT(f.host.measurer.calls, 0);
+
+    f.host.measurer.calls = 0;
+    const auto id = f.host.s->document().lines()[0]->id;
+    ASSERT_TRUE(f.host.s->editDraftText(id, u8"{\\clip(m 100 300 l 500 300)}Changed"));
+    ASSERT_TRUE(f.tool.setValue("offset", u"5", f.host));
+    EXPECT_GT(f.host.measurer.calls, 0);
+    EXPECT_EQ(f.tool.previewLines(f.host).size(), 7u);
 }

@@ -1,0 +1,15 @@
+[package]
+name = "hikari-media-protocol"
+description = "The media helper's commands: typed requests, the layouts of its replies, and the texts the host matches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-helper-framing.workspace = true
+hikari-helper-messages.workspace = true
+
+[lints]
+workspace = true

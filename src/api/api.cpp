@@ -112,6 +112,18 @@ const Registry &Api::registry()
     return registry;
 }
 
+const GrantedFile *Context::findFile(std::string_view handle) const
+{
+    if (fileIndex) {
+        const auto it = fileIndex->find(handle);
+        return it != fileIndex->end() && it->second < files.size() ? &files[it->second] : nullptr;
+    }
+    for (const GrantedFile &granted : files)
+        if (granted.handle == handle)
+            return &granted;
+    return nullptr;
+}
+
 void Api::call(const Caller &caller, std::string_view name, const Json &params, Reply reply)
 {
     const Registry &operations = registry();
@@ -128,19 +140,24 @@ void Api::call(const Caller &caller, std::string_view name, const Json &params, 
                    Json::object({{"pointer", Json(failure->path)}})));
         return;
     }
-    std::vector<GrantedFile> files;
-    for (const auto &[callerId, file] : m_grants)
-        if (callerId == caller.id)
-            files.push_back(file);
-    std::vector<GrantedFolder> folders;
-    for (const auto &[callerId, folder] : m_folders)
-        if (callerId == caller.id)
-            folders.push_back(folder);
-    if (caller.reviewed && !caller.project.empty())
-        folders.push_back(projectFolder(caller.project, m_host.review != nullptr));
-    const Context context{m_host, caller, std::move(files), std::move(folders),
-                          [this, id = caller.id](const std::string &path, bool writable) { return grantFile(id, path, writable); },
-                          &m_groups};
+    const auto grantsIt = m_callerGrants.find(caller.id);
+    const std::span<const GrantedFile> files =
+        grantsIt != m_callerGrants.end() ? std::span<const GrantedFile>(grantsIt->second.files)
+                                         : std::span<const GrantedFile>{};
+    const auto *fileIndex = grantsIt != m_callerGrants.end() ? &grantsIt->second.fileByHandle : nullptr;
+    std::vector<GrantedFolder> foldersWithProject;
+    std::span<const GrantedFolder> folders;
+    if (caller.reviewed && !caller.project.empty()) {
+        if (grantsIt != m_callerGrants.end())
+            foldersWithProject = grantsIt->second.folders;
+        foldersWithProject.push_back(projectFolder(caller.project, m_host.review != nullptr));
+        folders = foldersWithProject;
+    } else if (grantsIt != m_callerGrants.end()) {
+        folders = grantsIt->second.folders;
+    }
+    const Context context{m_host, caller, files, folders,
+                          [this, &caller](const std::string &path, bool writable) { return grantFile(caller.id, path, writable); },
+                          &m_groups, fileIndex};
     if (operation->access == Access::Read) {
         operation->handler(context, given, std::move(reply));
         return;
@@ -168,36 +185,45 @@ void Api::endGroup(const std::string &callerId)
 
 std::string Api::grantFile(const std::string &callerId, const std::string &path, bool writable)
 {
-    for (auto &[id, file] : m_grants)
-        if (id == callerId && file.path == path) {
-            file.writable = writable;
-            return file.handle;
-        }
+    CallerGrants &grants = m_callerGrants[callerId];
+    if (const auto it = grants.fileByPath.find(path); it != grants.fileByPath.end()) {
+        GrantedFile &file = grants.files[it->second];
+        file.writable = writable;
+        return file.handle;
+    }
     const std::size_t slash = path.find_last_of("/\\");
+    const std::size_t index = grants.files.size();
     GrantedFile file{"f" + std::to_string(m_nextGrant++), slash == std::string::npos ? path : path.substr(slash + 1),
                      path, writable};
-    m_grants.emplace_back(callerId, file);
-    return file.handle;
+    grants.fileByPath.emplace(file.path, index);
+    grants.fileByHandle.emplace(file.handle, index);
+    std::string handle = file.handle;
+    grants.files.push_back(std::move(file));
+    return handle;
 }
 
 std::string Api::grantFolder(const std::string &callerId, const std::string &path, bool writable)
 {
-    for (auto &[id, folder] : m_folders)
-        if (id == callerId && folder.path == path) {
-            folder.writable = writable;
-            return folder.handle;
-        }
+    CallerGrants &grants = m_callerGrants[callerId];
+    if (const auto it = grants.folderByPath.find(path); it != grants.folderByPath.end()) {
+        GrantedFolder &folder = grants.folders[it->second];
+        folder.writable = writable;
+        return folder.handle;
+    }
     const std::size_t slash = path.find_last_of("/\\");
+    const std::size_t index = grants.folders.size();
     GrantedFolder folder{"d" + std::to_string(m_nextGrant++), slash == std::string::npos ? path : path.substr(slash + 1),
                          path, writable};
-    m_folders.emplace_back(callerId, folder);
-    return folder.handle;
+    grants.folderByPath.emplace(folder.path, index);
+    grants.folderByHandle.emplace(folder.handle, index);
+    std::string handle = folder.handle;
+    grants.folders.push_back(std::move(folder));
+    return handle;
 }
 
 void Api::revokeFiles(const std::string &callerId)
 {
-    std::erase_if(m_grants, [&](const auto &grant) { return grant.first == callerId; });
-    std::erase_if(m_folders, [&](const auto &grant) { return grant.first == callerId; });
+    m_callerGrants.erase(callerId);
 }
 
 std::optional<std::string> Api::writeTarget(const Caller &caller, const Json &params) const
@@ -210,9 +236,9 @@ std::optional<std::string> Api::writeTarget(const Caller &caller, const Json &pa
     std::optional<std::string> root;
     if (caller.reviewed && !caller.project.empty() && folder->asString() == kProjectFolderHandle)
         root = caller.project;
-    for (const auto &[id, granted] : m_folders)
-        if (id == caller.id && granted.handle == folder->asString())
-            root = granted.path;
+    if (const auto it = m_callerGrants.find(caller.id); it != m_callerGrants.end())
+        if (const auto found = it->second.folderByHandle.find(folder->asString()); found != it->second.folderByHandle.end())
+            root = it->second.folders[found->second].path;
     if (!root)
         return std::nullopt;
     const auto u8 = [](const std::string &s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); };
@@ -222,10 +248,11 @@ std::optional<std::string> Api::writeTarget(const Caller &caller, const Json &pa
 
 std::optional<std::string> Api::grantedPath(const std::string &callerId, std::string_view handle) const
 {
-    for (const auto &[id, file] : m_grants)
-        if (id == callerId && file.handle == handle)
-            return file.path;
-    return std::nullopt;
+    const auto it = m_callerGrants.find(callerId);
+    if (it == m_callerGrants.end())
+        return std::nullopt;
+    const auto found = it->second.fileByHandle.find(handle);
+    return found != it->second.fileByHandle.end() ? std::optional(it->second.files[found->second].path) : std::nullopt;
 }
 
 }

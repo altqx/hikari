@@ -134,6 +134,24 @@ pub fn tagged_lines(lines: usize) -> Vec<String> {
         .collect()
 }
 
+/// One `bytes`-byte JSON line followed by `\n`, for chunked line-framing benchmarks.
+pub fn long_json_line(bytes: usize) -> Vec<u8> {
+    let mut out = vec![b'x'; bytes];
+    out.push(b'\n');
+    out
+}
+
+/// `lines` newline-delimited JSON-RPC notifications concatenated into one burst buffer.
+pub fn json_lines_burst(lines: usize) -> Vec<u8> {
+    let line =
+        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"text\":\"ok\"}}\n";
+    let mut out = Vec::with_capacity(lines * line.len());
+    for _ in 0..lines {
+        out.extend_from_slice(line);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +198,24 @@ mod tests {
         let lines = tagged_lines(5);
         assert_eq!(lines.len(), 5);
         assert!(!hikari_override_tags::tokenize(&lines[0]).is_empty());
+
+        let long = long_json_line(256);
+        let mut framer = hikari_helper_framing::LineFramer::new(1024);
+        for chunk in long.chunks(64) {
+            framer.feed(chunk);
+            while let Some(item) = framer.take_line() {
+                assert_eq!(framer.line(&item).len(), 256);
+            }
+        }
+        assert!(!framer.exceeded());
+
+        let burst = json_lines_burst(5);
+        framer.reset();
+        framer.feed(&burst);
+        let mut seen = 0;
+        while framer.take_line().is_some() {
+            seen += 1;
+        }
+        assert_eq!(seen, 5);
     }
 }

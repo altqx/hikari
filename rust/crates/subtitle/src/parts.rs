@@ -1,5 +1,5 @@
 use crate::line::Line;
-use crate::records::{ExtradataEntry, Record, Section, SectionKind, SubtitleFormat, TextEncoding};
+use crate::records::{ExtradataEntry, Record, SectionKind, Sections, SubtitleFormat, TextEncoding};
 use crate::time::FrameRate;
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ pub struct DocumentParts<L: Clone = Line> {
     pub source: Arc<[u8]>,
     pub encoding: TextEncoding,
     pub format: SubtitleFormat,
-    pub sections: Vec<Section<L>>,
+    pub sections: Sections<L>,
     pub extradata: Vec<ExtradataEntry>,
     /// The id the next new Line gets.
     pub next_line_id: u64,
@@ -34,16 +34,6 @@ impl<L: Clone> DocumentParts<L> {
         self.sections
             .iter()
             .flat_map(|section| section.records.iter())
-            .filter_map(|record| match record {
-                Record::Line(line) => Some(line),
-                _ => None,
-            })
-    }
-
-    pub fn lines_mut(&mut self) -> impl Iterator<Item = &mut L> {
-        self.sections
-            .iter_mut()
-            .flat_map(|section| section.records.iter_mut())
             .filter_map(|record| match record {
                 Record::Line(line) => Some(line),
                 _ => None,

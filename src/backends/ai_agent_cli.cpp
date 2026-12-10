@@ -1,5 +1,8 @@
 #include "hikari/backends/ai_agent_cli.h"
 
+#include "hikari-agent-catalog-bridge/src/lib.rs.h"
+#include "rust/cxx.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -7,13 +10,19 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QMetaObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThreadPool>
+
+#include <string>
+#include <vector>
 
 namespace hikari::backends::ai {
 
@@ -207,112 +216,168 @@ namespace {
 
 Q_LOGGING_CATEGORY(lcAgentCli, "hikari.ai.agents")
 
-constexpr int kShimResolveTimeoutMs = 3000;
+constexpr std::uint32_t kShimResolveTimeoutMs = 3000;
 
-enum class Manager { None, Mise, Asdf };
-
-Manager shimOf(const QString &path)
+QString fromRust(const ::rust::String &text)
 {
-    const QString file = QDir::fromNativeSeparators(path);
-    const QString target = QFileInfo(QFileInfo(path).canonicalFilePath()).completeBaseName();
-    static const QRegularExpression miseDir(QStringLiteral("/mise/(shims|command-wrappers/bin|command-wrappers)/[^/]+$"));
-    static const QRegularExpression asdfDir(QStringLiteral("/\\.asdf/shims/[^/]+$"));
-    if (target == QLatin1String("mise") || target == QLatin1String("rtx") || miseDir.match(file).hasMatch())
-        return Manager::Mise;
-    if (asdfDir.match(file).hasMatch())
-        return Manager::Asdf;
-    return Manager::None;
+    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
 }
 
-QString managerProgram(Manager manager, const QString &shim, const QStringList &search)
+QStringList effectiveSearchDirs(const QStringList &dirs)
 {
-    if (manager == Manager::Mise) {
-        const QFileInfo target(QFileInfo(shim).canonicalFilePath());
-        const QString name = target.completeBaseName();
-        if (name == QLatin1String("mise") || name == QLatin1String("rtx"))
-            return target.filePath();
-        return QStandardPaths::findExecutable(QStringLiteral("mise"), search);
-    }
-    return QStandardPaths::findExecutable(QStringLiteral("asdf"), search);
+    return dirs.isEmpty() ? qEnvironmentVariable("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts) : dirs;
 }
 
-/// `mise which <agent>` or `asdf which <agent>`, run directly, outside any sandbox.
-QString resolveShim(const QString &agent, const QString &shim, const QStringList &search)
+std::vector<std::pair<QString, AgentCatalog::Entry>> scanCatalogSync(const QStringList &commands, const QStringList &dirs)
 {
-    const Manager manager = shimOf(shim);
-    const QString program = managerProgram(manager, shim, search);
-    if (program.isEmpty())
-        return {};
-    QProcess process;
-    process.setProcessChannelMode(QProcess::SeparateChannels);
-    process.setStandardInputFile(QProcess::nullDevice());
-    process.start(program, {QStringLiteral("which"), agent});
-    if (!process.waitForFinished(kShimResolveTimeoutMs)) {
-        process.kill();
-        process.waitForFinished(1000);
-        return {};
+    std::vector<std::string> dirUtf8;
+    dirUtf8.reserve(static_cast<std::size_t>(dirs.size()));
+    std::vector<::rust::Str> dirSlices;
+    dirSlices.reserve(static_cast<std::size_t>(dirs.size()));
+    for (const QString &d : dirs) {
+        dirUtf8.push_back(d.toStdString());
+        dirSlices.emplace_back(dirUtf8.back().data(), dirUtf8.back().size());
     }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return {};
-    const QString resolved = QString::fromLocal8Bit(process.readAllStandardOutput()).section(QLatin1Char('\n'), 0, 0).trimmed();
-    const QFileInfo info(resolved);
-    if (resolved.isEmpty() || !info.isAbsolute() || !info.isFile() || !info.isExecutable() ||
-        shimOf(resolved) != Manager::None)
-        return {};
-    return resolved;
+    std::vector<std::string> cmdUtf8;
+    cmdUtf8.reserve(static_cast<std::size_t>(commands.size()));
+    std::vector<::rust::Str> cmdSlices;
+    cmdSlices.reserve(static_cast<std::size_t>(commands.size()));
+    for (const QString &c : commands) {
+        cmdUtf8.push_back(c.toStdString());
+        cmdSlices.emplace_back(cmdUtf8.back().data(), cmdUtf8.back().size());
+    }
+    std::vector<std::pair<QString, AgentCatalog::Entry>> out;
+    try {
+        const auto found = ::hikari::rust::agent_catalog::scan_agents(
+            ::rust::Slice<const ::rust::Str>(dirSlices.data(), dirSlices.size()),
+            ::rust::Slice<const ::rust::Str>(cmdSlices.data(), cmdSlices.size()), kShimResolveTimeoutMs);
+        out.reserve(found.size());
+        for (const auto &item : found)
+            out.emplace_back(fromRust(item.name),
+                             AgentCatalog::Entry{.path = fromRust(item.path),
+                                                 .realPath = fromRust(item.real_path),
+                                                 .unresolvedShim = fromRust(item.unresolved_shim)});
+    } catch (const std::exception &) {
+    }
+    return out;
 }
 
 }
 
 QString findAgentCli(const QString &agent, const QStringList &dirs, QString *unresolvedShim)
 {
-    const QStringList search =
-        dirs.isEmpty() ? qEnvironmentVariable("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts) : dirs;
-    QString shim;
-    for (const QString &dir : search) {
-        const QString found = QStandardPaths::findExecutable(agent, {dir});
-        if (found.isEmpty())
-            continue;
-        if (shimOf(found) == Manager::None)
-            return found;
-        if (shim.isEmpty())
-            shim = found;
-    }
-    if (shim.isEmpty())
+    const auto results = scanCatalogSync({agent}, effectiveSearchDirs(dirs));
+    if (results.empty())
         return {};
-    if (const QString resolved = resolveShim(agent, shim, search); !resolved.isEmpty())
-        return resolved;
-    qCWarning(lcAgentCli) << agent << "is a version-manager shim HikariSub couldn't resolve:" << shim;
-    if (unresolvedShim)
-        *unresolvedShim = shim;
+    const AgentCatalog::Entry &entry = results.front().second;
+    if (!entry.path.isEmpty())
+        return entry.path;
+    if (!entry.unresolvedShim.isEmpty()) {
+        qCWarning(lcAgentCli) << agent << "is a version-manager shim HikariSub couldn't resolve:" << entry.unresolvedShim;
+        if (unresolvedShim)
+            *unresolvedShim = entry.unresolvedShim;
+    }
     return {};
 }
 
 QString agentShimManager(const QString &path)
 {
-    switch (shimOf(path)) {
-    case Manager::Mise:
-        return QStringLiteral("mise");
-    case Manager::Asdf:
-        return QStringLiteral("asdf");
-    case Manager::None:
-        break;
+    try {
+        const std::string utf8 = path.toStdString();
+        return fromRust(::hikari::rust::agent_catalog::detect_shim_manager(::rust::Str(utf8.data(), utf8.size())));
+    } catch (const std::exception &) {
+        return {};
     }
-    return {};
+}
+
+QString canonicalAgentPath(const QString &path)
+{
+    try {
+        const std::string utf8 = path.toStdString();
+        return fromRust(::hikari::rust::agent_catalog::canonical_path(::rust::Str(utf8.data(), utf8.size())));
+    } catch (const std::exception &) {
+        return {};
+    }
 }
 
 void probeAgentCli(const QString &agent, std::function<void(std::optional<AgentCli>, QString unresolvedShim)> done,
                    const QStringList &dirs)
 {
-    QString shim;
-    const QString path = findAgentCli(agent, dirs, &shim);
-    if (path.isEmpty()) {
-        done(std::nullopt, shim);
-        return;
-    }
-    const QString realPath = QFileInfo(path).canonicalFilePath();
-    agentVersion(path, [agent, path, realPath, done = std::move(done)](QString version) {
-        done(AgentCli{.agent = agent, .path = path, .realPath = realPath, .version = std::move(version)}, {});
+    const QStringList search = effectiveSearchDirs(dirs);
+    auto *context = new QObject;
+    QThreadPool::globalInstance()->start([agent, search, context, done = std::move(done)]() mutable {
+        const auto results = scanCatalogSync({agent}, search);
+        AgentCatalog::Entry entry = results.empty() ? AgentCatalog::Entry{} : results.front().second;
+        QMetaObject::invokeMethod(
+            context,
+            [context, agent, entry = std::move(entry), done = std::move(done)]() mutable {
+                context->deleteLater();
+                if (entry.path.isEmpty()) {
+                    if (!entry.unresolvedShim.isEmpty())
+                        qCWarning(lcAgentCli) << agent << "is a version-manager shim HikariSub couldn't resolve:"
+                                              << entry.unresolvedShim;
+                    done(std::nullopt, entry.unresolvedShim);
+                    return;
+                }
+                const QString path = entry.path;
+                const QString realPath = entry.realPath.isEmpty() ? QFileInfo(path).canonicalFilePath() : entry.realPath;
+                agentVersion(path, [agent, path, realPath, done = std::move(done)](QString version) {
+                    done(AgentCli{.agent = agent, .path = path, .realPath = realPath, .version = std::move(version)}, {});
+                });
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+AgentCatalog::AgentCatalog(QObject *parent) : QObject(parent) {}
+AgentCatalog::~AgentCatalog() = default;
+
+std::optional<AgentCatalog::Entry> AgentCatalog::entry(const QString &command) const
+{
+    const auto it = m_entries.find(command);
+    if (it == m_entries.end())
+        return std::nullopt;
+    return it->second;
+}
+
+QString AgentCatalog::path(const QString &command) const
+{
+    const auto it = m_entries.find(command);
+    return it == m_entries.end() ? QString() : it->second.path;
+}
+
+QString AgentCatalog::realPath(const QString &command) const
+{
+    const auto it = m_entries.find(command);
+    return it == m_entries.end() ? QString() : it->second.realPath;
+}
+
+void AgentCatalog::refresh(const QStringList &commands, const QStringList &dirs)
+{
+    const std::uint64_t generation = ++m_generation;
+    m_refreshing = true;
+    const QStringList search = effectiveSearchDirs(dirs);
+    QPointer<AgentCatalog> self(this);
+    QThreadPool::globalInstance()->start([self, generation, commands, search] {
+        auto scanned = scanCatalogSync(commands, search);
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(
+            self,
+            [self, generation, scanned = std::move(scanned)]() mutable {
+                if (!self || self->m_generation != generation)
+                    return;
+                self->m_refreshing = false;
+                absl::flat_hash_map<QString, Entry> next;
+                next.reserve(scanned.size());
+                for (auto &[name, entry] : scanned)
+                    next.emplace(std::move(name), std::move(entry));
+                if (next == self->m_entries)
+                    return;
+                self->m_entries = std::move(next);
+                emit self->changed();
+            },
+            Qt::QueuedConnection);
     });
 }
 

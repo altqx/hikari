@@ -33,9 +33,9 @@ std::expected<ProgramCall, Error> callOf(const Context &context, const Json &par
         const Json::Array &handles = files->asArray();
         for (std::size_t i = 0; i < handles.size(); ++i) {
             const std::string &handle = handles[i].asString();
-            const auto file = std::ranges::find(context.files, handle, &GrantedFile::handle);
+            const GrantedFile *file = context.findFile(handle);
             const auto folder = std::ranges::find(context.folders, handle, &GrantedFolder::handle);
-            if (file != context.files.end())
+            if (file)
                 call.files.push_back({file->path, file->writable});
             else if (folder != context.folders.end())
                 call.files.push_back({folder->path, folder->writable});
@@ -60,7 +60,7 @@ std::expected<std::string, Error> bytesOf(const Json &params, std::string_view k
     if (!bytes)
         return std::unexpected(Error{std::string(errors::kInvalidParams), std::string(key) + " isn't base64.",
                                      Json::object({{"pointer", Json("/" + std::string(key))}})});
-    return *bytes;
+    return std::move(*bytes);
 }
 
 void programsRun(const Context &context, const Json &params, Reply reply)

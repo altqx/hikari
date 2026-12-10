@@ -28018,9 +28018,11 @@ private slots:
         QTemporaryDir folder;
         const QString indices = folder.filePath(QStringLiteral("Indices"));
         QVERIFY(QDir().mkpath(indices));
+        const QString clip = folder.filePath(QStringLiteral("clip.mkv"));
+        const QString index = indices + QLatin1Char('/') + QString::fromStdString(application::indexName(clip.toStdString(), 1));
 #ifdef _WIN32
         // Windows lets new files into a read-only folder: a folder takes the index file's name instead
-        QVERIFY(QDir().mkpath(folder.filePath(QStringLiteral("Indices/clip_1.ffindex"))));
+        QVERIFY(QDir().mkpath(index));
 #else
         QVERIFY(QFile::setPermissions(indices, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
         const auto restore = qScopeGuard([&] { QFile::setPermissions(indices, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner); });
@@ -28031,7 +28033,6 @@ private slots:
         options.indexDir = indices;
         options.audioCacheDir = folder.filePath(QStringLiteral("AudioCache"));
         application = newApplication(options);
-        const QString clip = folder.filePath(QStringLiteral("clip.mkv"));
         QVERIFY(QFile::copy(QStringLiteral(HIKARI_MEDIA_FIXTURES "/audio.mkv"), clip));
         auto &audio = application->audio();
         auto &video = application->video();
@@ -28039,7 +28040,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(video.session().state() == application::VideoSession::State::Ready, 20000);
         const QString handoff = QString::fromStdString(video.session().indexHandoff());
         QVERIFY(!handoff.isEmpty());
-        QVERIFY(!QFileInfo(folder.filePath(QStringLiteral("Indices/clip_1.ffindex"))).isFile());
+        QVERIFY(!QFileInfo(index).isFile());
         QTRY_VERIFY_WITH_TIMEOUT(audio.ready(), 20000);
         QVERIFY(audio.box().fromVideo());
         QCOMPARE(audio.box().indexing().second, 0);

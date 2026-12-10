@@ -20,7 +20,7 @@ pub use line::{GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, 
 pub use parts::DocumentParts;
 pub use records::{
     Diagnostic, DiagnosticKind, Extradata, ExtradataEntry, FormatRecord, OpaqueRecord,
-    PropertyRecord, Record, Section, SectionKind, Severity, SourceSpan, StyleRecord,
+    PropertyRecord, Record, Section, SectionKind, Sections, Severity, SourceSpan, StyleRecord,
     SubtitleFormat, TextEncoding,
 };
 pub use time::{DocumentTime, FrameRate, IntField, Provenance, TimeField};

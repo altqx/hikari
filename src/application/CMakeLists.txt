@@ -97,7 +97,8 @@ target_sources(hikari_application PRIVATE reference_navigation.cpp)
 target_sources(hikari_application PRIVATE associated_files.cpp explorer.cpp legacy_autosaves.cpp project.cpp project_automation.cpp translation_project.cpp)
 target_sources(hikari_application PRIVATE font_collector.cpp)
 target_sources(hikari_application PRIVATE matroska.cpp)
-target_sources(hikari_application PRIVATE visual_view.cpp visual_tools.cpp visual_crosshair.cpp)
+target_sources(hikari_application PRIVATE visual_view.cpp video_panel_fit.cpp
+    include/hikari/application/video_panel_fit.h visual_tools.cpp visual_crosshair.cpp)
 target_sources(hikari_application PRIVATE visual_script.cpp visual_position.cpp)
 target_sources(hikari_application PRIVATE visual_transform.cpp visual_scale.cpp visual_rotation.cpp)
 set_source_files_properties(visual_transform.cpp visual_scale.cpp visual_rotation.cpp PROPERTIES COMPILE_OPTIONS

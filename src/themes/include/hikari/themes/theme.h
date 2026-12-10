@@ -59,6 +59,7 @@ struct AccentChoice {
     Colour accent = 0;
     std::optional<Colour> onAccent;
     Colour select = 0;
+    bool operator==(const AccentChoice &) const = default;
 };
 
 enum class Label { Normal, Modified, Saved, Doubtful };
@@ -69,6 +70,7 @@ struct GridColours {
     std::optional<Colour> comparisonSelection;
     // In Label's order.
     std::array<Colour, 4> labels{};
+    bool operator==(const GridColours &) const = default;
 };
 
 struct AudioColours {
@@ -79,10 +81,12 @@ struct AudioColours {
     std::optional<Colour> waveformSelected;
     Colour timescaleBackground = 0, timescaleText = 0, spectrumBackground = 0, spectrumEcho = 0, spectrumInner = 0,
            lineBoundaryMark = 0, syllableBoundaries = 0, syllableText = 0;
+    bool operator==(const AudioColours &) const = default;
 };
 
 struct VisualToolColours {
     Colour handle = 0, handleSelected = 0, handleBorder = 0;
+    bool operator==(const VisualToolColours &) const = default;
 };
 
 inline constexpr std::size_t kSyntaxCount = 13;
@@ -97,6 +101,7 @@ struct Content {
     std::array<Colour, kPortCount> ports{};
     AudioColours audio;
     VisualToolColours visualTools;
+    bool operator==(const Content &) const = default;
 };
 
 // A theme file as written: a role it leaves out is nullopt.
@@ -106,6 +111,7 @@ struct ThemeFile {
     std::vector<AccentChoice> accents;
     std::vector<Role> userColours;
     Content content;
+    bool operator==(const ThemeFile &) const = default;
 };
 
 // Every colour worked out (docs/plugins.md#themes-and-icons).

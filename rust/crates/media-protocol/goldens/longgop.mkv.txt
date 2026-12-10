@@ -1,0 +1,64 @@
+# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
+# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+fixture longgop.mkv <93974 fnv1a:1cc35a44a9aafaff>
+> Probe path="$FIXTURE"
+< Terminal Ok hasVideo=1 tracks=[0]
+> Chapters path="$FIXTURE"
+< Terminal Ok chapters=[0]
+> SubtitleTracks path="$FIXTURE"
+< Terminal Ok tracks=[0]
+> Attachments path="$FIXTURE"
+< Terminal Ok count=0
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
+< Progress x3 fnv1a:9eecd3ef85105cd4 last done=93974 total=93974
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[300 items fnv1a:663b8fb7c471fde0] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+> Frame index=0
+< Reply bgra=<307200 fnv1a:8399a64385ad0325>
+< Terminal Ok width=320 height=240 stride=1280 pts=0
+> Frame index=150
+< Reply bgra=<307200 fnv1a:03c1fb284f2401a5>
+< Terminal Ok width=320 height=240 stride=1280 pts=6256
+> Frame index=299
+< Reply bgra=<307200 fnv1a:01bb5909a2c517a5>
+< Terminal Ok width=320 height=240 stride=1280 pts=12471
+> Frame index=300
+< Terminal InvalidInput text="EOF"
+> Frame index=-1
+< Terminal InvalidInput text="EOF"
+> InputMatrix colorSpace=1 colorRange=1
+< Terminal Ok
+> Frame index=0
+< Reply bgra=<307200 fnv1a:8399a64385ad0325>
+< Terminal Ok width=320 height=240 stride=1280 pts=0
+> InputMatrix colorSpace=2 colorRange=0
+< Terminal Ok
+> FrameBatch from=0 to=299 stride=75 maxEdge=160 luma=0 decoders=1 idleMs=60000
+< Reply frame=0 width=160 height=120 pixels=<76800 fnv1a:03b87d6db6c4db25>
+< Reply frame=75 width=160 height=120 pixels=<76800 fnv1a:f9c08d64f8d6e7a5>
+< Reply frame=150 width=160 height=120 pixels=<76800 fnv1a:0193efb0bd224e25>
+< Reply frame=225 width=160 height=120 pixels=<76800 fnv1a:c2334d32decdd565>
+< Terminal Ok count=4
+> FrameBatch from=0 to=3 stride=1 maxEdge=96 luma=1 decoders=1 idleMs=60000
+< Reply frame=0 width=96 height=72 pixels=<6912 fnv1a:988ca9561494bf25>
+< Reply frame=1 width=96 height=72 pixels=<6912 fnv1a:ac79116f8a12d30d>
+< Reply frame=2 width=96 height=72 pixels=<6912 fnv1a:8c365191bb66840d>
+< Reply frame=3 width=96 height=72 pixels=<6912 fnv1a:c43f1be72d266bf5>
+< Terminal Ok count=4
+> FrameBatchDecoders
+< Terminal Ok open=1
+> FrameBatch from=300 to=300 stride=1 maxEdge=96 luma=0 decoders=1 idleMs=60000
+< Terminal InvalidInput text="EOF"
+> Subtitles path="$FIXTURE" track=0
+< Terminal InvalidInput text="not a subtitle track"
+> Close
+< Terminal Ok
+> Frame index=0
+< Terminal InvalidInput text="not open"
+> Audio start=0 count=1
+< Terminal InvalidInput text="not open"
+> PcmNext maxFrames=1
+< Terminal InvalidInput text="no PCM session"
+> DisplayRead start=0 frames=1 decode=1 fresh=1
+< Terminal InvalidInput stage=5 text="not open"

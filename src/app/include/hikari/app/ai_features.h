@@ -7,6 +7,8 @@
 #include "hikari/backends/ai_plugin_tools.h"
 #include "hikari/backends/ai_sidecar_updater.h"
 
+#include <absl/container/flat_hash_map.h>
+
 #include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
@@ -123,6 +125,8 @@ public:
         QString codexAuthPath;
         /// Sends a crash report for a rolled-back sidecar; true when one went.
         std::function<bool(const QString &version, const QString &reason)> reportRollback;
+        /// Discover agent CLIs off the GUI thread through AgentCatalog instead of calling agentOnPath/acpCli inline.
+        bool useCatalog = false;
         Timing timing;
     };
     /// The keychain, providers.json and the sidecar under <userFolder>/ai. An empty userFolder keeps no file there.
@@ -202,14 +206,16 @@ public:
     bool sandboxed() const;
     /// The running sidecar's version and its runtime's and provider libraries', as ai_* event properties.
     QJsonObject versionProperties() const;
-    bool agentFound(const QString &agent) const { return m_ports.agentOnPath && m_ports.agentOnPath(agent); }
+    bool agentFound(const QString &agent) const;
+    /// Re-scans external agents (off the GUI thread when using AgentCatalog) and emits agentsChanged() if they moved.
+    void refreshAgents();
     /// How many sessions of `agent` ("claude" or "codex") the sidecar is running.
     std::size_t agentSessions(const std::string &agent) const;
     /// The user's own ACP agents, found or not.
-    std::vector<AcpAgent> customAgents() const;
+    const std::vector<AcpAgent> &customAgents() const;
     void setCustomAgents(const std::vector<AcpAgent> &agents);
     /// OpenCode and Antigravity when found, then the user's own agents that are.
-    std::vector<AcpAgent> acpAgents() const;
+    const std::vector<AcpAgent> &acpAgents() const;
     /// `agy acp --login` in Hikari's Antigravity profile. Null with AI off or without agy.
     std::unique_ptr<backends::ai::AntigravitySignIn> antigravitySignIn();
 
@@ -246,8 +252,21 @@ private:
     backends::ai::PluginTools::Run m_pluginToolRun;
     std::function<std::optional<std::string>(const std::string &, const std::string &)> m_projectKeys;
     std::function<QStringList()> m_projectRoots;
+    QStringList m_canonicalProjectRoots;
     QStringList m_refusedInProjects;
     mutable std::optional<bool> m_channelOpens;
+    std::unique_ptr<backends::ai::AgentCatalog> m_catalog;
+    mutable absl::flat_hash_map<QString, bool> m_agentFoundCache;
+    mutable std::vector<AcpAgent> m_customAgentsCache;
+    mutable std::vector<AcpAgent> m_acpAgentsCache;
+    mutable absl::flat_hash_map<QString, QString> m_realPathCache;
+    mutable bool m_agentCacheValid = false;
+    mutable bool m_catalogRequested = false;
+    QStringList allDiscoveryCommands() const;
+    std::vector<AcpAgent> parseCustomAgentSpecs() const;
+    void ensureAgentCache() const;
+    void rebuildAgentCache() const;
+    void refreshProjectRootsCache();
     QStringList refusedInProjects() const;
     void apply();
     void startUpdates();

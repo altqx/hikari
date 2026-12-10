@@ -206,9 +206,8 @@ std::expected<std::string, Error> packageOf(const Context &context, const Json &
     const Json *plugin = params.find("plugin");
     const Json *file = params.find("file");
     if (file) {
-        for (const GrantedFile &granted : context.files)
-            if (granted.handle == file->asString())
-                return granted.path;
+        if (const GrantedFile *granted = context.findFile(file->asString()))
+            return granted->path;
         return fail(errors::kNotGranted, "No file \"" + file->asString() + "\" was granted to this caller; see files.list.",
                     Json::object({{"file", *file}}));
     }

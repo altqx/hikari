@@ -5,6 +5,8 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_subtitle::{
     Arranged, AttachmentKind, Document, DocumentTime, Line, LineId, PropertySlot, Record, StyleSlot,
 };
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 struct Versions(u64);
 
@@ -326,6 +328,30 @@ fn an_undo_step_shares_the_records_it_did_not_change() {
         vec![id]
     );
     assert_eq!(after.row(id), Some(2_500));
+}
+
+#[test]
+fn an_undo_step_shares_the_sections_it_did_not_change() {
+    let mut script =
+        String::from("[Script Info]\nScriptType: v4.00+\n\n[Fonts]\nfontname: a_0.ttf\n");
+    for _ in 0..1_000 {
+        script.push_str(&format!("[{}\n", "M".repeat(79)));
+    }
+    script.push_str("\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line\n");
+    let before = Document::new(load_ass(script.as_bytes()).document);
+    assert!(before.parts().sections.len() > 1_000);
+    let mut after = before.clone();
+    let id = after.lines().next().map(|line| line.id).expect("a Line");
+    assert!(edit(&mut after, id, None, |line| line.text = b"Edited".to_vec()));
+    let unshared = after
+        .parts()
+        .sections
+        .iter()
+        .zip(before.parts().sections.iter())
+        .filter(|(a, b)| !Arc::ptr_eq(a, b))
+        .count();
+    assert_eq!(unshared, 1);
+    assert!(after.bytes_not_shared_with(&before, &BTreeSet::from([id])) < 16 * 1024);
 }
 
 fn generated(lines: usize) -> Document {

@@ -1,0 +1,20 @@
+[package]
+name = "hikari-helper-messages-bridge"
+description = "The cxx seam behind helper_protocol.h's Writer and Reader: payload fields encoded into C++ buffers and read in place"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+cxx.workspace = true
+hikari-bridge-guard.workspace = true
+hikari-helper-messages.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+
+[lints]
+workspace = true

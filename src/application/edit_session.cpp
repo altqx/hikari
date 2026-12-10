@@ -614,6 +614,14 @@ std::vector<EditSession::HistoryStep> EditSession::history() const
     return out;
 }
 
+std::string EditSession::stepName(std::size_t step) const
+{
+    if (step >= historySize())
+        return {};
+    const auto info = bridge::history_step(*m_history->core, step);
+    return std::string(info.name.begin(), info.name.end());
+}
+
 std::optional<std::size_t> EditSession::savedStep() const
 {
     if (!m_saved)

@@ -465,3 +465,29 @@ TEST_F(AgentCliTest, AHangingUpdateTimesOutOrIsCancelled)
     ASSERT_TRUE(waitFor([&] { return outcome.has_value(); }));
     EXPECT_EQ(*outcome, AgentUpdate::Outcome::Cancelled);
 }
+
+TEST_F(AgentCliTest, AgentCatalogRefreshesOffTheCallingThreadAndCachesEntries)
+{
+    const QString cli = fakeCli(QStringLiteral("claude"), "2.1.4", "same");
+    const QString bin = dir.filePath(QStringLiteral("bin"));
+    AgentCatalog catalog;
+    int changes = 0;
+    QObject::connect(&catalog, &AgentCatalog::changed, [&] { ++changes; });
+
+    catalog.refresh({QStringLiteral("claude"), QStringLiteral("codex")}, {bin});
+    ASSERT_TRUE(waitFor([&] { return !catalog.refreshing(); }));
+    EXPECT_EQ(changes, 1);
+    EXPECT_EQ(catalog.path(QStringLiteral("claude")), QDir::fromNativeSeparators(cli));
+    EXPECT_EQ(catalog.realPath(QStringLiteral("claude")), QFileInfo(cli).canonicalFilePath());
+    EXPECT_TRUE(catalog.path(QStringLiteral("codex")).isEmpty());
+
+    catalog.refresh({QStringLiteral("claude"), QStringLiteral("codex")}, {bin});
+    ASSERT_TRUE(waitFor([&] { return !catalog.refreshing(); }));
+    EXPECT_EQ(changes, 1);
+
+    ASSERT_TRUE(QFile::remove(cli));
+    catalog.refresh({QStringLiteral("claude"), QStringLiteral("codex")}, {bin});
+    ASSERT_TRUE(waitFor([&] { return !catalog.refreshing(); }));
+    EXPECT_EQ(changes, 2);
+    EXPECT_TRUE(catalog.path(QStringLiteral("claude")).isEmpty());
+}

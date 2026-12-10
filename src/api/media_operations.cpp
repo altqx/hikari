@@ -91,17 +91,34 @@ std::optional<Rect> cropOf(const Json &params, int width, int height)
     return Rect{int(x), int(y), int(right - x), int(bottom - y)};
 }
 
-std::string scaled(const MacroMediaPort::Frame &frame, Rect crop, int outWidth, int outHeight)
+std::string scaledBase64(const MacroMediaPort::Frame &frame, Rect crop, int outWidth, int outHeight)
 {
-    std::string out(static_cast<std::size_t>(outWidth) * outHeight * 4, '\0');
+    const std::size_t totalBytes = static_cast<std::size_t>(outWidth) * outHeight * 4;
+    std::string out;
+    out.reserve((totalBytes + 2) / 3 * 4);
+    constexpr std::size_t kChunk = 12 * 1024;
+    static_assert(kChunk % 3 == 0 && kChunk >= 4);
+    char buffer[kChunk];
+    std::size_t used = 0;
     for (int y = 0; y < outHeight; ++y) {
         const int sy = crop.y + int((std::int64_t(y) * 2 + 1) * crop.height / (std::int64_t(outHeight) * 2));
+        const std::byte *row = frame.bgra.data() + static_cast<std::size_t>(sy) * frame.width * 4;
         for (int x = 0; x < outWidth; ++x) {
+            if (used + 4 > kChunk) {
+                const std::size_t flush = (used / 3) * 3;
+                out += base64(std::string_view(buffer, flush));
+                const std::size_t rem = used - flush;
+                for (std::size_t i = 0; i < rem; ++i)
+                    buffer[i] = buffer[flush + i];
+                used = rem;
+            }
             const int sx = crop.x + int((std::int64_t(x) * 2 + 1) * crop.width / (std::int64_t(outWidth) * 2));
-            const std::byte *from = frame.bgra.data() + (static_cast<std::size_t>(sy) * frame.width + sx) * 4;
-            std::copy_n(reinterpret_cast<const char *>(from), 4, out.data() + (static_cast<std::size_t>(y) * outWidth + x) * 4);
+            std::copy_n(reinterpret_cast<const char *>(row + static_cast<std::size_t>(sx) * 4), 4, buffer + used);
+            used += 4;
         }
     }
+    if (used > 0)
+        out += base64(std::string_view(buffer, used));
     return out;
 }
 
@@ -231,12 +248,13 @@ void videoFrame(const Context &context, const Json &params, Reply reply)
             scale = std::min(scale, std::sqrt(double(maxPixels) / (double(crop->width) * crop->height)));
         const int width = std::max(1, int(crop->width * scale));
         const int height = std::max(1, int(crop->height * scale));
-        reply(Json::object({{"frame", Json(index)},
-                            {"width", Json(width)},
-                            {"height", Json(height)},
-                            {"crop", rectJson(*crop)},
-                            {"format", Json("bgra")},
-                            {"data", Json(base64(scaled(*frame, *crop, width, height)))}}));
+        Json out = Json::object({{"frame", Json(index)},
+                                 {"width", Json(width)},
+                                 {"height", Json(height)},
+                                 {"crop", rectJson(*crop)},
+                                 {"format", Json("bgra")}});
+        out["data"] = Json(scaledBase64(*frame, *crop, width, height));
+        reply(std::move(out));
     });
 }
 
@@ -346,11 +364,13 @@ struct FrameBatch : std::enable_shared_from_this<FrameBatch> {
 
     void step(std::int64_t index)
     {
-        if (index > to)
-            return reply(Json::object({{"width", Json(width)},
-                                       {"height", Json(height)},
-                                       {"format", Json(luma ? "luma" : "bgra")},
-                                       {"frames", std::move(frames)}}));
+        if (index > to) {
+            Json out = Json::object({{"width", Json(width)},
+                                     {"height", Json(height)},
+                                     {"format", Json(luma ? "luma" : "bgra")}});
+            out["frames"] = std::move(frames);
+            return reply(std::move(out));
+        }
         media->frame(index, subtitles, [self = shared_from_this(), index](std::optional<MacroMediaPort::Frame> frame) {
             if (!frame || frame->width <= 0 || frame->height <= 0)
                 return self->reply(fail(errors::kUnavailable, "Frame " + std::to_string(index) + " could not be decoded.",
@@ -359,7 +379,9 @@ struct FrameBatch : std::enable_shared_from_this<FrameBatch> {
                                                                std::size_t(frame->width) * 4, self->maxEdge, self->luma);
             self->width = shrunk.width;
             self->height = shrunk.height;
-            self->frames.push(Json::object({{"frame", Json(index)}, {"data", Json(base64(shrunk.bytes))}}));
+            Json item = Json::object({{"frame", Json(index)}});
+            item["data"] = Json(base64(shrunk.bytes));
+            self->frames.push(std::move(item));
             self->step(index + self->stride);
         });
     }
@@ -399,12 +421,16 @@ void videoFrames(const Context &context, const Json &params, Reply reply)
         if (!small)
             return batch->step(from);
         Json frames = Json::array();
-        for (std::size_t i = 0; i < small->pixels.size(); ++i)
-            frames.push(Json::object({{"frame", Json(from + std::int64_t(i) * batch->stride)}, {"data", Json(base64(small->pixels[i]))}}));
-        batch->reply(Json::object({{"width", Json(small->width)},
-                                   {"height", Json(small->height)},
-                                   {"format", Json(batch->luma ? "luma" : "bgra")},
-                                   {"frames", std::move(frames)}}));
+        for (std::size_t i = 0; i < small->pixels.size(); ++i) {
+            Json item = Json::object({{"frame", Json(from + std::int64_t(i) * batch->stride)}});
+            item["data"] = Json(base64(small->pixels[i]));
+            frames.push(std::move(item));
+        }
+        Json out = Json::object({{"width", Json(small->width)},
+                                 {"height", Json(small->height)},
+                                 {"format", Json(batch->luma ? "luma" : "bgra")}});
+        out["frames"] = std::move(frames);
+        batch->reply(std::move(out));
     });
     if (!offered)
         batch->step(from);
@@ -429,9 +455,8 @@ Result setKeyframes(const Context &context, const Json &params)
     Json written;
     if (const Json *file = params.find("file")) {
         const std::string &handle = file->asString();
-        const auto granted = std::find_if(context.files.begin(), context.files.end(),
-                                          [&](const GrantedFile &g) { return g.handle == handle; });
-        if (granted == context.files.end())
+        const GrantedFile *granted = context.findFile(handle);
+        if (!granted)
             return fail(errors::kNotGranted, "The file isn't granted to the caller.", Json::object({{"file", Json(handle)}}));
         if (!granted->writable)
             return fail(errors::kReadOnly, "The file is granted read-only.", Json::object({{"file", Json(handle)}}));

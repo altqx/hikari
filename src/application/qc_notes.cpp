@@ -1,6 +1,7 @@
 #include "hikari/application/qc_notes.h"
 
 #include "hikari/core/ass_save.h"
+#include "hikari/core/document_core.h"
 
 #include <algorithm>
 #include <charconv>
@@ -310,11 +311,26 @@ QcNote normalisedQcNote(QcNote note)
 
 std::vector<QcNote> documentQcNotes(const core::Document &document)
 {
+    namespace bridge = hikari::rust::document;
+    const auto &doc = core::DocumentCoreAccess::core(document);
     std::vector<QcNote> notes;
-    for (const auto *p : scriptInfo(document))
-        if (isNoteKey(p->key))
-            if (auto note = noteFromValue(p->value))
+    const std::size_t sectionCount = bridge::section_count(doc);
+    for (std::size_t s = 0; s < sectionCount; ++s) {
+        const auto section = bridge::section_info(doc, s);
+        if (static_cast<core::SectionKind>(section.kind) != core::SectionKind::ScriptInfo)
+            continue;
+        for (std::size_t r = 0; r < section.record_count; ++r) {
+            const auto record = bridge::record_info(doc, s, r);
+            if (record.kind != 2)
+                continue;
+            const u8v key(reinterpret_cast<const char8_t *>(record.key.data()), record.key.size());
+            if (!isNoteKey(key))
+                continue;
+            const u8v value(reinterpret_cast<const char8_t *>(record.value.data()), record.value.size());
+            if (auto note = noteFromValue(value))
                 notes.push_back(std::move(*note));
+        }
+    }
     sortByTime(notes);
     return notes;
 }

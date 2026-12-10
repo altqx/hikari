@@ -75,6 +75,15 @@ public:
 
     // Source order, then set, then as set.
     std::vector<HeldProblem> of(DocumentId document) const;
+    // Source order, then set, then as set, visiting held problems without copying.
+    template <typename Fn> void forEach(DocumentId document, Fn &&visit) const
+    {
+        for (const auto &[source, held] : m_sources)
+            if (const auto doc = held.documents.find(document.value); doc != held.documents.end())
+                for (const auto &[set, problems] : doc->second)
+                    for (const HeldProblem &problem : problems)
+                        visit(problem, held.name);
+    }
     const HeldProblem *find(DocumentId document, std::string_view id) const;
     // Whether `id` is one this store gave, held or not.
     bool gave(std::string_view id) const;
@@ -97,6 +106,7 @@ private:
 
     std::map<std::string, Source> m_sources;
     std::map<std::uint64_t, std::vector<QcNote>> m_openNotes;
+    std::map<std::uint64_t, std::vector<std::pair<std::u8string, std::u8string>>> m_qcProperties;
     std::uint64_t m_next = 1;
     std::function<void(DocumentId, std::vector<std::string>)> m_changed;
 };
