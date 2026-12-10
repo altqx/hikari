@@ -3,8 +3,8 @@
 #include "hikari/plugins/package.h"
 #include "hikari/plugins/text.h"
 
+#include <algorithm>
 #include <fstream>
-#include <sstream>
 
 namespace hikari::plugins {
 
@@ -66,6 +66,36 @@ public:
 private:
     const TextVisit &m_visit;
 };
+
+std::optional<std::string> readAtMost(const std::filesystem::path &path, std::size_t atMost)
+{
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in)
+        return std::nullopt;
+    const std::streamoff end = in.tellg();
+    in.seekg(0, std::ios::beg);
+    if (end >= 0) {
+        const std::size_t want = std::min<std::size_t>(static_cast<std::size_t>(end), atMost);
+        std::string text(want, '\0');
+        if (want > 0) {
+            in.read(text.data(), static_cast<std::streamsize>(want));
+            text.resize(static_cast<std::size_t>(in.gcount()));
+        }
+        return text;
+    }
+    std::string text;
+    constexpr std::size_t kChunk = 64 * 1024;
+    char buffer[kChunk];
+    while (text.size() < atMost && in) {
+        const std::size_t take = std::min(kChunk, atMost - text.size());
+        in.read(buffer, static_cast<std::streamsize>(take));
+        const std::size_t got = static_cast<std::size_t>(in.gcount());
+        if (got == 0)
+            break;
+        text.append(buffer, got);
+    }
+    return text;
+}
 
 std::expected<void, std::string> mergeFrom(Json &catalog, const std::function<std::optional<std::string>(const std::string &)> &read,
                                            std::string_view locale)
@@ -145,10 +175,24 @@ void localize(Manifest &manifest, const Json &catalog, const Json &english)
 
 void localizeIn(Manifest &manifest, const std::filesystem::path &folder, std::string_view locale)
 {
-    const auto catalog = catalogIn(folder, locale);
     const auto english = catalogIn(folder, "");
-    if (catalog && english)
-        localize(manifest, *catalog, *english);
+    if (!english)
+        return;
+    if (locale.empty() || locale == "en") {
+        localize(manifest, *english, *english);
+        return;
+    }
+    Json catalog = *english;
+    for (const std::string &shown : catalogFiles(locale)) {
+        if (shown == "i18n/en.json")
+            continue;
+        const auto text = readAtMost(folder / std::filesystem::path(std::u8string(shown.begin(), shown.end())), kMaxCatalogBytes + 1);
+        if (!text)
+            continue;
+        if (!mergeCatalog(catalog, *text, shown))
+            return;
+    }
+    localize(manifest, catalog, *english);
 }
 
 void copyText(Manifest &into, const Manifest &from)
@@ -184,13 +228,7 @@ std::expected<Json, std::string> catalogIn(const std::filesystem::path &folder, 
 {
     Json catalog = Json::object();
     const auto read = [&](const std::string &shown) -> std::optional<std::string> {
-        std::ifstream in(folder / std::filesystem::path(std::u8string(shown.begin(), shown.end())), std::ios::binary);
-        if (!in)
-            return std::nullopt;
-        std::string text(kMaxCatalogBytes + 1, '\0');
-        in.read(text.data(), static_cast<std::streamsize>(text.size()));
-        text.resize(static_cast<std::size_t>(in.gcount()));
-        return text;
+        return readAtMost(folder / std::filesystem::path(std::u8string(shown.begin(), shown.end())), kMaxCatalogBytes + 1);
     };
     if (auto merged = mergeFrom(catalog, read, locale); !merged)
         return std::unexpected(merged.error());
