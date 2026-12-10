@@ -1,0 +1,32 @@
+[workspace]
+
+[package]
+name = "hikari-lua-spike"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[features]
+default = []
+vendored = ["mlua/vendored"]
+
+[dependencies]
+hikari-ass = { path = "../../rust/crates/ass" }
+hikari-subtitle = { path = "../../rust/crates/subtitle" }
+libc = "0.2"
+mlua = { version = "=0.12.3", default-features = false, features = ["luajit52"] }
+pcre2 = "=0.2.11"
+unicode-segmentation = "=1.14.0"
+
+[build-dependencies]
+cc = "1.2"
+pkg-config = "0.3"
+
+[profile.release-abort]
+inherits = "release"
+panic = "abort"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,133 @@
+name: Lua helper spike
+
+on:
+  pull_request:
+    paths:
+      - spikes/lua/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-lua-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux x64 (vendored LuaJIT)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+
+      - name: Environment info
+        run: |
+          uname -srm
+          rustc --version
+          cargo --version
+
+      - name: Clippy and fmt
+        working-directory: spikes/lua
+        run: |
+          cargo fmt --check
+          cargo clippy --features vendored --all-targets -- -D warnings
+
+      - name: Part A + Part B tests (panic=unwind)
+        working-directory: spikes/lua
+        run: |
+          cargo test --features vendored -- --nocapture
+          cargo run --features vendored --bin unwind_probe
+
+      - name: Part A per-case matrix (panic=abort)
+        working-directory: spikes/lua
+        run: |
+          set -euo pipefail
+          cargo build --features vendored --profile release-abort --bin unwind_probe
+          BIN=target/release-abort/unwind_probe
+          for c in $("$BIN" --list); do
+            if [ "$c" = "rust_panic_in_callback" ]; then continue; fi
+            set +e
+            out=$("$BIN" --no-rust-panic --case "$c" 2>&1)
+            rc=$?
+            set -e
+            printf "%-38s rc=%3d  %s\n" "$c" "$rc" "$(printf '%s' "$out" | head -n 2 | tr '\n' ' ')"
+          done
+          "$BIN" --no-rust-panic --case thin_c_trampoline
+
+  windows:
+    name: Windows x64 (latest MSVC, vendored LuaJIT)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+
+      - name: Rust toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Environment info
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          rustc --version
+          cargo --version
+          cl.exe 2>&1 | Select-Object -First 2
+
+      - name: Clippy
+        working-directory: spikes/lua
+        run: |
+          cargo clippy --features vendored --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Part A + Part B tests (panic=unwind)
+        working-directory: spikes/lua
+        run: |
+          cargo test --features vendored -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo run --features vendored --bin unwind_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Part A per-case matrix (panic=abort)
+        working-directory: spikes/lua
+        run: |
+          cargo build --features vendored --profile release-abort --bin unwind_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = "target/release-abort/unwind_probe.exe"
+          $cases = & $bin --list
+          foreach ($c in $cases) {
+            if ($c -eq "rust_panic_in_callback") { continue }
+            $out = & $bin --no-rust-panic --case $c 2>&1 | Out-String
+            $rc = $LASTEXITCODE
+            $hex = ("0x{0:X8}" -f ($rc -band 0xFFFFFFFF))
+            $snippet = ($out -replace "`r?`n", " ").Trim()
+            if ($snippet.Length -gt 140) { $snippet = $snippet.Substring(0, 140) }
+            Write-Host ("{0,-38} rc={1} ({2})  {3}" -f $c, $rc, $hex, $snippet)
+          }
+          & $bin --no-rust-panic --case thin_c_trampoline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
