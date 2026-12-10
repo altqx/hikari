@@ -248,7 +248,6 @@ mod ffi {
             value: &[u8],
         ) -> Result<()>;
         fn clone_document(document: &DocumentCore) -> Box<DocumentCore>;
-        fn only_line(document: &DocumentCore, id: u64) -> Result<Box<DocumentCore>>;
 
         fn encode(
             document: &DocumentCore,
@@ -782,10 +781,6 @@ fn push_extradata(
 
 fn clone_document(document: &DocumentCore) -> Box<DocumentCore> {
     Box::new(DocumentCore(document.0.clone()))
-}
-
-fn only_line(document: &DocumentCore, id: u64) -> Result<Box<DocumentCore>, Panicked> {
-    guard(|| Box::new(DocumentCore(document.0.only_line(LineId(id)))))
 }
 
 fn encode(

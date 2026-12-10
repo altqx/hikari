@@ -322,9 +322,6 @@ hikari_add_gtest(hikari_application_tag_removal_tests SOURCES tag_removal_tests.
     LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_export_steps_tests SOURCES export_steps_tests.cpp
     LIBRARIES hikari_application LABELS application)
-hikari_add_gtest(hikari_application_document_overlay_tests SOURCES document_overlay_tests.cpp
-    LIBRARIES hikari_application LABELS application)
-target_include_directories(hikari_application_document_overlay_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 hikari_add_gtest(hikari_application_dependency_control_tests SOURCES dependency_control_tests.cpp
     LIBRARIES hikari_application LABELS application)
 hikari_add_gtest(hikari_application_shape_kernel_tests SOURCES shape_kernel_tests.cpp

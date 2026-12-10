@@ -1,7 +1,5 @@
 #include "hikari/application/document_overlay.h"
 
-#include "hikari/core/document_core.h"
-
 #include <algorithm>
 #include <utility>
 
@@ -33,8 +31,9 @@ std::expected<OverlayFrame, RenderError> DocumentOverlay::render(const core::Doc
 
 core::Document withOnlyLine(const core::Document &document, core::LineId line)
 {
-    return core::DocumentCoreAccess::adopt(
-        hikari::rust::document::only_line(core::DocumentCoreAccess::core(document), line.value));
+    core::Document only = document;
+    only.removeLinesIf([line](const core::LineRecord &record) { return record.id != line; });
+    return only;
 }
 
 std::optional<PixelRect> inkBounds(const OverlayFrame &overlay)

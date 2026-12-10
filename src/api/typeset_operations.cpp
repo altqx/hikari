@@ -493,12 +493,11 @@ struct Check {
     }
 };
 
-std::expected<Check, Error> check(const Context &context, const Target &t, const Json &item, double tolerance,
-                                  application::MacroMediaPort::VideoSize size, application::Resolution script)
+std::expected<Check, Error> check(const Context &context, const Target &t, const Json &item, double tolerance)
 {
     const core::Document &document = t.session->document();
     const LineId id = lineId(*item.find("line"));
-    const core::LineRecord *line = document.line(id);
+    const core::LineRecord *line = findLine(document, id);
     if (!line)
         return noLine(id);
     core::Document drawn = application::withOnlyLine(document, id);
@@ -507,11 +506,13 @@ std::expected<Check, Error> check(const Context &context, const Target &t, const
             record.text = std::u8string(text->asString().begin(), text->asString().end());
             record.unparsed = false;
         });
+    const auto size = context.host.media->videoSize();
+    const application::Resolution script = application::scriptResolution(document);
     Check out;
     out.frame = frameOf(*context.host.media, item, line);
-    out.target =
-        targetBounds(*item.find("target"), double(size.width) / script.width, double(size.height) / script.height);
-    const auto overlay = context.host.render->render(t.id, drawn, out.frame, size.width, size.height);
+    out.target = targetBounds(*item.find("target"), double(size->width) / script.width,
+                              double(size->height) / script.height);
+    const auto overlay = context.host.render->render(t.id, drawn, out.frame, size->width, size->height);
     if (!overlay)
         return notDrawn(out.frame);
     if (const auto ink = application::inkBounds(*overlay)) {
@@ -545,9 +546,7 @@ Result checkOperation(const Context &context, const Json &params)
     auto t = target(context, params);
     if (!t)
         return std::unexpected(t.error());
-    const auto size = context.host.media->videoSize();
-    const application::Resolution script = application::scriptResolution(t->session->document());
-    auto checked = check(context, *t, params, toleranceOf(params), *size, script);
+    auto checked = check(context, *t, params, toleranceOf(params));
     if (!checked)
         return std::unexpected(checked.error());
     Json out = checked->json();
@@ -563,11 +562,9 @@ Result apply(const Context &context, const Json &params)
     if (!t)
         return std::unexpected(t.error());
     const double tolerance = toleranceOf(params);
-    const auto size = context.host.media->videoSize();
-    const application::Resolution script = application::scriptResolution(t->session->document());
     Json checks = Json::array(), failed = Json::array(), edits = Json::array();
     for (const Json &item : params.find("lines")->asArray()) {
-        auto checked = check(context, *t, item, tolerance, *size, script);
+        auto checked = check(context, *t, item, tolerance);
         if (!checked)
             return std::unexpected(checked.error());
         Json result = checked->json();
