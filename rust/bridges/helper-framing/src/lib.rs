@@ -38,6 +38,37 @@ mod ffi {
             payload_length: usize,
             out: &mut [u8],
         ) -> Result<bool>;
+
+        /// An incremental `\n`-delimited line framer: feed bytes, take complete lines without rescanning.
+        type LineFramer;
+
+        /// `max_line` is the per-line byte cap; 0 disables the cap.
+        fn new_line_framer(max_line: usize) -> Box<LineFramer>;
+
+        /// Updates the per-line byte cap (0 disables it) for subsequent `take_line` checks.
+        fn set_max_line(self: &mut LineFramer, max_line: usize);
+
+        /// Appends `data`; ignored once `exceeded()` is true. Invalidates `line()`.
+        fn feed(self: &mut LineFramer, data: &[u8]) -> Result<()>;
+
+        /// Takes the next complete `\n`-terminated line (excluding `\n`, preserving `\r`) and returns true.
+        /// Its bytes are `line()` until the next `feed`, `discard_pending`, or `reset`.
+        fn take_line(self: &mut LineFramer) -> Result<bool>;
+
+        /// The bytes of the line `take_line` took last; empty before the first or after `feed`/`discard_pending`/`reset`.
+        fn line(self: &LineFramer) -> &[u8];
+
+        /// True once a complete or incomplete line exceeded `max_line`; cleared only by `reset`.
+        fn exceeded(self: &LineFramer) -> bool;
+
+        /// Unconsumed bytes currently buffered after the last taken line.
+        fn pending(self: &LineFramer) -> &[u8];
+
+        /// Drops buffered bytes and clears `line()`, without clearing `exceeded()`.
+        fn discard_pending(self: &mut LineFramer);
+
+        /// Drops buffered bytes, clears `line()`, and clears `exceeded()`.
+        fn reset(self: &mut LineFramer);
     }
 }
 
@@ -46,9 +77,21 @@ pub struct FrameDecoder {
     last: Option<framing::Decoded>,
 }
 
+pub struct LineFramer {
+    framer: framing::LineFramer,
+    last: Option<framing::Line>,
+}
+
 fn new_frame_decoder() -> Box<FrameDecoder> {
     Box::new(FrameDecoder {
         decoder: framing::Decoder::new(),
+        last: None,
+    })
+}
+
+fn new_line_framer(max_line: usize) -> Box<LineFramer> {
+    Box::new(LineFramer {
+        framer: framing::LineFramer::new(max_line),
         last: None,
     })
 }
@@ -86,6 +129,50 @@ impl FrameDecoder {
 
     fn failed(&self) -> bool {
         self.decoder.failed()
+    }
+}
+
+impl LineFramer {
+    fn set_max_line(&mut self, max_line: usize) {
+        self.framer.set_max_line(max_line);
+    }
+
+    fn feed(&mut self, data: &[u8]) -> Result<(), Panicked> {
+        guard(|| {
+            self.last = None;
+            self.framer.feed(data);
+        })
+    }
+
+    fn take_line(&mut self) -> Result<bool, Panicked> {
+        guard(|| {
+            self.last = self.framer.take_line();
+            self.last.is_some()
+        })
+    }
+
+    fn line(&self) -> &[u8] {
+        self.last
+            .as_ref()
+            .map_or(&[], |line| self.framer.line(line))
+    }
+
+    fn exceeded(&self) -> bool {
+        self.framer.exceeded()
+    }
+
+    fn pending(&self) -> &[u8] {
+        self.framer.pending()
+    }
+
+    fn discard_pending(&mut self) {
+        self.last = None;
+        self.framer.discard_pending();
+    }
+
+    fn reset(&mut self) {
+        self.last = None;
+        self.framer.reset();
     }
 }
 
@@ -157,5 +244,33 @@ mod tests {
     fn a_wrong_sized_header_buffer_comes_back_as_an_error() {
         let mut out = [0; 4];
         assert!(encode_header(&header(1), 0, &mut out).is_err());
+    }
+
+    #[test]
+    fn line_framer_clears_last_line_on_feed_discard_and_reset() {
+        let mut framer = new_line_framer(16);
+        framer.feed(b"one\ntwo\nrest").unwrap();
+        assert!(framer.take_line().unwrap());
+        assert_eq!(framer.line(), b"one");
+        framer.feed(b"more").unwrap();
+        assert!(framer.line().is_empty());
+        assert!(framer.take_line().unwrap());
+        assert_eq!(framer.line(), b"two");
+        assert!(!framer.take_line().unwrap());
+        assert!(framer.line().is_empty());
+        assert_eq!(framer.pending(), b"restmore");
+
+        framer.discard_pending();
+        assert!(framer.pending().is_empty());
+        assert!(framer.line().is_empty());
+
+        framer.set_max_line(3);
+        framer.feed(b"1234").unwrap();
+        assert!(!framer.take_line().unwrap());
+        assert!(framer.exceeded());
+        framer.discard_pending();
+        assert!(framer.exceeded());
+        framer.reset();
+        assert!(!framer.exceeded());
     }
 }

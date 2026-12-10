@@ -59,6 +59,7 @@ public:
         /// True once the day's cap is reached; the run stops before its next request.
         std::function<bool()> overDailyCap;
         std::function<void(const Result &)> lineDone;
+        std::function<void(const std::vector<Result> &)> linesDone;
         std::function<void(End)> finished;
         std::size_t parallel = 4;
         /// The Project folder of the Document's window, UTF-8; its keys replace the user's. Empty: none.
