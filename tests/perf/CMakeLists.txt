@@ -141,6 +141,13 @@ add_test(NAME perf.tools
             "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
 set_tests_properties(perf.tools PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
 
+add_executable(hikari_api_perf api_perf.cpp)
+target_link_libraries(hikari_api_perf PRIVATE hikari_perf_harness hikari_api hikari_plugins hikari_application hikari_core)
+add_test(NAME perf.api
+    COMMAND hikari_api_perf "${CMAKE_BINARY_DIR}/perf-report-api.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/reference-hosts.json")
+set_tests_properties(perf.api PROPERTIES LABELS perf TIMEOUT 600 RUN_SERIAL TRUE)
+
 add_executable(hikari_ai_perf ai_perf.cpp)
 target_link_libraries(hikari_ai_perf PRIVATE hikari_perf_harness hikari_composition
     hikari_test_url_recorder hikari_test_desktop_routes Qt6::Core Qt6::Gui)
