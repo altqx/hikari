@@ -1,0 +1,233 @@
+time-shift-shift-by = เลื่อนตาม
+
+time-shift-to-video = ไปที่วิดีโอ
+
+time-shift-moves-the-active-line-to-0b861fe2 = เลื่อนบรรทัดที่ใช้งานไปที่เฟรมของวิดีโอ
+
+time-shift-to-audio-mark = ไปที่เครื่องหมายเสียง
+
+time-shift-moves-the-active-line-to-73dcb9fd = เลื่อนบรรทัดที่ใช้งานไปที่เครื่องหมายเสียง
+
+time-shift-move = เลื่อน
+
+time-shift-move-the-active-line-s = เลื่อนของบรรทัดที่ใช้งาน
+
+time-shift-end = สิ้นสุด
+
+time-shift-start = เริ่มต้น
+
+time-shift-to-the-video-at = ไปที่วิดีโอที่ { $arg1 }
+
+time-shift-to-the-audio-mark-at = ไปที่เครื่องหมายเสียงที่ { $arg1 }
+
+time-shift-plus = บวก
+
+time-shift-unit = หน่วย
+
+time-shift-frames-need-a-video = การใช้เฟรมต้องมีวิดีโอ
+
+time-shift-open-video = เปิดวิดีโอ…
+
+time-shift-direction = ทิศทาง
+
+time-shift-later = ช้าลง
+
+time-shift-earlier = เร็วขึ้น
+
+time-shift-times = เวลา
+
+time-shift-both = ทั้งสอง
+
+time-shift-end-times = เวลาสิ้นสุด
+
+time-shift-leave-as-they-are = คงไว้ตามเดิม
+
+time-shift-fix-overlaps = แก้ไขเวลาที่ทับซ้อน
+
+time-shift-recalculate-from-text-length = คำนวณใหม่จากความยาวข้อความ
+
+time-shift-move-tag-times-too = เลื่อนเวลาในแท็กด้วย ({ $arg1 }, { $arg2 }, { $arg3 })
+
+time-shift-shift-times = เลื่อนเวลา
+
+time-shift-frames = เฟรม
+
+time-shift-time = เวลา
+
+time-shift-shift = เลื่อน
+
+time-shift-apply = นำไปใช้
+
+time-shift-apply-to-line-s = นำไปใช้กับ { $count } บรรทัด
+
+time-shift-shift-line-s = เลื่อน { $count } บรรทัด
+
+time-shift-no-line-changes = ไม่มีบรรทัดที่เปลี่ยน
+
+time-shift-changes-line-s = เปลี่ยน { $count } บรรทัด
+
+time-shift-changes-of-line-s = เปลี่ยน { $arg1 } จาก { $count } บรรทัด
+
+time-shift-lead-in-994970a5 = ช่วงนำ { $count }
+
+time-shift-lead-out-fc941e93 = ช่วงต่อท้าย { $count }
+
+time-shift-gap-s-closed = ปิดช่องว่าง { $count } ช่อง
+
+time-shift-snapped = ปรับให้ตรง { $count }
+
+time-shift-lead-in-fc718cc5 = ช่วงนำ
+
+time-shift-lead-out-ae42f2ed = ช่วงต่อท้าย
+
+time-shift-gap-closed = ปิดช่องว่าง
+
+time-shift-snapped-start = ปรับเวลาเริ่มให้ตรง
+
+time-shift-snapped-end = ปรับเวลาสิ้นสุดให้ตรง
+
+time-shift-frame-s = { $count } เฟรม
+
+time-shift-preview = ตัวอย่าง
+
+time-shift-no-change = ไม่เปลี่ยน
+
+time-shift-line-start-to-end-to = บรรทัด { $arg1 } เริ่ม { $arg2 } เป็น { $arg3 } สิ้นสุด { $arg4 } เป็น { $arg5 } { $arg6 }
+
+time-shift-more-line-s-change = มีอีก { $count } บรรทัดที่เปลี่ยน
+
+time-shift-one-undo-step = การเลิกทำหนึ่งขั้น: “{ $arg1 }”
+
+time-shift-timing-postprocessor = โพสต์โปรเซสเซอร์การจัดเวลา
+
+time-shift-amount = ระยะเลื่อน
+
+time-shift-lines = บรรทัด
+
+time-shift-all-lines = บรรทัดทั้งหมด
+
+time-shift-selected-lines = บรรทัดที่เลือก
+
+time-shift-selected-line-and-below = บรรทัดที่เลือกและด้านล่าง
+
+time-shift-starting-at-or-after-the = เริ่มที่หรือหลังส่วนที่เลือก
+
+time-shift-starting-at-or-before-the = เริ่มที่หรือก่อนส่วนที่เลือก
+
+time-shift-lines-in-chosen-styles = บรรทัดในสไตล์ที่เลือก…
+
+time-shift-choose-styles = เลือกสไตล์…
+
+time-shift-ms = { $arg1 } มิลลิวินาที
+
+time-shift-back = ย้อนกลับ
+
+time-shift-the-rules-need-a-video = กฎต้องมีวิดีโอ
+
+time-shift-lead-in-9ffdea16 = ช่วงนำ
+
+time-shift-start-earlier-by = เริ่มเร็วขึ้น
+
+time-shift-lead-out-ae7063f9 = ช่วงต่อท้าย
+
+time-shift-end-later-by = สิ้นสุดช้าลง
+
+time-shift-close-small-gaps = ปิดช่องว่างเล็ก ๆ
+
+time-shift-start-back-to-the-previous = เลื่อนเวลาเริ่มกลับไปที่จุดสิ้นสุดก่อนหน้าถ้าห่างไม่เกิน
+
+time-shift-end-on-to-the-next = ขยายเวลาสิ้นสุดไปถึงจุดเริ่มถัดไปถ้าห่างไม่เกิน
+
+time-shift-both-gap-limits-are-0 = ขีดจำกัดช่องว่างทั้งสองเป็น 0 มิลลิวินาที เพิ่มค่าใดค่าหนึ่งเพื่อปิดช่องว่าง
+
+time-shift-before = ก่อน
+
+time-shift-after = หลัง
+
+time-shift-start-within = เวลาเริ่มภายใน
+
+time-shift-start-within-before = เวลาเริ่มภายใน ก่อน
+
+time-shift-start-within-after = เวลาเริ่มภายใน หลัง
+
+time-shift-end-within = เวลาสิ้นสุดภายใน
+
+time-shift-end-within-before = เวลาสิ้นสุดภายใน ก่อน
+
+time-shift-end-within-after = เวลาสิ้นสุดภายใน หลัง
+
+time-shift-needs-keyframes = ต้องมีคีย์เฟรม
+
+time-shift-open-keyframes = เปิดคีย์เฟรม…
+
+time-shift-line-s-change = เปลี่ยน { $count } บรรทัด
+
+time-shift-show-changes = แสดงการเปลี่ยนแปลง
+
+time-shift-kf = kf
+
+time-shift-changes = การเปลี่ยนแปลง
+
+time-shift-timing-assistant = ตัวช่วยจัดเวลา
+
+time-shift-snap-to-keyframes = ปรับเวลาให้ตรงกับคีย์เฟรม
+
+time-shift-no-document-open = ไม่มีเอกสารที่เปิดอยู่
+
+time-shift-no-styles-selected-for-time = ยังไม่ได้เลือกสไตล์สำหรับการเลื่อนเวลา
+
+time-shift-no-lines-selected-for-shifting = ยังไม่ได้เลือกบรรทัดที่จะเลื่อน
+
+time-shift-needs-a-video = ต้องมีวิดีโอ
+
+time-shift-video-was-not-loaded-using = วิดีโอไม่ได้โหลดด้วย FFMS2
+
+time-shift-the-times-could-not-be = เลื่อนเวลาไม่ได้
+
+time-shift-timing-default = { $arg1 } (ค่าเริ่มต้นของการจัดเวลา)
+
+time-shift-delete-preset-949189bf = ลบพรีเซ็ต
+
+time-shift-delete-the-preset = ลบพรีเซ็ต “{ $arg1 }” หรือไม่?
+
+time-shift-delete = ลบ
+
+time-shift-cancel = ยกเลิก
+
+time-shift-preset-ab12586e = พรีเซ็ต
+
+time-shift-preset-a24d0f5e = พรีเซ็ต: { $arg1 }
+
+time-shift-last-used = ใช้ล่าสุด
+
+time-shift-yours = ของคุณ
+
+time-shift-save-as-preset-d1ad494a = บันทึกเป็นพรีเซ็ต…
+
+time-shift-rename-preset-7b656bc6 = เปลี่ยนชื่อพรีเซ็ต…
+
+time-shift-copy-to-yours = คัดลอกไปยังของคุณ
+
+time-shift-move-to-yours = ย้ายไปยังของคุณ
+
+time-shift-delete-preset-224b8dc3 = ลบพรีเซ็ต…
+
+time-shift-use-in-the-timing-layout = ใช้ในเลย์เอาต์การจัดเวลา
+
+time-shift-rename-preset-605ff22e = เปลี่ยนชื่อพรีเซ็ต
+
+time-shift-save-as-preset-07add15d = บันทึกเป็นพรีเซ็ต
+
+time-shift-preset-name = ชื่อพรีเซ็ต
+
+time-shift-a-preset-named-exists-saving = มีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว การบันทึกจะแทนที่พรีเซ็ตนั้น
+
+time-shift-replace = แทนที่
+
+time-shift-rename = เปลี่ยนชื่อ
+
+time-shift-save = บันทึก
+
+time-shift-centre-times-within-frames = จัดเวลาให้อยู่กลางเฟรม
+
+time-shift-times-were-not-centred-within = ไม่ได้จัดเวลาให้อยู่กลางเฟรม: ไม่มีวิดีโอที่เปิดอยู่

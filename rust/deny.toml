@@ -21,6 +21,7 @@ confidence-threshold = 0.93
 include-dev = true
 exceptions = [
     { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "tinystr", allow = ["Unicode-3.0"] },
 ]
 
 [licenses.private]
@@ -35,6 +36,8 @@ skip = [
     { crate = "syn@2.0.119", reason = "cxx-qt 0.10 build tooling; cxx is on syn 3" },
     { crate = "codespan-reporting@0.11.1", reason = "cxx-qt-build; cxx is on 0.13" },
     { crate = "unicode-width@0.1.14", reason = "codespan-reporting 0.11, for cxx-qt-build" },
+    { crate = "thiserror@1.0.69", reason = "cxx-qt 0.10 build tooling; fluent-syntax is on thiserror 2" },
+    { crate = "thiserror-impl@1.0.69", reason = "cxx-qt 0.10 build tooling; fluent-syntax is on thiserror 2" },
 ]
 
 [sources]
