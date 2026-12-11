@@ -77,6 +77,46 @@ class ProvisionVcpkgTests(unittest.TestCase):
             self.assertNotIn(vcpkg_root, work_dir.parents)
             self.assertEqual(work_dir.parent, sdk_dir / "vcpkg-work")
 
+    def test_git_cmd_and_env_mark_vcpkg_root_as_safe_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vcpkg_root = Path(tmp) / "vcpkg"
+            vcpkg_root.mkdir()
+            safe_dir = vcpkg_root.resolve().as_posix()
+
+            cmd = PROVISION.git_cmd(vcpkg_root, ["rev-parse", "HEAD"])
+            self.assertEqual(
+                cmd,
+                [
+                    "git",
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    f"safe.directory={safe_dir}",
+                    "-C",
+                    str(vcpkg_root),
+                    "rev-parse",
+                    "HEAD",
+                ],
+            )
+
+            fresh = PROVISION.git_safe_env({}, vcpkg_root)
+            self.assertEqual(fresh["GIT_CONFIG_COUNT"], "1")
+            self.assertEqual(fresh["GIT_CONFIG_KEY_0"], "safe.directory")
+            self.assertEqual(fresh["GIT_CONFIG_VALUE_0"], safe_dir)
+
+            existing = PROVISION.git_safe_env(
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "advice.detachedHead",
+                    "GIT_CONFIG_VALUE_0": "false",
+                },
+                vcpkg_root,
+            )
+            self.assertEqual(existing["GIT_CONFIG_COUNT"], "2")
+            self.assertEqual(existing["GIT_CONFIG_KEY_0"], "advice.detachedHead")
+            self.assertEqual(existing["GIT_CONFIG_KEY_1"], "safe.directory")
+            self.assertEqual(existing["GIT_CONFIG_VALUE_1"], safe_dir)
+
     def test_asset_sources_env_appends_to_existing(self) -> None:
         script = Path("/repo/tools/sdk/asset-source.py")
         val = PROVISION.asset_sources_env(None, "/usr/bin/python3", script)

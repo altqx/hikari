@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -103,8 +104,31 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest().lower()
 
 
+def git_cmd(repo: Path, args: list[str]) -> list[str]:
+    safe_dir = repo.resolve().as_posix()
+    return [
+        "git",
+        "-c",
+        "credential.helper=",
+        "-c",
+        f"safe.directory={safe_dir}",
+        "-C",
+        str(repo),
+        *args,
+    ]
+
+
+def git_safe_env(base_env: Mapping[str, str], repo: Path) -> dict[str, str]:
+    env = dict(base_env)
+    count = int(env.get("GIT_CONFIG_COUNT") or "0")
+    env[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
+    env[f"GIT_CONFIG_VALUE_{count}"] = repo.resolve().as_posix()
+    env["GIT_CONFIG_COUNT"] = str(count + 1)
+    return env
+
+
 def run_git(repo: Path, args: list[str], capture: bool = False) -> str:
-    cmd = ["git", "-c", "credential.helper=", "-C", str(repo), *args]
+    cmd = git_cmd(repo, args)
     res = subprocess.run(cmd, text=True, capture_output=True)
     if res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed ({res.returncode}): {res.stderr.strip()}")
@@ -140,18 +164,7 @@ def prefetch_overrides(vcpkg_root: Path, manifest_path: Path, scratch_dir: Path)
         last_err = ""
         for attempt in range(1, 5):
             res = subprocess.run(
-                [
-                    "git",
-                    "-c",
-                    "credential.helper=",
-                    "-C",
-                    str(vcpkg_root),
-                    "archive",
-                    "--format=tar",
-                    "-o",
-                    str(tar_path),
-                    tree,
-                ],
+                git_cmd(vcpkg_root, ["archive", "--format=tar", "-o", str(tar_path), tree]),
                 text=True,
                 capture_output=True,
             )
@@ -311,7 +324,7 @@ def install_manifest(
     for d in (downloads_dir, buildtrees_dir, packages_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    env = dict(os.environ)
+    env = git_safe_env(os.environ, vcpkg_root)
     env["VCPKG_ROOT"] = str(vcpkg_root)
     env["VCPKG_DOWNLOADS"] = str(downloads_dir)
     env["VCPKG_DEFAULT_BINARY_CACHE"] = str(binary_cache)

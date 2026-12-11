@@ -280,6 +280,12 @@ jobs:
           restore-keys: |
             vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
+      - name: Normalize ownership of restored vcpkg tool cache
+        run: |
+          if [ -d out/sdk/vcpkg ]; then
+            chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
+          fi
+
       - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
         id: vcpkg-archives
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -312,6 +318,12 @@ jobs:
           key: cargo-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
             cargo-Linux-
+
+      - name: Normalize ownership of restored Cargo cache
+        run: |
+          if [ -d ~/.cargo ]; then
+            chown -R "$(id -u):$(id -g)" ~/.cargo
+          fi
 
       - name: Build hikarisub and hikari-media-helper offline and check glibc/libstdc++ floor
         run: |
