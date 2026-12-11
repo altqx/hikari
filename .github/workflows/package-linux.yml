@@ -6,16 +6,12 @@ on:
   push:
     branches: [main]
     paths:
-      - Cargo.toml
-      - Cargo.lock
       - rust-toolchain.toml
       - vcpkg.json
       - vcpkg-configuration.json
       - ports/**
       - triplets/x64-hikari-linux-release.cmake
-      - src/**
       - assets/**
-      - i18n/locales/**
       - packaging/linux/**
       - tools/ci/apt-install.sh
       - tools/crash/**
@@ -24,6 +20,8 @@ on:
       - tools/sdk/**
       - tests/packaging/linux/**
       - .github/workflows/package-linux.yml
+  schedule:
+    - cron: '0 19 * * *'
   workflow_dispatch:
     inputs:
       version_suffix:
