@@ -1,0 +1,32 @@
+#![forbid(unsafe_code)]
+
+//! GPUI-free L0 core for full-trust plugin web view panels.
+
+pub mod backend;
+pub mod bridge;
+pub mod controller;
+pub mod ledger;
+pub mod platform;
+pub mod protocol;
+pub mod warnings;
+
+pub use backend::{
+    DisabledWebViewBackend, FakeWebViewBackend, FakeWebViewRecord, IpcCallback, LogicalRect,
+    MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_DIM, OFFSCREEN_PARK_COORD, SnapshotDone, WebViewBackend,
+    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
+};
+pub use bridge::{
+    ForwardedShortcut, InitPayload, IpcEnvelope, IpcParseError, MAX_IPC_ENVELOPE_BYTES,
+    ThemeTokens, build_init_script, locale_push_script, panel_message_push_script,
+    parse_ipc_envelope, reply_script, theme_push_script,
+};
+pub use controller::{PanelLifecycleState, SessionEvent, SharedApiBridge, WebViewPanelSession};
+pub use ledger::{LoadedPanelsLedger, MAX_LEDGER_BYTES};
+pub use platform::{
+    DisplaySupport, current_os_release, detect_support, parse_almalinux9, xwayland_relaunch_command,
+};
+pub use protocol::{
+    FULL_TRUST_REQUIRED_ERROR, MAX_ASSET_BYTES, PLUGIN_SCHEME, ProtocolResponse, allow_navigation,
+    allow_new_window, plugin_url, serve_plugin_request, validate_panel_entry,
+};
+pub use warnings::{MAX_WARNINGS_PER_MINUTE, PanelWarningLimiter, WARNING_WINDOW};
