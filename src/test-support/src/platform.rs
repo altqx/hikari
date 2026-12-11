@@ -138,8 +138,9 @@ impl Backend {
             subpixel_enhanced_contrast: 0.5,
             is_bgr: false,
         };
-        let session = gpui_renderer_d3d11::D3D11Session::new(false)
-            .or_else(|_| gpui_renderer_d3d11::D3D11Session::new(true))?;
+        // WindowsWindow already attaches DirectComposition to `raw_hwnd`; disable DirectComposition
+        // here so D3D11Renderer creates an offscreen HWND swapchain without colliding on the target.
+        let session = gpui_renderer_d3d11::D3D11Session::new(true)?;
         let renderer = session.create_renderer_from_raw_hwnd(raw_hwnd, font_params)?;
         Ok(Self {
             renderer: RefCell::new(renderer),
