@@ -90,7 +90,8 @@ jobs:
             pkg-config ninja-build nasm autoconf autoconf-archive automake libtool zip unzip \
             libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
-            libasound2-dev xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
+            libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
 
       - name: Restore vcpkg tool cache
         id: vcpkg-tool
@@ -186,6 +187,12 @@ jobs:
           set -euo pipefail
           python3 tools/rust/check-headless-feature.py --self-test
           python3 tools/rust/check-headless-feature.py
+
+      - name: Web view AlmaLinux 9 isolation
+        run: |
+          set -euo pipefail
+          python3 tools/rust/check-webview-feature.py --self-test
+          python3 tools/rust/check-webview-feature.py
 
       - name: Parity tags
         run: python3 -B tools/rewrite/generate_parity.py --check-tags
@@ -334,8 +341,12 @@ jobs:
           export PATH="$rust_bin:$PATH"
           cargo fetch --locked
 
-          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub
+          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub --no-default-features
           ldd target/release/hikarisub
+          if ldd target/release/hikarisub | grep -qiE 'webkit|libgtk'; then
+            echo "::error::hikarisub on AlmaLinux 9 links WebKitGTK or GTK"
+            exit 1
+          fi
           ver_info=$(readelf -V target/release/hikarisub)
           if grep -q 'GLIBCXX_' <<< "$ver_info"; then
             echo "::error::hikarisub depends on GLIBCXX_ symbols"

@@ -90,8 +90,8 @@ impl Default for WebViewCallbacks {
 
 pub type SnapshotDone = Box<dyn FnOnce(Option<WebViewSnapshot>, u64) + Send>;
 
-/// Live OS child web view instance owned by a panel view.
-pub trait WebViewHandle: Send {
+/// Live OS child web view instance owned by a panel view on the UI thread.
+pub trait WebViewHandle {
     fn set_bounds(&mut self, rect: LogicalRect) -> Result<(), String>;
     fn set_visible(&mut self, visible: bool) -> Result<(), String>;
     fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String>;

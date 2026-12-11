@@ -88,6 +88,8 @@ skip = [
     { crate = "io-lifetimes@2.0.4", reason = "cap-primitives 4.0 / io-extras 0.19 (wasmtime-wasi 48.0.11); wasmtime-wasi is on 3.0" },
     { crate = "object@0.39.1", reason = "addr2line 0.26 / cranelift-codegen (wasmtime 48.0.11); backtrace is on object 0.40" },
     { crate = "sha2@0.10.9", reason = "cranelift-codegen / wasmtime-environ (wasmtime 48.0.11); oo7 / rust-embed-utils are on sha2 0.11" },
+    { crate = "dirs@6.0.0", reason = "zed-font-kit 0.3.0 / shellexpand 3.1; wry 0.58.2 is on dirs 7.0" },
+    { crate = "system-deps@7.0.8", reason = "soup3-sys 0.9.0 (webkit2gtk-sys 3.1.0 / wry 0.58.2); gtk-sys 0.19 is on system-deps 9.0" },
 ]
 
 [sources]
