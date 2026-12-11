@@ -3099,6 +3099,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-matroska"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hikari-ass",
+ "hikari-subtitle",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-media-helper"
 version = "0.1.0"
 dependencies = [
