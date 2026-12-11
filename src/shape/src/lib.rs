@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 
+pub mod clipper;
+pub mod yutils;
+
 use std::fmt::Write;
+
+pub use clipper::{CombineOp, JoinType, PureRustClipper, ShapeClipper, combine, offset};
 
 const MAX_CURVE_DEPTH: u32 = 16;
 
@@ -10,26 +15,74 @@ pub struct Point {
     pub y: f64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlatContours {
+    pub points: Vec<Point>,
+    pub lengths: Vec<u32>,
+}
+
+impl FlatContours {
+    pub fn clear(&mut self) {
+        self.points.clear();
+        self.lengths.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lengths.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.lengths.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &[Point]> {
+        let mut offset = 0usize;
+        self.lengths.iter().map(move |&len| {
+            let end = offset.saturating_add(len as usize).min(self.points.len());
+            let slice = &self.points[offset..end];
+            offset = end;
+            slice
+        })
+    }
+
+    pub fn to_nested(&self) -> Vec<Vec<Point>> {
+        self.iter().map(|contour| contour.to_vec()).collect()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct DrawingScratch {
+    spline: Vec<Point>,
+}
+
+impl DrawingScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
-fn words(input: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < input.len() {
-        while i < input.len() && is_space(input[i]) {
-            i += 1;
-        }
-        let start = i;
-        while i < input.len() && !is_space(input[i]) {
-            i += 1;
-        }
-        if i > start {
-            out.push(&input[start..i]);
-        }
+fn peek_word(input: &[u8], mut pos: usize) -> Option<(&[u8], usize)> {
+    while pos < input.len() && is_space(input[pos]) {
+        pos += 1;
     }
-    out
+    if pos >= input.len() {
+        return None;
+    }
+    let start = pos;
+    while pos < input.len() && !is_space(input[pos]) {
+        pos += 1;
+    }
+    Some((&input[start..pos], pos))
+}
+
+fn next_word<'a>(input: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let (word, end) = peek_word(input, *pos)?;
+    *pos = end;
+    Some(word)
 }
 
 fn parse_number(word: &[u8]) -> Option<f64> {
@@ -119,7 +172,15 @@ fn flatten_bezier(
     flatten_bezier(m, p123, p23, p3, effective_tolerance, depth + 1, out);
 }
 
-fn flatten_spline(a: Point, b: Point, c: Point, d: Point, tolerance: f64, out: &mut Vec<Point>) {
+fn flatten_spline(
+    a: Point,
+    b: Point,
+    c: Point,
+    d: Point,
+    tolerance: f64,
+    contour_start: usize,
+    out: &mut Vec<Point>,
+) {
     let p0 = Point {
         x: spline_weight_141(a.x, b.x, c.x),
         y: spline_weight_141(a.y, b.y, c.y),
@@ -136,7 +197,7 @@ fn flatten_spline(a: Point, b: Point, c: Point, d: Point, tolerance: f64, out: &
         x: spline_weight_141(b.x, c.x, d.x),
         y: spline_weight_141(b.y, c.y, d.y),
     };
-    if out.last() != Some(&p0) {
+    if out.len() == contour_start || out.last() != Some(&p0) {
         out.push(p0);
     }
     flatten_bezier(p0, p1, p2, p3, tolerance, 0, out);
@@ -170,98 +231,112 @@ pub fn append_number(out: &mut String, value: f64, decimals: i32) {
     }
 }
 
-pub fn read_drawing(drawing: &[u8], tolerance: f64) -> Vec<Vec<Point>> {
-    let mut contours = Vec::new();
-    let mut current = Vec::new();
+pub fn read_drawing_flat_into(
+    drawing: &[u8],
+    tolerance: f64,
+    scratch: &mut DrawingScratch,
+    out: &mut FlatContours,
+) {
+    out.clear();
+    scratch.spline.clear();
+    let mut contour_start = 0usize;
     let mut cursor = Point::default();
     let mut command = 0u8;
-    let mut pending = Vec::new();
-    let mut spline = Vec::new();
+    let mut pending = [Point::default(); 3];
+    let mut pending_len = 0usize;
     let mut has_move = false;
 
-    let finish = |current: &mut Vec<Point>, contours: &mut Vec<Vec<Point>>| {
-        if current.len() > 1 {
-            contours.push(std::mem::take(current));
+    let finish = |contour_start: &mut usize, out: &mut FlatContours| {
+        let count = out.points.len() - *contour_start;
+        if count > 1 {
+            out.lengths.push(count as u32);
         } else {
-            current.clear();
+            out.points.truncate(*contour_start);
         }
+        *contour_start = out.points.len();
     };
 
-    let end_spline =
-        |close: bool, spline: &mut Vec<Point>, current: &mut Vec<Point>, cursor: &mut Point| {
-            if close && spline.len() >= 4 {
-                for i in 0..3 {
-                    spline.push(spline[i]);
-                }
+    let end_spline = |close: bool,
+                      spline: &mut Vec<Point>,
+                      contour_start: usize,
+                      points: &mut Vec<Point>,
+                      cursor: &mut Point| {
+        if close && spline.len() >= 4 {
+            for i in 0..3 {
+                spline.push(spline[i]);
             }
-            let mut i = 0;
-            while i + 3 < spline.len() {
-                flatten_spline(
-                    spline[i],
-                    spline[i + 1],
-                    spline[i + 2],
-                    spline[i + 3],
-                    tolerance,
-                    current,
-                );
-                i += 1;
-            }
-            if spline.len() >= 4
-                && let Some(&last) = current.last()
-            {
-                *cursor = last;
-            }
-            spline.clear();
-        };
+        }
+        let mut i = 0;
+        while i + 3 < spline.len() {
+            flatten_spline(
+                spline[i],
+                spline[i + 1],
+                spline[i + 2],
+                spline[i + 3],
+                tolerance,
+                contour_start,
+                points,
+            );
+            i += 1;
+        }
+        if spline.len() >= 4
+            && points.len() > contour_start
+            && let Some(&last) = points.last()
+        {
+            *cursor = last;
+        }
+        spline.clear();
+    };
 
-    let ws = words(drawing);
-    let mut i = 0;
-    while i < ws.len() {
-        let w = ws[i];
+    let mut pos = 0usize;
+    while let Some(w) = next_word(drawing, &mut pos) {
         if w.len() == 1 && matches!(w[0], b'm' | b'n' | b'l' | b'b' | b's' | b'p' | b'c') {
             if (command == b's' || command == b'p') && w[0] != b'p' {
-                end_spline(w[0] == b'c', &mut spline, &mut current, &mut cursor);
+                end_spline(
+                    w[0] == b'c',
+                    &mut scratch.spline,
+                    contour_start,
+                    &mut out.points,
+                    &mut cursor,
+                );
             }
             command = w[0];
-            pending.clear();
+            pending_len = 0;
             if command == b'c' {
                 command = 0;
             }
             if command == b's' {
-                spline.clear();
-                spline.push(cursor);
+                scratch.spline.clear();
+                scratch.spline.push(cursor);
             }
-            i += 1;
             continue;
         }
         let Some(x) = parse_number(w) else {
-            i += 1;
             continue;
         };
-        if i + 1 >= ws.len() {
-            i += 1;
-            continue;
-        }
-        let Some(y) = parse_number(ws[i + 1]) else {
-            i += 1;
+        let Some((w2, next_pos)) = peek_word(drawing, pos) else {
+            break;
+        };
+        let Some(y) = parse_number(w2) else {
             continue;
         };
-        i += 2;
+        pos = next_pos;
         let p = Point { x, y };
         match command {
             b'm' | b'n' => {
-                finish(&mut current, &mut contours);
-                current.push(p);
+                finish(&mut contour_start, out);
+                out.points.push(p);
                 cursor = p;
                 has_move = true;
             }
             b'l' if has_move => {
-                current.push(p);
+                out.points.push(p);
                 cursor = p;
             }
             b'b' if has_move => {
-                pending.push(p);
-                if pending.len() == 3 {
+                pending[pending_len] = p;
+                pending_len += 1;
+                if pending_len == 3 {
                     flatten_bezier(
                         cursor,
                         pending[0],
@@ -269,27 +344,59 @@ pub fn read_drawing(drawing: &[u8], tolerance: f64) -> Vec<Vec<Point>> {
                         pending[2],
                         tolerance,
                         0,
-                        &mut current,
+                        &mut out.points,
                     );
                     cursor = pending[2];
-                    pending.clear();
+                    pending_len = 0;
                 }
             }
-            b's' | b'p' if has_move && !spline.is_empty() => {
-                spline.push(p);
+            b's' | b'p' if has_move && !scratch.spline.is_empty() => {
+                scratch.spline.push(p);
             }
             _ => {}
         }
     }
     if command == b's' || command == b'p' {
-        end_spline(false, &mut spline, &mut current, &mut cursor);
+        end_spline(
+            false,
+            &mut scratch.spline,
+            contour_start,
+            &mut out.points,
+            &mut cursor,
+        );
     }
-    finish(&mut current, &mut contours);
-    contours
+    finish(&mut contour_start, out);
 }
 
-pub fn write_drawing(contours: &[Vec<Point>], decimals: i32) -> String {
-    let mut out = String::new();
+pub fn read_drawing_into(
+    drawing: &[u8],
+    tolerance: f64,
+    scratch: &mut DrawingScratch,
+    flat: &mut FlatContours,
+    out: &mut Vec<Vec<Point>>,
+) {
+    read_drawing_flat_into(drawing, tolerance, scratch, flat);
+    let needed = flat.len();
+    if out.len() < needed {
+        out.resize_with(needed, Vec::new);
+    } else {
+        out.truncate(needed);
+    }
+    for (slot, slice) in out.iter_mut().zip(flat.iter()) {
+        slot.clear();
+        slot.extend_from_slice(slice);
+    }
+}
+
+pub fn read_drawing(drawing: &[u8], tolerance: f64) -> Vec<Vec<Point>> {
+    let mut scratch = DrawingScratch::new();
+    let mut flat = FlatContours::default();
+    read_drawing_flat_into(drawing, tolerance, &mut scratch, &mut flat);
+    flat.to_nested()
+}
+
+pub fn write_drawing_into(contours: &[Vec<Point>], decimals: i32, out: &mut String) {
+    out.clear();
     for contour in contours {
         if contour.len() < 2 {
             continue;
@@ -298,22 +405,27 @@ pub fn write_drawing(contours: &[Vec<Point>], decimals: i32) -> String {
             out.push(' ');
         }
         out.push_str("m ");
-        append_number(&mut out, contour[0].x, decimals);
+        append_number(out, contour[0].x, decimals);
         out.push(' ');
-        append_number(&mut out, contour[0].y, decimals);
+        append_number(out, contour[0].y, decimals);
         out.push_str(" l");
         for point in &contour[1..] {
             out.push(' ');
-            append_number(&mut out, point.x, decimals);
+            append_number(out, point.x, decimals);
             out.push(' ');
-            append_number(&mut out, point.y, decimals);
+            append_number(out, point.y, decimals);
         }
     }
+}
+
+pub fn write_drawing(contours: &[Vec<Point>], decimals: i32) -> String {
+    let mut out = String::new();
+    write_drawing_into(contours, decimals, &mut out);
     out
 }
 
-pub fn write_flat_drawing(points: &[Point], lengths: &[u32], decimals: i32) -> String {
-    let mut out = String::new();
+pub fn write_flat_drawing_into(points: &[Point], lengths: &[u32], decimals: i32, out: &mut String) {
+    out.clear();
     let mut offset = 0usize;
     for &len in lengths {
         let count = len as usize;
@@ -327,17 +439,22 @@ pub fn write_flat_drawing(points: &[Point], lengths: &[u32], decimals: i32) -> S
             out.push(' ');
         }
         out.push_str("m ");
-        append_number(&mut out, contour[0].x, decimals);
+        append_number(out, contour[0].x, decimals);
         out.push(' ');
-        append_number(&mut out, contour[0].y, decimals);
+        append_number(out, contour[0].y, decimals);
         out.push_str(" l");
         for point in &contour[1..] {
             out.push(' ');
-            append_number(&mut out, point.x, decimals);
+            append_number(out, point.x, decimals);
             out.push(' ');
-            append_number(&mut out, point.y, decimals);
+            append_number(out, point.y, decimals);
         }
     }
+}
+
+pub fn write_flat_drawing(points: &[Point], lengths: &[u32], decimals: i32) -> String {
+    let mut out = String::new();
+    write_flat_drawing_into(points, lengths, decimals, &mut out);
     out
 }
 
@@ -399,6 +516,31 @@ mod tests {
             -1.0,
         );
         assert_eq!(write_drawing(&moved, 2), "m 2 0 l 3 1");
+    }
+
+    #[test]
+    fn scratch_buffers_reuse_capacity_without_reallocating() {
+        let input = b"m 0 0 b 0 -10 10 -10 10 0 s 20 0 20 20 0 20 c";
+        let mut scratch = DrawingScratch::new();
+        let mut flat = FlatContours::default();
+        let mut text = String::new();
+
+        read_drawing_flat_into(input, 0.25, &mut scratch, &mut flat);
+        write_flat_drawing_into(&flat.points, &flat.lengths, 2, &mut text);
+
+        let points_ptr = flat.points.as_ptr();
+        let lengths_ptr = flat.lengths.as_ptr();
+        let spline_ptr = scratch.spline.as_ptr();
+        let text_ptr = text.as_ptr();
+
+        for _ in 0..10 {
+            read_drawing_flat_into(input, 0.25, &mut scratch, &mut flat);
+            write_flat_drawing_into(&flat.points, &flat.lengths, 2, &mut text);
+            assert_eq!(flat.points.as_ptr(), points_ptr);
+            assert_eq!(flat.lengths.as_ptr(), lengths_ptr);
+            assert_eq!(scratch.spline.as_ptr(), spline_ptr);
+            assert_eq!(text.as_ptr(), text_ptr);
+        }
     }
 
     #[test]

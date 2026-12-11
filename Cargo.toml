@@ -60,6 +60,7 @@ publish = false
 [workspace.dependencies]
 cc = "=1.13.0"
 chardetng = "=1.0.0"
+clipper2-rust = "=2.0.2"
 crash-handler = "=0.8.1"
 encoding_rs = "=0.8.44"
 fluent-bundle = "=0.16.0"

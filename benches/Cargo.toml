@@ -22,6 +22,7 @@ hikari-i18n = { path = "../src/i18n" }
 hikari-icon-cache = { path = "../src/icon-cache" }
 hikari-motion-data = { path = "../src/motion-data" }
 hikari-override-tags = { path = "../src/override-tags" }
+hikari-shape = { path = "../src/shape" }
 
 [[bin]]
 name = "hikari-perf-rust"
