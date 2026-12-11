@@ -310,6 +310,9 @@ impl SideBarFrameState {
             .bg(palette.raised)
             .border_b(palette.separator_thickness)
             .border_color(palette.line);
+        if self.rtl {
+            strip = strip.flex_row_reverse();
+        }
 
         let tab_count = slot.panels.len();
         let tab_prefix = match edge {
