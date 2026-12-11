@@ -26,6 +26,7 @@ on:
       - tools/sdk/**
       - .github/workflows/rust.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - rust-toolchain.toml
       - Cargo.toml
@@ -83,14 +84,18 @@ jobs:
             libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
             xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
 
-      - name: vcpkg tool cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore vcpkg tool cache
+        id: vcpkg-tool
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
-      - name: vcpkg binary cache (Ubuntu 26.04)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore vcpkg binary cache (Ubuntu 26.04)
+        id: vcpkg-archives
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
           key: vcpkg-archives-ubuntu-26.04-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake') }}
@@ -103,8 +108,27 @@ jobs:
           python3 -B tests/tools/provision_vcpkg_tests.py
           python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
 
-      - name: Cargo registry cache (keyed by Cargo.lock)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Trim stale vcpkg work directories before saving tool cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-tool.outputs.cache-hit != 'true'
+        run: rm -rf out/sdk/vcpkg/downloads out/sdk/vcpkg/buildtrees out/sdk/vcpkg/packages
+
+      - name: Save vcpkg tool cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: ${{ steps.vcpkg-tool.outputs.cache-primary-key }}
+
+      - name: Save vcpkg binary cache (Ubuntu 26.04)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        id: cargo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -122,6 +146,15 @@ jobs:
           echo "NEXTEST=$(sed -n 1p <<< "$tools")" >> "$GITHUB_ENV"
           echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
           "$rust_bin/cargo" fetch --locked
+
+      - name: Save Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: rustfmt
         run: cargo fmt --all --check
@@ -215,16 +248,19 @@ jobs:
           set -euo pipefail
           sh packaging/linux/floor/almalinux9.sh
           dnf -y -q install \
-            libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
+            zstd libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
 
-      - name: vcpkg tool cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
-      - name: vcpkg binary cache (AlmaLinux 9 floor)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+        id: vcpkg-archives
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
           key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
@@ -238,8 +274,15 @@ jobs:
           . /etc/profile.d/hikari-floor.sh
           python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
 
-      - name: Cargo registry cache (keyed by Cargo.lock)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Save vcpkg binary cache (AlmaLinux 9 floor)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -286,6 +329,7 @@ jobs:
 
   windows:
     name: Windows x64 (latest MSVC)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -314,14 +358,18 @@ jobs:
             choco install ninja --no-progress -y | Out-Null
           }
 
-      - name: vcpkg tool cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore vcpkg tool cache
+        id: vcpkg-tool
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
-      - name: vcpkg binary cache (Windows 2025)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore vcpkg binary cache (Windows 2025)
+        id: vcpkg-archives
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
           key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
@@ -336,8 +384,30 @@ jobs:
           python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Cargo registry cache (keyed by Cargo.lock)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Trim stale vcpkg work directories before saving tool cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-tool.outputs.cache-hit != 'true'
+        run: |
+          foreach ($dir in 'out/sdk/vcpkg/downloads', 'out/sdk/vcpkg/buildtrees', 'out/sdk/vcpkg/packages') {
+            if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          }
+
+      - name: Save vcpkg tool cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: ${{ steps.vcpkg-tool.outputs.cache-primary-key }}
+
+      - name: Save vcpkg binary cache (Windows 2025)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        id: cargo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -356,6 +426,15 @@ jobs:
           "NEXTEST=$($tools[0])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           & "$bin\cargo" fetch --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
+      - name: Save Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Headless feature isolation
         run: |
@@ -405,6 +484,7 @@ jobs:
 
   fuzz:
     name: Fuzz (Linux x64, nightly)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
@@ -413,8 +493,9 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Cargo registry cache (keyed by both lock files)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore Cargo registry cache (keyed by both lock files)
+        id: cargo-fuzz-registry
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -423,9 +504,9 @@ jobs:
           restore-keys: |
             cargo-fuzz-${{ runner.os }}-
 
-      - name: cargo-fuzz cache
+      - name: Restore cargo-fuzz cache
         id: cargo-fuzz
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cargo/bin/cargo-fuzz
           key: cargo-fuzz-0.13.2-${{ runner.os }}
@@ -441,7 +522,23 @@ jobs:
             "$rust_bin/cargo" install cargo-fuzz --locked --version 0.13.2
           fi
 
-      - name: Fuzz every target (60 s each; 15 min each on the weekly run)
+      - name: Save cargo-fuzz cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-fuzz.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: ${{ steps.cargo-fuzz.outputs.cache-primary-key }}
+
+      - name: Fuzz every target (10 s on PRs, 60 s on main, 15 min weekly)
         run: >-
           python3 tools/rust/run-fuzz.py --fuzz-dir "$PWD/fuzz" --scratch "$RUNNER_TEMP/fuzz"
-          --seconds ${{ github.event_name == 'schedule' && 900 || 60 }}
+          --seconds ${{ github.event_name == 'schedule' && 900 || (github.event_name == 'pull_request' && 10 || 60) }}
+
+      - name: Save Cargo fuzz registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-fuzz-registry.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ steps.cargo-fuzz-registry.outputs.cache-primary-key }}

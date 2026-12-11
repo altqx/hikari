@@ -5,6 +5,7 @@ name: perf-heap
 # (and at least 64 KiB more) fails the job.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - rust-toolchain.toml
       - Cargo.toml
@@ -38,6 +39,7 @@ concurrency:
 jobs:
   dhat:
     name: DHAT heap peak (+10 % and 64 KiB fails)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
@@ -64,8 +66,8 @@ jobs:
           test -n "$library" && test "$library" = "$runner"
           echo "GUNGRAUN_VERSION=$library" >> "$GITHUB_ENV"
 
-      - name: gungraun-runner cache (keyed by the pinned version)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore gungraun-runner cache (keyed by the pinned version)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/gungraun-runner
           key: gungraun-runner-${{ runner.os }}-${{ env.GUNGRAUN_VERSION }}
