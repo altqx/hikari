@@ -1,23 +1,43 @@
 #![forbid(unsafe_code)]
 
+pub mod all_tags;
+pub mod all_tags_data;
 pub mod clipper;
 pub mod crosshair;
 pub mod format;
 pub mod position;
 pub mod position_commands;
+pub mod rotation;
+pub mod scale;
 pub mod script;
 pub mod script_resolution;
+pub mod shift;
 pub mod style;
+pub mod tiers;
 pub mod timebase;
 pub mod tools;
+pub mod transform;
 pub mod view;
 
+pub use all_tags::{
+    AllTagsChange, AllTagsSetPreview, AllTagsSlider, AllTagsTool, all_tags_set_preview,
+    key_matches_accelerator,
+};
+pub use all_tags_data::{
+    ALL_TAGS_MAX_DIGITS, ALL_TAGS_NUMBER_LIMIT, AllTagsCheck, AllTagsEdition, AllTagsNumber,
+    AllTagsSetting, AllTagsStep, NumberField, all_tags_change_options,
+    all_tags_change_options_help, all_tags_kind, all_tags_names, all_tags_paste_mode,
+    all_tags_sections, all_tags_set_text, all_tags_value_names, default_all_tags,
+    default_all_tags_text, num_ctrl_text, parse_all_tags, write_all_tags,
+};
 pub use clipper::HikariShapeClipper;
 pub use crosshair::{
     CrossCoefficients, CrosshairTool, copy_coordinates_text, cross_coefficients, cross_script_point,
 };
 pub use format::{append_float_text, float_text, formatted_2dp, time_text};
 pub use position::{MoveTool, PositionData, PositionTool, position_alignment_keys};
+pub use rotation::{RotationXYTool, RotationZTool, XYProjection, draw_xy_grid, project_xy};
+pub use scale::ScaleTool;
 pub use script::{
     HELPER_COLOUR, LinePosition, MoveTable, ScriptState, TextSize, additional_position,
     calc_move_position, change_text, default_position, draw_arrow, draw_circle, draw_cross,
@@ -30,7 +50,13 @@ pub use script_resolution::{
     legacy_script_resolution, players_script_resolution, script_resolution, set_script_resolution,
     stamp_script_resolution, suggested_script_resolution, written_script_resolution,
 };
-pub use style::{Colour, StyleValues, decode_colour, decode_style, decode_styles};
+pub use shift::{PositionShifterTool, ShiftElement, shift_kind};
+pub use style::{Colour, StyleValues, decode_colour, decode_style, decode_styles, style_tag_value};
+pub use tiers::{
+    ClashAction, ClashChoice, EditHistory, Renamed, Renames, Tier, TierMark, TieredItem,
+    combine_tiers, items_in, landing_name_by, mark_hidden, other_tier, other_tier_clash,
+    same_name_ignoring_case, send_to_other_tier, tier_end, visible_items,
+};
 pub use timebase::LegacyTimebase;
 pub use tools::{
     BatchPicker, FAMILY_COUNT, Family, FamilyInfo, Gesture, HandleColours, Key,
@@ -52,6 +78,11 @@ pub fn make_visual_tool(family: Family) -> Option<Box<dyn VisualTool>> {
         Family::Crosshair => Some(Box::new(CrosshairTool::new())),
         Family::Position => Some(Box::new(PositionTool::new())),
         Family::Move => Some(Box::new(MoveTool::new())),
+        Family::Scale => Some(Box::new(ScaleTool::new())),
+        Family::RotationZ => Some(Box::new(RotationZTool::new())),
+        Family::RotationXY => Some(Box::new(RotationXYTool::new())),
+        Family::PositionShifter => Some(Box::new(PositionShifterTool::new())),
+        Family::Hydra => Some(Box::new(AllTagsTool::new())),
         _ => None,
     }
 }
