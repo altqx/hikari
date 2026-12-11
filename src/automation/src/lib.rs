@@ -1,0 +1,71 @@
+#![forbid(unsafe_code)]
+
+pub mod compile_cache;
+pub mod decode_path;
+pub mod depctrl;
+pub mod document_scripts;
+pub mod extents_cache;
+pub mod folders;
+pub mod frame_times;
+pub mod frequency_peaks;
+pub mod generated_runs;
+pub mod hotkeys;
+pub mod karaoke_syllables;
+pub mod macro_transaction;
+pub mod project_automation;
+pub mod registry;
+pub mod script_resolution;
+pub mod services;
+pub mod validation;
+
+pub use compile_cache::{CompileCache, CompiledSource};
+pub use decode_path::{AutomationPathContext, decode_automation_path};
+pub use depctrl::{ModuleNeed, dependency_control_needs};
+pub use document_scripts::{
+    AUTOMATION_SCRIPTS_KEY, DocumentScripts, document_scripts_value, script_info_path_for,
+    script_info_script_paths, script_info_with_script, set_document_scripts_value,
+};
+pub use extents_cache::{
+    ExtentsCache, ExtentsCacheResult, SeamTextMeasureAdapter, SeamTextMeasurePort, TextExtents,
+    TextMeasurePort, TextMeasureStyle, parse_text_measure_style,
+};
+pub use folders::{
+    AutomationFolders, automation_folders, choose_autoload_scripts, script_in_folder,
+};
+pub use frame_times::{AegisubFrameTimes, TIMECODES_DENOMINATOR, Timecodes};
+pub use frequency_peaks::{
+    AudioPcmSource, FrequencyPeaks, SPECTRUM_DOUBLE_LENGTH, SPECTRUM_LINE_LENGTH, SpectrumLine,
+    legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
+};
+pub use generated_runs::{GeneratedRun, generated_runs, is_foldable_generated_line, is_graph_name};
+pub use hotkeys::{
+    MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
+};
+pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
+pub use macro_transaction::{
+    MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
+    macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,
+    random_kara_token, snapshot_for_macro,
+};
+pub use project_automation::{
+    AutoloadPlan, FolderListing, WindowProject, WindowScripts, include_folders_for, plan_autoload,
+    project_autoload_folder, project_include_folder,
+};
+pub use registry::{
+    AliasProblem, AliasResolution, AutomationRegistry, BUILTIN_KARAOKE_TEMPLATER, MacroIdentity,
+    RegisteredScript, is_builtin_script, script_file_name,
+};
+pub use script_resolution::{
+    Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,
+    layout_staged_resolution, legacy_script_resolution, players_script_resolution,
+    script_resolution, set_script_resolution, set_staged_script_info, set_staged_script_resolution,
+    stamp_script_resolution, suggested_script_resolution, written_script_resolution,
+    written_staged_script_resolution,
+};
+pub use services::{
+    AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,
+    FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
+    PeakAudio, ProjectProperties, ScriptResolutionPort, ScriptResolutionRequest, VideoFrame,
+    VideoSize,
+};
+pub use validation::{MacroRef, dependency_validations};

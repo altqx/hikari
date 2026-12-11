@@ -1,0 +1,18 @@
+[package]
+name = "hikari-automation"
+description = "L0 automation core: macro transactions, script discovery, hotkeys, dependency control, host-service routing, and karaoke syllables"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-ass.workspace = true
+hikari-document.workspace = true
+hikari-lua-protocol.workspace = true
+hikari-seams.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true

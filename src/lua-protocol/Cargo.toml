@@ -1,0 +1,15 @@
+[package]
+name = "hikari-lua-protocol"
+description = "Wire protocol and L0 types for the Hikari Lua automation and node helper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-ass.workspace = true
+hikari-helper-messages.workspace = true
+
+[lints]
+workspace = true
