@@ -24,6 +24,7 @@ hikari-peak-pyramid = { path = "../src/peak-pyramid" }
 hikari-settings = { path = "../src/settings" }
 hikari-shape = { path = "../src/shape" }
 hikari-thread-store = { path = "../src/thread-store" }
+hikari-vcs = { path = "../src/vcs" }
 
 [workspace]
 members = ["."]
@@ -136,6 +137,13 @@ bench = false
 [[bin]]
 name = "drawing"
 path = "fuzz_targets/drawing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vcs_porcelain"
+path = "fuzz_targets/vcs_porcelain.rs"
 test = false
 doc = false
 bench = false

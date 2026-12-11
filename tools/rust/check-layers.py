@@ -32,6 +32,7 @@ EXPLICIT_LAYERS: dict[str, str] = {
     "hikari-task-pool": "L0",
     "hikari-thread-store": "L0",
     "hikari-vcpkg-build": "L0",
+    "hikari-vcs": "L0",
     "hikari-video-panel-fit": "L0",
     "hikari-ffms2": "L1",
     "hikari-os-hooks": "L1",

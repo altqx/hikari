@@ -216,6 +216,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shape",
  "hikari-thread-store",
+ "hikari-vcs",
  "libfuzzer-sys",
 ]
 
@@ -285,6 +286,14 @@ version = "0.1.0"
 
 [[package]]
 name = "hikari-thread-store"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hikari-vcs"
 version = "0.1.0"
 dependencies = [
  "serde",
