@@ -9,6 +9,7 @@ use hikari_subtitle::{DocumentTime, Extradata, Line, LineId, SharedLine};
 use crate::all_tags_data::AllTagsSetting;
 use crate::clipper::HikariShapeClipper;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
+use crate::shape_presets::ShapePreset;
 use crate::timebase::LegacyTimebase;
 use crate::view::{IntRect, PointF, VideoView};
 
@@ -17,6 +18,7 @@ pub const FAMILY_COUNT: usize = 14;
 pub const VALUE_LIMIT: f64 = 1e8;
 
 pub mod keys {
+    pub const A: i32 = 0x41;
     pub const LEFT: i32 = 0x0100_0012;
     pub const UP: i32 = 0x0100_0013;
     pub const RIGHT: i32 = 0x0100_0014;
@@ -520,6 +522,8 @@ pub enum ToolNotice {
     CannotAssignStyleTag { tag: String, value: String },
     CannotReadClipRectangle,
     BadRange,
+    DoubleMBlocked,
+    EmptyDrawingResult,
 }
 
 fn replace_line(
@@ -984,6 +988,14 @@ pub trait VisualHost {
         1.0
     }
     fn log(&mut self, _notice: ToolNotice) {}
+    fn notice(&mut self, _notice: ToolNotice) {}
+    fn freehand_smoothing(&self, _family: Family) -> Option<i32> {
+        None
+    }
+    fn set_freehand_smoothing(&mut self, _family: Family, _smoothing: i32) {}
+    fn shape_presets(&self) -> Option<&[ShapePreset]> {
+        None
+    }
     fn editor_selection(&self) -> (usize, usize) {
         (0, 0)
     }
