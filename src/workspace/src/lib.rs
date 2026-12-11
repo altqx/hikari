@@ -3,6 +3,7 @@
 mod associated_files;
 mod background_open;
 pub mod explorer;
+pub mod explorer_model;
 mod legacy_autosaves;
 pub mod legacy_dir;
 mod project;
