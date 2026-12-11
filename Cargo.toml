@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "src/a11y-core",
     "src/agent-catalog",
     "src/app",
     "src/ass",
