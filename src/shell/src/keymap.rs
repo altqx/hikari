@@ -1,12 +1,14 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use gpui::{Keystroke, Modifiers};
+use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, HotkeyOverride};
 
 use crate::keymap_data::{
     AUDIO_DEFAULTS, AUDIO_ORDER, EDITOR_ORDER, GLOBAL_ORDER, GRID_ORDER, HOTKEY_ACTIONS,
-    HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HotkeyActionDef, HotkeyDefaultDef, MAIN_DEFAULTS,
-    NODE_GRAPH_ORDER, VIDEO_ORDER,
+    HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HotkeyActionDef, HotkeyDefaultDef,
+    MAIN_DEFAULTS, NODE_GRAPH_ORDER, VIDEO_ORDER,
 };
 
 pub const HOTKEY_WINDOWS: usize = 6;
@@ -175,6 +177,18 @@ pub fn hotkey_name(id: i32) -> Option<&'static str> {
         .binary_search_by_key(&id, |&(row_id, _)| row_id)
         .ok()
         .map(|idx| HOTKEY_NAMES[idx].1)
+}
+
+pub fn hotkey_ftl_id(id: i32) -> Option<&'static str> {
+    HOTKEY_FTL_IDS
+        .binary_search_by_key(&id, |&(row_id, _)| row_id)
+        .ok()
+        .map(|idx| HOTKEY_FTL_IDS[idx].1)
+}
+
+/// Returns the localized display label for a built-in hotkey action ID.
+pub fn hotkey_label(id: i32, i18n: &I18n) -> Option<Cow<'_, str>> {
+    hotkey_ftl_id(id).map(|ftl_id| i18n.get(ftl_id))
 }
 
 pub fn is_ai_command(symbol: &str) -> bool {

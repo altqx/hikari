@@ -8,6 +8,7 @@ pub mod crash_scrub;
 pub mod file_dialog;
 pub mod fonts;
 pub mod guide;
+pub mod i18n_layout;
 pub mod inline_overlay;
 pub mod keymap;
 pub mod keymap_data;
@@ -49,6 +50,9 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use i18n_layout::{
+    LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
+};
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
     InlineOverlaySpec, compute_inline_overlay_bounds,
@@ -56,10 +60,10 @@ pub use inline_overlay::{
 pub use keymap::{
     CaptureRefusal, HotkeyBinding, HotkeyCapture, HotkeyKey, HotkeyWindow, Keymap,
     LegacyMacroBinding, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
-    capture_hotkey, display_shortcut, format_accel, hotkey_actions, hotkey_id_of, hotkey_name,
-    hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id, is_retired_hotkey,
-    legacy_name_of, main_default_hotkeys, parse_accel, parse_legacy_script_hotkeys, portable_keys,
-    text_field_owns_key,
+    capture_hotkey, display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
+    hotkey_label, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
+    is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_accel,
+    parse_legacy_script_hotkeys, portable_keys, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,

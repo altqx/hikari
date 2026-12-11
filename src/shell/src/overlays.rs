@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, SharedString, Size, Window, WindowId, accesskit, div, prelude::*, px,
+    Render, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*, px,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
 
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::Keymap;
 use crate::menu_bar::{MenuItem, parse_mnemonic};
 use crate::occlusion::{
@@ -416,6 +417,7 @@ pub struct DialogHost {
     stack: Vec<DialogSpec>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<DialogHostEvent> for DialogHost {}
@@ -427,6 +429,7 @@ impl DialogHost {
             stack: Vec::new(),
             window_id: None,
             occlusion_id: None,
+            _i18n_sub: None,
         }
     }
 
@@ -509,6 +512,12 @@ impl Render for DialogHost {
         let control = colour_to_rgba(roles.control());
         let backdrop = colour_to_rgba(roles.background().with_alpha(150));
 
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = self.i18n.read(cx).direction();
         let title: SharedString =
             SharedString::from(self.i18n.read(cx).get(top.title_ftl.as_ref()).into_owned());
         let buttons: Vec<(String, SharedString, DialogButtonRole)> = {
@@ -552,7 +561,9 @@ impl Render for DialogHost {
                     .border_b_1()
                     .border_color(border)
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
+                    .text_align_for(dir)
                     .text_color(text)
                     .child(title),
             );
@@ -563,7 +574,12 @@ impl Render for DialogHost {
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[2]));
         if let Some(msg) = &top.message {
-            content = content.child(div().text_color(muted).child(msg.clone()));
+            content = content.child(
+                div()
+                    .text_align_for(dir)
+                    .text_color(muted)
+                    .child(msg.clone()),
+            );
         }
         if let Some(body) = &top.body {
             content = content.child(body.clone());
@@ -576,7 +592,7 @@ impl Render for DialogHost {
             .border_t_1()
             .border_color(border)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .justify_end()
             .gap(px(ThemeMetrics::SPACING[1]));
 
@@ -648,6 +664,7 @@ pub struct SheetHost {
     active: Option<SheetSpec>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SheetHostEvent> for SheetHost {}
@@ -659,6 +676,7 @@ impl SheetHost {
             active: None,
             window_id: None,
             occlusion_id: None,
+            _i18n_sub: None,
         }
     }
 
@@ -719,6 +737,12 @@ impl Render for SheetHost {
         let hover_bg = colour_to_rgba(roles.hover());
         let backdrop = colour_to_rgba(roles.background().with_alpha(96));
 
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = self.i18n.read(cx).direction();
         let title: SharedString = SharedString::from(
             self.i18n
                 .read(cx)
@@ -740,9 +764,10 @@ impl Render for SheetHost {
             .border_b_1()
             .border_color(border)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
+            .text_align_for(dir)
             .text_color(text)
             .child(title.clone())
             .child(
@@ -773,7 +798,7 @@ impl Render for SheetHost {
             .child(div().flex_1().child(sheet.body.clone()));
 
         let mut root = div().absolute().inset_0().bg(backdrop).flex();
-        match sheet.side {
+        match dir.flip_sheet_side(sheet.side) {
             SheetSide::Left => {
                 panel = panel.w(sheet.extent).h_full().border_r_1();
                 root = root.flex_row().justify_start();
@@ -822,6 +847,7 @@ pub struct ToastHost {
     i18n: Entity<I18nEntity>,
     toasts: VecDeque<ToastItem>,
     next_id: u64,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<ToastHostEvent> for ToastHost {}
@@ -832,6 +858,7 @@ impl ToastHost {
             i18n,
             toasts: VecDeque::new(),
             next_id: 1,
+            _i18n_sub: None,
         }
     }
 
@@ -929,6 +956,12 @@ impl ToastHost {
 
 impl Render for ToastHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = self.i18n.read(cx).direction();
         let latest_polite = self
             .toasts
             .iter()
@@ -965,7 +998,6 @@ impl Render for ToastHost {
             .bottom(px(
                 ThemeMetrics::STATUS_BAR_HEIGHT + ThemeMetrics::SPACING[2]
             ))
-            .right(px(ThemeMetrics::SPACING[2]))
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[1]))
@@ -977,6 +1009,11 @@ impl Render for ToastHost {
                 "hikari-toast-live-assertive",
                 latest_assertive,
             ));
+        stack = if dir.is_rtl() {
+            stack.left(px(ThemeMetrics::SPACING[2]))
+        } else {
+            stack.right(px(ThemeMetrics::SPACING[2]))
+        };
 
         let close_label: SharedString =
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
@@ -1015,9 +1052,10 @@ impl Render for ToastHost {
                 .bg(colour_to_rgba(bg_colour))
                 .border_1()
                 .border_color(colour_to_rgba(border_colour))
+                .text_align_for(dir)
                 .text_color(text)
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .justify_between()
                 .gap(px(ThemeMetrics::SPACING[2]))
@@ -1025,7 +1063,7 @@ impl Render for ToastHost {
 
             let mut actions = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(ThemeMetrics::SPACING[1]));
             if let Some(lbl) = action_label {
@@ -1107,6 +1145,7 @@ pub struct ContextMenuHost {
     submenu_highlighted: Option<usize>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<ContextMenuEvent> for ContextMenuHost {}
@@ -1122,6 +1161,7 @@ impl ContextMenuHost {
             submenu_highlighted: None,
             window_id: None,
             occlusion_id: None,
+            _i18n_sub: None,
         }
     }
 
@@ -1286,6 +1326,12 @@ impl Render for ContextMenuHost {
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = self.i18n.read(cx).direction();
         let Some(spec) = &self.active else {
             return div();
         };
@@ -1378,12 +1424,13 @@ impl Render for ContextMenuHost {
                         )
                         .aria_selected(highlighted)
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .justify_between()
                         .h(px(ThemeMetrics::CONTROL_HEIGHT))
                         .px(px(ThemeMetrics::SPACING[2]))
                         .gap(px(ThemeMetrics::SPACING[3]))
+                        .text_align_for(dir)
                         .text_color(if enabled { text } else { disabled_text });
                     if highlighted && enabled {
                         row = row.bg(hover_bg);
@@ -1421,9 +1468,11 @@ impl Render for ContextMenuHost {
                             .id(("hikari-ctx-label", item_idx))
                             .a11y_menu_item(label_text.clone(), None, None, true)
                             .flex()
+                            .flex_row_for(dir)
                             .items_center()
                             .h(px(ThemeMetrics::CONTROL_HEIGHT))
                             .px(px(ThemeMetrics::SPACING[2]))
+                            .text_align_for(dir)
                             .text_color(disabled_text)
                             .child(label_text),
                     );
@@ -1445,26 +1494,32 @@ impl Render for ContextMenuHost {
                         .aria_expanded(expanded)
                         .aria_selected(highlighted)
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .justify_between()
                         .h(px(ThemeMetrics::CONTROL_HEIGHT))
                         .px(px(ThemeMetrics::SPACING[2]))
                         .gap(px(ThemeMetrics::SPACING[3]))
+                        .text_align_for(dir)
                         .text_color(text)
                         .child(label_text.clone())
-                        .child(div().text_color(muted).child("›"));
+                        .child(div().text_color(muted).child(dir.chevron_forward()));
                     if highlighted {
                         row = row.bg(hover_bg);
                     }
                     popup = popup.child(row);
 
                     if expanded {
+                        let sub_x = if dir.is_rtl() {
+                            (origin.x - px(180.0)).max(px(4.0))
+                        } else {
+                            origin.x + px(220.0)
+                        };
                         let mut sub = div()
                             .id(("hikari-ctx-submenu", item_idx))
                             .a11y_menu(label_text)
                             .absolute()
-                            .left(origin.x + px(220.0))
+                            .left(sub_x)
                             .top(origin.y + px(item_idx as f32 * ThemeMetrics::CONTROL_HEIGHT))
                             .min_w(px(180.0))
                             .py(px(ThemeMetrics::SPACING[0]))
@@ -1492,9 +1547,11 @@ impl Render for ContextMenuHost {
                                     .a11y_menu_item(sub_label.clone(), None, None, false)
                                     .aria_selected(sub_highlighted)
                                     .flex()
+                                    .flex_row_for(dir)
                                     .items_center()
                                     .h(px(ThemeMetrics::CONTROL_HEIGHT))
                                     .px(px(ThemeMetrics::SPACING[2]))
+                                    .text_align_for(dir)
                                     .text_color(text)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover_bg))

@@ -2,14 +2,15 @@ use std::borrow::Cow;
 
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
-    Render, SharedString, Size, Window, WindowId, accesskit, div, prelude::*, px,
+    Render, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
 use hikari_theme::ThemeMetrics;
 
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::Keymap;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -197,6 +198,7 @@ pub struct MenuBarHost {
     cached_top_labels: Vec<SharedString>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<MenuBarEvent> for MenuBarHost {}
@@ -214,7 +216,12 @@ impl MenuBarHost {
             cached_top_labels: Vec::new(),
             window_id: None,
             occlusion_id: None,
+            _i18n_sub: None,
         }
+    }
+
+    pub fn cached_top_labels(&self) -> &[SharedString] {
+        &self.cached_top_labels
     }
 
     pub fn bind_window(&mut self, window_id: WindowId) {
@@ -421,6 +428,12 @@ impl Render for MenuBarHost {
         let radius = px(ThemeMetrics::RADIUS);
         let popup_radius = px(ThemeMetrics::POPUP_RADIUS);
 
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = self.i18n.read(cx).direction();
         let i18n_gen = self.i18n.read(cx).generation();
         if self.cached_i18n_gen != i18n_gen
             || self.cached_top_labels.len() != self.model.menus.len()
@@ -440,7 +453,7 @@ impl Render for MenuBarHost {
             .a11y_menu_bar("Menu bar")
             .relative()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .h(px(ThemeMetrics::HEADER_HEIGHT))
             .w_full()
@@ -492,12 +505,12 @@ impl Render for MenuBarHost {
                 .get(open_idx)
                 .cloned()
                 .unwrap_or_else(|| SharedString::from(top_menu.id.as_ref()));
+            let popup_offset = px(ThemeMetrics::SPACING[1] + (open_idx as f32) * 56.0);
             let mut popup = div()
                 .id(("hikari-menu-popup", open_idx))
                 .a11y_menu(top_label)
                 .absolute()
                 .top(px(ThemeMetrics::HEADER_HEIGHT))
-                .left(px(ThemeMetrics::SPACING[1] + (open_idx as f32) * 56.0))
                 .min_w(px(220.0))
                 .py(px(ThemeMetrics::SPACING[0]))
                 .bg(raised)
@@ -506,6 +519,11 @@ impl Render for MenuBarHost {
                 .rounded(popup_radius)
                 .flex()
                 .flex_col();
+            popup = if dir.is_rtl() {
+                popup.right(popup_offset)
+            } else {
+                popup.left(popup_offset)
+            };
 
             let mut rendered_items = Vec::new();
             for (item_idx, item) in top_menu.items.iter().enumerate() {
@@ -549,12 +567,13 @@ impl Render for MenuBarHost {
                                 !enabled,
                             )
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .justify_between()
                             .h(px(ThemeMetrics::CONTROL_HEIGHT))
                             .px(px(ThemeMetrics::SPACING[2]))
                             .gap(px(ThemeMetrics::SPACING[3]))
+                            .text_align_for(dir)
                             .text_color(if enabled { text } else { disabled_text });
                         if highlighted && enabled {
                             row = row.bg(hover_bg);
@@ -592,9 +611,11 @@ impl Render for MenuBarHost {
                                 .id(("hikari-menu-label", open_idx * 256 + item_idx))
                                 .a11y_menu_item(label_text.clone(), None, None, true)
                                 .flex()
+                                .flex_row_for(dir)
                                 .items_center()
                                 .h(px(ThemeMetrics::CONTROL_HEIGHT))
                                 .px(px(ThemeMetrics::SPACING[2]))
+                                .text_align_for(dir)
                                 .text_color(disabled_text)
                                 .child(label_text)
                                 .into_any_element(),
@@ -613,12 +634,13 @@ impl Render for MenuBarHost {
                             .aria_label(label_text.clone())
                             .aria_expanded(highlighted)
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .justify_between()
                             .h(px(ThemeMetrics::CONTROL_HEIGHT))
                             .px(px(ThemeMetrics::SPACING[2]))
                             .gap(px(ThemeMetrics::SPACING[3]))
+                            .text_align_for(dir)
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
                             .on_mouse_move(cx.listener(
@@ -631,7 +653,7 @@ impl Render for MenuBarHost {
                                 },
                             ))
                             .child(label_text)
-                            .child(div().text_color(muted).child("›"));
+                            .child(div().text_color(muted).child(dir.chevron_forward()));
                         if highlighted {
                             row = row.bg(hover_bg);
                         }

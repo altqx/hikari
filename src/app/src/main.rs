@@ -19,7 +19,8 @@ use gpui::{
 };
 use hikari_a11y::AnnouncementHost;
 use hikari_dock::{
-    DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState, WorkspaceEnvelope,
+    DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
+    WorkspaceEnvelope,
 };
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, SingleInstancePayload,
@@ -34,16 +35,16 @@ use hikari_perf::command::{
     read_requests, write_responses,
 };
 use hikari_seams::ServiceRegistry;
-use hikari_settings::{Defaults, UserFolder, UserFolderEnv};
+use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity, EditorFocusHandle,
     ForwardedLaunchQueue, ForwardedRequest, I18nEntity, I18nHandle, InlineOverlayHandle,
-    InlineOverlayHost, Keymap, MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelCatalog,
-    PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
-    SettingsHandle, SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHandle,
-    StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar, install_shell_globals,
-    launch_files,
+    InlineOverlayHost, Keymap, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
+    PanelCatalog, PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal,
+    SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle, SheetHost,
+    StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
+    install_shell_globals, launch_files,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
@@ -249,7 +250,12 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
         cx.set_global(SettingsHandle(settings));
     }
     if !cx.has_global::<I18nHandle>() {
-        let i18n = cx.new(|_| I18nEntity::bundled());
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let i18n = cx.new(|cx| {
+            let mut entity = I18nEntity::bundled();
+            entity.bind_settings(&settings, WindowId(0), cx);
+            entity
+        });
         cx.set_global(I18nHandle(i18n));
     }
     if !cx.has_global::<WorkspaceHandle>() {
@@ -427,6 +433,7 @@ struct ShellWindow {
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
     announcements: Entity<AnnouncementHost>,
+    _i18n_sub: Subscription,
 }
 
 impl ShellWindow {
@@ -475,8 +482,16 @@ impl ShellWindow {
             }
         }
         let catalog_for_init = catalog.clone();
-        let sidebars =
+        let mut sidebars =
             SideBarFrameState::with_defaults(&[], &[], f32::from(window.bounds().size.width));
+        let (initial_labels, initial_rtl) = {
+            let entity = i18n.read(cx);
+            (
+                DockLabels::from_i18n(entity.runtime()),
+                entity.right_to_left(),
+            )
+        };
+        sidebars.rtl = initial_rtl;
         let translation_preset = WorkspaceEnvelope::new("translation", Default::default());
         let dock = cx.new(|cx| {
             DockWorkspace::new(
@@ -497,10 +512,24 @@ impl ShellWindow {
                 },
                 translation_preset,
                 sidebars,
-                FloatingWindowConfig::default(),
+                FloatingWindowConfig {
+                    labels: initial_labels,
+                    decorations: None,
+                    rtl: initial_rtl,
+                },
                 window,
                 cx,
             )
+        });
+        let dock_for_i18n = dock.clone();
+        let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
+            let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
+            let rtl = event.right_to_left;
+            dock_for_i18n.update(cx, |dock, cx| {
+                dock.set_labels(labels, cx);
+                dock.set_rtl(rtl, cx);
+            });
+            cx.notify();
         });
 
         let announcements = cx.new(|_| AnnouncementHost::new());
@@ -515,6 +544,7 @@ impl ShellWindow {
             toasts,
             context_menu,
             announcements,
+            _i18n_sub,
         }
     }
 }
