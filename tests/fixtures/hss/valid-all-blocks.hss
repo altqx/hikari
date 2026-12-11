@@ -1,0 +1,162 @@
+HikariSub Source 1
+seed: q4m7d2xa
+title: Episode 4
+episode: 04
+language: en
+source-language: ja
+playres: 1920 1080
+video: ep04.mkv
+video-check: 34560 24000/1001 24:00
+font-file: fonts/gandhi.ttf 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+include: ../shared/styles.hss
+include: songs/op.hss 1:30.2
+
+[style Default]
+font: 72 Gandhi Sans
+colours: &H00FFFFFF &H000000FF &H00201010 &H80000000
+face: bold italic
+border: 1 3 0
+align: 8
+margins: 120 120 60
+srv3: glow+hard karaoke #FFE45C #7A2BD8 -
+direction: rtl
+vertical
+
+[group g4h2k7ma] Cold open
+
+# Standalone comment between blocks.
+
+@k3m5x2qa 1:02.35 1:04.8
+style: Default
+group: g4h2k7ma
+> Where are you going?
+
+# Hana's line is timed to the door slam.
+@p7d4n2ce 1:05.1 1:07.92
+style: Default
+layer: 1
+actor: Hana
+speaker: Hana Sato
+effect: Banner;20
+margins: 0 0 40
+group: g4h2k7ma
+bookmark
+forced
+status: translated
+origin: ai-translated
+source: どこへ行くの？
+x-review-tag: check-kanji
+> {\an8}To the shrine.
+
+@x2b6t7mq 1:08.2 1:10.5
+style: Default
+comment
+> TODO: check this against the script
+
+[karaoke r6m2q4za] 1:20 1:23.5
+style: Default
+actor: Lead
+tag: kf
+~ 0 ki
+~ 32 mi
+  fx: paint
+~ 51 no
+/
+~ 70 a|あ
+  + 85 |し
+~ 95 ta|た
+kanji-style: Kanji
+kanji:
+  2 明日
+  1 た
+translation-style: Translation
+translation: Tomorrow, again
+
+[note n7c4k2pd] 12:40.5
+line: p7d4n2ce
+kind: qc
+section: Timing
+author: reviewer
+done
+> Flash frame at the cut.
+> Check against the keyframes.
+
+[edition e4t7k2qa]
+name: Main
+name.ja: 本編
+default
+
+[chapter c7m2p4xa] 1:30.197
+name: Opening
+name.ja: オープニング
+end: 3:00.013
+parent: e4t7k2qa
+
+[template t5k2m7qa]
+class: syl
+style: Default
+noblank
+loop: 3
+layer: 2
+body:
+  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}$syl
+
+[graph h3m4k2qa] Sparkles
+style: Default
+seed: b7d2m4qa
+body:
+  {
+    "nodes": []
+  }
+
+[effect f4m2c7qa] gradient
+source: p7d4n2ce
+mode: rect
+tag: \c &H00FFFFFF& &H000000FF&
+merge
+
+[motion m2k7d4qa]
+source: k3m5x2qa
+fps: 23.976
+size: 1920 1080
+frames: 1520 1522
+reference: 1
+playres: 1920 1080
+follow: x y scale rotation
+generator: 1
+track:
+  812.5 640.25 100 100 0
+  813.75 640.5 100.2 100.2 -0.1
+
+[mux]
+source: ../raws/ep04.mkv
+output: mux/{video}.mkv
+title: {title} – {episode}
+chapters: hss
+
+[mux-track source audio ja]
+name: Japanese
+default: yes
+delay: -0.05
+
+[mux-track this]
+name: English (Signs & Songs)
+default: yes
+
+[mux-attachment cover.jpg]
+file: art/cover.jpg 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+mime: image/jpeg
+description: Episode 4 cover
+
+[plugin com.example.line-tools]
+glossary: shows/hana.toml
+x-last-run: 2026-12-02
+
+[ass]
+info: CustomKey: CustomValue
+data: p7d4n2ce _aegi_something e#3Avalue
+section:
+  [Some Section]
+  Data: anything
+
+# Trailing comment at EOF.

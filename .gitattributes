@@ -79,4 +79,5 @@
 /tests/fixtures/associations/** -text
 /tests/fixtures/automation-thirdparty/** -text
 /tests/fixtures/matroska-muxed/** -text
+/tests/fixtures/hss/** text eol=lf
 /docs/fixtures/approved-departures/** -text

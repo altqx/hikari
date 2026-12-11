@@ -1,0 +1,13 @@
+HikariSub Source 1
+seed: a2b3c4d5
+flag-not-allowed
+body-not-allowed:
+  indented
+
+@bad0189x -1:00 1:02
+style: Default
+> First
+> Second
+
+@m2a3b4c5 1:65 2:00
+style: Default
