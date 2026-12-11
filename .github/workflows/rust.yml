@@ -90,7 +90,7 @@ jobs:
             pkg-config ninja-build nasm autoconf autoconf-archive automake libtool zip unzip \
             libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
-            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
+            libasound2-dev xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
 
       - name: Restore vcpkg tool cache
         id: vcpkg-tool
