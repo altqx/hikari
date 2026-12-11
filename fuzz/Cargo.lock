@@ -328,8 +328,8 @@ dependencies = [
 name = "hikari-lua-protocol"
 version = "0.1.0"
 dependencies = [
- "hikari-ass",
  "hikari-helper-messages",
+ "hikari-seams",
 ]
 
 [[package]]

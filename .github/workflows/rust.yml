@@ -198,7 +198,7 @@ jobs:
         run: python3 -B tools/rewrite/generate_parity.py --check-tags
 
       - name: clippy
-        run: cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg --frozen -- -D warnings
+        run: cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
 
       - name: Build hikari-media-helper (vcpkg FFMS2)
         run: CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
@@ -207,12 +207,12 @@ jobs:
         env:
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
-        run: '"$NEXTEST" nextest run --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg --frozen --no-fail-fast'
+        run: '"$NEXTEST" nextest run --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast'
 
       - name: Parity tags (compiled in Linux nextest)
         run: |
           set -euo pipefail
-          "$NEXTEST" nextest list --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg --frozen --message-format json > "$RUNNER_TEMP/nextest-list.json"
+          "$NEXTEST" nextest list --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --message-format json > "$RUNNER_TEMP/nextest-list.json"
           python3 -B tools/rewrite/generate_parity.py --check-tags --verify-nextest "$RUNNER_TEMP/nextest-list.json" --target-os linux
 
       - name: Media helper conformance and goldens (vcpkg FFMS2 + FFmpeg 7.1.2)
@@ -372,6 +372,19 @@ jobs:
             exit 1
           fi
 
+          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikari-lua-helper --features hikari-lua-helper/vcpkg
+          ldd target/release/hikari-lua-helper
+          lua_helper_ver=$(readelf -V target/release/hikari-lua-helper)
+          bad_lua_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$lua_helper_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)')
+          if [ -n "$bad_lua_glibc" ]; then
+            echo "::error::hikari-lua-helper requires glibc newer than 2.34: $bad_lua_glibc"
+            exit 1
+          fi
+          if grep -q 'GLIBCXX_' <<< "$lua_helper_ver"; then
+            echo "::error::hikari-lua-helper depends on GLIBCXX_ symbols"
+            exit 1
+          fi
+
   windows:
     name: Windows x64 (latest MSVC)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -490,7 +503,7 @@ jobs:
 
       - name: clippy
         run: |
-          cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg --frozen -- -D warnings
+          cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build hikari-media-helper (vcpkg FFMS2)
@@ -504,13 +517,13 @@ jobs:
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: |
-          & $env:NEXTEST nextest run --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg --frozen --no-fail-fast
+          & $env:NEXTEST nextest run --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Parity tags (compiled in Windows nextest)
         run: |
           $list = Join-Path $env:RUNNER_TEMP 'nextest-list.json'
-          & $env:NEXTEST nextest list --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg --frozen --message-format json > $list
+          & $env:NEXTEST nextest list --workspace --features hikari-ffms2/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --message-format json > $list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/rewrite/generate_parity.py --check-tags --verify-nextest $list --target-os windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -15,8 +15,12 @@ name = "hikari-test-lsp"
 path = "src/test_lsp.rs"
 
 [dependencies]
+getrandom.workspace = true
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-helper-framing.workspace = true
+hikari-helper-host.workspace = true
+hikari-helper-messages.workspace = true
 hikari-lua-protocol.workspace = true
 hikari-package-info.workspace = true
 hikari-seams.workspace = true

@@ -42,8 +42,14 @@ search = (re, str, start) ->
   ffi.C.free res
   first, last
 
+out_len = ffi.new 'size_t[1]'
+replace_buf_fn = regex.replace_buf
 replace = (re, replacement, str, max_count) ->
-  ffi_util.string regex.replace re, replacement, str, str\len(), max_count
+  if replace_buf_fn
+    ptr = replace_buf_fn re, replacement, str, #str, max_count, out_len
+    return str if ptr == nil
+    return ffi.string ptr, out_len[0]
+  ffi_util.string regex.replace re, replacement, str, #str, max_count
 
 match = (re, str, start) ->
   assert start <= str\len()
@@ -285,22 +291,31 @@ cache_put = (flags, pattern, value) ->
     cache_by_flags[evict.flags][evict.pattern] = nil
     cache_size -= 1
 
--- Compile a pattern then invoke a method on it
-invoke = (str, pattern, fn, flags, ...) ->
+lookup_cached = (pattern, flags) ->
   bucket = cache_by_flags[flags]
   node = bucket and bucket[pattern]
-  local compiled_regex
   if node
-    cache_promote node
-    compiled_regex = node.value
-  else
-    compiled_regex = real_compile(pattern, 3, flags)
-    cache_put flags, pattern, compiled_regex
+    cache_promote node if node != cache_head
+    return node.value
+  compiled_regex = real_compile(pattern, 3, flags)
+  cache_put flags, pattern, compiled_regex
+  compiled_regex
+
+-- Compile a pattern then invoke a method on it
+invoke = (str, pattern, fn, flags, ...) ->
+  compiled_regex = lookup_cached pattern, flags
   compiled_regex[fn](compiled_regex, str, ...)
 
 -- Generate a static version of a method with arg type checking
 gen_wrapper = (impl_name) -> check'string string ...' (str, pattern, ...) ->
   invoke str, pattern, impl_name, unpack_args ...
+
+sub_slow = gen_wrapper 'sub'
+sub_fast = (str, pattern, repl, ...) ->
+  if select('#', ...) == 0 and type(str) == 'string' and type(pattern) == 'string' and type(repl) == 'string'
+    compiled_regex = lookup_cached pattern, 0
+    return replace compiled_regex._regex, repl, str, #str + 1
+  sub_slow str, pattern, repl, ...
 
 -- And now at last the actual public API
 do
@@ -314,7 +329,7 @@ do
     gfind:  gen_wrapper 'gfind'
     match:  gen_wrapper 'match'
     gmatch: gen_wrapper 'gmatch'
-    sub:    gen_wrapper 'sub'
+    sub:    sub_fast
   }
 
   i = 0

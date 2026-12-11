@@ -10,30 +10,53 @@ script_description = "An effect to impose text onto a Bezier curve"
 script_author = "an eer? & Bakura; Thai support by Jibrill"
 script_version = "1.1"
 
+local ffi = require("ffi")
 local graphemes = unicode.graphemes
+local sbyte = string.byte
+local ssub = string.sub
+local atan = math.atan
+local pi = math.pi
+local sqrt = math.sqrt
+local sformat = string.format
 
 local function first_grapheme(text)
+	local b1 = sbyte(text, 1)
+	if b1 and b1 < 128 and b1 ~= 13 then
+		local b2 = sbyte(text, 2)
+		if not b2 or b2 < 128 then
+			return ssub(text, 1, 1)
+		end
+	end
 	return graphemes(text)()
 end
 
 local function continues_grapheme(base, cluster)
+	local b1 = sbyte(base, 1)
+	local c1 = sbyte(cluster, 1)
+	if b1 and b1 < 128 and b1 ~= 13 and c1 and c1 < 128 then
+		return false
+	end
 	return #first_grapheme(base .. cluster) > #base
 end
 
+local curve_n = 10000
+local curve_t = ffi.new("double[10001]")
+local curve_x = ffi.new("double[10001]")
+local curve_y = ffi.new("double[10001]")
+local curve_built = 0
+
 out={}
 b_p = {}
-b_t = {}
-b_x_c = {}
-b_y_c = {}
+b_t = curve_t
+b_x_c = curve_x
+b_y_c = curve_y
 hasClip = false
 
 function Bezier_impose(subs,sel)
     local meta, styles = karaskel.collect_head(subs)
 	out = {}
 	b_p = {}
-	b_t = {}
-	b_x_c = {}
-	b_y_c = {}
+	curve_built = 0
 	hasClip = false
 	process_Bezier(subs, styles, meta, sel)
 end
@@ -60,9 +83,7 @@ function do_fx(meta, line)
 			b_p[u] = tonumber(v)
 			u = u + 1
 		end
-		b_t = {}
-		b_x_c = {}
-		b_y_c = {}
+		curve_built = 0
 	end
 
 	local blockSplit = false
@@ -76,11 +97,36 @@ function do_fx(meta, line)
 	local pos = 1
 	local glyph, glyphLine, glyphTags
 
+	local width_cache = {}
+	local text_extents = aegisub.text_extents
+	local styleref = line.styleref
+	local function char_width(c)
+		local w = width_cache[c]
+		if w == nil then
+			w = text_extents(styleref, c)
+			width_cache[c] = w
+		end
+		return w
+	end
+
 	while pos <= #linetext do
-		local char = linetext:sub(pos, pos + unicode.charwidth(linetext, pos) - 1)
-		if not block and char ~= "{" and char ~= "}" then
-			local runEnd = linetext:find("[{}\\]", pos + 1) or #linetext + 1
-			char = first_grapheme(linetext:sub(pos, runEnd - 1))
+		local b = sbyte(linetext, pos)
+		local cw = b < 128 and 1 or (b < 224 and 2 or (b < 240 and 3 or 4))
+		local char
+		if not block and b < 128 and b ~= 13 and b ~= 123 and b ~= 125 then
+			local b2 = sbyte(linetext, pos + 1)
+			if not b2 or b2 < 128 then
+				char = ssub(linetext, pos, pos)
+			else
+				local runEnd = linetext:find("[{}\\]", pos + 1) or #linetext + 1
+				char = first_grapheme(ssub(linetext, pos, runEnd - 1))
+			end
+		else
+			char = ssub(linetext, pos, pos + cw - 1)
+			if not block and char ~= "{" and char ~= "}" then
+				local runEnd = linetext:find("[{}\\]", pos + 1) or #linetext + 1
+				char = first_grapheme(ssub(linetext, pos, runEnd - 1))
+			end
 		end
 		local split = (lastchar == "\\" and (char == "N" or char == "n" or char == "h"))
 		if char == "{" then
@@ -99,31 +145,44 @@ function do_fx(meta, line)
 			glyph = glyph .. char
 			glyphLine.text = string.gsub(glyphLine.text .. linetags:sub(glyphTags + 1) .. char, "}{", "")
 			glyphTags = #linetags
-			x = x + aegisub.text_extents(line.styleref, char)
+			x = x + char_width(char)
 		elseif not block and not split and not blockSplit and char ~= " " then
-			local width, height, descent, ext_lead = aegisub.text_extents(line.styleref, char)
+			local width = char_width(char)
 			x = x + (width / 2)
 			local n = 0
-			-- HikariSub (#1706): sample the Bezier curve once per clip instead of rebuilding 10,000 points per character.
-			if #b_x_c == 0 then
-				local dt = .0001
-				for w = 1, 1/dt do
-					b_t[w] = dt * w
-				end
-				for ii = 1, #(b_t) do
-					b_x_c[ii] = (1-b_t[ii])^3*b_p[1] + 3*b_t[ii]*b_p[3]*(1-b_t[ii])^2+3*b_t[ii]^2*b_p[5]*(1-b_t[ii])+b_p[7]*b_t[ii]^3
-					b_y_c[ii] = (1-b_t[ii])^3*b_p[2] + 3*b_t[ii]*b_p[4]*(1-b_t[ii])^2+3*b_t[ii]^2*b_p[6]*(1-b_t[ii])+b_p[8]*b_t[ii]^3
-				end
+			-- HikariSub (#1706): sample each Bezier point at most once per clip instead of rebuilding 10,000 points per character.
+			local x_c, y_c, t_arr = curve_x, curve_y, curve_t
+			local p1, p2, p3, p4, p5, p6, p7, p8 = b_p[1], b_p[2], b_p[3], b_p[4], b_p[5], b_p[6], b_p[7], b_p[8]
+			if curve_built == 0 then
+				local t = .0001
+				local u1 = 1 - t
+				local u2 = u1 * u1
+				local t2 = t * t
+				t_arr[1] = t
+				x_c[1] = u1^3*p1 + 3*t*p3*u2 + 3*t2*p5*u1 + p7*t^3
+				y_c[1] = u1^3*p2 + 3*t*p4*u2 + 3*t2*p6*u1 + p8*t^3
+				curve_built = 1
 			end
-			local x_c, y_c = b_x_c, b_y_c
-			 
+
 			--sums the arc lenght of the Bezier curve untill it reaches a letter.
 			while n == 0 do
 				g = g + 1
-				if g > #x_c then
+				if g > curve_n then
 					error("Text width is larger than Bezier.\nMake larger Bezier or make text smaller")
 				end
-				arc = ((x_c[g]-x_c[g-1])^2+(y_c[g]-y_c[g-1])^2)^.5 + arc
+				if g > curve_built then
+					local t = .0001 * g
+					local u1 = 1 - t
+					local u2 = u1 * u1
+					local t2 = t * t
+					t_arr[g] = t
+					x_c[g] = u1^3*p1 + 3*t*p3*u2 + 3*t2*p5*u1 + p7*t^3
+					y_c[g] = u1^3*p2 + 3*t*p4*u2 + 3*t2*p6*u1 + p8*t^3
+					curve_built = g
+				end
+				local ddx = x_c[g] - x_c[g - 1]
+				local ddy = y_c[g] - y_c[g - 1]
+				arc = sqrt(ddx * ddx + ddy * ddy) + arc
 				if x < arc then
 					n = 1
 				end
@@ -131,14 +190,16 @@ function do_fx(meta, line)
 
 
 			--The derivative of the Bezier cruve, used to find the slope of the Bezier curve.
-			dx = 3*(-b_t[g]^2+2*b_t[g]-1)*b_p[1]+3*(3*b_t[g]^2-4*b_t[g]+1)*b_p[3]+3*(-3*b_t[g]^2+2*b_t[g])*b_p[5]+3*b_t[g]^2*b_p[7]
-			dy = 3*(-b_t[g]^2+2*b_t[g]-1)*b_p[2]+3*(3*b_t[g]^2-4*b_t[g]+1)*b_p[4]+3*(-3*b_t[g]^2+2*b_t[g])*b_p[6]+3*b_t[g]^2*b_p[8]
+			local tg = curve_t[g]
+			local tg2 = tg * tg
+			dx = 3*(-tg2+2*tg-1)*p1+3*(3*tg2-4*tg+1)*p3+3*(-3*tg2+2*tg)*p5+3*tg2*p7
+			dy = 3*(-tg2+2*tg-1)*p2+3*(3*tg2-4*tg+1)*p4+3*(-3*tg2+2*tg)*p6+3*tg2*p8
 
 			--Finds the angle of the slope.
 			if dx < 0 then
-				theta = math.pi+math.atan(dy/dx)
+				theta = pi+atan(dy/dx)
 			else
-				theta = math.atan(dy/dx)
+				theta = atan(dy/dx)
 			end
 
 			if tagDirty then
@@ -147,8 +208,12 @@ function do_fx(meta, line)
 			end
 			--Creates lines.
 			l = result()
-			l.text = linetags .. string.format("{\\an2\\pos(%5.5f,%5.5f)\\frz%5.3f}%s", x_c[g], y_c[g], (-theta*(180/math.pi)), char)
-			l.text = string.gsub(l.text, "}{", "")
+			local body = sformat("{\\an2\\pos(%5.5f,%5.5f)\\frz%5.3f}%s", x_c[g], y_c[g], (-theta*(180/pi)), char)
+			if linetags == "" then
+				l.text = body
+			else
+				l.text = string.gsub(linetags .. body, "}{", "")
+			end
 			glyph, glyphLine, glyphTags = char, l, #linetags
 
 			
@@ -156,7 +221,7 @@ function do_fx(meta, line)
 			
 		else 
 			if not block then
-				local width, height, descent, ext_lead = aegisub.text_extents(line.styleref, char)
+				local width = char_width(char)
 				x = x + width
 				glyph = nil
 			end
@@ -211,9 +276,30 @@ function process_Bezier(subs, styles, meta, selected)
 				commentPos = i
 			end
 			
+			local has_extra = (line.extra ~= nil and next(line.extra) ~= nil) or line.text_translation ~= nil
+			local l_layer, l_start, l_end, l_style, l_actor = line.layer, line.start_time, line.end_time, line.style, line.actor
+			local l_ml, l_mr, l_mt, l_mb, l_effect = line.margin_l, line.margin_r, line.margin_t, line.margin_b, line.effect
 			function result()
-				lc = copy_line(line);
-				table.insert(out,lc)
+				if has_extra then
+					lc = copy_line(line)
+				else
+					lc = {
+						class = "dialogue",
+						comment = false,
+						layer = l_layer,
+						start_time = l_start,
+						end_time = l_end,
+						style = l_style,
+						actor = l_actor,
+						margin_l = l_ml,
+						margin_r = l_mr,
+						margin_t = l_mt,
+						margin_b = l_mb,
+						effect = l_effect,
+						text = "",
+					}
+				end
+				out[#out + 1] = lc
 				return lc
 			end
 			line.comment = true
@@ -438,14 +524,13 @@ function process_Bezier(subs, styles, meta, selected)
 			do_fx(meta, line)
 			--aegisub.log(string.format("process gradient out table %d", #out))
 			if #out > 0 then
-
-				for g = #out, 1, -1 do
-
-					subs.insert(i + 1,out[g])
-
+				local n_out = #out
+				for s = 1, n_out, 64 do
+					local e = s + 63
+					if e > n_out then e = n_out end
+					subs.insert(i + s, unpack(out, s, e))
 				end
-
-				i = i + #out
+				i = i + n_out
 				out = {}
 			end
 		end
