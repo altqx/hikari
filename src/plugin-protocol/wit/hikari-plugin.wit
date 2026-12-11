@@ -1,0 +1,404 @@
+package hikari:plugin@1.0.0;
+
+interface types {
+    record api-error {
+        code: string,
+        message: string,
+        data-json: option<string>,
+    }
+
+    enum log-level {
+        info,
+        warning,
+        error,
+    }
+
+    enum tier {
+        restricted,
+        unrestricted,
+    }
+
+    record init-context {
+        plugin-id: string,
+        version: string,
+        locale: string,
+        tier: tier,
+        settings-json: string,
+    }
+}
+
+interface api {
+    use types.{api-error};
+
+    /// Calls any operation from the frozen api.json v1 surface with JSON params.
+    /// Returns the JSON result value or a typed api-error.
+    call: func(operation: string, params-json: string) -> result<string, api-error>;
+}
+
+interface notify {
+    use types.{log-level};
+
+    notify: func(level: log-level, toast: bool, text: string);
+}
+
+interface settings {
+    get: func(id: string) -> option<string>;
+    set: func(id: string, value-json: string) -> result<_, string>;
+}
+
+interface events {
+    subscribe: func(name: string) -> result<_, string>;
+}
+
+interface edit-lock {
+    lock: func() -> result<_, string>;
+    unlock: func();
+}
+
+interface i18n {
+    /// Looks up a key in the plugin's JSON locale catalog, substituting %1..%n.
+    t: func(key: string, args: list<string>) -> string;
+}
+
+interface files {
+    call: func(operation: string, params-json: string) -> result<string, string>;
+}
+
+interface net {
+    call: func(operation: string, params-json: string) -> result<string, string>;
+}
+
+interface jobs {
+    begin: func(title: string, cancellable: bool) -> result<u64, string>;
+    progress: func(id: u64, fraction: f64, text: string) -> result<_, string>;
+    cancelled: func(id: u64) -> bool;
+}
+
+interface timers {
+    after: func(ms: u32) -> result<u64, string>;
+    every: func(ms: u32) -> result<u64, string>;
+    cancel: func(id: u64);
+}
+
+interface ui {
+    record option-item {
+        value: string,
+        label: string,
+    }
+
+    record list-row {
+        id: string,
+        text: string,
+        detail: option<string>,
+        icon: option<string>,
+    }
+
+    record tree-row {
+        id: string,
+        text: string,
+        parent: option<u32>,
+        expanded: bool,
+        icon: option<string>,
+    }
+
+    record tab-item {
+        title: string,
+        body: u32,
+    }
+
+    record menu-item {
+        id: string,
+        title: string,
+        disabled: bool,
+    }
+
+    record point {
+        x: f64,
+        y: f64,
+    }
+
+    record rect-op {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        fill: option<string>,
+        stroke: option<string>,
+        width: option<f64>,
+        radius: option<f64>,
+    }
+
+    record line-op {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        stroke: string,
+        width: option<f64>,
+        dash: list<f64>,
+    }
+
+    record polyline-op {
+        points: list<point>,
+        stroke: option<string>,
+        fill: option<string>,
+        width: option<f64>,
+        closed: bool,
+        dash: list<f64>,
+    }
+
+    record path-op {
+        d: string,
+        fill: option<string>,
+        stroke: option<string>,
+        width: option<f64>,
+    }
+
+    record ellipse-op {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        fill: option<string>,
+        stroke: option<string>,
+        width: option<f64>,
+    }
+
+    record text-op {
+        x: f64,
+        y: f64,
+        text: string,
+        fill: option<string>,
+        align: option<string>,
+        size: option<string>,
+    }
+
+    record image-op {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        src: string,
+    }
+
+    variant draw-op {
+        rect(rect-op),
+        line(line-op),
+        polyline(polyline-op),
+        path(path-op),
+        ellipse(ellipse-op),
+        text(text-op),
+        image(image-op),
+    }
+
+    record label-widget {
+        text: string,
+        style: option<string>,
+        wrap: bool,
+    }
+
+    record button-widget {
+        text: string,
+        style: option<string>,
+        icon: option<string>,
+    }
+
+    record icon-button-widget {
+        icon: string,
+        name: string,
+        checked: bool,
+    }
+
+    record text-widget {
+        value: string,
+        placeholder: option<string>,
+        label: option<string>,
+        multiline-rows: option<u32>,
+    }
+
+    record number-widget {
+        value: f64,
+        minimum: option<f64>,
+        maximum: option<f64>,
+        step: option<f64>,
+        decimals: option<u32>,
+        unit: option<string>,
+        label: option<string>,
+    }
+
+    record time-widget {
+        value: f64,
+        label: option<string>,
+    }
+
+    record check-widget {
+        text: string,
+        value: bool,
+    }
+
+    record select-widget {
+        options: list<option-item>,
+        value: option<string>,
+        label: option<string>,
+    }
+
+    record colour-widget {
+        value: string,
+        alpha: bool,
+        label: option<string>,
+    }
+
+    record slider-widget {
+        value: f64,
+        minimum: option<f64>,
+        maximum: option<f64>,
+        step: option<f64>,
+        label: option<string>,
+    }
+
+    record progress-widget {
+        value: option<f64>,
+        text: option<string>,
+    }
+
+    record list-widget {
+        rows: list<list-row>,
+        selected: option<string>,
+        height: option<u32>,
+    }
+
+    record tree-widget {
+        rows: list<tree-row>,
+        selected: option<string>,
+        height: option<u32>,
+    }
+
+    record tabs-widget {
+        tabs: list<tab-item>,
+        selected: u32,
+    }
+
+    record group-widget {
+        title: string,
+        children: list<u32>,
+    }
+
+    record link-widget {
+        text: string,
+    }
+
+    record image-widget {
+        src: string,
+        width: option<u32>,
+        height: option<u32>,
+    }
+
+    record grid-widget {
+        columns: u32,
+        children: list<u32>,
+    }
+
+    record empty-widget {
+        text: string,
+    }
+
+    record canvas-widget {
+        height: u32,
+        width: option<u32>,
+        draw: list<draw-op>,
+        name: string,
+        description: option<string>,
+        hover: bool,
+    }
+
+    variant widget-kind {
+        label(label-widget),
+        button(button-widget),
+        icon-button(icon-button-widget),
+        text(text-widget),
+        number(number-widget),
+        time(time-widget),
+        check(check-widget),
+        choice(select-widget),
+        radio(select-widget),
+        dropdown(select-widget),
+        colour(colour-widget),
+        slider(slider-widget),
+        progress(progress-widget),
+        %list(list-widget),
+        tree(tree-widget),
+        tabs(tabs-widget),
+        group(group-widget),
+        link(link-widget),
+        image(image-widget),
+        row(list<u32>),
+        column(list<u32>),
+        grid(grid-widget),
+        empty(empty-widget),
+        canvas(canvas-widget),
+    }
+
+    record widget-node {
+        id: option<string>,
+        name: option<string>,
+        tooltip: option<string>,
+        disabled: bool,
+        grow: bool,
+        kind: widget-kind,
+    }
+
+    /// Flat arena-indexed widget tree. Host enforces: <= 2000 nodes, depth <= 24,
+    /// <= 20000 list/tree rows, <= 10000 canvas draw ops, unique ids, acyclic graph.
+    record widget-tree {
+        nodes: list<widget-node>,
+        root: u32,
+        menu: list<menu-item>,
+        drop: bool,
+    }
+
+    record dialog-button {
+        id: string,
+        text: string,
+        style: option<string>,
+    }
+
+    record dialog-spec {
+        title: string,
+        body: widget-tree,
+        buttons: list<dialog-button>,
+        width: option<u32>,
+        height: option<u32>,
+    }
+
+    panel-render: func(panel-id: string, tree: widget-tree) -> result<_, string>;
+    dialog-show: func(dialog-id: string, spec: dialog-spec) -> result<_, string>;
+    dialog-ask: func(dialog-id: string, spec: dialog-spec) -> result<string, string>;
+    quick-pick: func(spec-json: string) -> result<string, string>;
+    input-box: func(spec-json: string) -> result<string, string>;
+}
+
+world plugin {
+    import types;
+    import api;
+    import notify;
+    import settings;
+    import events;
+    import edit-lock;
+    import i18n;
+    import files;
+    import net;
+    import jobs;
+    import timers;
+    import ui;
+
+    use types.{init-context};
+
+    export init: func(ctx: init-context) -> result<list<string>, string>;
+    export run-command: func(id: string, args-json: string, context-json: string) -> result<string, string>;
+    export on-event: func(name: string, data-json: string) -> result<_, string>;
+    export on-timer: func(id: u64, last: bool) -> result<_, string>;
+    export provide-completion: func(request-json: string) -> result<option<string>, string>;
+    export provide-hover: func(request-json: string) -> result<option<string>, string>;
+    export export-format: func(id: string, snapshot-json: string, options-json: string) -> result<list<u8>, string>;
+    export import-format: func(id: string, bytes: list<u8>, filename: string) -> result<string, string>;
+}

@@ -1,0 +1,21 @@
+[package]
+name = "hikari-plugin-protocol"
+description = "Plugin manifest v1, grants, asset resolver, RPC bridge, flat widget surface, and WIT hikari:plugin@1.0.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-base64.workspace = true
+hikari-helper-framing.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
