@@ -2938,6 +2938,7 @@ dependencies = [
  "hikari-a11y",
  "hikari-dock",
  "hikari-os-hooks",
+ "hikari-package-info",
  "hikari-perf",
  "hikari-seams",
  "hikari-settings",
