@@ -1,0 +1,18 @@
+[package]
+name = "hikari-text-encoding"
+description = "Character encoding detection, reopen conversion, and legacy/lyrics text decoding"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+chardetng.workspace = true
+encoding_rs.workspace = true
+
+[lints]
+workspace = true
