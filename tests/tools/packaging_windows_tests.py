@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Unit tests for Windows Cargo payload staging and NSIS manifest generation.
+
+  python3 -B tests/tools/packaging_windows_tests.py
+"""
+from __future__ import annotations
+
+import importlib.util
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TREE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(TREE / "tools" / "crash"))
+import posthog_symbols  # noqa: E402
+
+
+def load_module(name: str, rel_path: str):
+    spec = importlib.util.spec_from_file_location(name, TREE / rel_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+STAGE_WIN = load_module("stage_windows_payload", "packaging/windows/stage-payload.py")
+
+
+def synthetic_pe(guid: bytes, age: int, pdb: bytes) -> bytes:
+    pe = 0x40
+    optional = pe + 24
+    optional_size = 112 + 16 * 8
+    table = optional + optional_size
+    raw = 0x200
+    debug_rva = 0x1000
+    codeview_rva = debug_rva + 28
+    image = bytearray(raw + 0x200)
+    image[0:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, pe)
+    image[pe : pe + 4] = b"PE\0\0"
+    struct.pack_into("<HH", image, pe + 4, 0x8664, 1)
+    struct.pack_into("<H", image, pe + 20, optional_size)
+    struct.pack_into("<H", image, optional, 0x20B)
+    struct.pack_into("<I", image, optional + 108, 16)
+    struct.pack_into("<II", image, optional + 112 + 6 * 8, debug_rva, 28)
+    image[table : table + 8] = b".rdata\0\0"
+    struct.pack_into("<IIII", image, table + 8, 0x200, 0x1000, 0x200, raw)
+    struct.pack_into("<IIHHIIII", image, raw, 0, 0, 0, 0, 2, 24 + len(pdb) + 1, codeview_rva, raw + 28)
+    image[raw + 28 : raw + 32] = b"RSDS"
+    image[raw + 32 : raw + 48] = guid
+    struct.pack_into("<I", image, raw + 48, age)
+    image[raw + 52 : raw + 52 + len(pdb)] = pdb
+    return bytes(image)
+
+
+class WindowsPackagingTests(unittest.TestCase):
+    def test_stage_windows_payload_pairs_hyphenated_cargo_pdbs_for_posthog(self) -> None:
+        app_guid = bytes.fromhex("e451d023db93b7408ab27072163144b9")
+        helper_guid = bytes.fromhex("0102030405060708090a0b0c0d0e0f10")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bin_dir = root / "target"
+            bin_dir.mkdir()
+            (bin_dir / "hikarisub.exe").write_bytes(synthetic_pe(app_guid, 1, b"C:\\work\\hikarisub.pdb"))
+            (bin_dir / "hikarisub.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
+            (bin_dir / "hikari-media-helper.exe").write_bytes(
+                synthetic_pe(helper_guid, 2, b"C:\\work\\hikari_media_helper.pdb")
+            )
+            (bin_dir / "hikari_media_helper.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
+
+            crt_dir = root / "redist" / "x64" / "Microsoft.VC143.CRT"
+            crt_dir.mkdir(parents=True)
+            for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"):
+                (crt_dir / dll).write_bytes(b"MZ")
+
+            vcpkg = root / "vcpkg"
+            for pkg in ("hikari-ffms2", "ffmpeg", "zlib"):
+                c = vcpkg / "share" / pkg / "copyright"
+                c.parent.mkdir(parents=True)
+                c.write_text(f"{pkg} license\n", encoding="utf-8")
+
+            payload_dir = root / "payload" / "HikariSub"
+            symbols_dir = root / "symbols" / "HikariSub"
+            files = STAGE_WIN.stage_windows_payload(
+                bin_dir=bin_dir,
+                out_dir=payload_dir,
+                symbols_out=symbols_dir,
+                vcpkg_prefix=vcpkg,
+                crt_dir=root / "redist",
+                run_dumpbin=False,
+            )
+
+            self.assertIn("HikariSub.exe", files)
+            self.assertIn("hikari-media-helper.exe", files)
+            self.assertIn("vcruntime140.dll", files)
+            self.assertIn("msvcp140.dll", files)
+            self.assertIn("licenses/hikari-ffms2/LICENSE", files)
+            self.assertFalse(list(payload_dir.rglob("*.pdb")))
+            self.assertTrue((root / "payload" / "payload-manifest.txt").is_file())
+
+            sets = posthog_symbols.symbol_sets(symbols_dir)
+            self.assertEqual(
+                [(ident, p.name) for ident, p in sets],
+                [
+                    ("04030201-0605-0807-090a-0b0c0d0e0f10-2", "hikari-media-helper.pdb"),
+                    ("23d051e4-93db-40b7-8ab2-7072163144b9-1", "HikariSub.pdb"),
+                ],
+            )
+
+            nsis_out = root / "nsis-gen"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(TREE / "packaging/windows/make-payload-nsh.py"),
+                    "--payload",
+                    str(payload_dir),
+                    "--version",
+                    "0.1.0-beta.7",
+                    "--codebase",
+                    "qt",
+                    "--icon",
+                    str(TREE / "assets/windows/HikariLargeIcon.ico"),
+                    "--out",
+                    str(nsis_out),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            nsh = (nsis_out / "payload.nsh").read_text(encoding="utf-8")
+            self.assertIn('!define HS_VERSION "0.1.0-beta.7"', nsh)
+            self.assertIn("HikariSub.exe", nsh)
+            self.assertIn("hikari-media-helper.exe", nsh)
+
+    def test_refuses_system32_crt_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "System32"
+            bad.mkdir()
+            with self.assertRaises(RuntimeError):
+                STAGE_WIN.find_crt_dlls(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

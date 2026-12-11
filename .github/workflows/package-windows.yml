@@ -6,10 +6,21 @@ on:
   push:
     branches: [main]
     paths:
-      - cmake/HikariPackageWindows.cmake
-      - src/app/CMakeLists.txt
-      - src/app/windows/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - vcpkg.json
+      - vcpkg-configuration.json
+      - ports/**
+      - triplets/x64-hikari-windows-release.cmake
+      - src/**
+      - assets/windows/**
       - packaging/windows/**
+      - tools/ci/apt-install.sh
+      - tools/crash/**
+      - tools/rust/**
+      - tools/sdk/**
+      - tests/packaging/windows/**
       - .github/workflows/package-windows.yml
   workflow_dispatch:
     inputs:
@@ -24,12 +35,10 @@ on:
         type: string
         required: true
       release:
-        description: A release build, which carries the usage data key (AN1 #404)
+        description: A release build, which carries the usage data key
         type: boolean
         default: false
     secrets:
-      QT_INSTALLER_JWT_TOKEN:
-        required: true
       HIKARI_POSTHOG_KEY:
         required: false
     outputs:
@@ -46,12 +55,249 @@ concurrency:
 
 jobs:
   version:
-    name: No app yet (disabled during GPUI rewrite)
+    name: Version
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.noop.outputs.version }}
+      version: ${{ steps.v.outputs.version }}
+      suffix: ${{ steps.v.outputs.suffix }}
     steps:
-      - id: noop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the version against the project
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          echo 'No app yet: disabled on main during the GPUI rewrite (#1873 / #1886).'
-          echo 'version=' >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          project=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          [ -n "$project" ] || { echo "no workspace version in Cargo.toml"; exit 1; }
+          version="${INPUT_VERSION#v}"
+          [ -n "$version" ] || version="$project-ci.$RUN_NUMBER"
+          python3 -I - "$version" "$project" <<'EOF'
+          import re, sys
+          v, project = sys.argv[1], sys.argv[2]
+          m = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+                           r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?", v)
+          if not m:
+              sys.exit(f"not a SemVer release version without build metadata: {v}")
+          if (int(m[1]), int(m[2])) < (0, 1):
+              sys.exit(f"{v} is below 0.1.0, which is legacy's range")
+          if f"{m[1]}.{m[2]}.{m[3]}" != project:
+              sys.exit(f"{v} does not match the project version {project}")
+          EOF
+          suffix=""
+          case "$version" in *-*) suffix="${version#*-}" ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          echo "version $version (suffix '${suffix}')"
+
+  payload:
+    name: Windows payload (windows-2025, latest MSVC)
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Restore vcpkg binary cache (Windows 2025)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          restore-keys: |
+            vcpkg-archives-windows-2025-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Rust toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\cargo" fetch --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
+      - name: Build and stage payload and symbols
+        env:
+          HIKARI_VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
+          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CARGO_NET_OFFLINE = 'true'
+          cargo build --profile dist --frozen --bin hikarisub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python -B tests/tools/packaging_windows_tests.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python packaging/windows/stage-payload.py `
+            --bin-dir target/dist `
+            --out out/package/payload/HikariSub `
+            --symbols-out out/symbols/HikariSub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $p = 'out/package/payload/HikariSub'
+          $hits = Get-ChildItem -Recurse -File $p -Include *.exe, *.dll | Select-String -SimpleMatch -List -Pattern 'HIKARISUB_UPDATE_FEED'
+          if ($hits) { throw "test feed switch in $($hits.Path -join ', ')" }
+
+          $verOut = & "$p/HikariSub.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "HikariSub.exe --version exited $LASTEXITCODE" }
+          Write-Host "version: $verOut"
+          if ($verOut -notmatch "^$([regex]::Escape($env:VERSION)) \(portable-windows\)$") {
+            throw "unexpected --version output: $verOut"
+          }
+
+          Compress-Archive -Path 'out/symbols/HikariSub/*' -DestinationPath "out/symbols/HikariSub-$env:VERSION-windows-x64-symbols.zip"
+          Remove-Item -Recurse -Force out/symbols/HikariSub
+          Get-ChildItem out/symbols | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-windows-symbols
+          path: out/symbols/HikariSub-${{ needs.version.outputs.version }}-windows-x64-symbols.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-windows-payload
+          path: out/package/payload/HikariSub/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: package-windows-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/package/payload/payload-manifest.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  installer:
+    name: NSIS installer and portable zip (Ubuntu, makensis 3.13)
+    needs: [version, payload]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-payload
+          path: payload/HikariSub
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-symbols
+          path: symbols-zip
+
+      - name: Install build tools, 7-Zip and zstd
+        run: tools/ci/apt-install.sh scons g++ zlib1g-dev bzip2 unzip p7zip-full zstd binutils
+
+      - name: Check Windows symbol archive with PostHog dry-run
+        run: |
+          set -euo pipefail
+          mkdir -p symbols-check
+          unzip -q "symbols-zip/HikariSub-$VERSION-windows-x64-symbols.zip" -d symbols-check
+          test -f symbols-check/HikariSub.pdb
+          test -f symbols-check/hikari-media-helper.pdb
+          python3 tools/crash/posthog_symbols.py symbols-check --dry-run --dwarf-reduce /bin/true
+
+      - name: Build the installer
+        run: |
+          set -euo pipefail
+          packaging/windows/build-installer.sh \
+            --payload payload/HikariSub --version "$VERSION" --codebase qt \
+            --icon assets/windows/HikariLargeIcon.ico --icon-header assets/windows/FileTypeIcons.h \
+            --out "dist/HikariSub-$VERSION-windows-x64-setup.exe" --work nsis-work
+
+      - name: Build the elevation rule test
+        run: HS_MAKENSIS="nsis-work/nsis-$(sed -n 's/^MAKENSIS_VERSION=//p' packaging/windows/tools.lock)/Bin/makensis" tests/packaging/windows/build-protected-test.sh nsis-work/protected-test.exe
+
+      # 7-Zip can extract NSIS installers.
+      - name: Check the installer contents
+        run: |
+          set -euo pipefail
+          setup="dist/HikariSub-$VERSION-windows-x64-setup.exe"
+          7z x -y -onsis-check "$setup" > /dev/null
+          (cd payload/HikariSub && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > payload.txt
+          (cd nsis-check && find . -type f | sed 's|^\./||' | LC_ALL=C sort) |
+            grep -vx -e 'install-manifest.txt' -e 'Uninstall HikariSub.exe' -e '\$PLUGINSDIR/.*' > packed.txt
+          diff payload.txt packed.txt
+          tr -d '\r' < nsis-check/install-manifest.txt | tr '\\' '/' | LC_ALL=C sort > manifest.txt
+          diff payload.txt manifest.txt
+          while IFS= read -r f; do
+            cmp "payload/HikariSub/$f" "nsis-check/$f"
+          done < payload.txt
+          echo "$(wc -l < payload.txt) payload files in the installer"
+
+      - name: Make the portable zip
+        run: |
+          set -euo pipefail
+          # One HikariSub_x64 folder, the layout HikariSub legacy's zip has.
+          mkdir -p zipstage
+          cp -a payload/HikariSub zipstage/HikariSub_x64
+          (cd zipstage && zip -qrX "../dist/HikariSub-$VERSION-windows-x64.zip" HikariSub_x64)
+          for f in dist/*; do
+            name=$(basename "$f")
+            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "bad asset name: $name"; exit 1; }
+          done
+          (cd dist && sha256sum -- *)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-windows-installer
+          path: |
+            dist/HikariSub-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+            dist/HikariSub-${{ needs.version.outputs.version }}-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
