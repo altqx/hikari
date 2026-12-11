@@ -1,5 +1,3 @@
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -44,7 +42,7 @@ impl AskpassBridge {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
-        let token = random_token();
+        let token = random_token()?;
         let expected_token = token.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
@@ -150,15 +148,15 @@ pub fn askpass_client_exchange(
     Ok(resp.answer)
 }
 
-fn random_token() -> String {
+fn random_token() -> std::io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| std::io::Error::other(format!("OS CSPRNG unavailable: {e}")))?;
     let mut out = String::with_capacity(64);
-    for i in 0..4u64 {
-        let mut hasher = RandomState::new().build_hasher();
-        hasher.write_u64(i);
-        let word = hasher.finish();
-        out.push_str(&format!("{word:016x}"));
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
     }
-    out
+    Ok(out)
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
