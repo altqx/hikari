@@ -621,6 +621,13 @@ impl<S: SettingsStorage> CrashReports<S> {
                 return None;
             }
         }
+        #[cfg(not(unix))]
+        {
+            let expected = self.issue_file_id?;
+            if (0, meta.len()) != expected {
+                return None;
+            }
+        }
 
         if !private_folder(attachments) {
             return None;
@@ -922,11 +929,16 @@ fn private_folder(folder: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(folder) else {
         return false;
     };
-    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-        return false;
+    let valid_dir = !meta.file_type().is_symlink() && meta.file_type().is_dir();
+    #[cfg(not(unix))]
+    {
+        valid_dir
     }
     #[cfg(unix)]
     {
+        if !valid_dir {
+            return false;
+        }
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if let Some(uid) = current_uid()
             && meta.uid() != uid
@@ -952,11 +964,8 @@ fn private_folder(folder: &Path) -> bool {
                 }
             }
         }
-        if fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).is_err() {
-            return false;
-        }
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).is_ok()
     }
-    true
 }
 
 fn in_private_folder(path: &Path) -> bool {
