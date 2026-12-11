@@ -22,6 +22,7 @@ fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
 futures = "=0.3.34"
 futures-lite = "=2.7.0"
+getrandom = "=0.4.4"
 gpui = "=0.3.0"
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
 gpui-kit-assets = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
@@ -29,6 +30,7 @@ gpui_platform = "=0.3.0"
 gpui_renderer_d3d11 = "=0.3.0"
 gpui_renderer_wgpu = "=0.3.0"
 hashbrown = "=0.17.2"
+httparse = "=1.10.1"
 icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "=0.25.10", default-features = false }
 interprocess = "=2.4.11"
@@ -41,6 +43,9 @@ raw-window-handle = "=0.6.2"
 regex = "=1.13.2"
 resvg = { version = "=0.51.0", default-features = false }
 rubato = "=5.1.0"
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+rustls-pki-types = "=1.16.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
@@ -48,6 +53,7 @@ smallvec = "=1.16.6"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
 unicode-segmentation = "=1.14.0"
+url = "=2.5.9"
 wait-timeout = "=0.2.1"
 windows-sys = "=0.61.2"
 hikari-a11y = { path = "src/a11y" }
