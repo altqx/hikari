@@ -148,3 +148,100 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+// parity: HelperHostTest.HelperStdoutNeverReachesTheProtocol
+#[test]
+fn helper_stdout_never_reaches_the_protocol() {
+    use hikari_helper_framing::{Outcome, kind};
+    use hikari_helper_host::{Event, HelperHost, HostError, Limits, State};
+    use std::sync::Mutex;
+
+    let wait_for = |mut cond: Box<dyn FnMut() -> bool>, timeout: Duration| {
+        let deadline = Instant::now() + timeout;
+        while !cond() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        cond()
+    };
+
+    let host = HelperHost::new(
+        env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper"),
+        Vec::<&str>::new(),
+        1,
+        Limits::default(),
+    );
+    host.start();
+    assert!(wait_for(
+        Box::new(|| host.state() == State::Ready),
+        Duration::from_secs(10),
+    ));
+
+    let noisy: Arc<Mutex<Vec<Result<Event, HostError>>>> = Arc::new(Mutex::new(Vec::new()));
+    let echo: Arc<Mutex<Vec<Result<Event, HostError>>>> = Arc::new(Mutex::new(Vec::new()));
+    let noisy_cb = Arc::clone(&noisy);
+    let echo_cb = Arc::clone(&echo);
+    assert!(
+        host.request(1, b"noisy", move |ev| noisy_cb.lock().unwrap().push(ev))
+            .is_ok()
+    );
+    assert!(
+        host.request(1, b"echo:intact", move |ev| {
+            echo_cb.lock().unwrap().push(ev)
+        })
+        .is_ok()
+    );
+
+    let is_resolved = |events: &Arc<Mutex<Vec<Result<Event, HostError>>>>| {
+        matches!(
+            events.lock().unwrap().last(),
+            Some(Err(_))
+                | Some(Ok(Event {
+                    kind: kind::TERMINAL,
+                    ..
+                }))
+        )
+    };
+    assert!(wait_for(
+        Box::new(|| is_resolved(&noisy) && is_resolved(&echo)),
+        Duration::from_secs(10),
+    ));
+    assert_eq!(
+        noisy
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .outcome,
+        Outcome::Ok
+    );
+    assert_eq!(echo.lock().unwrap()[0].as_ref().unwrap().payload, b"intact");
+    assert_eq!(host.rejected_frames(), 0);
+
+    assert!(wait_for(
+        Box::new(|| {
+            let diag = String::from_utf8_lossy(&host.diagnostics()).into_owned();
+            diag.contains("junk on stderr") && diag.contains("HKRI junk on stdout")
+        }),
+        Duration::from_secs(10),
+    ));
+}
+
+#[test]
+fn wide_native_path_and_reveal_error_handling() {
+    use hikari_os_hooks::{select_in_folder, wide_native_path};
+    use std::path::Path;
+
+    let wide = wide_native_path(Path::new("C:/media/ep 01 (ä).mkv"));
+    assert_eq!(*wide.last().unwrap(), 0);
+    let decoded = String::from_utf16(&wide[..wide.len() - 1]).unwrap();
+    assert_eq!(decoded, r"C:\media\ep 01 (ä).mkv");
+
+    let missing = std::env::temp_dir().join("hikari-no-such-reveal-target-xyz");
+    let err = select_in_folder(&missing).expect_err("missing or non-Windows path errors");
+    #[cfg(windows)]
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    #[cfg(not(windows))]
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+}
