@@ -169,6 +169,21 @@ impl DockWorkspace {
         }
     }
 
+    pub fn labels(&self) -> &DockLabels {
+        &self.labels
+    }
+
+    pub fn set_rtl(&mut self, rtl: bool, cx: &mut Context<Self>) {
+        self.sidebars.rtl = rtl;
+        self.floating_host
+            .update(cx, |host, cx| host.set_rtl(rtl, cx));
+        cx.notify();
+    }
+
+    pub fn is_rtl(&self) -> bool {
+        self.sidebars.rtl
+    }
+
     pub fn is_locked(&self, cx: &App) -> bool {
         self.dock_area.read(cx).is_locked()
     }

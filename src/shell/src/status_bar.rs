@@ -2,15 +2,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString, Window,
-    accesskit, div, prelude::*, px,
+    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString, Subscription,
+    Window, accesskit, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_theme::ThemeMetrics;
 
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -428,6 +429,7 @@ pub struct StatusBarHost {
     next_progress_id: u64,
     cached_i18n_gen: u64,
     cached_stop_label: SharedString,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<StatusBarEvent> for StatusBarHost {}
@@ -441,7 +443,12 @@ impl StatusBarHost {
             next_progress_id: 1,
             cached_i18n_gen: 0,
             cached_stop_label: SharedString::default(),
+            _i18n_sub: None,
         }
+    }
+
+    pub fn cached_stop_label(&self) -> &SharedString {
+        &self.cached_stop_label
     }
 
     pub fn segments(&self) -> &[StatusSegment] {
@@ -583,6 +590,12 @@ impl StatusBarHost {
 
 impl Render for StatusBarHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = self.i18n.read(cx).direction();
         let theme = active_theme(cx);
         let roles = theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -596,12 +609,12 @@ impl Render for StatusBarHost {
 
         let mut left = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(ThemeMetrics::SPACING[2]));
         let mut right = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(ThemeMetrics::SPACING[2]));
 
@@ -632,6 +645,8 @@ impl Render for StatusBarHost {
                 .aria_label(slot.label.clone())
                 .aria_min_numeric_value(0.0)
                 .aria_max_numeric_value(1.0)
+                .flex()
+                .flex_row_for(dir)
                 .w(px(96.0))
                 .h(px(6.0))
                 .rounded(px(3.0))
@@ -643,7 +658,7 @@ impl Render for StatusBarHost {
             }
             let mut progress_box = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(ThemeMetrics::SPACING[1]))
                 .child(div().text_color(text).child(slot.label.clone()))
@@ -677,7 +692,7 @@ impl Render for StatusBarHost {
             .role(accesskit::Role::Status)
             .aria_label("Status bar")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .h(px(ThemeMetrics::STATUS_BAR_HEIGHT))

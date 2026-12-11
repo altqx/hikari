@@ -27,6 +27,7 @@ serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 hikari-perf.workspace = true
+hikari-test-support.workspace = true
 
 [[bench]]
 name = "shell_perf"
