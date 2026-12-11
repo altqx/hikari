@@ -11,6 +11,7 @@ on:
       - Cargo.lock
       - src/**
       - benches/**
+      - tools/ci/apt-install.sh
       - tools/perf/dhat-peaks.py
       - tools/perf/heap-compare.py
       - .github/workflows/perf-heap.yml
@@ -22,6 +23,7 @@ on:
       - Cargo.lock
       - src/**
       - benches/**
+      - tools/ci/apt-install.sh
       - tools/perf/dhat-peaks.py
       - tools/perf/heap-compare.py
       - .github/workflows/perf-heap.yml
@@ -50,8 +52,7 @@ jobs:
       - name: Valgrind, the Rust toolchain and the pinned gungraun version
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends valgrind > /dev/null
+          tools/ci/apt-install.sh valgrind
           valgrind --version
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"

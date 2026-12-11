@@ -19,7 +19,9 @@ on:
       - i18n/locales/**
       - tests/fixtures/**
       - tests/rust/fixtures/**
+      - tests/tools/apt_install_tests.py
       - tests/tools/provision_vcpkg_tests.py
+      - tools/ci/apt-install.sh
       - tools/rust/**
       - tools/sdk/**
       - .github/workflows/rust.yml
@@ -40,7 +42,9 @@ on:
       - i18n/locales/**
       - tests/fixtures/**
       - tests/rust/fixtures/**
+      - tests/tools/apt_install_tests.py
       - tests/tools/provision_vcpkg_tests.py
+      - tools/ci/apt-install.sh
       - tools/rust/**
       - tools/sdk/**
       - .github/workflows/rust.yml
@@ -72,8 +76,8 @@ jobs:
       - name: GPUI and vcpkg Linux prerequisites
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          python3 -B tests/tools/apt_install_tests.py
+          tools/ci/apt-install.sh \
             pkg-config ninja-build nasm autoconf autoconf-archive automake libtool zip unzip \
             libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
