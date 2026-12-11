@@ -8,11 +8,13 @@ use gpui::{
 use gpui_component::{Placement, Root};
 use hikari_dock::{
     BasePanel, DEFAULT_MAX_PANELS, DockArea, DockError, DockLayout, DockPalette, DockPanelEntry,
-    DockPanelMeta, DockPlacement, DockWorkspace, ENVELOPE_SCHEMA_VERSION, FloatingPanelState,
-    FloatingWindowConfig, InsertTarget, Panel, PanelCatalog, PanelEvent, PanelId, PanelInfo,
-    PanelState, RestoreOutcome, SIDEBAR_MIN_WIDTH, SavedWindowBounds, SideBarEdge,
-    SideBarFrameState, TabSwitchOutcome, WorkspaceEnvelope, clamp_window_to_available,
-    dock_panel_right_of, find_panel_placement, register_catalog_panels,
+    DockPanelMeta, DockPlacement, DockWorkspace, DropZone, ENVELOPE_SCHEMA_VERSION,
+    FloatingPanelState, FloatingWindowConfig, InsertTarget, Panel, PanelCatalog, PanelEvent,
+    PanelId, PanelInfo, PanelState, ResizeEdges, RestoreOutcome, SIDEBAR_MIN_WIDTH,
+    SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, TabSwitchOutcome,
+    WorkspaceEnvelope, clamp_window_to_available, dock_panel_right_of, drop_keeps_its_group,
+    find_panel_placement, groups_by_nearness, mostly_on_screens, register_catalog_panels,
+    resized_from, whole_on_screen_at, whole_on_screens, window_catalog,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks};
 use serde::{Deserialize, Serialize};
@@ -1393,5 +1395,399 @@ async fn panel_catalog_remove_evicts_live_entry(cx: &mut TestAppContext) {
         assert!(removed.is_some());
         assert!(!catalog.contains(PANEL_QC_NOTES));
         assert!(catalog.remove(PANEL_QC_NOTES).is_none());
+    });
+}
+
+// parity: DockingQualification::aResizeKeepsTheMinimumSize
+#[test]
+fn resize_keeps_the_minimum_size() {
+    let from = ScreenRect::new(100, 100, 400, 300);
+
+    assert_eq!(
+        resized_from(
+            from,
+            ResizeEdges::RIGHT | ResizeEdges::BOTTOM,
+            -1000,
+            -1000,
+            200,
+            120
+        ),
+        ScreenRect::new(100, 100, 200, 120)
+    );
+    assert_eq!(
+        resized_from(
+            from,
+            ResizeEdges::LEFT | ResizeEdges::TOP,
+            1000,
+            1000,
+            200,
+            120
+        ),
+        ScreenRect::new(300, 280, 200, 120)
+    );
+    assert_eq!(
+        resized_from(from, ResizeEdges::LEFT, -50, 999, 200, 120),
+        ScreenRect::new(50, 100, 450, 300)
+    );
+    assert_eq!(
+        resized_from(from, ResizeEdges::TOP, 0, 40, 0, 0),
+        ScreenRect::new(100, 140, 400, 260)
+    );
+}
+
+// parity: DockingQualification::aDropBesideOrIntoTheGroupItEmptiesIsRefused
+#[test]
+fn drop_beside_or_into_the_group_it_empties_is_refused() {
+    let alone = [PANEL_VIDEO];
+    let pair = [PANEL_VIDEO, PANEL_AUDIO];
+    let other = [PANEL_AUDIO];
+
+    for zone in [
+        DropZone::InnerLeft,
+        DropZone::InnerRight,
+        DropZone::InnerTop,
+        DropZone::InnerBottom,
+        DropZone::InnerCenter,
+    ] {
+        assert!(!drop_keeps_its_group(zone, &alone, &alone));
+        assert!(!drop_keeps_its_group(zone, &pair, &pair));
+        assert!(drop_keeps_its_group(zone, &alone, &pair));
+        assert!(drop_keeps_its_group(zone, &other, &alone));
+    }
+
+    for zone in [
+        DropZone::OuterLeft,
+        DropZone::OuterRight,
+        DropZone::OuterTop,
+        DropZone::OuterBottom,
+    ] {
+        assert!(drop_keeps_its_group(zone, &alone, &alone));
+    }
+}
+
+// parity: ShellWindowsTest::groupsByNearnessPutsTheLongestSharedEdgeFirstThenTheLargest
+#[test]
+fn groups_by_nearness_puts_longest_shared_edge_first_then_largest() {
+    let row = ScreenRect::new(0, 600, 1000, 100);
+    assert_eq!(
+        groups_by_nearness(
+            row,
+            &[
+                ScreenRect::new(601, 0, 399, 599),
+                ScreenRect::new(0, 0, 600, 599),
+            ],
+        ),
+        vec![1, 0]
+    );
+    assert_eq!(
+        groups_by_nearness(
+            row,
+            &[
+                ScreenRect::new(0, 0, 500, 599),
+                ScreenRect::new(500, 0, 500, 599),
+            ],
+        ),
+        vec![0, 1]
+    );
+
+    let col = ScreenRect::new(800, 0, 200, 600);
+    assert_eq!(
+        groups_by_nearness(
+            col,
+            &[
+                ScreenRect::new(0, 0, 400, 600),
+                ScreenRect::new(0, 0, 799, 600),
+            ],
+        ),
+        vec![1, 0]
+    );
+    assert_eq!(
+        groups_by_nearness(
+            col,
+            &[
+                ScreenRect::new(0, 0, 100, 100),
+                ScreenRect::new(0, 700, 300, 300),
+                ScreenRect::new(0, 0, 799, 50),
+            ],
+        ),
+        vec![2, 1, 0]
+    );
+    assert_eq!(
+        groups_by_nearness(
+            col,
+            &[
+                ScreenRect::new(0, 0, 100, 100),
+                ScreenRect::new(0, 700, 100, 100),
+            ],
+        ),
+        vec![0, 1]
+    );
+    assert!(groups_by_nearness(col, &[]).is_empty());
+}
+
+// parity: ShellWindowsTest::wholeOnScreensMovesAFrameWholeOntoTheScreenItMostlyOverlaps
+#[test]
+fn whole_on_screens_moves_frame_onto_most_overlapped_screen() {
+    let left = ScreenRect::new(0, 0, 1600, 1000);
+    let right = ScreenRect::new(1600, 0, 1600, 1000);
+    let fallback = ScreenRect::new(0, 0, 1024, 768);
+
+    assert_eq!(
+        whole_on_screens(
+            ScreenRect::new(100, 100, 800, 600),
+            &[left, right],
+            fallback
+        ),
+        ScreenRect::new(100, 100, 800, 600)
+    );
+    assert_eq!(
+        whole_on_screens(ScreenRect::new(1473, 40, 1280, 800), &[left], fallback),
+        ScreenRect::new(320, 40, 1280, 800)
+    );
+    assert_eq!(
+        whole_on_screens(
+            ScreenRect::new(1400, 40, 800, 600),
+            &[left, right],
+            fallback
+        ),
+        ScreenRect::new(1600, 40, 800, 600)
+    );
+    assert_eq!(
+        whole_on_screens(ScreenRect::new(5000, 40, 1280, 800), &[left], fallback),
+        ScreenRect::new(0, 0, 1024, 768)
+    );
+    assert_eq!(
+        whole_on_screens(ScreenRect::new(-100, 900, 2000, 1200), &[left], fallback),
+        ScreenRect::new(0, 0, 1600, 1000)
+    );
+}
+
+// parity: ShellWindowsTest::wholeOnScreenAtMovesAFrameWholeOntoTheScreenHoldingThePoint
+#[test]
+fn whole_on_screen_at_moves_frame_onto_screen_holding_point() {
+    let primary = ScreenRect::new(0, 0, 1024, 768);
+    let second = ScreenRect::new(1024, 0, 1024, 768);
+    let both = [primary, second];
+
+    assert_eq!(
+        whole_on_screen_at(
+            ScreenRect::new(870, 580, 877, 720),
+            (900, 600),
+            &both,
+            primary
+        ),
+        ScreenRect::new(147, 48, 877, 720)
+    );
+    assert_eq!(
+        whole_on_screen_at(
+            ScreenRect::new(100, 40, 800, 600),
+            (130, 60),
+            &both,
+            primary
+        ),
+        ScreenRect::new(100, 40, 800, 600)
+    );
+    assert_eq!(
+        whole_on_screen_at(
+            ScreenRect::new(1000, 100, 800, 600),
+            (1100, 150),
+            &both,
+            primary
+        ),
+        ScreenRect::new(1024, 100, 800, 600)
+    );
+    assert_eq!(
+        whole_on_screen_at(
+            ScreenRect::new(100, 100, 2000, 1000),
+            (200, 200),
+            &both,
+            primary
+        ),
+        ScreenRect::new(0, 0, 1024, 768)
+    );
+    assert_eq!(
+        whole_on_screen_at(
+            ScreenRect::new(5000, 40, 800, 600),
+            (5050, 50),
+            &both,
+            primary
+        ),
+        ScreenRect::new(224, 40, 800, 600)
+    );
+}
+
+// parity: ShellWindowsTest::mostlyOnScreensKeepsAFrameHalfOnTheScreensAndMovesAMostlyGoneOne
+#[test]
+fn mostly_on_screens_keeps_half_on_frame_and_moves_mostly_gone_one() {
+    let left = ScreenRect::new(0, 0, 1600, 1000);
+    let fallback = ScreenRect::new(0, 0, 1024, 768);
+
+    assert_eq!(
+        mostly_on_screens(ScreenRect::new(30, 60, 1700, 650), &[left], fallback),
+        ScreenRect::new(30, 60, 1700, 650)
+    );
+    assert_eq!(
+        mostly_on_screens(ScreenRect::new(1000, 60, 1200, 650), &[left], fallback),
+        ScreenRect::new(1000, 60, 1200, 650)
+    );
+    assert_eq!(
+        mostly_on_screens(ScreenRect::new(1473, 40, 1280, 800), &[left], fallback),
+        ScreenRect::new(320, 40, 1280, 800)
+    );
+    assert_eq!(
+        mostly_on_screens(ScreenRect::new(5000, 40, 1280, 800), &[left], fallback),
+        ScreenRect::new(0, 0, 1024, 768)
+    );
+}
+
+// parity: ShellWindowsTest::eachWindowFloatsAndDocksItsOwnPanels
+#[gpui::test]
+async fn each_window_floats_and_docks_its_own_panels(cx: &mut TestAppContext) {
+    let (f1, mut vcx1) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let (f2, mut vcx2) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let win1_id = vcx1.update(|window, _| window.window_handle().window_id());
+    let win2_id = vcx2.update(|window, _| window.window_handle().window_id());
+    assert_ne!(win1_id, win2_id);
+    assert_ne!(f1.video.entity_id(), f2.video.entity_id());
+
+    let tear2 =
+        vcx2.update(|window, cx| DockWorkspace::tear_out_panel(&f2.ws, PANEL_VIDEO, window, cx));
+    vcx2.run_until_parked();
+    let float2 = tear2.await.unwrap();
+    assert_ne!(float2.window_id(), win1_id);
+    assert_ne!(float2.window_id(), win2_id);
+
+    vcx1.update(|_, cx| {
+        assert_eq!(f1.ws.read(cx).floating_host().read(cx).floating_count(), 0);
+        assert_eq!(
+            find_panel_placement(
+                f1.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f1.video.entity_id())
+            ),
+            Some(DockPlacement::Center)
+        );
+    });
+    vcx2.update(|_, cx| {
+        assert!(
+            f2.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_VIDEO)
+        );
+        assert_eq!(
+            find_panel_placement(
+                f2.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f2.video.entity_id())
+            ),
+            None
+        );
+    });
+
+    let restore1 = vcx1.update(|window, cx| {
+        f1.ws.update(cx, |w, cx| {
+            w.restore_layout_json(&f1.translation_json, false, None, window, cx)
+        })
+    });
+    vcx1.run_until_parked();
+    assert!(matches!(
+        restore1.await.unwrap(),
+        RestoreOutcome::Restored(_)
+    ));
+    vcx1.update(|_, cx| {
+        assert_eq!(
+            find_panel_placement(
+                f1.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f1.grid.entity_id())
+            ),
+            Some(DockPlacement::Center),
+            "window 1 restore must resolve window 1's own panel entities"
+        );
+    });
+
+    vcx2.update(|window, cx| {
+        DockWorkspace::dock_back_panel(&f2.ws, PANEL_VIDEO, window, cx).unwrap();
+    });
+    vcx2.run_until_parked();
+    vcx2.update(|_, cx| {
+        assert_eq!(f2.ws.read(cx).floating_host().read(cx).floating_count(), 0);
+        assert_eq!(
+            find_panel_placement(
+                f2.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f2.video.entity_id())
+            ),
+            Some(DockPlacement::Center)
+        );
+    });
+}
+
+// parity: ShellWindowsTest::aClosedWindowLeavesNoneOfItsPanels
+#[gpui::test]
+async fn closed_window_leaves_none_of_its_panels(cx: &mut TestAppContext) {
+    let (f1, mut vcx1) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let (f2, mut vcx2) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let win1_id = vcx1.update(|window, _| window.window_handle().window_id());
+    let win2_id = vcx2.update(|window, _| window.window_handle().window_id());
+
+    let tear2 =
+        vcx2.update(|window, cx| DockWorkspace::tear_out_panel(&f2.ws, PANEL_QC_NOTES, window, cx));
+    vcx2.run_until_parked();
+    let float2 = tear2.await.unwrap();
+
+    let (catalog2, weak_ws2, weak_qc2) = vcx2.update(|_, cx| {
+        assert!(window_catalog(win2_id, cx).is_some());
+        assert!(
+            f2.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_QC_NOTES)
+        );
+        (
+            f2.ws.read(cx).catalog().clone(),
+            f2.ws.downgrade(),
+            f2.qc.downgrade(),
+        )
+    });
+
+    drop(f2);
+    vcx2.update(|window, _| window.remove_window());
+    drop(vcx2);
+    vcx1.run_until_parked();
+
+    vcx1.update(|_, cx| {
+        assert!(
+            weak_ws2.upgrade().is_none(),
+            "closed window's DockWorkspace must be released"
+        );
+        assert!(
+            weak_qc2.upgrade().is_none(),
+            "closed window's floating panel must be released"
+        );
+        assert!(
+            float2.update(cx, |_, _, _| ()).is_err(),
+            "closed window's floating window must be closed"
+        );
+        assert!(
+            catalog2.names().is_empty(),
+            "closed window's catalog must be cleared"
+        );
+        assert!(
+            window_catalog(win2_id, cx).is_none(),
+            "closed window must unregister its window catalog"
+        );
+        assert!(
+            window_catalog(win1_id, cx).is_some(),
+            "remaining window must keep its window catalog"
+        );
+        assert_eq!(
+            find_panel_placement(
+                f1.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f1.grid.entity_id())
+            ),
+            Some(DockPlacement::Center)
+        );
     });
 }

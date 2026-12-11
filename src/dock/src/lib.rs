@@ -4,6 +4,7 @@ pub mod chrome;
 pub mod envelope;
 pub mod error;
 pub mod floating;
+pub mod geometry;
 pub mod panel;
 pub mod sidebars;
 pub mod tabs;
@@ -18,12 +19,16 @@ pub use envelope::{
 };
 pub use error::DockError;
 pub use floating::{FloatingEntry, FloatingHost, FloatingWindowConfig, clamp_window_to_available};
+pub use geometry::{
+    DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
+    resized_from, whole_on_screen_at, whole_on_screens,
+};
 pub use panel::{
     BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPanelEntry, DockPanelMeta,
     DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext,
     PanelCatalog, PanelEvent, PanelId, PanelInfo, PanelRegistry, PanelState, PanelView, RootKind,
     TabGroup, dock_panel_right_of, find_panel_placement, panel_handle, register_catalog_panels,
-    register_panel,
+    register_panel, register_window_catalog, unregister_window_catalog, window_catalog,
 };
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH,

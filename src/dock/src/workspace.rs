@@ -12,7 +12,10 @@ use crate::envelope::{
 };
 use crate::error::DockError;
 use crate::floating::{FloatingHost, FloatingWindowConfig};
-use crate::panel::{DockArea, DockPlacement, DockSkin, PanelCatalog};
+use crate::panel::{
+    DockArea, DockPlacement, DockSkin, PanelCatalog, register_window_catalog,
+    unregister_window_catalog,
+};
 use crate::sidebars::{SideBarEdge, SideBarFrameState};
 use crate::tabs::{TabLayoutController, TabSwitchOutcome};
 
@@ -45,6 +48,8 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let main_window = window.window_handle();
+        let main_window_id = main_window.window_id();
+        register_window_catalog(main_window_id, &catalog, cx);
         let labels = config.labels.clone();
         let (dock_area, skin, a11y) = create_dock_area_accessible(
             id,
@@ -58,6 +63,14 @@ impl DockWorkspace {
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
         let tabs = TabLayoutController::new(initial_tab_id, initial.clone(), translation_preset);
+
+        cx.on_release(move |this: &mut Self, cx| {
+            this.floating_host
+                .update(cx, |host, cx| host.close_all_without_docking(cx));
+            this.catalog.clear();
+            unregister_window_catalog(main_window_id, cx);
+        })
+        .detach();
 
         Self {
             dock_area,
