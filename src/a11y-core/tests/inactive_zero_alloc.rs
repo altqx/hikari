@@ -1,5 +1,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 use hikari_a11y_core::{
     A11yColumnKey, A11yLineKey, FoldState, GridAnnouncementTracker, ViewportWindow,
@@ -8,15 +11,23 @@ use hikari_a11y_core::{
 
 struct CountingAllocator;
 
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOC_CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_CALLS: Cell<usize> = const { Cell::new(0) };
+}
 
-// SAFETY: Delegates directly to `std::alloc::System` while incrementing an atomic counter.
+fn record_alloc() {
+    let _ = COUNTING.try_with(|counting| {
+        if counting.get() {
+            let _ = ALLOC_CALLS.try_with(|calls| calls.set(calls.get() + 1));
+        }
+    });
+}
+
+// SAFETY: Delegates directly to `std::alloc::System` while counting allocations on the test thread.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.load(Ordering::Relaxed) {
-            ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
         // SAFETY: Forwards unchanged `layout` to the global system allocator.
         unsafe { System.alloc(layout) }
     }
@@ -27,9 +38,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.load(Ordering::Relaxed) {
-            ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
         // SAFETY: `ptr` and `layout` came from `System.alloc`.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -93,8 +102,17 @@ impl VirtualTableSource for PanicSource {
 
 #[test]
 fn inactive_fast_path_allocates_nothing_per_frame() {
-    ALLOC_CALLS.store(0, Ordering::SeqCst);
-    COUNTING.store(true, Ordering::SeqCst);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = stop.clone();
+    let noisy = thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            let _noise = Vec::<u8>::with_capacity(64);
+            std::hint::black_box(_noise);
+        }
+    });
+
+    ALLOC_CALLS.with(|c| c.set(0));
+    COUNTING.with(|c| c.set(true));
 
     let mut cache = VirtualTableCache::default();
     let mut announcements = GridAnnouncementTracker::new();
@@ -107,10 +125,13 @@ fn inactive_fast_path_allocates_nothing_per_frame() {
         );
     }
 
-    COUNTING.store(false, Ordering::SeqCst);
+    COUNTING.with(|c| c.set(false));
+    let allocs = ALLOC_CALLS.with(Cell::get);
+    stop.store(true, Ordering::Relaxed);
+    noisy.join().expect("background allocator thread joined");
+
     assert_eq!(
-        ALLOC_CALLS.load(Ordering::SeqCst),
-        0,
+        allocs, 0,
         "a11y-inactive fast path must allocate zero times per frame"
     );
 }
