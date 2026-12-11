@@ -47,6 +47,8 @@ impl ChapterSet {
     }
 }
 
+const MAX_CHAPTER_DEPTH: usize = 64;
+
 /// Parses a Matroska XML chapter file (as produced by `mkvextract chapters`) into [`ChapterSet`].
 pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
     let mut reader = Reader::from_reader(xml);
@@ -74,6 +76,14 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                         });
                     }
                     "ChapterAtom" => {
+                        if atom_stack.len() >= MAX_CHAPTER_DEPTH {
+                            return Err(MuxError::new(
+                                MuxProblem::InvalidInput,
+                                format!(
+                                    "Chapter nesting exceeds maximum depth of {MAX_CHAPTER_DEPTH}"
+                                ),
+                            ));
+                        }
                         atom_stack.push(ChapterAtom {
                             uid: None,
                             start_ns: 0,

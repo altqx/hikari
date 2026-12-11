@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -182,6 +182,8 @@ where
     };
 
     let _ = fs::remove_file(&options_path);
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
     if cancelled {
         let _ = fs::remove_file(&partial_path);
         return Err(MuxError::new(
@@ -189,9 +191,6 @@ where
             "Mux operation was cancelled.",
         ));
     }
-
-    let stdout_bytes = stdout_handle.join().unwrap_or_default();
-    let stderr_bytes = stderr_handle.join().unwrap_or_default();
     let mut log_lines: Vec<String> = String::from_utf8_lossy(&stdout_bytes)
         .lines()
         .map(str::to_owned)
@@ -262,16 +261,32 @@ where
     })
 }
 
+const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
+const MAX_QUEUE_FILE_BYTES: u64 = 16 << 20;
+
 /// Computes uppercase 8-hex-digit CRC-32 for a file (`{crc32}` output token).
 pub fn compute_file_crc32_hex(path: &Path) -> Result<String, MuxError> {
-    let bytes = fs::read(path).map_err(|e| {
+    let mut file = fs::File::open(path).map_err(|e| {
         MuxError::new(
             MuxProblem::ProcessFailed,
             format!("Could not read {} for CRC-32: {e}", path.display()),
         )
     })?;
     let mut hasher = Crc32Hasher::new();
-    hasher.update(&bytes);
+    let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => {
+                return Err(MuxError::new(
+                    MuxProblem::ProcessFailed,
+                    format!("Could not read {} for CRC-32: {e}", path.display()),
+                ));
+            }
+        }
+    }
     Ok(format!("{:08X}", hasher.finalize()))
 }
 
@@ -635,9 +650,21 @@ impl MuxQueue {
 
     /// Loads a persisted queue, resetting any `Running` job back to `Pending` per Q925.
     pub fn load_from_path(path: &Path) -> Result<Self, MuxError> {
-        let bytes = fs::read(path).map_err(|e| {
+        let file = fs::File::open(path).map_err(|e| {
             MuxError::new(MuxProblem::ProcessFailed, format!("Queue read error: {e}"))
         })?;
+        let mut bytes = Vec::new();
+        file.take(MAX_QUEUE_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| {
+                MuxError::new(MuxProblem::ProcessFailed, format!("Queue read error: {e}"))
+            })?;
+        if bytes.len() as u64 > MAX_QUEUE_FILE_BYTES {
+            return Err(MuxError::new(
+                MuxProblem::InvalidInput,
+                format!("Queue file exceeds {MAX_QUEUE_FILE_BYTES} bytes."),
+            ));
+        }
         let mut q: Self = serde_json::from_slice(&bytes).map_err(|e| {
             MuxError::new(MuxProblem::InvalidInput, format!("Queue decode error: {e}"))
         })?;
@@ -686,13 +713,28 @@ impl VideoHashCache {
         {
             return Ok(cached.sha256_hex.clone());
         }
-        let bytes = fs::read(path).map_err(|e| {
+        let mut file = fs::File::open(path).map_err(|e| {
             MuxError::new(
                 MuxProblem::InvalidInput,
                 format!("Could not read {}: {e}", path.display()),
             )
         })?;
-        let digest = Sha256::digest(&bytes);
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => hasher.update(&buf[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    return Err(MuxError::new(
+                        MuxProblem::InvalidInput,
+                        format!("Could not read {}: {e}", path.display()),
+                    ));
+                }
+            }
+        }
+        let digest = hasher.finalize();
         let hex = encode_hex(&digest);
         self.entries.insert(
             key,

@@ -507,3 +507,22 @@ exit 1
         }
     );
 }
+
+#[test]
+fn chapter_xml_nesting_depth_is_bounded() {
+    let build_nested = |depth: usize| {
+        let mut xml = String::from("<Chapters><EditionEntry>");
+        for _ in 0..depth {
+            xml.push_str("<ChapterAtom><ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>");
+        }
+        for _ in 0..depth {
+            xml.push_str("</ChapterAtom>");
+        }
+        xml.push_str("</EditionEntry></Chapters>");
+        xml
+    };
+
+    assert!(parse_chapters_xml(build_nested(64).as_bytes()).is_ok());
+    let err = parse_chapters_xml(build_nested(65).as_bytes()).unwrap_err();
+    assert_eq!(err.problem, MuxProblem::InvalidInput);
+}
