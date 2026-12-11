@@ -1,0 +1,527 @@
+pub mod accounts;
+pub mod api;
+pub mod client;
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{VcsFailure, VcsProblem};
+
+/// Supported Git hosting platforms per ADR 0035 (Q832).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostKind {
+    GitHub,
+    GitLab,
+    Forgejo,
+}
+
+/// How an Account authenticated against a Host instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInMethod {
+    DeviceCode,
+    BrowserPkce,
+    Token,
+}
+
+/// Saved Host instance configuration (never stores credentials).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostInstance {
+    pub host: String,
+    pub kind: HostKind,
+    pub api_url: String,
+    pub client_id: Option<String>,
+}
+
+impl HostInstance {
+    pub fn github_com() -> Self {
+        Self {
+            host: "github.com".to_owned(),
+            kind: HostKind::GitHub,
+            api_url: "https://api.github.com".to_owned(),
+            client_id: None,
+        }
+    }
+
+    pub fn gitlab_com() -> Self {
+        Self {
+            host: "gitlab.com".to_owned(),
+            kind: HostKind::GitLab,
+            api_url: "https://gitlab.com/api/v4".to_owned(),
+            client_id: None,
+        }
+    }
+
+    pub fn codeberg_org() -> Self {
+        Self {
+            host: "codeberg.org".to_owned(),
+            kind: HostKind::Forgejo,
+            api_url: "https://codeberg.org/api/v1".to_owned(),
+            client_id: None,
+        }
+    }
+}
+
+/// Public Account metadata exposed to UI and plugins (deliberately holds no secret token).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostAccount {
+    pub host: String,
+    pub kind: HostKind,
+    pub api_url: String,
+    pub username: String,
+    pub sign_in_method: SignInMethod,
+    pub scopes: Vec<String>,
+}
+
+/// Parsed repository coordinates from a Git remote URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteRepoRef {
+    pub host: String,
+    pub owner: String,
+    pub repo: String,
+    pub full_path: String,
+}
+
+/// Parses an HTTPS, SSH (`ssh://`), or SCP-style (`git@host:owner/repo.git`) Git remote URL.
+pub fn parse_remote_url(url: &str) -> Option<RemoteRepoRef> {
+    if url.chars().any(char::is_control) {
+        return None;
+    }
+    let trimmed = url.trim_matches(' ').trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
+    {
+        return None;
+    }
+    let (host_part, path_part) = if let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .or_else(|| trimmed.strip_prefix("ssh://"))
+    {
+        let slash = rest.find('/')?;
+        let authority = &rest[..slash];
+        let host_with_port = authority.rsplit('@').next().unwrap_or(authority);
+        let host = parse_authority(host_with_port).ok()?;
+        (host, &rest[slash + 1..])
+    } else if let Some((left, right)) = trimmed.split_once(':') {
+        if left.contains('/') {
+            return None;
+        }
+        let host_raw = left.rsplit('@').next().unwrap_or(left);
+        let host = parse_authority(host_raw).ok()?;
+        (host, right)
+    } else {
+        return None;
+    };
+
+    let raw_path = path_part.trim_start_matches('/');
+    let clean_path = raw_path
+        .strip_suffix(".git")
+        .unwrap_or(raw_path)
+        .trim_end_matches('/');
+    let segments: Vec<&str> = clean_path.split('/').collect();
+    if segments.len() < 2 {
+        return None;
+    }
+    for seg in &segments {
+        if validate_path_segment("remote path segment", seg).is_err() {
+            return None;
+        }
+    }
+    let (owner, repo) = clean_path.rsplit_once('/')?;
+    Some(RemoteRepoRef {
+        host: host_part.to_ascii_lowercase(),
+        owner: owner.to_owned(),
+        repo: repo.to_owned(),
+        full_path: clean_path.to_owned(),
+    })
+}
+
+pub(crate) fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub(crate) fn validate_path_segment<'a>(
+    label: &str,
+    value: &'a str,
+) -> Result<&'a str, VcsFailure> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#'))
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            format!("Invalid {label} for host API request."),
+        ));
+    }
+    Ok(value)
+}
+
+pub(crate) fn normalize_https_origin(input: &str) -> Result<(String, String), VcsFailure> {
+    if input.chars().any(char::is_control) {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin contains control characters.",
+        ));
+    }
+    let trimmed = input.trim_matches(' ').trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin must be a non-empty HTTPS host without whitespace.",
+        ));
+    }
+    let authority = if let Some(rest) = trimmed.strip_prefix("https://") {
+        rest
+    } else if trimmed.contains("://") {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin must use https://.",
+        ));
+    } else {
+        trimmed
+    };
+    if authority
+        .chars()
+        .any(|c| matches!(c, '/' | '\\' | '@' | '?' | '#'))
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin must not include userinfo, path, query, or fragment.",
+        ));
+    }
+    let host = parse_authority(authority)?;
+    Ok((format!("https://{authority}"), host.to_ascii_lowercase()))
+}
+
+pub(crate) fn validate_https_url(url: &str) -> Result<&str, VcsFailure> {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host URL must be a valid https:// URL without whitespace, query, or fragment.",
+        ));
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host URL must use https://.",
+        ));
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx + 1..]),
+        None => (rest, ""),
+    };
+    if authority.contains('@') {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host URL must not contain userinfo.",
+        ));
+    }
+    let _ = parse_authority(authority)?;
+    if !path.is_empty() {
+        for seg in path.trim_end_matches('/').split('/') {
+            if seg == "." || seg == ".." {
+                return Err(VcsFailure::new(
+                    VcsProblem::Failed,
+                    "Host URL path must not contain dot segments.",
+                ));
+            }
+        }
+    }
+    Ok(url)
+}
+
+fn parse_authority(authority: &str) -> Result<&str, VcsFailure> {
+    if authority.is_empty()
+        || authority.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '@' | '?' | '#')
+        })
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Invalid host authority.",
+        ));
+    }
+    let (host, port_opt) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((ipv6, after)) = rest.split_once(']') else {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid IPv6 host authority.",
+            ));
+        };
+        if ipv6.is_empty()
+            || !ipv6
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
+        {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid IPv6 host authority.",
+            ));
+        }
+        let port_opt = if after.is_empty() {
+            None
+        } else if let Some(p) = after.strip_prefix(':') {
+            Some(p)
+        } else {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid host port suffix.",
+            ));
+        };
+        (ipv6, port_opt)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+
+    if host.is_empty()
+        || host == "."
+        || host == ".."
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+    {
+        return Err(VcsFailure::new(VcsProblem::Failed, "Invalid hostname."));
+    }
+    if let Some(port_str) = port_opt {
+        let port: u16 = port_str
+            .parse()
+            .map_err(|_| VcsFailure::new(VcsProblem::Failed, "Invalid host port."))?;
+        if port == 0 {
+            return Err(VcsFailure::new(VcsProblem::Failed, "Invalid host port."));
+        }
+    }
+    Ok(host)
+}
+
+/// Lifecycle state of a pull request / merge request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullRequestState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+/// Pull request / merge request summary and metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: PullRequestState,
+    pub author: String,
+    pub head_branch: String,
+    pub head_sha: String,
+    pub base_branch: String,
+    pub url: String,
+    pub mergeable: bool,
+    pub merge_blocked_reason: Option<String>,
+    pub review_requested: bool,
+}
+
+/// One comment inside a pull request conversation or inline review thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestComment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub commit_id: Option<String>,
+    pub outdated: bool,
+}
+
+/// Inline review thread anchored to a file and text line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewThread {
+    pub id: String,
+    pub path: String,
+    pub line: Option<u32>,
+    pub resolved: bool,
+    pub outdated: bool,
+    pub comments: Vec<PullRequestComment>,
+}
+
+/// Review submission verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewEvent {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+/// Pull request merge strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+/// Normalized CI Check status across GitHub, GitLab, and Forgejo (Q857).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStatus {
+    Passed,
+    Failed,
+    Running,
+    Neutral,
+}
+
+/// One CI Check run, commit status, or pipeline job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckItem {
+    pub id: String,
+    pub name: String,
+    pub status: CheckStatus,
+    pub details_url: Option<String>,
+    pub can_rerun: bool,
+}
+
+/// Parameters for creating a pull request / merge request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatePullRequest {
+    pub title: String,
+    pub body: String,
+    pub head_branch: String,
+    pub base_branch: String,
+    pub draft: bool,
+}
+
+/// Parameters for posting a PR conversation or inline review comment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewComment {
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub commit_id: Option<String>,
+    pub reply_to: Option<String>,
+}
+
+/// Outbound HTTP request executed by [`HttpTransport`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_headers: Vec<(&str, &str)> = self
+            .headers
+            .iter()
+            .map(|(k, v)| {
+                if k.eq_ignore_ascii_case("authorization")
+                    || k.eq_ignore_ascii_case("private-token")
+                {
+                    (k.as_str(), "[redacted]")
+                } else {
+                    (k.as_str(), v.as_str())
+                }
+            })
+            .collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &redacted_headers)
+            .field("body_len", &self.body.as_ref().map(Vec::len))
+            .finish()
+    }
+}
+
+/// HTTP response returned by [`HttpTransport`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Pluggable HTTP transport (implemented with `ureq` in production and loopback TCP in tests).
+pub trait HttpTransport: Send + Sync {
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure>;
+}
+
+/// Unified pull-request and CI-checks client across GitHub, GitLab, and Forgejo.
+pub trait GitHostClient: Send + Sync {
+    fn list_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequest>, VcsFailure>;
+    fn get_pull_request(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+    ) -> Result<(PullRequest, Vec<ReviewThread>), VcsFailure>;
+    fn create_pull_request(
+        &self,
+        repo: &RemoteRepoRef,
+        req: &CreatePullRequest,
+    ) -> Result<PullRequest, VcsFailure>;
+    fn add_comment(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        comment: &NewComment,
+    ) -> Result<PullRequestComment, VcsFailure>;
+    fn submit_review(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        event: ReviewEvent,
+        body: &str,
+    ) -> Result<(), VcsFailure>;
+    fn set_thread_resolved(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> Result<(), VcsFailure>;
+    fn merge_pull_request(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        method: MergeMethod,
+        commit_title: Option<&str>,
+    ) -> Result<(), VcsFailure>;
+    fn list_checks(
+        &self,
+        repo: &RemoteRepoRef,
+        git_ref: &str,
+    ) -> Result<Vec<CheckItem>, VcsFailure>;
+    fn rerun_failed_check(&self, repo: &RemoteRepoRef, check_id: &str) -> Result<(), VcsFailure>;
+}
