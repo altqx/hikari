@@ -191,6 +191,30 @@ pub fn tagged_lines(lines: usize) -> Vec<String> {
         .collect()
 }
 
+/// ASS script matching `tests/perf/tools_perf.cpp`'s `generateShiftScript`.
+pub fn shift_times_ass(lines: usize) -> Vec<u8> {
+    let mut s = String::with_capacity(lines * 96 + 128);
+    s.push_str(
+        "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..lines {
+        let start_ms = i as u64 * 2000 + 100;
+        let end_ms = start_ms + 1500;
+        let style = if i.is_multiple_of(4) {
+            "Sign"
+        } else {
+            "Default"
+        };
+        s += &format!(
+            "Dialogue: 0,{},{},{style},,0,0,0,,{{\\i1}}Line {i}{{\\i0}} sample text\n",
+            timestamp(start_ms),
+            timestamp(end_ms),
+        );
+    }
+    s.into_bytes()
+}
+
 /// One `bytes`-byte JSON line followed by `\n`, for chunked line-framing benchmarks.
 pub fn long_json_line(bytes: usize) -> Vec<u8> {
     let mut out = vec![b'x'; bytes];

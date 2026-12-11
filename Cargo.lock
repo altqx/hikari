@@ -3431,6 +3431,9 @@ dependencies = [
 [[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "hikari-task-pool"
@@ -3478,6 +3481,18 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hikari-tools"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-keyframes",
+ "hikari-perf",
+ "hikari-settings",
+ "hikari-subtitle",
 ]
 
 [[package]]

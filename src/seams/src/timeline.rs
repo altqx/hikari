@@ -1,3 +1,4 @@
+use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance, VideoFrameIndex};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -149,6 +150,50 @@ impl Timecodes {
         }
     }
 
+    /// Builds the canonical `hikari_subtitle::FrameTimeline` for these timecodes.
+    pub fn to_frame_timeline(&self) -> Option<FrameTimeline> {
+        match self {
+            Self::None => None,
+            Self::Cfr {
+                fps_num,
+                fps_den,
+                frame_count,
+            } => {
+                if *frame_count <= 0 {
+                    return None;
+                }
+                let rate = FrameRate::make(*fps_num, *fps_den, Provenance::Exact).ok()?;
+                Some(FrameTimeline::constant_rate(
+                    rate,
+                    DocumentTime::from_microseconds(0),
+                    Some(*frame_count),
+                ))
+            }
+            Self::Vfr {
+                pts_ms,
+                default_frame_ms,
+            } => {
+                if pts_ms.is_empty() {
+                    return None;
+                }
+                let starts: Vec<DocumentTime> = pts_ms
+                    .iter()
+                    .map(|&ms| {
+                        DocumentTime::from_milliseconds(ms)
+                            .unwrap_or_else(|_| DocumentTime::from_microseconds(i64::MAX))
+                    })
+                    .collect();
+                let last_end = pts_ms.last().and_then(|&last| {
+                    DocumentTime::from_milliseconds(
+                        last.saturating_add(default_frame_ms.round() as i64),
+                    )
+                    .ok()
+                });
+                Some(FrameTimeline::indexed(starts, last_end))
+            }
+        }
+    }
+
     pub const fn has_exact_timebase(&self) -> bool {
         !matches!(self, Self::None)
     }
@@ -287,6 +332,7 @@ pub struct MediaTimeline {
     audio_tracks: Arc<[AudioTrackMeta]>,
     chapters: Arc<[ChapterMarker]>,
     timecodes: Timecodes,
+    frame_timeline: Option<FrameTimeline>,
     keyframes: Vec<i32>,
     keyframes_ms: Arc<[i64]>,
     current_frame: Option<i64>,
@@ -310,6 +356,7 @@ impl MediaTimeline {
             audio_tracks: Arc::from([]),
             chapters: Arc::from([]),
             timecodes: Timecodes::None,
+            frame_timeline: None,
             keyframes: Vec::new(),
             keyframes_ms: Arc::from([]),
             current_frame: None,
@@ -349,6 +396,11 @@ impl MediaTimeline {
         &self.timecodes
     }
 
+    #[inline]
+    pub fn frame_timeline(&self) -> Option<&FrameTimeline> {
+        self.frame_timeline.as_ref()
+    }
+
     pub const fn has_exact_timebase(&self) -> bool {
         self.timecodes.has_exact_timebase()
     }
@@ -371,27 +423,74 @@ impl MediaTimeline {
 
     #[inline]
     pub fn frame_at_ms(&self, ms: i64) -> Option<i64> {
-        self.timecodes.frame_at_ms(ms)
+        let tl = self.frame_timeline.as_ref()?;
+        let count = tl.frame_count()?;
+        if count <= 0 {
+            return None;
+        }
+        if ms <= 0 {
+            return Some(0);
+        }
+        let Ok(t) = DocumentTime::from_milliseconds(ms) else {
+            return Some(count - 1);
+        };
+        match tl.frame_containing(t) {
+            Ok(idx) => Some(idx.value()),
+            Err(_) => {
+                if let Ok(first_us) = tl.frame_start_microseconds(VideoFrameIndex::new(0))
+                    && i128::from(t.microseconds()) * i128::from(first_us.denominator())
+                        < i128::from(first_us.numerator())
+                {
+                    return Some(0);
+                }
+                Some(count - 1)
+            }
+        }
     }
 
     #[inline]
     pub fn frame_at_ms_for(&self, ms: i64, is_end: bool) -> Option<i64> {
-        self.timecodes.frame_at_ms_for(ms, is_end)
+        if !is_end {
+            return self.frame_at_ms(ms);
+        }
+        let f = self.frame_at_ms(ms.saturating_sub(1))?;
+        Some(f.max(0))
     }
 
     #[inline]
     pub fn ms_at_frame(&self, frame: i64) -> Option<i64> {
-        self.timecodes.ms_at_frame(frame)
+        if frame < 0 {
+            return None;
+        }
+        let tl = self.frame_timeline.as_ref()?;
+        let target = match self.timecodes {
+            Timecodes::Cfr { frame_count, .. } if frame_count > 0 => frame.min(frame_count - 1),
+            _ => frame,
+        };
+        let us = tl
+            .frame_start_microseconds(VideoFrameIndex::new(target))
+            .ok()?;
+        let num = i128::from(us.numerator());
+        let den = i128::from(us.denominator()) * 1000;
+        Some(((num + den / 2) / den).clamp(0, i128::from(i64::MAX)) as i64)
     }
 
     #[inline]
     pub fn ms_at_frame_for(&self, frame: i64, is_end: bool) -> Option<i64> {
-        self.timecodes.ms_at_frame_for(frame, is_end)
+        let (start, end) = self.frame_bounds_ms(frame)?;
+        Some(if is_end { end } else { start })
     }
 
     #[inline]
     pub fn frame_bounds_ms(&self, frame: i64) -> Option<(i64, i64)> {
-        self.timecodes.frame_bounds_ms(frame)
+        let start = self.ms_at_frame(frame)?;
+        let count = self.frame_timeline.as_ref()?.frame_count()?;
+        let end = if frame + 1 < count {
+            self.ms_at_frame(frame + 1)?.max(start)
+        } else {
+            self.timecodes.frame_bounds_ms(frame)?.1
+        };
+        Some((start, end))
     }
 
     /// Finds the previous (`direction < 0`), next (`direction > 0`), or closest (`direction == 0`) keyframe.
@@ -435,6 +534,7 @@ impl MediaTimeline {
     ) {
         self.video_path = path;
         self.video = Some(metadata);
+        self.frame_timeline = timecodes.to_frame_timeline();
         self.timecodes = timecodes;
         self.set_keyframes_inner(keyframes);
         self.bump();
@@ -484,6 +584,7 @@ impl MediaTimeline {
         self.audio_tracks = Arc::from([]);
         self.chapters = Arc::from([]);
         self.timecodes = Timecodes::None;
+        self.frame_timeline = None;
         self.keyframes.clear();
         self.keyframes_ms = Arc::from([]);
         self.current_frame = None;
@@ -506,6 +607,7 @@ impl MediaTimeline {
     }
 
     pub fn set_timecodes(&mut self, timecodes: Timecodes) {
+        self.frame_timeline = timecodes.to_frame_timeline();
         self.timecodes = timecodes;
         self.rebuild_keyframes_ms();
         self.bump();
@@ -527,7 +629,7 @@ impl MediaTimeline {
         let ms: Vec<i64> = self
             .keyframes
             .iter()
-            .filter_map(|&kf| self.timecodes.ms_at_frame(i64::from(kf)))
+            .filter_map(|&kf| self.ms_at_frame(i64::from(kf)))
             .collect();
         self.keyframes_ms = Arc::from(ms);
     }

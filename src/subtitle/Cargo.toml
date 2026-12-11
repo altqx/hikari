@@ -10,5 +10,8 @@ publish.workspace = true
 [package.metadata.hikari]
 layer = "L0"
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true
