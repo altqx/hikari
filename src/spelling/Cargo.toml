@@ -1,0 +1,24 @@
+[package]
+name = "hikari-spelling"
+description = "Core spelling scan, script routing, user/project dictionaries, SpellChecker service, and SpellCheckWalk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hashbrown.workspace = true
+hikari-document.workspace = true
+hikari-subtitle.workspace = true
+hikari-task-pool.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+hikari-ass.workspace = true
+
+[lints]
+workspace = true

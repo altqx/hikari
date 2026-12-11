@@ -36,6 +36,7 @@ members = [
     "src/settings",
     "src/shape",
     "src/shell",
+    "src/spelling",
     "src/subtitle",
     "src/task-pool",
     "src/test-support",
@@ -68,6 +69,7 @@ gpui-kit-assets = { git = "https://github.com/longbridge/gpui-component", rev = 
 gpui_platform = "=0.3.0"
 gpui_renderer_d3d11 = "=0.3.0"
 gpui_renderer_wgpu = "=0.3.0"
+hashbrown = "=0.17.2"
 icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "=0.25.10", default-features = false }
 interprocess = "=2.4.11"
