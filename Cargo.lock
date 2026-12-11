@@ -3000,9 +3000,13 @@ dependencies = [
 name = "hikari-editor-core"
 version = "0.1.0"
 dependencies = [
+ "hikari-ass",
  "hikari-line-measures",
+ "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
+ "icu_segmenter",
+ "regex",
 ]
 
 [[package]]
