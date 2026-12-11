@@ -621,3 +621,9 @@ plugins-takes-text = “{ $arg1 }” takes text
 plugins-no-system-keychain-to-keep = No system keychain to keep it in
 
 plugins-couldn-t-keep-in-the = Couldn’t keep “{ $arg1 }” in the system keychain
+
+plugins-webview-needs-x11 = This panel needs X11
+
+plugins-webview-restart-xwayland = Restart on XWayland
+
+plugins-webview-disabled-almalinux9 = Web view panels are disabled on AlmaLinux 9.
