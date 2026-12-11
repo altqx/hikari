@@ -3093,9 +3093,11 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-lua-protocol",
+ "hikari-package-info",
  "hikari-seams",
  "hikari-subtitle",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

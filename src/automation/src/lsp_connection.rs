@@ -218,7 +218,11 @@ fn parse_content_length(header: &[u8]) -> Option<usize> {
     length
 }
 
-fn read_stdout_loop(weak: Weak<ConnectionInner>, mut stdout: impl Read) {
+fn read_stdout_loop(
+    weak: Weak<ConnectionInner>,
+    mut stdout: impl Read,
+    stderr_thread: Option<thread::JoinHandle<()>>,
+) {
     let max_frame = match weak.upgrade() {
         Some(inner) => inner.lock().limits.max_frame,
         None => return,
@@ -289,6 +293,9 @@ fn read_stdout_loop(weak: Weak<ConnectionInner>, mut stdout: impl Read) {
         let status = st.child.as_mut().and_then(|c| c.wait().ok());
         (st.stopping, st.killed, status)
     };
+    if let Some(handle) = stderr_thread {
+        let _ = handle.join();
+    }
     if stopping || killed {
         inner.finish(false, String::new());
     } else {
@@ -376,14 +383,15 @@ impl LspConnection {
             }),
         });
 
+        let weak_err = Arc::downgrade(&inner);
+        let stderr_thread = thread::Builder::new()
+            .name("hk-lsp-stderr".to_owned())
+            .spawn(move || read_stderr_loop(weak_err, stderr))
+            .ok();
         let weak_out = Arc::downgrade(&inner);
         let _ = thread::Builder::new()
             .name("hk-lsp-stdout".to_owned())
-            .spawn(move || read_stdout_loop(weak_out, stdout));
-        let weak_err = Arc::downgrade(&inner);
-        let _ = thread::Builder::new()
-            .name("hk-lsp-stderr".to_owned())
-            .spawn(move || read_stderr_loop(weak_err, stderr));
+            .spawn(move || read_stdout_loop(weak_out, stdout, stderr_thread));
 
         Ok(Self { inner })
     }
@@ -554,7 +562,7 @@ mod tests {
                 killed: false,
             }),
         });
-        read_stdout_loop(Arc::downgrade(&inner), Cursor::new(bytes));
+        read_stdout_loop(Arc::downgrade(&inner), Cursor::new(bytes), None);
         ended.lock().unwrap().clone()
     }
 
