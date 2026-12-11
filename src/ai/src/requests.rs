@@ -329,9 +329,35 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
         None
     }
 
+    pub fn host(&self) -> Option<WeakSidecarHost> {
+        let cfg = {
+            let guard = self.core.providers.lock().expect("providers mutex");
+            if !guard.enabled() {
+                return None;
+            }
+            guard.config().clone()
+        };
+        self.connect_with(&cfg)
+    }
+
     pub fn wire_provider(&self, provider_id: &str, project: &str) -> String {
-        let mut st = self.core.state.lock().expect("requests mutex");
-        wire_provider_locked(&mut st, provider_id, project)
+        let (wired, changed) = {
+            let mut st = self.core.state.lock().expect("requests mutex");
+            let before = st.aliases.len();
+            let wired = wire_provider_locked(&mut st, provider_id, project);
+            (wired, st.aliases.len() != before)
+        };
+        if changed {
+            let cfg = self
+                .core
+                .providers
+                .lock()
+                .expect("providers mutex")
+                .config()
+                .clone();
+            let _ = self.connect_with(&cfg);
+        }
+        wired
     }
 
     pub fn complete(

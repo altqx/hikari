@@ -1109,6 +1109,21 @@ impl AiSidecarUpdater {
     }
 }
 
+/// Returns true when the `HIKARI_AI_AUTO_UPDATE=0` environment override or the enterprise
+/// `policy.json` (`{"ai_auto_update": false}`) disables automatic AI component updates.
+pub fn ai_auto_update_off_by_policy(env_value: Option<&str>, policy_file: &Path) -> bool {
+    if env_value == Some("0") {
+        return true;
+    }
+    let Ok(bytes) = fs::read(policy_file) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    json.get("ai_auto_update").and_then(Value::as_bool) == Some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2178,6 +2193,22 @@ mod tests {
         assert_eq!(rb.reason, "crashed");
         reloaded.set_rollback(None);
         assert!(reloaded.rollback().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // parity: AiAutoUpdatePolicy.ReadsTheEnvironmentAndThePolicyFile
+    #[test]
+    fn ai_auto_update_policy_reads_environment_and_policy_file() {
+        let root = temp_root("auto-update-policy");
+        let file = root.join("policy.json");
+        assert!(!ai_auto_update_off_by_policy(None, &file));
+        assert!(ai_auto_update_off_by_policy(Some("0"), &file));
+        fs::write(&file, r#"{"ai_auto_update": false}"#).unwrap();
+        assert!(ai_auto_update_off_by_policy(None, &file));
+        fs::write(&file, r#"{"ai_auto_update": true}"#).unwrap();
+        assert!(!ai_auto_update_off_by_policy(None, &file));
+        fs::write(&file, r#"{"ai_auto_update": 0}"#).unwrap();
+        assert!(!ai_auto_update_off_by_policy(None, &file));
         let _ = fs::remove_dir_all(&root);
     }
 }

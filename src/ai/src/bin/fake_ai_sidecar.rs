@@ -86,6 +86,171 @@ fn extract_user_text(request: &Value) -> String {
     out
 }
 
+struct FakeTurn {
+    prompt_id: Value,
+    say: String,
+    calls: Vec<Value>,
+    next: usize,
+    reason: String,
+    hang: bool,
+    cancelled: bool,
+    calling: bool,
+}
+
+fn send_session_update(
+    stdout: &mut io::BufWriter<io::StdoutLock<'_>>,
+    session: &str,
+    update: Value,
+) {
+    send(
+        stdout,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": session,
+                "update": update
+            }
+        }),
+    );
+}
+
+fn keep_history(stdout: &mut io::BufWriter<io::StdoutLock<'_>>, session: &str, message: Value) {
+    send_session_update(
+        stdout,
+        session,
+        json!({
+            "sessionUpdate": "history",
+            "message": message
+        }),
+    );
+}
+
+fn finish_turn(
+    stdout: &mut io::BufWriter<io::StdoutLock<'_>>,
+    turns: &mut HashMap<String, FakeTurn>,
+    session: &str,
+    reason: &str,
+) {
+    let Some(turn) = turns.remove(session) else {
+        return;
+    };
+    if !turn.say.is_empty() {
+        keep_history(
+            stdout,
+            session,
+            json!({
+                "author": "assistant",
+                "parts": [{ "type": "text", "text": turn.say }]
+            }),
+        );
+    }
+    respond(stdout, &turn.prompt_id, json!({ "stopReason": reason }));
+}
+
+fn advance_turn(
+    stdout: &mut io::BufWriter<io::StdoutLock<'_>>,
+    turns: &mut HashMap<String, FakeTurn>,
+    session_calls: &mut HashMap<i64, String>,
+    next_id: &mut i64,
+    session: &str,
+) {
+    let cancelled = turns.get(session).is_some_and(|t| t.cancelled);
+    if cancelled {
+        finish_turn(stdout, turns, session, "cancelled");
+        return;
+    }
+    let next_call = turns.get_mut(session).and_then(|turn| {
+        if turn.next < turn.calls.len() {
+            let call = turn.calls[turn.next].clone();
+            turn.next += 1;
+            let call_id = format!("c{}", turn.next);
+            turn.calling = true;
+            Some((call, call_id))
+        } else {
+            None
+        }
+    });
+    if let Some((call, call_id)) = next_call {
+        let op_name = call
+            .get("operation")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let params = call.get("params").cloned().unwrap_or_else(|| json!({}));
+        let title = op_name.replace('.', "_");
+        let kind = if op_name == "document.apply" {
+            "edit"
+        } else {
+            "other"
+        };
+        send_session_update(
+            stdout,
+            session,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "title": title,
+                "kind": kind,
+                "status": "in_progress",
+                "rawInput": params
+            }),
+        );
+        let mine = *next_id;
+        *next_id += 1;
+        session_calls.insert(mine, session.to_owned());
+        if let Some(custom_method) = call.get("method").and_then(Value::as_str) {
+            let mut p = if params.is_object() {
+                params
+            } else {
+                json!({})
+            };
+            if let Some(obj) = p.as_object_mut() {
+                obj.insert("sessionId".to_owned(), json!(session));
+            }
+            send(
+                stdout,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": mine,
+                    "method": custom_method,
+                    "params": p
+                }),
+            );
+        } else {
+            send(
+                stdout,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": mine,
+                    "method": "_hikari/api.call",
+                    "params": {
+                        "operation": op_name,
+                        "params": params,
+                        "session": session
+                    }
+                }),
+            );
+        }
+        return;
+    }
+    let finish_info = turns
+        .get(session)
+        .and_then(|t| (!t.hang).then(|| t.reason.clone()));
+    if let Some(reason) = finish_info {
+        finish_turn(stdout, turns, session, &reason);
+    }
+}
+
+fn scripted_reply(replies_path: &str, prompt: &str) -> Option<Value> {
+    if replies_path.is_empty() {
+        return None;
+    }
+    let text = fs::read_to_string(replies_path).ok()?;
+    let val = serde_json::from_str::<Value>(&text).ok()?;
+    val.get(prompt).cloned()
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().collect();
     let self_exe = raw_args.first().cloned().unwrap_or_default();
@@ -101,6 +266,7 @@ fn main() {
     let mut protocol_version: i64 = 1;
     let mut required_api: i64 = 1;
     let mut build_id = String::new();
+    let mut replies_path = String::new();
     let mut i = 0;
     while i + 1 < args.len() {
         match args[i].as_str() {
@@ -108,6 +274,7 @@ fn main() {
             "--protocol" => protocol_version = args[i + 1].parse().unwrap_or(1),
             "--required-api" => required_api = args[i + 1].parse().unwrap_or(1),
             "--build-id" => build_id = args[i + 1].clone(),
+            "--replies" => replies_path = args[i + 1].clone(),
             _ => {}
         }
         i += 2;
@@ -135,6 +302,10 @@ fn main() {
     let mut ended_conversations: Vec<Value> = Vec::new();
     let mut mcp_clients: HashMap<String, String> = HashMap::new();
     let mut mcp_pending: HashMap<i64, (Value, Value)> = HashMap::new();
+    let mut received: Vec<Value> = Vec::new();
+    let mut turns: HashMap<String, FakeTurn> = HashMap::new();
+    let mut compactions: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut session_calls: HashMap<i64, String> = HashMap::new();
     let mut line_buf = String::new();
 
     loop {
@@ -160,7 +331,39 @@ fn main() {
 
         if method.is_none() {
             if let Some(resp_id) = id.and_then(Value::as_i64) {
-                if let Some(orig_id) = waiting.remove(&resp_id) {
+                if let Some(session) = session_calls.remove(&resp_id) {
+                    received.push(json!({ "method": "answer", "params": msg }));
+                    if let Some(turn) = turns.get_mut(&session) {
+                        turn.calling = false;
+                        let call_id = format!("c{}", turn.next);
+                        let err = msg.get("error");
+                        let res = msg.get("result");
+                        let payload = err
+                            .or(res)
+                            .map(|v| serde_json::to_string(v).unwrap_or_default())
+                            .unwrap_or_default();
+                        send_session_update(
+                            &mut out,
+                            &session,
+                            json!({
+                                "sessionUpdate": "tool_call_update",
+                                "toolCallId": call_id,
+                                "status": if err.is_some() { "failed" } else { "completed" },
+                                "content": [{
+                                    "type": "content",
+                                    "content": { "type": "text", "text": payload }
+                                }]
+                            }),
+                        );
+                        advance_turn(
+                            &mut out,
+                            &mut turns,
+                            &mut session_calls,
+                            &mut next_id,
+                            &session,
+                        );
+                    }
+                } else if let Some(orig_id) = waiting.remove(&resp_id) {
                     if let Some(err) = msg.get("error") {
                         send(
                             &mut out,
@@ -237,6 +440,24 @@ fn main() {
             }
             continue;
         }
+        if name == "session/cancel" {
+            received.push(json!({ "method": name, "params": params }));
+            if let Some(session) = params.get("sessionId").and_then(Value::as_str) {
+                let finish_now = if let Some(turn) = turns.get_mut(session) {
+                    turn.cancelled = true;
+                    !turn.calling
+                } else {
+                    false
+                };
+                if finish_now {
+                    finish_turn(&mut out, &mut turns, session, "cancelled");
+                }
+            }
+            if let Some(req_id) = id {
+                respond(&mut out, req_id, Value::Null);
+            }
+            continue;
+        }
         if name == "_hikari/http.response" {
             if let Some(stream) = params.get("stream").and_then(Value::as_str) {
                 relay_status.insert(
@@ -270,7 +491,184 @@ fn main() {
             continue;
         };
 
+        if name != "received" && name != "initialize" && name != "init_params" {
+            received.push(json!({ "method": name, "params": params }));
+        }
+
         match name {
+            "received" => {
+                respond(&mut out, req_id, Value::Array(received.clone()));
+            }
+            "session/new" => {
+                respond(
+                    &mut out,
+                    req_id,
+                    json!({ "sessionId": params.get("sessionId").cloned().unwrap_or(Value::Null) }),
+                );
+            }
+            "session/prompt" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let prompt = params.get("prompt").cloned().unwrap_or_else(|| json!([]));
+                let text = prompt
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|p| p.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                keep_history(
+                    &mut out,
+                    &session,
+                    json!({ "author": "user", "parts": prompt }),
+                );
+                let mut turn = FakeTurn {
+                    prompt_id: req_id.clone(),
+                    say: String::new(),
+                    calls: Vec::new(),
+                    next: 0,
+                    reason: "end_turn".to_owned(),
+                    hang: false,
+                    cancelled: false,
+                    calling: false,
+                };
+                let script = if text.starts_with('{') {
+                    serde_json::from_str::<Value>(&text).ok()
+                } else {
+                    scripted_reply(&replies_path, &text)
+                };
+                if let Some(s) = script.as_ref().filter(|v| v.is_object()) {
+                    if let Some(marker) = s.get("crashUnless").and_then(Value::as_str) {
+                        if !std::path::Path::new(marker).exists() {
+                            let _ = fs::write(marker, b"crashed");
+                            let _ = writeln!(io::stderr(), "fake sidecar: crashing mid-turn");
+                            std::process::exit(3);
+                        }
+                        turn.say = "recovered".to_owned();
+                    }
+                    if let Some(say) = s.get("say").and_then(Value::as_str) {
+                        turn.say = say.to_owned();
+                    }
+                    if let Some(calls) = s.get("calls").and_then(Value::as_array) {
+                        turn.calls = calls.clone();
+                    }
+                    if let Some(reason) = s.get("reason").and_then(Value::as_str) {
+                        turn.reason = reason.to_owned();
+                    }
+                    turn.hang = s.get("hang").is_some();
+                    if let Some(compact) = s.get("compact").and_then(Value::as_array) {
+                        compactions
+                            .entry(session.clone())
+                            .or_default()
+                            .extend(compact.iter().cloned());
+                    }
+                    if let Some(usage) = s.get("usage") {
+                        send_session_update(
+                            &mut out,
+                            &session,
+                            json!({ "sessionUpdate": "usage", "usage": usage }),
+                        );
+                    }
+                } else {
+                    turn.say = format!("ok: {text}");
+                }
+                if !turn.say.is_empty() {
+                    send_session_update(
+                        &mut out,
+                        &session,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": turn.say }
+                        }),
+                    );
+                }
+                if let Some(updates) = script
+                    .as_ref()
+                    .and_then(|s| s.get("updates"))
+                    .and_then(Value::as_array)
+                {
+                    for update in updates {
+                        send_session_update(&mut out, &session, update.clone());
+                    }
+                }
+                turns.insert(session.clone(), turn);
+                advance_turn(
+                    &mut out,
+                    &mut turns,
+                    &mut session_calls,
+                    &mut next_id,
+                    &session,
+                );
+            }
+            "_hikari/session.steer" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let taken = turns
+                    .get(session)
+                    .is_some_and(|t| !t.cancelled && (t.calling || t.next < t.calls.len()));
+                respond(&mut out, req_id, json!({ "taken": taken }));
+            }
+            "_hikari/session.compact" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let entry = compactions.entry(session.clone()).or_default();
+                let answer = if entry.is_empty() {
+                    json!({ "result": { "compacted": false } })
+                } else {
+                    entry.remove(0)
+                };
+                if let Some(updates) = answer.get("updates").and_then(Value::as_array) {
+                    for update in updates {
+                        send_session_update(&mut out, &session, update.clone());
+                    }
+                }
+                if let Some(err) = answer.get("error") {
+                    send(
+                        &mut out,
+                        &json!({ "jsonrpc": "2.0", "id": req_id, "error": err }),
+                    );
+                } else {
+                    respond(
+                        &mut out,
+                        req_id,
+                        answer.get("result").cloned().unwrap_or(Value::Null),
+                    );
+                }
+            }
+            "_hikari/session.models" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if session == "models:claude" {
+                    respond(
+                        &mut out,
+                        req_id,
+                        json!({
+                            "models": [
+                                { "id": "sonnet", "name": "Sonnet" },
+                                { "id": "opus", "name": "Opus" }
+                            ]
+                        }),
+                    );
+                } else if session != "models:hang" {
+                    respond_error(&mut out, req_id, -32000, "signed out", None);
+                }
+            }
+            "_hikari/session.close" => {
+                if let Some(session) = params.get("sessionId").and_then(Value::as_str) {
+                    turns.remove(session);
+                }
+                respond(&mut out, req_id, Value::Null);
+            }
             "initialize" => {
                 init_params = params;
                 if mode == "hang-init" {
@@ -608,6 +1006,24 @@ fn main() {
                                 cited(5, Some((4, 2))),
                                 cited(6, None),
                             ]
+                        }),
+                    );
+                    continue;
+                }
+                if model == "approve" || model == "escalate" {
+                    let text = if model == "approve" {
+                        r#"Sure. {"decision": "approve"}"#
+                    } else {
+                        r#"{"decision": "escalate", "reason": "The user didn't ask for that."}"#
+                    };
+                    respond(
+                        &mut out,
+                        req_id,
+                        json!({
+                            "reason": "end",
+                            "text": text,
+                            "toolCalls": [],
+                            "usage": { "inputTokens": 1_000_000, "outputTokens": 0 }
                         }),
                     );
                     continue;
