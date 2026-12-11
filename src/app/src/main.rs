@@ -296,7 +296,7 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let config = match Config::from_process() {
         AppMode::CrashMonitor { socket, dump_dir } => {
-            let stop = AtomicBool::new(false);
+            let stop = Arc::new(AtomicBool::new(false));
             return match run_crash_monitor_server(&socket, &dump_dir, &stop) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {

@@ -103,7 +103,7 @@ impl ServerHandler for DumpHandler {
 pub fn run_crash_monitor_server(
     socket_path: &Path,
     dump_dir: &Path,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<(), CrashError> {
     ensure_dir(dump_dir)?;
     if let Some(parent) = socket_path.parent()
@@ -117,14 +117,17 @@ pub fn run_crash_monitor_server(
     }
 
     let mut server = Server::with_name(SocketName::Path(socket_path))?;
-    let shutdown_flag = Arc::new(AtomicBool::new(false));
     let handler = DumpHandler {
         dump_dir: dump_dir.to_path_buf(),
         counter: AtomicU64::new(0),
-        shutdown_requested: Arc::clone(&shutdown_flag),
+        shutdown_requested: Arc::clone(stop),
     };
 
-    let result = server.run(Box::new(handler), stop, Some(Duration::from_millis(100)));
+    let result = server.run(
+        Box::new(handler),
+        stop.as_ref(),
+        Some(Duration::from_millis(25)),
+    );
     #[cfg(unix)]
     {
         let _ = fs::remove_file(socket_path);
@@ -135,8 +138,8 @@ pub fn run_crash_monitor_server(
 
 /// Active in-process crash handler connected to an out-of-process `minidumper` monitor.
 pub struct CrashGuard {
-    _handler: CrashHandler,
-    client: Arc<Client>,
+    handler: Option<CrashHandler>,
+    client: Option<Arc<Client>>,
     monitor_child: Option<Child>,
 }
 
@@ -166,8 +169,8 @@ impl CrashGuard {
         let _ = monitor_pid;
 
         Ok(Self {
-            _handler: handler,
-            client,
+            handler: Some(handler),
+            client: Some(client),
             monitor_child: None,
         })
     }
@@ -209,21 +212,27 @@ impl CrashGuard {
 
     /// Sends a heartbeat ping to the out-of-process crash monitor.
     pub fn ping(&self) -> Result<(), CrashError> {
-        self.client.ping()?;
+        if let Some(client) = &self.client {
+            client.ping()?;
+        }
         Ok(())
     }
 }
 
 impl Drop for CrashGuard {
     fn drop(&mut self) {
-        let _ = self.client.send_message(MSG_SHUTDOWN, Vec::new());
+        if let Some(client) = self.client.take() {
+            let _ = client.send_message(MSG_SHUTDOWN, Vec::new());
+            drop(client);
+        }
+        drop(self.handler.take());
         if let Some(mut child) = self.monitor_child.take() {
             let deadline = Instant::now() + Duration::from_millis(500);
             while Instant::now() < deadline {
                 if let Ok(Some(_)) = child.try_wait() {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(5));
             }
             let _ = child.kill();
             let _ = child.wait();

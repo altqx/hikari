@@ -105,12 +105,26 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
     };
     guard.ping().expect("ping crash monitor");
 
+    let drop_start = Instant::now();
     drop(guard);
-    stop.store(true, Ordering::Release);
     server_thread
         .join()
         .expect("join monitor thread")
         .expect("monitor exits cleanly");
+    let elapsed = drop_start.elapsed();
+    assert!(
+        stop.load(Ordering::Acquire),
+        "MSG_SHUTDOWN must set the server stop flag"
+    );
+    assert!(
+        elapsed < Duration::from_millis(50),
+        "clean monitor shutdown took {elapsed:?}, expected < 50ms"
+    );
+    #[cfg(unix)]
+    assert!(
+        !socket.exists(),
+        "monitor must remove unix socket file on clean exit"
+    );
 
     let record_path = dir.join("panic-record.txt");
     write_panic_record(&record_path, "0.1.0-beta.7").expect("write panic record");
