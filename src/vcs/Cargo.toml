@@ -12,6 +12,9 @@ layer = "L0"
 
 [dependencies]
 getrandom = "=0.4.4"
+hikari-ass.workspace = true
+hikari-seams = { path = "../seams" }
+hikari-subtitle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
