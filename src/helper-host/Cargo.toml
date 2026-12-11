@@ -1,0 +1,23 @@
+[package]
+name = "hikari-helper-host"
+description = "Host side of the HKRI helper process protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[[bin]]
+name = "hikari-test-helper"
+path = "src/test_helper.rs"
+
+[dependencies]
+hikari-helper-endpoint.workspace = true
+hikari-helper-framing.workspace = true
+hikari-helper-messages.workspace = true
+
+[lints]
+workspace = true

@@ -2992,6 +2992,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-helper-host"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-endpoint",
+ "hikari-helper-framing",
+ "hikari-helper-messages",
+]
+
+[[package]]
 name = "hikari-helper-messages"
 version = "0.1.0"
 

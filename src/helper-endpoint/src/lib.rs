@@ -4,9 +4,10 @@
 //! a time. A Cancel reaches the running request through its responder.
 
 use hikari_helper_framing::{Decoder, Header, Outcome, encode_header, kind};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -30,6 +31,11 @@ pub struct Request<'a> {
 pub trait Handler {
     /// Answers one request through `responder`. Ending without `finish` ends the request Failed.
     fn request(&mut self, request: &Request<'_>, responder: &mut Responder<'_>);
+
+    /// Answers one Event frame through `responder`. Default ends Unsupported.
+    fn event(&mut self, _event: &Request<'_>, responder: &mut Responder<'_>) {
+        responder.finish(Outcome::Unsupported, &[]);
+    }
 }
 
 /// Why `run` returned.
@@ -62,6 +68,7 @@ struct Frame {
 #[derive(Default)]
 struct State {
     frames: VecDeque<Frame>,
+    service_replies: BTreeMap<u64, Frame>,
     closed: bool,
     cancelled: u64,
 }
@@ -104,7 +111,20 @@ impl Inbox {
                 arrived = true;
                 match frame.header.kind {
                     kind::CANCEL => state.cancelled = frame.header.request,
-                    kind::SERVICE_REPLY => {}
+                    kind::SERVICE_REPLY => {
+                        let payload = decoder.payload(&frame);
+                        if let Some(call_bytes) = payload.get(..8) {
+                            let call =
+                                u64::from_le_bytes(call_bytes.try_into().expect("8-byte call id"));
+                            state.service_replies.insert(
+                                call,
+                                Frame {
+                                    header: frame.header,
+                                    payload: payload.to_vec(),
+                                },
+                            );
+                        }
+                    }
                     _ => state.frames.push_back(Frame {
                         header: frame.header,
                         payload: decoder.payload(&frame).to_vec(),
@@ -157,16 +177,60 @@ impl Responder<'_> {
         self.inbox.lock().cancelled == self.header.request
     }
 
+    /// Calls a host service for the running request and waits for its ServiceReply, cancel, or close.
+    pub fn call(&mut self, payload: &[u8]) -> Result<Vec<u8>, Outcome> {
+        if self.ended {
+            return Err(Outcome::Failed);
+        }
+        static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
+        let call = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
+        let mut body = Vec::with_capacity(8 + payload.len());
+        body.extend_from_slice(&call.to_le_bytes());
+        body.extend_from_slice(payload);
+        if !self.send_checked(kind::SERVICE, 0, &body) {
+            return Err(Outcome::Failed);
+        }
+        let mut state = self
+            .inbox
+            .ready
+            .wait_while(self.inbox.lock(), |state| {
+                !state.service_replies.contains_key(&call)
+                    && !state.closed
+                    && state.cancelled != self.header.request
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(reply) = state.service_replies.remove(&call) else {
+            return Err(Outcome::Cancelled);
+        };
+        let outcome = Outcome::from_u16(reply.header.code).unwrap_or(Outcome::Failed);
+        if outcome != Outcome::Ok {
+            return Err(outcome);
+        }
+        Ok(reply.payload.get(8..).unwrap_or_default().to_vec())
+    }
+
     pub fn ended(&self) -> bool {
         self.ended
     }
 
+    pub fn session(&self) -> u64 {
+        self.header.session
+    }
+
     fn send(&mut self, kind: u16, payload: &[u8]) {
-        if self.ended || self.write(kind, 0, payload) {
-            return;
+        let _ = self.send_checked(kind, 0, payload);
+    }
+
+    fn send_checked(&mut self, kind: u16, code: u16, payload: &[u8]) -> bool {
+        if self.ended {
+            return false;
+        }
+        if self.write(kind, code, payload) {
+            return true;
         }
         self.ended = true;
         self.write(kind::TERMINAL, Outcome::Failed as u16, OVER_FRAME_LIMIT);
+        false
     }
 
     fn write(&mut self, kind: u16, code: u16, payload: &[u8]) -> bool {
@@ -240,20 +304,20 @@ pub fn run<H: Handler + ?Sized>(
             },
             ended: false,
         };
-        if header.kind == kind::EVENT {
-            responder.finish(Outcome::Unsupported, &[]);
-            continue;
-        }
         let request = Request {
             run: header.run,
             request: header.request,
             payload: &frame.payload,
         };
-        if catch_unwind(AssertUnwindSafe(|| {
-            handler.request(&request, &mut responder)
-        }))
-        .is_err()
-        {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if header.kind == kind::EVENT {
+                handler.event(&request, &mut responder);
+            } else {
+                handler.request(&request, &mut responder);
+            }
+        }));
+        inbox.lock().service_replies.clear();
+        if result.is_err() {
             responder.finish(Outcome::Failed, PANICKED);
             return Exit::Panicked;
         }
