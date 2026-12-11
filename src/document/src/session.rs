@@ -920,6 +920,11 @@ impl DocumentSession {
         }
     }
 
+    /// Allocates a fresh change version for commands that mark edited lines.
+    pub fn next_change_version(&mut self) -> u64 {
+        self.take_change_version()
+    }
+
     pub fn amend_script_info(&mut self, key: &[u8], value: Vec<u8>) -> bool {
         let changed = self.history.document_mut().set_script_info(key, value);
         if changed {
