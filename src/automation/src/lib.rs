@@ -11,11 +11,13 @@ pub mod frequency_peaks;
 pub mod generated_runs;
 pub mod hotkeys;
 pub mod karaoke_syllables;
+pub mod karaoke_templates;
 pub mod macro_transaction;
 pub mod project_automation;
 pub mod registry;
 pub mod script_resolution;
 pub mod services;
+pub mod template_preview;
 pub mod validation;
 
 pub use compile_cache::{CompileCache, CompiledSource};
@@ -67,5 +69,12 @@ pub use services::{
     FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
     PeakAudio, ProjectProperties, ScriptResolutionPort, ScriptResolutionRequest, VideoFrame,
     VideoSize,
+};
+pub use template_preview::{
+    KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_generated_line,
+    is_karaoke_line, is_preview_service, template_kind_of, template_owners,
+    template_owners_snapshot, template_placeholder, template_preview_document,
+    template_preview_line_of, template_preview_lines, template_preview_snapshot,
+    template_preview_source, template_preview_styles, template_preview_window,
 };
 pub use validation::{MacroRef, dependency_validations};
