@@ -10,9 +10,9 @@ use hikari_subtitle::{
 
 use crate::animation::{StyleValues, decode_styles};
 use crate::filtering::{HiddenBlockKind, is_filtered};
-use crate::measures::{MeasureOptions, legacy_cps, measure_line};
 use crate::tags::{GridTagsMode, format_grid_text};
 use crate::timebase::LegacyTimebase;
+use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]

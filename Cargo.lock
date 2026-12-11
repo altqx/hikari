@@ -3019,6 +3019,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-line-measures",
  "hikari-override-tags",
  "hikari-subtitle",
  "memchr",
