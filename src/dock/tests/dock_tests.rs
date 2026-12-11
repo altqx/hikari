@@ -5,14 +5,14 @@ use gpui::{
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
     TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
-use gpui_component::Root;
+use gpui_component::{Placement, Root};
 use hikari_dock::{
     BasePanel, DEFAULT_MAX_PANELS, DockArea, DockError, DockLayout, DockPalette, DockPanelEntry,
     DockPanelMeta, DockPlacement, DockWorkspace, ENVELOPE_SCHEMA_VERSION, FloatingPanelState,
-    FloatingWindowConfig, Panel, PanelCatalog, PanelEvent, PanelId, PanelInfo, PanelState,
-    RestoreOutcome, SavedWindowBounds, SideBarEdge, SideBarFrameState, TabSwitchOutcome,
-    WorkspaceEnvelope, clamp_window_to_available, dock_panel_right_of, find_panel_placement,
-    register_catalog_panels,
+    FloatingWindowConfig, InsertTarget, Panel, PanelCatalog, PanelEvent, PanelId, PanelInfo,
+    PanelState, RestoreOutcome, SIDEBAR_MIN_WIDTH, SavedWindowBounds, SideBarEdge,
+    SideBarFrameState, TabSwitchOutcome, WorkspaceEnvelope, clamp_window_to_available,
+    dock_panel_right_of, find_panel_placement, register_catalog_panels,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks};
 use serde::{Deserialize, Serialize};
@@ -119,9 +119,58 @@ impl Render for TestPanel {
 struct TestFixture {
     ws: Entity<DockWorkspace>,
     grid: Entity<TestPanel>,
+    video: Entity<TestPanel>,
+    audio: Entity<TestPanel>,
+    editor: Entity<TestPanel>,
     styles: Entity<TestPanel>,
     qc: Entity<TestPanel>,
     timing: Entity<TestPanel>,
+    translation_json: String,
+}
+
+fn contains_panel_name(state: &PanelState, name: &str) -> bool {
+    match state.info {
+        PanelInfo::Panel(_) => state.panel_name == name,
+        PanelInfo::Stack { .. } | PanelInfo::Tabs { .. } => state
+            .children
+            .iter()
+            .any(|child| contains_panel_name(child, name)),
+    }
+}
+
+fn has_horizontal_pair(state: &PanelState, left_panel: &str, right_panel: &str) -> bool {
+    if matches!(state.info, PanelInfo::Stack { axis: 0, .. })
+        && state.children.windows(2).any(|pair| {
+            contains_panel_name(&pair[0], left_panel) && contains_panel_name(&pair[1], right_panel)
+        })
+    {
+        return true;
+    }
+    state
+        .children
+        .iter()
+        .any(|child| has_horizontal_pair(child, left_panel, right_panel))
+}
+
+fn find_tabs_group<'a>(
+    state: &'a PanelState,
+    panel_a: &str,
+    panel_b: &str,
+) -> Option<(usize, Vec<&'a str>)> {
+    if let PanelInfo::Tabs { active_index } = state.info {
+        let names: Vec<&str> = state
+            .children
+            .iter()
+            .map(|c| c.panel_name.as_str())
+            .collect();
+        if names.contains(&panel_a) && names.contains(&panel_b) {
+            return Some((active_index, names));
+        }
+    }
+    state
+        .children
+        .iter()
+        .find_map(|child| find_tabs_group(child, panel_a, panel_b))
 }
 
 fn setup_workspace(
@@ -206,6 +255,7 @@ fn setup_workspace(
 
         let (temp_area, _) = hikari_dock::create_dock_area("preset-builder", Some(1), window, cx);
         let translation_preset = build_translation(&temp_area, window, cx);
+        let translation_json = translation_preset.to_json().unwrap();
 
         let sidebars = SideBarFrameState::with_defaults(
             &[PANEL_AGENT, PANEL_REVIEW],
@@ -277,9 +327,13 @@ fn setup_workspace(
         fixture_slot = Some(TestFixture {
             ws: ws.clone(),
             grid,
+            video,
+            audio,
+            editor,
             styles,
             qc,
             timing,
+            translation_json,
         });
         Root::new(ws, window, cx)
     });
@@ -290,6 +344,7 @@ fn setup_workspace(
     (fixture_slot.expect("fixture initialized"), vcx)
 }
 
+// parity: DockingQualification::defaultArrangementHasEveryPanelOpenAndDocked
 #[gpui::test]
 async fn default_arrangement_has_every_panel_open_and_docked(cx: &mut TestAppContext) {
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
@@ -298,9 +353,22 @@ async fn default_arrangement_has_every_panel_open_and_docked(cx: &mut TestAppCon
         assert!(area.has_dock(DockPlacement::Left));
         assert!(area.has_dock(DockPlacement::Right));
         assert!(area.has_dock(DockPlacement::Bottom));
+        assert_eq!(f.ws.read(cx).floating_host().read(cx).floating_count(), 0);
         assert_eq!(
             find_panel_placement(area, PanelId::from(f.grid.entity_id())),
             Some(DockPlacement::Center)
+        );
+        assert_eq!(
+            find_panel_placement(area, PanelId::from(f.video.entity_id())),
+            Some(DockPlacement::Center)
+        );
+        assert_eq!(
+            find_panel_placement(area, PanelId::from(f.audio.entity_id())),
+            Some(DockPlacement::Center)
+        );
+        assert_eq!(
+            find_panel_placement(area, PanelId::from(f.editor.entity_id())),
+            Some(DockPlacement::Bottom)
         );
         assert_eq!(
             find_panel_placement(area, PanelId::from(f.styles.entity_id())),
@@ -310,11 +378,26 @@ async fn default_arrangement_has_every_panel_open_and_docked(cx: &mut TestAppCon
             find_panel_placement(area, PanelId::from(f.qc.entity_id())),
             Some(DockPlacement::Right)
         );
+
+        let json = DockWorkspace::save_layout_json(&f.ws, cx).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(parsed.is_object());
+        for name in [
+            PANEL_VIDEO,
+            PANEL_AUDIO,
+            PANEL_EDITOR,
+            PANEL_GRID,
+            PANEL_STYLES,
+            PANEL_QC_NOTES,
+        ] {
+            assert!(json.contains(name), "layout JSON missing {name}");
+        }
     });
 }
 
+// parity: TabLayoutsTest::aPanelWithoutAPlaceOpensRightOfTheGrid
 #[gpui::test]
-async fn tabs_two_panels_and_docks_right_of_grid(cx: &mut TestAppContext) {
+async fn opens_panel_without_place_right_of_grid(cx: &mut TestAppContext) {
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
     vcx.update(|window, cx| {
         let dock = f.ws.read(cx).dock_area().clone();
@@ -334,9 +417,156 @@ async fn tabs_two_panels_and_docks_right_of_grid(cx: &mut TestAppContext) {
             find_panel_placement(dock.read(cx), PanelId::from(f.timing.entity_id())),
             Some(DockPlacement::Center)
         );
+        let center = dock.read(cx).dump(cx).center;
+        assert!(
+            has_horizontal_pair(&center, PANEL_GRID, PANEL_TIMING),
+            "expected {PANEL_TIMING} split immediately right of {PANEL_GRID}"
+        );
+
+        let agent_entry = f.ws.read(cx).catalog().get(PANEL_AGENT).unwrap();
+        dock.update(cx, |area, cx| {
+            dock_panel_right_of(area, None, &agent_entry, Some(px(240.0)), window, cx);
+        });
+        assert_eq!(
+            find_panel_placement(dock.read(cx), agent_entry.panel_id(cx)),
+            Some(DockPlacement::Right)
+        );
     });
 }
 
+// parity: DockingQualification::tabsTwoPanels
+#[gpui::test]
+async fn tabs_two_panels_and_switches_active_tab(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    vcx.update(|window, cx| {
+        let dock = f.ws.read(cx).dock_area().clone();
+        let grid_id = PanelId::from(f.grid.entity_id());
+        let video_id = PanelId::from(f.video.entity_id());
+        let grid_node = dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(grid_id))
+            .expect("grid node present");
+
+        dock.update(cx, |area, cx| {
+            area.move_panel(
+                video_id,
+                InsertTarget::Tabs {
+                    node: grid_node,
+                    ix: None,
+                    activate: false,
+                },
+                window,
+                cx,
+            );
+            area.select_panel(video_id, window, cx);
+        });
+
+        let area = dock.read(cx);
+        let tree = area.layout(DockPlacement::Center).unwrap();
+        assert_eq!(
+            tree.find_panel_node(video_id),
+            tree.find_panel_node(grid_id)
+        );
+        let center = area.dump(cx).center;
+        let (active_ix, names) =
+            find_tabs_group(&center, PANEL_GRID, PANEL_VIDEO).expect("Grid and Video tabbed");
+        assert_eq!(names[active_ix], PANEL_VIDEO);
+    });
+}
+
+// parity: DockingQualification::movesADockedPanel
+#[gpui::test]
+async fn moves_docked_panel_to_split_and_then_tabs_it(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    vcx.update(|window, cx| {
+        let dock = f.ws.read(cx).dock_area().clone();
+        let grid_id = PanelId::from(f.grid.entity_id());
+        let audio_id = PanelId::from(f.audio.entity_id());
+        let grid_node = dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(grid_id))
+            .expect("grid node present");
+
+        dock.update(cx, |area, cx| {
+            area.move_panel(
+                audio_id,
+                InsertTarget::Split {
+                    node: grid_node,
+                    placement: Placement::Left,
+                    size: None,
+                },
+                window,
+                cx,
+            );
+        });
+        let split_center = dock.read(cx).dump(cx).center;
+        assert!(
+            has_horizontal_pair(&split_center, PANEL_AUDIO, PANEL_GRID),
+            "expected Audio split to the left of Grid"
+        );
+
+        let updated_grid_node = dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(grid_id))
+            .expect("grid node after split");
+        dock.update(cx, |area, cx| {
+            area.move_panel(
+                audio_id,
+                InsertTarget::Tabs {
+                    node: updated_grid_node,
+                    ix: None,
+                    activate: true,
+                },
+                window,
+                cx,
+            );
+        });
+        let tabbed_center = dock.read(cx).dump(cx).center;
+        assert!(find_tabs_group(&tabbed_center, PANEL_GRID, PANEL_AUDIO).is_some());
+    });
+}
+
+// parity: DockingQualification::closesAndReopensWithoutLosingTheGuest
+#[gpui::test]
+async fn closes_and_reopens_panel_without_losing_live_state(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    vcx.update(|window, cx| {
+        f.editor.update(cx, |p, _| {
+            p.counter = 42;
+            p.note = "draft survives".into();
+        });
+        let dock = f.ws.read(cx).dock_area().clone();
+        let editor_entry = f.ws.read(cx).catalog().get(PANEL_EDITOR).unwrap();
+        let editor_id = PanelId::from(f.editor.entity_id());
+
+        dock.update(cx, |area, cx| {
+            editor_entry.remove_from_dock(area, window, cx);
+        });
+        assert_eq!(find_panel_placement(dock.read(cx), editor_id), None);
+
+        dock.update(cx, |area, cx| {
+            area.add_panel_view(
+                editor_entry.panel_view(),
+                DockPlacement::Bottom,
+                None,
+                window,
+                cx,
+            );
+        });
+        assert_eq!(
+            find_panel_placement(dock.read(cx), editor_id),
+            Some(DockPlacement::Bottom)
+        );
+        assert_eq!(f.editor.read(cx).counter, 42);
+        assert_eq!(f.editor.read(cx).note, "draft survives");
+    });
+}
+
+// parity: DockingQualification::savedLayoutRestores
+// parity: DockingQualification::corruptLayoutIsRefusedAndTheLiveOneStays
 #[gpui::test]
 async fn saved_layout_restores_and_corrupt_layout_keeps_live_one(cx: &mut TestAppContext) {
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
@@ -349,31 +579,51 @@ async fn saved_layout_restores_and_corrupt_layout_keeps_live_one(cx: &mut TestAp
         DockWorkspace::save_layout_json(&f.ws, cx).unwrap()
     });
 
+    let tear_task =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_QC_NOTES, window, cx));
+    vcx.run_until_parked();
+    let _ = tear_task.await.unwrap();
+
     vcx.update(|window, cx| {
         let dock = f.ws.read(cx).dock_area().clone();
         dock.update(cx, |area, cx| {
             area.remove_dock(DockPlacement::Left, window, cx);
         });
         assert!(!dock.read(cx).has_dock(DockPlacement::Left));
+        assert!(
+            f.ws.read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_QC_NOTES)
+        );
     });
 
-    let bad_task = vcx.update(|window, cx| {
-        f.ws.update(cx, |w, cx| {
-            w.restore_layout_json("{corrupt", false, None, window, cx)
-        })
-    });
-    vcx.run_until_parked();
-    let bad_outcome = bad_task.await.unwrap();
-    assert!(matches!(bad_outcome, RestoreOutcome::Rejected { .. }));
-    assert!(
-        !vcx.update(|_, cx| f
-            .ws
-            .read(cx)
-            .dock_area()
-            .read(cx)
-            .has_dock(DockPlacement::Left)),
-        "corrupt layout with fallback_on_reject=false must leave the live layout intact"
-    );
+    for bad in ["{corrupt", r#"{"version": 9999, "preset": "editing"}"#] {
+        let bad_task = vcx.update(|window, cx| {
+            f.ws.update(cx, |w, cx| {
+                w.restore_layout_json(bad, false, None, window, cx)
+            })
+        });
+        vcx.run_until_parked();
+        let bad_outcome = bad_task.await.unwrap();
+        assert!(matches!(bad_outcome, RestoreOutcome::Rejected { .. }));
+        vcx.update(|_, cx| {
+            assert!(
+                !f.ws
+                    .read(cx)
+                    .dock_area()
+                    .read(cx)
+                    .has_dock(DockPlacement::Left),
+                "corrupt layout with fallback_on_reject=false must leave the live layout intact"
+            );
+            assert!(
+                f.ws.read(cx)
+                    .floating_host()
+                    .read(cx)
+                    .is_floating(PANEL_QC_NOTES)
+            );
+        });
+    }
 
     let ok_task = vcx.update(|window, cx| {
         f.ws.update(cx, |w, cx| {
@@ -392,11 +642,13 @@ async fn saved_layout_restores_and_corrupt_layout_keeps_live_one(cx: &mut TestAp
                 .read(cx)
                 .has_dock(DockPlacement::Left)
         );
+        assert_eq!(f.ws.read(cx).floating_host().read(cx).floating_count(), 0);
         assert_eq!(f.qc.read(cx).counter, 4);
         assert_eq!(f.qc.read(cx).note, "saved-note");
     });
 }
 
+// parity: DockingQualification::floatsAndRedocks
 #[gpui::test]
 async fn floats_and_redocks_preserving_live_entity_and_subscriptions(cx: &mut TestAppContext) {
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
@@ -446,6 +698,7 @@ async fn floats_and_redocks_preserving_live_entity_and_subscriptions(cx: &mut Te
     });
 }
 
+// parity: SideBarsShellTests::lockLayoutKeepsPanelsInTheirSideBar
 #[gpui::test]
 async fn locked_layout_refuses_float_sidebar_moves_and_lock_while_floating(
     cx: &mut TestAppContext,
@@ -453,6 +706,7 @@ async fn locked_layout_refuses_float_sidebar_moves_and_lock_while_floating(
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
 
     vcx.update(|window, cx| {
+        let sidebars_before = f.ws.read(cx).sidebars().clone();
         f.ws.update(cx, |w, cx| w.set_locked(true, window, cx))
             .unwrap();
         assert!(f.ws.read(cx).is_locked(cx));
@@ -463,6 +717,23 @@ async fn locked_layout_refuses_float_sidebar_moves_and_lock_while_floating(
             })
             .unwrap_err();
         assert!(matches!(sb_err, DockError::LayoutLocked));
+
+        let out_err =
+            f.ws.update(cx, |w, cx| {
+                w.move_panel_to_dock(PANEL_EXPLORER, DockPlacement::Right, window, cx)
+            })
+            .unwrap_err();
+        assert!(matches!(out_err, DockError::LayoutLocked));
+        assert_eq!(f.ws.read(cx).sidebars(), &sidebars_before);
+
+        f.ws.update(cx, |w, _| {
+            w.sidebars_mut()
+                .click_icon(SideBarEdge::Left, PANEL_REVIEW, 2200.0);
+        });
+        assert_eq!(
+            f.ws.read(cx).sidebars().left.active.as_deref(),
+            Some(PANEL_REVIEW)
+        );
     });
 
     let locked_tear =
@@ -486,6 +757,7 @@ async fn locked_layout_refuses_float_sidebar_moves_and_lock_while_floating(
     });
 }
 
+// parity: DockingQualification::floatingPanelComesBackWholeWhenItsScreenGoesAway
 #[gpui::test]
 async fn envelope_restore_reopens_floating_window_and_clamps_offscreen_bounds(
     cx: &mut TestAppContext,
@@ -536,10 +808,17 @@ async fn envelope_restore_reopens_floating_window_and_clamps_offscreen_bounds(
     });
 }
 
+// parity: TabLayoutsTest::switchingTabsSwapsTheirArrangements
+// parity: TabLayoutsTest::tabsThatLookTheSameLeaveThePanelsAlone
 #[gpui::test]
 async fn per_tab_layouts_swap_and_skip_identical_arrangement(cx: &mut TestAppContext) {
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
     let initial_bounds = vcx.update(|window, _| window.window_bounds());
+
+    let tear_task =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_STYLES, window, cx));
+    vcx.run_until_parked();
+    let float_before = tear_task.await.unwrap().window_id();
 
     let tab2 = vcx.update(|_, cx| {
         let live = DockWorkspace::capture_envelope(&f.ws, cx);
@@ -553,11 +832,16 @@ async fn per_tab_layouts_swap_and_skip_identical_arrangement(cx: &mut TestAppCon
         skip_task.await.unwrap(),
         TabSwitchOutcome::SkippedIdenticalArrangement
     );
-
-    let tear_task =
-        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_STYLES, window, cx));
-    vcx.run_until_parked();
-    let _ = tear_task.await.unwrap();
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx)
+                .floating_host()
+                .read(cx)
+                .floating_window(PANEL_STYLES)
+                .map(|w| w.window_id()),
+            Some(float_before)
+        );
+    });
 
     let tab3 = vcx.update(|_, cx| {
         let live = DockWorkspace::capture_envelope(&f.ws, cx);
@@ -596,6 +880,209 @@ async fn per_tab_layouts_swap_and_skip_identical_arrangement(cx: &mut TestAppCon
     });
 }
 
+// parity: TabLayoutsTest::aTranslationFileStartsWithTheTranslationPreset
+#[gpui::test]
+async fn translation_tab_starts_with_translation_preset(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear_task =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_STYLES, window, cx));
+    vcx.run_until_parked();
+    let _ = tear_task.await.unwrap();
+
+    let tl_tab = vcx.update(|_, cx| {
+        let live = DockWorkspace::capture_envelope(&f.ws, cx);
+        f.ws.update(cx, |w, _| w.tabs_mut().open_tab(2, true, live))
+    });
+    let switch_tl = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| w.switch_tab(tl_tab, None, window, cx))
+    });
+    vcx.run_until_parked();
+    assert_eq!(switch_tl.await.unwrap(), TabSwitchOutcome::SwappedLayout);
+
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "translation"
+        );
+        assert!(
+            !f.ws
+                .read(cx)
+                .dock_area()
+                .read(cx)
+                .has_dock(DockPlacement::Left)
+        );
+        assert_eq!(f.ws.read(cx).floating_host().read(cx).floating_count(), 0);
+    });
+
+    let inherited_tab = vcx.update(|_, cx| {
+        let live = DockWorkspace::capture_envelope(&f.ws, cx);
+        f.ws.update(cx, |w, _| w.tabs_mut().open_tab(3, false, live))
+    });
+    let switch_inherited = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| w.switch_tab(inherited_tab, None, window, cx))
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        switch_inherited.await.unwrap(),
+        TabSwitchOutcome::SkippedIdenticalArrangement
+    );
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "translation"
+        );
+    });
+
+    let back_tab0 =
+        vcx.update(|window, cx| f.ws.update(cx, |w, cx| w.switch_tab(0, None, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(back_tab0.await.unwrap(), TabSwitchOutcome::SwappedLayout);
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "editing"
+        );
+        assert!(
+            f.ws.read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_STYLES)
+        );
+    });
+}
+
+// parity: TabLayoutsTest::aBackgroundTabCopiesTheArrangementItOpenedWith
+#[gpui::test]
+async fn background_tab_copies_arrangement_it_opened_with(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear_task =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_STYLES, window, cx));
+    vcx.run_until_parked();
+    let _ = tear_task.await.unwrap();
+
+    let bg_tab = vcx.update(|_, cx| {
+        let live = DockWorkspace::capture_envelope(&f.ws, cx);
+        let idx =
+            f.ws.update(cx, |w, _| w.tabs_mut().open_tab(2, false, live));
+        assert_eq!(f.ws.read(cx).tabs().active_index(), 0);
+        idx
+    });
+
+    let apply_tl = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.restore_layout_json(&f.translation_json, false, None, window, cx)
+        })
+    });
+    vcx.run_until_parked();
+    assert!(matches!(
+        apply_tl.await.unwrap(),
+        RestoreOutcome::Restored(_)
+    ));
+    vcx.update(|_, cx| {
+        assert_eq!(f.ws.read(cx).floating_host().read(cx).floating_count(), 0);
+    });
+
+    let switch_bg = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| w.switch_tab(bg_tab, None, window, cx))
+    });
+    vcx.run_until_parked();
+    assert_eq!(switch_bg.await.unwrap(), TabSwitchOutcome::SwappedLayout);
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "editing"
+        );
+        assert!(
+            f.ws.read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_STYLES)
+        );
+    });
+}
+
+// parity: TabLayoutsTest::presetsChangeTheCurrentTabOnly
+#[gpui::test]
+async fn presets_change_current_tab_only(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tab1 = vcx.update(|_, cx| {
+        let live = DockWorkspace::capture_envelope(&f.ws, cx);
+        f.ws.update(cx, |w, _| w.tabs_mut().open_tab(2, false, live))
+    });
+    let to_tab1 = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| w.switch_tab(tab1, None, window, cx))
+    });
+    vcx.run_until_parked();
+    let _ = to_tab1.await.unwrap();
+
+    let apply_tl = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.restore_layout_json(&f.translation_json, false, None, window, cx)
+        })
+    });
+    vcx.run_until_parked();
+    assert!(matches!(
+        apply_tl.await.unwrap(),
+        RestoreOutcome::Restored(_)
+    ));
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "translation"
+        );
+        assert!(
+            !f.ws
+                .read(cx)
+                .dock_area()
+                .read(cx)
+                .has_dock(DockPlacement::Left)
+        );
+    });
+
+    let to_tab0 =
+        vcx.update(|window, cx| f.ws.update(cx, |w, cx| w.switch_tab(0, None, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(to_tab0.await.unwrap(), TabSwitchOutcome::SwappedLayout);
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "editing"
+        );
+        assert!(
+            f.ws.read(cx)
+                .dock_area()
+                .read(cx)
+                .has_dock(DockPlacement::Left)
+        );
+    });
+
+    let back_tab1 = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| w.switch_tab(tab1, None, window, cx))
+    });
+    vcx.run_until_parked();
+    assert_eq!(back_tab1.await.unwrap(), TabSwitchOutcome::SwappedLayout);
+    vcx.update(|_, cx| {
+        assert_eq!(
+            f.ws.read(cx).tabs().active_tab().arrangement.preset,
+            "translation"
+        );
+        assert!(
+            !f.ws
+                .read(cx)
+                .dock_area()
+                .read(cx)
+                .has_dock(DockPlacement::Left)
+        );
+    });
+}
+
+// parity: SideBarsShellTests::aPanelMovesOutOfTheSideBarAndBack
+// parity: SideBarsShellTests::theMiddlePanelsNeverGoInASideBar
+// parity: SideBarsShellTests::swapPutsTheAiSideBarOnTheOtherEdge
+// parity: SideBarsShellTests::aScreenTooNarrowForBothShowsOneSideBarAtATime
 #[gpui::test]
 async fn sidebars_narrow_swap_rtl_disallowed_core_and_live_entity_moves(cx: &mut TestAppContext) {
     let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
@@ -605,14 +1092,32 @@ async fn sidebars_narrow_swap_rtl_disallowed_core_and_live_entity_moves(cx: &mut
         assert!(f.ws.read(cx).sidebars().right.open);
 
         f.ws.update(cx, |w, _| {
-            w.sidebars_mut().toggle(SideBarEdge::Left, 1400.0);
+            w.sidebars_mut().toggle(SideBarEdge::Left, 1280.0);
         });
         assert!(f.ws.read(cx).sidebars().left.open);
         assert!(!f.ws.read(cx).sidebars().right.open);
 
+        f.ws.update(cx, |w, _| {
+            w.sidebars_mut()
+                .click_icon(SideBarEdge::Right, PANEL_EXPLORER, 1280.0);
+        });
+        assert!(f.ws.read(cx).sidebars().right.open);
+        assert!(!f.ws.read(cx).sidebars().left.open);
+
         let dock_before = f.ws.read(cx).dock_area().read(cx).dump(cx);
         f.ws.update(cx, |w, _| {
             w.sidebars_mut().swap();
+        });
+        assert!(!f.ws.read(cx).sidebars().ai_on_start);
+        assert_eq!(
+            f.ws.read(cx).sidebars().contains_panel(PANEL_AGENT),
+            Some(SideBarEdge::Right)
+        );
+        assert_eq!(
+            f.ws.read(cx).sidebars().contains_panel(PANEL_EXPLORER),
+            Some(SideBarEdge::Left)
+        );
+        f.ws.update(cx, |w, _| {
             w.sidebars_mut().rtl = true;
         });
         assert_eq!(
@@ -658,6 +1163,85 @@ async fn sidebars_narrow_swap_rtl_disallowed_core_and_live_entity_moves(cx: &mut
         );
         assert_eq!(f.qc.read(cx).counter, 11);
     });
+}
+
+// parity: SideBarsShellTests::theToolsSideBarStartsOnTheRightWithItsPanels
+#[gpui::test]
+async fn tools_sidebar_starts_on_right_with_its_panels(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    vcx.update(|_, cx| {
+        let sb = f.ws.read(cx).sidebars();
+        assert!(sb.right.open);
+        assert!(!sb.left.open);
+        assert_eq!(sb.right.panels, vec![PANEL_EXPLORER.to_string()]);
+        assert_eq!(sb.right.active.as_deref(), Some(PANEL_EXPLORER));
+        let explorer = f.ws.read(cx).catalog().get(PANEL_EXPLORER).unwrap();
+        assert_eq!(
+            find_panel_placement(f.ws.read(cx).dock_area().read(cx), explorer.panel_id(cx)),
+            None
+        );
+    });
+
+    let wide = SideBarFrameState::with_defaults(
+        &[PANEL_AGENT, PANEL_REVIEW],
+        &[PANEL_EXPLORER, PANEL_TIMING],
+        2200.0,
+    );
+    assert!(wide.left.open && wide.right.open);
+    assert_eq!(wide.right.panels, vec![PANEL_EXPLORER, PANEL_TIMING]);
+}
+
+// parity: SideBarsShellTests::anIconShowsItsPanelAndTheShownOneHidesTheSideBar
+#[test]
+fn sidebar_icon_shows_panel_and_second_click_hides_sidebar() {
+    let mut sb =
+        SideBarFrameState::with_defaults(&[PANEL_AGENT], &[PANEL_EXPLORER, PANEL_TIMING], 1400.0);
+    assert!(sb.right.open);
+    assert_eq!(sb.right.active.as_deref(), Some(PANEL_EXPLORER));
+
+    sb.click_icon(SideBarEdge::Right, PANEL_TIMING, 1400.0);
+    assert!(sb.right.open);
+    assert_eq!(sb.right.active.as_deref(), Some(PANEL_TIMING));
+
+    sb.click_icon(SideBarEdge::Right, PANEL_TIMING, 1400.0);
+    assert!(!sb.right.open);
+
+    sb.click_icon(SideBarEdge::Right, PANEL_TIMING, 1400.0);
+    assert!(sb.right.open);
+    assert_eq!(sb.right.active.as_deref(), Some(PANEL_TIMING));
+}
+
+// parity: SideBarsShellTests::theToggleCommandsHideAndShowEachSideBar
+#[test]
+fn toggle_commands_hide_and_show_each_sidebar() {
+    let mut sb = SideBarFrameState::with_defaults(&[PANEL_AGENT], &[PANEL_EXPLORER], 2200.0);
+    assert!(sb.left.open && sb.right.open);
+    assert_eq!(sb.open_min_width(), SIDEBAR_MIN_WIDTH * 2.0);
+
+    sb.toggle(SideBarEdge::Right, 2200.0);
+    assert!(!sb.right.open && sb.left.open);
+    assert_eq!(sb.open_min_width(), SIDEBAR_MIN_WIDTH);
+
+    sb.toggle(SideBarEdge::Right, 2200.0);
+    assert!(sb.right.open && sb.left.open);
+
+    sb.toggle(SideBarEdge::Left, 2200.0);
+    assert!(!sb.left.open && sb.right.open);
+    sb.toggle(SideBarEdge::Left, 2200.0);
+    assert!(sb.left.open && sb.right.open);
+}
+
+// parity: SideBarsShellTests::aDraggedEdgeBelowTheMinimumHidesTheSideBar
+#[test]
+fn dragged_sidebar_below_minimum_hides_and_keeps_last_width() {
+    let mut sb = SideBarFrameState::with_defaults(&[PANEL_AGENT], &[PANEL_EXPLORER], 1400.0);
+    sb.right.resize_or_collapse(400.0);
+    assert!(sb.right.open);
+    assert_eq!(sb.right.width, 400.0);
+
+    sb.right.resize_or_collapse(100.0);
+    assert!(!sb.right.open);
+    assert_eq!(sb.right.width, 400.0);
 }
 
 #[gpui::test]
