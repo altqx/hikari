@@ -1,0 +1,262 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{Hsla, Rgba};
+use hikari_grid_core::{ComparisonKind, MarkColour, Rgb, RowMark, SpellMarksFn};
+use hikari_seams::{
+    ProblemMarkersSnapshot, ProblemSeverity, RowMarkKind, RowMarksSnapshot, SpellChecker, SpellMark,
+};
+use hikari_subtitle::{LineId, SubtitleFormat};
+use hikari_theme::{Colour, ResolvedTheme, Roles, SyntaxRole};
+
+#[inline]
+pub fn rgb_to_colour(rgb: Rgb) -> Colour {
+    Colour::from_rgba(rgb.r, rgb.g, rgb.b, 255)
+}
+
+#[inline]
+pub fn colour_to_rgb(c: Colour) -> Rgb {
+    Rgb::new(c.r(), c.g(), c.b())
+}
+
+#[inline]
+pub fn rgb_to_hsla(rgb: Rgb) -> Hsla {
+    rgb_to_colour(rgb).to_hsla()
+}
+
+#[inline]
+pub fn colour_to_hsla(c: Colour) -> Hsla {
+    c.to_hsla()
+}
+
+#[inline]
+pub fn colour_to_rgba(c: Colour) -> Rgba {
+    c.to_gpui_rgba()
+}
+
+/// Resolved GPUI colors for painting every Grid element role across Light, Dark, and High Contrast themes.
+#[derive(Debug, Clone, Copy)]
+pub struct GridPalette {
+    pub is_dark: bool,
+    pub is_high_contrast: bool,
+    pub background: Colour,
+    pub panel: Colour,
+    pub field: Colour,
+    pub alternate: Colour,
+    pub raised: Colour,
+    pub line: Colour,
+    pub text: Colour,
+    pub muted: Colour,
+    pub comment_bg: Colour,
+    pub comment_ink: Colour,
+    pub select_bg: Colour,
+    pub accent: Colour,
+    pub focus: Colour,
+    pub warning: Colour,
+    pub danger: Colour,
+    pub success: Colour,
+    pub tag_ink: Colour,
+    pub spell_wave: Colour,
+    pub playing_tint: Colour,
+    pub labels: [Rgb; 4],
+    pub comparison: [Rgb; 5],
+    pub comparison_selection: Colour,
+}
+
+impl GridPalette {
+    pub fn from_theme(theme: &ResolvedTheme) -> Self {
+        let roles = theme.roles;
+        let grid = theme.content.grid;
+        let is_dark = theme.theme_type.is_dark();
+        let is_high_contrast = theme.theme_type.is_high_contrast();
+        let tag_ink = theme
+            .content
+            .syntax_colour(SyntaxRole::CurlyBraces)
+            .unwrap_or_else(|| roles.accent());
+        let playing_tint = if is_high_contrast {
+            roles.panel()
+        } else {
+            theme
+                .tint_fill(roles.accent(), 0.14)
+                .composite(roles.field())
+        };
+        let comment_ink = if is_high_contrast {
+            roles.text()
+        } else {
+            roles.muted()
+        };
+        let comparison_selection = grid
+            .comparison_selection
+            .unwrap_or_else(|| roles.select().with_alpha(96));
+
+        Self {
+            is_dark,
+            is_high_contrast,
+            background: roles.background(),
+            panel: roles.panel(),
+            field: roles.field(),
+            alternate: grid.alternate,
+            raised: roles.raised(),
+            line: roles.line(),
+            text: roles.text(),
+            muted: roles.muted(),
+            comment_bg: grid.comment,
+            comment_ink,
+            select_bg: roles.select(),
+            accent: roles.accent(),
+            focus: roles.focus(),
+            warning: roles.warning(),
+            danger: roles.danger(),
+            success: roles.success(),
+            tag_ink,
+            spell_wave: theme.content.spellcheck,
+            playing_tint,
+            labels: [
+                colour_to_rgb(grid.labels[0]),
+                colour_to_rgb(grid.labels[1]),
+                colour_to_rgb(grid.labels[2]),
+                colour_to_rgb(grid.labels[3]),
+            ],
+            comparison: [
+                colour_to_rgb(grid.comparison[0]),
+                colour_to_rgb(grid.comparison[1]),
+                colour_to_rgb(grid.comparison[2]),
+                colour_to_rgb(grid.comparison[3]),
+                colour_to_rgb(grid.comparison[4]),
+            ],
+            comparison_selection,
+        }
+    }
+
+    pub fn mark_colour(&self, mark: MarkColour) -> Colour {
+        match mark {
+            MarkColour::Accent => self.accent,
+            MarkColour::Muted => self.muted,
+            MarkColour::Success => self.success,
+            MarkColour::Warning => self.warning,
+            MarkColour::Danger => self.danger,
+        }
+    }
+}
+
+/// Computes row background colour for comparison mode (`LineGridTest::comparisonBackgrounds`).
+pub fn comparison_background(
+    kind: ComparisonKind,
+    comment: bool,
+    selected: bool,
+    colours: &[Rgb; 5],
+    selection_overlay: Colour,
+) -> Option<Colour> {
+    let base = match (kind, comment) {
+        (ComparisonKind::None, _) => return None,
+        (ComparisonKind::Mismatch, false) => rgb_to_colour(colours[1]),
+        (ComparisonKind::Match, false) => rgb_to_colour(colours[2]),
+        (ComparisonKind::Mismatch, true) => rgb_to_colour(colours[3]),
+        (ComparisonKind::Match, true) => rgb_to_colour(colours[4]),
+    };
+    if selected {
+        Some(selection_overlay.composite(base))
+    } else {
+        Some(base)
+    }
+}
+
+/// Chooses the higher-contrast ink (`roles.field()` vs `roles.text()`) over a number-gutter label colour
+/// so digits always satisfy WCAG ≥ 4.5:1 (`LineGridTest::numberDigitsReadOnTheirLabel`).
+pub fn number_label_ink(label_bg: Rgb, roles: &Roles) -> Colour {
+    let bg = rgb_to_colour(label_bg);
+    if roles.field().contrast_ratio(bg) > roles.text().contrast_ratio(bg) {
+        roles.field()
+    } else {
+        roles.text()
+    }
+}
+
+/// Converts a `hikari-seams` [`ProblemMarkersSnapshot`] + [`RowMarksSnapshot`] into Grid gutter marks
+/// matching `ProblemsUiTests::gridRowsMarkTheirWorstProblem`.
+pub fn collect_gutter_row_marks(
+    problems: &ProblemMarkersSnapshot,
+    external_marks: &RowMarksSnapshot,
+    line_ids: impl IntoIterator<Item = LineId>,
+) -> HashMap<LineId, Vec<RowMark>> {
+    let mut out: HashMap<LineId, Vec<RowMark>> = HashMap::new();
+
+    let mut seen_lines: HashMap<LineId, (usize, usize, usize, ProblemSeverity)> = HashMap::new();
+    for marker in problems.all() {
+        let entry = seen_lines
+            .entry(marker.line)
+            .or_insert((0, 0, 0, marker.severity));
+        match marker.severity {
+            ProblemSeverity::Error => entry.0 += 1,
+            ProblemSeverity::Warning => entry.1 += 1,
+            ProblemSeverity::Info => entry.2 += 1,
+        }
+        if marker.severity > entry.3 {
+            entry.3 = marker.severity;
+        }
+    }
+
+    for (line_id, (errors, warnings, infos, worst)) in seen_lines {
+        let total = errors + warnings + infos;
+        let colour = match worst {
+            ProblemSeverity::Error => MarkColour::Danger,
+            ProblemSeverity::Warning => MarkColour::Warning,
+            ProblemSeverity::Info => MarkColour::Muted,
+        };
+        let mut parts = Vec::new();
+        if errors > 0 {
+            parts.push(format!("{errors} error(s)"));
+        }
+        if warnings > 0 {
+            parts.push(format!("{warnings} warning(s)"));
+        }
+        if infos > 0 {
+            parts.push(format!("{infos} hint(s)"));
+        }
+        let note = format!("{total} problem(s): {}", parts.join(", "));
+        out.entry(line_id)
+            .or_default()
+            .push(RowMark { colour, note });
+    }
+
+    if !external_marks.is_empty() {
+        for line_id in line_ids {
+            for row_mark in external_marks.for_line(line_id) {
+                let (colour, note) = match &row_mark.kind {
+                    RowMarkKind::Added => (MarkColour::Success, "Added".to_owned()),
+                    RowMarkKind::Changed => (MarkColour::Warning, "Changed".to_owned()),
+                    RowMarkKind::Removed => (MarkColour::Danger, "Removed".to_owned()),
+                    RowMarkKind::ReviewThread { thread_id } => {
+                        (MarkColour::Accent, format!("Review thread {thread_id}"))
+                    }
+                };
+                out.entry(line_id)
+                    .or_default()
+                    .push(RowMark { colour, note });
+            }
+        }
+    }
+
+    out
+}
+
+/// Bridges `hikari-seams` [`SpellChecker`] into [`hikari_grid_core::LineTableModel::set_spelling`].
+pub fn spell_marks_adapter(checker: Arc<dyn SpellChecker>) -> SpellMarksFn {
+    Box::new(
+        move |text: &str, format: SubtitleFormat, _caret_u16: Option<usize>| {
+            let mut marks: Vec<SpellMark> = Vec::new();
+            let _ = checker.check_text_into(text, format, true, false, &mut marks);
+            marks
+                .into_iter()
+                .filter_map(|m| {
+                    if m.range.is_empty() || m.range.end > text.len() {
+                        return None;
+                    }
+                    let start_u16 = text[..m.range.start].encode_utf16().count();
+                    let end_u16 = text[..m.range.end].encode_utf16().count();
+                    (end_u16 > start_u16).then_some((start_u16, end_u16 - 1))
+                })
+                .collect()
+        },
+    )
+}

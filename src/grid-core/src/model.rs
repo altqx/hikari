@@ -698,9 +698,9 @@ impl LineTableModel {
             GridColumn::End => "End",
             GridColumn::Style => "Style",
             GridColumn::Actor => "Actor",
-            GridColumn::MarginLeft => "L",
-            GridColumn::MarginRight => "R",
-            GridColumn::MarginVertical => "V",
+            GridColumn::MarginLeft => "Left",
+            GridColumn::MarginRight => "Right",
+            GridColumn::MarginVertical => "Vert.",
             GridColumn::Effect => "Effect",
             GridColumn::Cps => "CPS",
             GridColumn::Wraps => "Wraps",
@@ -722,6 +722,7 @@ impl LineTableModel {
             GridColumn::MarginRight => Some("Right margin"),
             GridColumn::MarginVertical => Some("Vertical margin"),
             GridColumn::Cps => Some("Characters per second"),
+            GridColumn::Wraps => Some("Line wraps"),
             _ => None,
         }
     }

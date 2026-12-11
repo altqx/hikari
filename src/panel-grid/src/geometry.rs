@@ -1,0 +1,485 @@
+use std::collections::HashMap;
+
+use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use hikari_grid_core::{GridColumn, LineFilterModel, LineTableModel};
+
+pub const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
+pub const DEFAULT_ROW_HEIGHT: f32 = 22.0;
+pub const SCROLLBAR_ROOM: f32 = 14.0;
+pub const MINIMAP_WIDTH: f32 = 44.0;
+pub const MINIMAP_MIN_PANEL_WIDTH: f32 = 280.0;
+pub const MINIMAP_MIN_PANEL_HEIGHT: f32 = 120.0;
+pub const MIN_COLUMN_WIDTH: f32 = 28.0;
+pub const MIN_TEXT_COLUMN_WIDTH: f32 = 120.0;
+pub const QC_GUTTER_EXTRA: f32 = 12.0;
+pub const ROW_MARKS_GUTTER_EXTRA: f32 = 8.0;
+
+/// Pure vertical scroll-to-row geometry matching `LineGridTest::geometryMapsScrollToRows`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridGeometry {
+    pub header_height: f32,
+    pub row_height: f32,
+}
+
+impl Default for GridGeometry {
+    fn default() -> Self {
+        Self {
+            header_height: DEFAULT_HEADER_HEIGHT,
+            row_height: DEFAULT_ROW_HEIGHT,
+        }
+    }
+}
+
+impl GridGeometry {
+    pub const fn new(header_height: f32, row_height: f32) -> Self {
+        Self {
+            header_height,
+            row_height,
+        }
+    }
+
+    pub fn first_visible_row(self, content_y: f32) -> usize {
+        if self.row_height <= 0.0 || content_y <= 0.0 {
+            return 0;
+        }
+        (content_y / self.row_height).floor() as usize
+    }
+
+    pub fn visible_row_count(
+        self,
+        content_y: f32,
+        viewport_height: f32,
+        row_count: usize,
+    ) -> usize {
+        if self.row_height <= 0.0 || viewport_height <= self.header_height || row_count == 0 {
+            return 0;
+        }
+        let first = self.first_visible_row(content_y);
+        if first >= row_count {
+            return 0;
+        }
+        let body_height = viewport_height - self.header_height;
+        let top_offset = content_y.max(0.0) - (first as f32) * self.row_height;
+        let fit = ((body_height + top_offset) / self.row_height).ceil() as usize;
+        fit.min(row_count - first)
+    }
+
+    pub fn row_at(self, y: f32, content_y: f32, row_count: usize) -> Option<usize> {
+        if self.row_height <= 0.0 || y < self.header_height || row_count == 0 {
+            return None;
+        }
+        let row = ((y - self.header_height + content_y.max(0.0)) / self.row_height).floor();
+        if row < 0.0 {
+            return None;
+        }
+        let idx = row as usize;
+        (idx < row_count).then_some(idx)
+    }
+
+    pub fn content_height(self, row_count: usize) -> f32 {
+        self.header_height + (row_count as f32) * self.row_height
+    }
+}
+
+/// Default width in logical pixels for each column before user overrides or autofit.
+pub fn default_column_width(col: GridColumn) -> f32 {
+    match col {
+        GridColumn::Number => 52.0,
+        GridColumn::Layer => 34.0,
+        GridColumn::Start | GridColumn::End => 86.0,
+        GridColumn::Style => 96.0,
+        GridColumn::Actor => 84.0,
+        GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 48.0,
+        GridColumn::Effect => 84.0,
+        GridColumn::Cps => 44.0,
+        GridColumn::Wraps => 54.0,
+        GridColumn::Text | GridColumn::Translation => MIN_TEXT_COLUMN_WIDTH,
+    }
+}
+
+/// Manages visible columns, user/autofit widths, horizontal/vertical scroll offsets, and cell bounds.
+#[derive(Debug, Clone)]
+pub struct ColumnLayout {
+    pub geometry: GridGeometry,
+    pub total_size: Size<f32>,
+    pub content_x: f32,
+    pub content_y: f32,
+    pub v_scrollbar_room: f32,
+    columns: Vec<GridColumn>,
+    widths: Vec<f32>,
+    saved_widths: HashMap<GridColumn, f32>,
+    qc_gutter_extra: f32,
+    marks_gutter_extra: f32,
+    v_scroll_shown: bool,
+    h_scroll_shown: bool,
+}
+
+impl Default for ColumnLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ColumnLayout {
+    pub fn new() -> Self {
+        Self {
+            geometry: GridGeometry::default(),
+            total_size: size(800.0, 400.0),
+            content_x: 0.0,
+            content_y: 0.0,
+            v_scrollbar_room: SCROLLBAR_ROOM,
+            columns: Vec::new(),
+            widths: Vec::new(),
+            saved_widths: HashMap::new(),
+            qc_gutter_extra: 0.0,
+            marks_gutter_extra: 0.0,
+            v_scroll_shown: false,
+            h_scroll_shown: false,
+        }
+    }
+
+    pub fn columns(&self) -> &[GridColumn] {
+        &self.columns
+    }
+
+    pub fn widths(&self) -> &[f32] {
+        &self.widths
+    }
+
+    pub fn column_count(&self) -> usize {
+        self.columns.len()
+    }
+
+    pub fn column(&self, vis_idx: usize) -> Option<GridColumn> {
+        self.columns.get(vis_idx).copied()
+    }
+
+    pub fn index_of(&self, col: GridColumn) -> Option<usize> {
+        self.columns.iter().position(|&c| c == col)
+    }
+
+    pub fn text_column_index(&self) -> Option<usize> {
+        self.index_of(GridColumn::Text)
+    }
+
+    pub fn vertical_scrollbar_shown(&self) -> bool {
+        self.v_scroll_shown
+    }
+
+    pub fn horizontal_scrollbar_shown(&self) -> bool {
+        self.h_scroll_shown
+    }
+
+    pub fn viewport_width(&self) -> f32 {
+        let room = if self.v_scroll_shown {
+            self.v_scrollbar_room
+        } else {
+            0.0
+        };
+        (self.total_size.width - room).max(1.0)
+    }
+
+    pub fn viewport_height(&self) -> f32 {
+        let room = if self.h_scroll_shown {
+            SCROLLBAR_ROOM
+        } else {
+            0.0
+        };
+        (self.total_size.height - room).max(1.0)
+    }
+
+    pub fn content_width(&self) -> f32 {
+        self.widths.iter().sum()
+    }
+
+    pub fn content_height(&self, row_count: usize) -> f32 {
+        self.geometry.content_height(row_count)
+    }
+
+    pub fn max_scroll_x(&self) -> f32 {
+        (self.content_width() - self.viewport_width()).max(0.0)
+    }
+
+    pub fn max_scroll_y(&self, row_count: usize) -> f32 {
+        (self.content_height(row_count) - self.viewport_height()).max(0.0)
+    }
+
+    pub fn saved_widths(&self) -> &HashMap<GridColumn, f32> {
+        &self.saved_widths
+    }
+
+    pub fn load_saved_widths(&mut self, widths: HashMap<GridColumn, f32>) {
+        self.saved_widths = widths;
+    }
+
+    pub fn set_column_width(&mut self, col: GridColumn, width: f32) {
+        let min = if matches!(col, GridColumn::Text | GridColumn::Translation) {
+            MIN_TEXT_COLUMN_WIDTH
+        } else {
+            MIN_COLUMN_WIDTH
+        };
+        self.saved_widths.insert(col, width.max(min));
+    }
+
+    pub fn reset_column_width(&mut self, col: GridColumn) {
+        self.saved_widths.remove(&col);
+    }
+
+    /// Recomputes visible columns, widths, scrollbar visibility, and clamped scroll offsets.
+    pub fn recompute(&mut self, model: &LineTableModel, row_count: usize, v_scrollbar_room: f32) {
+        self.v_scrollbar_room = v_scrollbar_room;
+        self.columns.clear();
+        for col in GridColumn::ALL {
+            if model.column_shown(col) {
+                self.columns.push(col);
+            }
+        }
+
+        let has_qc = (0..model.row_count()).any(|r| !model.qc_notes_at(r).is_empty());
+        let has_marks = (0..model.row_count()).any(|r| !model.row_marks_at(r).is_empty());
+        self.qc_gutter_extra = if has_qc { QC_GUTTER_EXTRA } else { 0.0 };
+        self.marks_gutter_extra = if has_marks {
+            ROW_MARKS_GUTTER_EXTRA
+        } else {
+            0.0
+        };
+
+        let content_h = self.content_height(row_count);
+        let mut v_shown = content_h > self.total_size.height + 0.5;
+        let mut h_shown = false;
+
+        for _ in 0..2 {
+            let vw =
+                (self.total_size.width - if v_shown { v_scrollbar_room } else { 0.0 }).max(1.0);
+            self.compute_widths_for_viewport(vw);
+            let cw = self.content_width();
+            h_shown = cw > vw + 0.5;
+            let vh = (self.total_size.height - if h_shown { SCROLLBAR_ROOM } else { 0.0 }).max(1.0);
+            let next_v = content_h > vh + 0.5;
+            if next_v == v_shown {
+                break;
+            }
+            v_shown = next_v;
+        }
+        self.v_scroll_shown = v_shown;
+        self.h_scroll_shown = h_shown;
+        let vw = self.viewport_width();
+        self.compute_widths_for_viewport(vw);
+        self.clamp_scroll(row_count);
+    }
+
+    fn compute_widths_for_viewport(&mut self, viewport_width: f32) {
+        self.widths.clear();
+        self.widths.reserve(self.columns.len());
+
+        let mut fixed_sum = 0.0f32;
+        let mut text_idx = None;
+        let mut translation_idx = None;
+
+        for (idx, &col) in self.columns.iter().enumerate() {
+            let mut w = self
+                .saved_widths
+                .get(&col)
+                .copied()
+                .unwrap_or_else(|| default_column_width(col));
+            if col == GridColumn::Number {
+                w += self.qc_gutter_extra + self.marks_gutter_extra;
+            }
+            if col == GridColumn::Text {
+                text_idx = Some(idx);
+            } else if col == GridColumn::Translation {
+                translation_idx = Some(idx);
+            } else {
+                fixed_sum += w;
+            }
+            self.widths.push(w);
+        }
+
+        let remaining = (viewport_width - fixed_sum).max(0.0);
+        match (text_idx, translation_idx) {
+            (Some(ti), None) => {
+                let target = self
+                    .saved_widths
+                    .get(&GridColumn::Text)
+                    .copied()
+                    .map(|saved| saved.max(remaining))
+                    .unwrap_or(remaining);
+                self.widths[ti] = target.max(MIN_TEXT_COLUMN_WIDTH);
+            }
+            (Some(ti), Some(tri)) => {
+                let text_base = self
+                    .saved_widths
+                    .get(&GridColumn::Text)
+                    .copied()
+                    .unwrap_or(MIN_TEXT_COLUMN_WIDTH)
+                    .max(MIN_TEXT_COLUMN_WIDTH);
+                let trans_base = self
+                    .saved_widths
+                    .get(&GridColumn::Translation)
+                    .copied()
+                    .unwrap_or(MIN_TEXT_COLUMN_WIDTH)
+                    .max(MIN_TEXT_COLUMN_WIDTH);
+                if remaining >= text_base + trans_base {
+                    let extra = remaining - (text_base + trans_base);
+                    self.widths[ti] = text_base + extra * 0.5;
+                    self.widths[tri] = trans_base + extra * 0.5;
+                } else {
+                    let text_w = text_base.max(remaining);
+                    self.widths[ti] = text_w;
+                    self.widths[tri] = trans_base;
+                }
+            }
+            (None, Some(tri)) => {
+                self.widths[tri] = remaining.max(MIN_TEXT_COLUMN_WIDTH);
+            }
+            (None, None) => {}
+        }
+    }
+
+    pub fn clamp_scroll(&mut self, row_count: usize) {
+        self.content_x = self.content_x.clamp(0.0, self.max_scroll_x());
+        self.content_y = self.content_y.clamp(0.0, self.max_scroll_y(row_count));
+    }
+
+    pub fn set_content_x(&mut self, x: f32) {
+        self.content_x = x.clamp(0.0, self.max_scroll_x());
+    }
+
+    pub fn set_content_y(&mut self, y: f32, row_count: usize) {
+        self.content_y = y.clamp(0.0, self.max_scroll_y(row_count));
+    }
+
+    pub fn scroll_by(&mut self, dx: f32, dy: f32, row_count: usize) {
+        self.set_content_x(self.content_x + dx);
+        self.set_content_y(self.content_y + dy, row_count);
+    }
+
+    pub fn column_x(&self, vis_col: usize) -> f32 {
+        let mut x = -self.content_x;
+        for &w in self.widths.iter().take(vis_col) {
+            x += w;
+        }
+        x
+    }
+
+    pub fn column_at(&self, x: f32) -> Option<usize> {
+        if x < 0.0 || x > self.viewport_width() {
+            return None;
+        }
+        let mut cur = -self.content_x;
+        for (idx, &w) in self.widths.iter().enumerate() {
+            if x >= cur && x < cur + w {
+                return Some(idx);
+            }
+            cur += w;
+        }
+        None
+    }
+
+    pub fn divider_at(&self, x: f32, y: f32) -> Option<usize> {
+        if y < 0.0 || y > self.geometry.header_height || x < 0.0 || x > self.viewport_width() {
+            return None;
+        }
+        let mut edge = -self.content_x;
+        for (idx, &w) in self.widths.iter().enumerate() {
+            edge += w;
+            if (x - edge).abs() <= 4.0 {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    pub fn cell_rect(&self, proxy_row: usize, vis_col: usize) -> Bounds<Pixels> {
+        let x = self.column_x(vis_col);
+        let w = self.widths.get(vis_col).copied().unwrap_or(0.0);
+        let y = self.geometry.header_height + (proxy_row as f32) * self.geometry.row_height
+            - self.content_y;
+        Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(self.geometry.row_height)),
+        }
+    }
+
+    pub fn header_cell_rect(&self, vis_col: usize) -> Bounds<Pixels> {
+        let x = self.column_x(vis_col);
+        let w = self.widths.get(vis_col).copied().unwrap_or(0.0);
+        Bounds {
+            origin: point(px(x), px(0.0)),
+            size: size(px(w), px(self.geometry.header_height)),
+        }
+    }
+
+    pub fn ensure_row_visible(&mut self, proxy_row: usize, row_count: usize) {
+        let body_h = (self.viewport_height() - self.geometry.header_height).max(0.0);
+        if body_h <= 0.0 {
+            return;
+        }
+        let row_top = (proxy_row as f32) * self.geometry.row_height;
+        let row_bottom = row_top + self.geometry.row_height;
+        if row_top < self.content_y {
+            self.set_content_y(row_top, row_count);
+        } else if row_bottom > self.content_y + body_h {
+            self.set_content_y(row_bottom - body_h, row_count);
+        }
+    }
+
+    pub fn ensure_column_visible(&mut self, vis_col: usize) {
+        let Some(&w) = self.widths.get(vis_col) else {
+            return;
+        };
+        let left: f32 = self.widths.iter().take(vis_col).sum();
+        let right = left + w;
+        let vw = self.viewport_width();
+        if left < self.content_x {
+            self.set_content_x(left);
+        } else if right > self.content_x + vw {
+            self.set_content_x(right - vw);
+        }
+    }
+
+    /// Computes content-fitted width for `vis_col` (double-clicking a divider).
+    pub fn autofit_column(
+        &mut self,
+        vis_col: usize,
+        model: &LineTableModel,
+        filter: &LineFilterModel,
+        char_width_px: f32,
+    ) -> Option<f32> {
+        let col = *self.columns.get(vis_col)?;
+        let header_len = model.header_text(col).chars().count();
+        let mut max_chars = header_len;
+        let sample_limit = filter.row_count().min(512);
+        for proxy in 0..sample_limit {
+            if let Some(src) = filter.source_row(proxy) {
+                let text = model.display_text(src, col);
+                max_chars = max_chars.max(text.chars().count());
+            }
+        }
+        let min_w = if matches!(col, GridColumn::Text | GridColumn::Translation) {
+            MIN_TEXT_COLUMN_WIDTH
+        } else {
+            MIN_COLUMN_WIDTH
+        };
+        let fitted = ((max_chars as f32) * char_width_px + 16.0).clamp(min_w, 640.0);
+        self.set_column_width(col, fitted);
+        Some(fitted)
+    }
+
+    pub fn resize_left_of_divider(&mut self, vis_col: usize, new_width: f32) -> bool {
+        let Some(&col) = self.columns.get(vis_col) else {
+            return false;
+        };
+        let base_width = if col == GridColumn::Number {
+            new_width - self.qc_gutter_extra - self.marks_gutter_extra
+        } else {
+            new_width
+        };
+        self.set_column_width(col, base_width);
+        true
+    }
+
+    pub fn cell_origin_point(&self, proxy_row: usize, vis_col: usize) -> Point<Pixels> {
+        self.cell_rect(proxy_row, vis_col).origin
+    }
+}
