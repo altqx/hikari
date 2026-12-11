@@ -1,0 +1,1 @@
+{"run": "run-chain", "args": {"steps": [{"op": "lines.list"}, {"op": "selection.get"}]}, "expect": {"executed": 2}}

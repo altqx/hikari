@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/hikari-plugin-api",
+    "examples/ass-tags",
+    "examples/ebu-stl",
+    "examples/git-line-marks",
+    "examples/glossary",
+    "examples/keyframe-generator",
+    "examples/macro-chains",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+hikari-plugin-api = { path = "crates/hikari-plugin-api" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+wit-bindgen = "=0.64.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

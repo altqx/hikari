@@ -1,0 +1,21 @@
+{
+  "id": "hikarisub.keyframe-generator",
+  "name": "Keyframe Generator",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "plugin.wasm",
+  "authors": ["HikariSub"],
+  "contributes": {
+    "commands": [
+      { "id": "snap-keyframes", "title": "Snap timing to keyframes" }
+    ],
+    "panels": [
+      {
+        "id": "keyframes",
+        "title": "Keyframe Generator",
+        "area": "right",
+        "icon": "file-keyframes"
+      }
+    ]
+  }
+}

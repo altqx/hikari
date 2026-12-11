@@ -16,6 +16,7 @@ on:
       - src/**
       - benches/**
       - fuzz/**
+      - plugin-sdk/**
       - i18n/contexts.tsv
       - i18n/text-style-allow.tsv
       - i18n/ui-strings-allow.tsv
@@ -44,6 +45,7 @@ on:
       - src/**
       - benches/**
       - fuzz/**
+      - plugin-sdk/**
       - i18n/contexts.tsv
       - i18n/text-style-allow.tsv
       - i18n/ui-strings-allow.tsv
@@ -141,7 +143,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
 
@@ -153,7 +155,9 @@ jobs:
           tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
           echo "NEXTEST=$(sed -n 1p <<< "$tools")" >> "$GITHUB_ENV"
           echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
+          "$rust_bin/rustup" target add wasm32-wasip2
           "$rust_bin/cargo" fetch --locked
+          "$rust_bin/cargo" fetch --manifest-path plugin-sdk/Cargo.toml --locked
 
       - name: Save Cargo registry cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -214,6 +218,29 @@ jobs:
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
           HIKARI_MEDIA_HELPER: ${{ github.workspace }}/target/debug/hikari-media-helper
         run: '"$NEXTEST" nextest run -p hikari-media-protocol --test conformance --test goldens --frozen --no-fail-fast'
+
+      - name: Plugin SDK (wasm32-wasip2) and 6 official plugin harnesses
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path plugin-sdk/Cargo.toml --all --check
+          CARGO_NET_OFFLINE=true cargo clippy --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --frozen -- -D warnings
+          CARGO_NET_OFFLINE=true cargo build --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --release --frozen
+          CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-plugin-host
+          for pair in \
+            "ass-tags:hikari_plugin_ass_tags.wasm" \
+            "glossary:hikari_plugin_glossary.wasm" \
+            "ebu-stl:hikari_plugin_ebu_stl.wasm" \
+            "git-line-marks:hikari_plugin_git_line_marks.wasm" \
+            "keyframe-generator:hikari_plugin_keyframe_generator.wasm" \
+            "macro-chains:hikari_plugin_macro_chains.wasm"
+          do
+            dir="${pair%%:*}"
+            wasm="plugin-sdk/target/wasm32-wasip2/release/${pair##*:}"
+            target/debug/hikari-plugin-host --test-plugin "plugin-sdk/examples/$dir" \
+              --script "plugin-sdk/examples/$dir/tests/harness.jsonl" \
+              --document "plugin-sdk/examples/$dir/tests/sample.ass" \
+              --wasm "$wasm"
+          done
 
       - name: Build and smoke-run hikarisub
         run: |

@@ -1,0 +1,21 @@
+{
+  "id": "hikarisub.macro-chains",
+  "name": "Macro Chains",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "plugin.wasm",
+  "authors": ["HikariSub"],
+  "contributes": {
+    "commands": [
+      { "id": "run-chain", "title": "Run macro chain" }
+    ],
+    "panels": [
+      {
+        "id": "macro-chains",
+        "title": "Macro Chains",
+        "area": "right",
+        "icon": "rerun-macro"
+      }
+    ]
+  }
+}
