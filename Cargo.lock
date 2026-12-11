@@ -3021,6 +3021,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-file-port"
+version = "0.1.0"
+dependencies = [
+ "hikari-document",
+ "hikari-subtitle",
+ "hikari-task-pool",
+]
+
+[[package]]
 name = "hikari-grid-core"
 version = "0.1.0"
 dependencies = [

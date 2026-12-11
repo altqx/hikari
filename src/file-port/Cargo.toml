@@ -1,0 +1,21 @@
+[package]
+name = "hikari-file-port"
+description = "Durable cancellable atomic file writes, write coordination, and folder reveal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-task-pool.workspace = true
+
+[dev-dependencies]
+hikari-document.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true
