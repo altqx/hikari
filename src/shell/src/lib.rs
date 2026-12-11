@@ -63,7 +63,9 @@ pub use overlays::{
     last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
-    LazyPanelBodies, PanelId, PanelMeta, PanelPlacement, PanelRegistration, PanelRegistry,
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,
+    PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelView, register_catalog_panels,
+    register_panel,
 };
 pub use status_bar::{
     CancelCallback, ProgressSlot, StatusAlignment, StatusBarEvent, StatusBarHost, StatusSegment,
@@ -73,12 +75,13 @@ pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, s
 
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
+    hikari_dock::init(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
         cx.set_global(CommandRegistry::with_builtin_actions());
     }
-    if !cx.has_global::<PanelRegistry>() {
-        cx.set_global(PanelRegistry::new());
+    if !cx.has_global::<PanelRegistrationStore>() {
+        cx.set_global(PanelRegistrationStore::new());
     }
     if !cx.has_global::<FontRegistry>() {
         cx.set_global(FontRegistry::new());

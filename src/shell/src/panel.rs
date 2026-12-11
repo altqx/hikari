@@ -2,97 +2,103 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{AnyView, App, Global, Pixels, Size, Window, px, size};
+use gpui::{App, Entity, Global, Pixels, SharedString, Size, Window, px, size};
+pub use hikari_dock::{
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelId, PanelRegistry, PanelView,
+    register_catalog_panels, register_panel,
+};
+use hikari_i18n::I18n;
 
-/// Stable identifier for a dockable or floating workspace panel.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PanelId(pub Cow<'static, str>);
+use crate::adapters::I18nEntity;
 
-impl PanelId {
-    pub const fn static_id(id: &'static str) -> Self {
-        Self(Cow::Borrowed(id))
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.0.as_ref()
-    }
-}
-
-impl From<&'static str> for PanelId {
-    fn from(value: &'static str) -> Self {
-        Self::static_id(value)
-    }
-}
-
-impl From<String> for PanelId {
-    fn from(value: String) -> Self {
-        Self(Cow::Owned(value))
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum PanelPlacement {
-    #[default]
-    Center,
-    Left,
-    Right,
-    Top,
-    Bottom,
-    Floating,
-}
-
+/// Static, Fluent-keyed descriptor for an L3 panel registered with `hikari-shell` and `hikari-dock`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PanelMeta {
-    pub id: PanelId,
+pub struct PanelDescriptor {
+    pub name: Cow<'static, str>,
     pub title_ftl: Cow<'static, str>,
     pub icon: Option<Cow<'static, str>>,
-    pub default_placement: PanelPlacement,
+    pub preferred_placement: DockPlacement,
     pub minimum_body_hint: Size<Pixels>,
     pub closable: bool,
-    pub singleton: bool,
+    pub floatable: bool,
+    pub allowed_in_sidebar: bool,
     pub show_in_view_menu: bool,
     pub toggle_command: Option<Cow<'static, str>>,
 }
 
-impl PanelMeta {
-    pub fn new(id: impl Into<PanelId>, title_ftl: impl Into<Cow<'static, str>>) -> Self {
+impl PanelDescriptor {
+    pub fn new(
+        name: impl Into<Cow<'static, str>>,
+        title_ftl: impl Into<Cow<'static, str>>,
+    ) -> Self {
         Self {
-            id: id.into(),
+            name: name.into(),
             title_ftl: title_ftl.into(),
             icon: None,
-            default_placement: PanelPlacement::Center,
-            minimum_body_hint: size(px(200.0), px(120.0)),
+            preferred_placement: DockPlacement::Right,
+            minimum_body_hint: size(px(240.0), px(160.0)),
             closable: true,
-            singleton: true,
+            floatable: true,
+            allowed_in_sidebar: true,
             show_in_view_menu: true,
             toggle_command: None,
         }
     }
-}
 
-/// Registration contract implemented by L3 panel crates and consumed by `hikari-shell` and `hikari-app`.
-pub trait PanelRegistration: Send + Sync + 'static {
-    fn meta(&self) -> PanelMeta;
+    pub fn core_panel(
+        name: impl Into<Cow<'static, str>>,
+        title_ftl: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            allowed_in_sidebar: false,
+            preferred_placement: DockPlacement::Center,
+            ..Self::new(name, title_ftl)
+        }
+    }
 
-    /// Constructs the panel body lazily on its first open.
-    fn build(&self, window: &mut Window, cx: &mut App) -> AnyView;
-
-    /// Minimum body size hint used by layout before the body view has been built.
-    fn minimum_body_hint(&self) -> Size<Pixels> {
-        self.meta().minimum_body_hint
+    /// Resolves this descriptor into a localized [`DockPanelMeta`] for `hikari-dock`.
+    pub fn to_dock_meta(&self, i18n: &I18n) -> DockPanelMeta {
+        let title = SharedString::from(i18n.get(self.title_ftl.as_ref()).into_owned());
+        DockPanelMeta {
+            name: self.name.as_ref().to_owned(),
+            title,
+            min_size: self.minimum_body_hint,
+            closable: self.closable,
+            floatable: self.floatable,
+            allowed_in_sidebar: self.allowed_in_sidebar,
+            preferred_placement: self.preferred_placement,
+        }
     }
 }
 
-/// Registry of available panels, supporting lazy construction and retention after close.
+/// Registration contract implemented by L3 panel crates to supply lazy [`DockPanelEntry`] builders.
+pub trait PanelRegistration: Send + Sync + 'static {
+    fn descriptor(&self) -> PanelDescriptor;
+
+    /// Constructs the panel entity lazily on its first open as a [`DockPanelEntry`].
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry;
+
+    /// Minimum body size hint used by layout before the body view has been built (Q1043).
+    fn minimum_body_hint(&self) -> Size<Pixels> {
+        self.descriptor().minimum_body_hint
+    }
+}
+
+/// Registry of L3 [`PanelRegistration`] factories bridged directly into `hikari-dock`'s [`PanelCatalog`] and [`PanelRegistry`].
 #[derive(Default)]
-pub struct PanelRegistry {
+pub struct PanelRegistrationStore {
     entries: HashMap<String, Arc<dyn PanelRegistration>>,
     order: Vec<String>,
 }
 
-impl Global for PanelRegistry {}
+impl Global for PanelRegistrationStore {}
 
-impl PanelRegistry {
+impl PanelRegistrationStore {
     pub fn new() -> Self {
         Self::default()
     }
@@ -102,32 +108,32 @@ impl PanelRegistry {
     }
 
     pub fn register_arc(&mut self, panel: Arc<dyn PanelRegistration>) {
-        let key = panel.meta().id.as_str().to_owned();
+        let key = panel.descriptor().name.as_ref().to_owned();
         if !self.entries.contains_key(&key) {
             self.order.push(key.clone());
         }
         self.entries.insert(key, panel);
     }
 
-    pub fn unregister(&mut self, id: &str) -> bool {
-        if self.entries.remove(id).is_some() {
-            self.order.retain(|k| k != id);
+    pub fn unregister(&mut self, name: &str) -> bool {
+        if self.entries.remove(name).is_some() {
+            self.order.retain(|k| k != name);
             true
         } else {
             false
         }
     }
 
-    pub fn get(&self, id: &str) -> Option<&Arc<dyn PanelRegistration>> {
-        self.entries.get(id)
+    pub fn get(&self, name: &str) -> Option<&Arc<dyn PanelRegistration>> {
+        self.entries.get(name)
     }
 
-    pub fn meta(&self, id: &str) -> Option<PanelMeta> {
-        self.entries.get(id).map(|p| p.meta())
+    pub fn descriptor(&self, name: &str) -> Option<PanelDescriptor> {
+        self.entries.get(name).map(|p| p.descriptor())
     }
 
-    pub fn minimum_body_hint(&self, id: &str) -> Option<Size<Pixels>> {
-        self.entries.get(id).map(|p| p.minimum_body_hint())
+    pub fn minimum_body_hint(&self, name: &str) -> Option<Size<Pixels>> {
+        self.entries.get(name).map(|p| p.minimum_body_hint())
     }
 
     pub fn len(&self) -> usize {
@@ -138,57 +144,54 @@ impl PanelRegistry {
         self.entries.is_empty()
     }
 
-    pub fn list(&self) -> Vec<PanelMeta> {
+    pub fn list(&self) -> Vec<PanelDescriptor> {
         self.order
             .iter()
-            .filter_map(|id| self.entries.get(id).map(|p| p.meta()))
+            .filter_map(|name| self.entries.get(name).map(|p| p.descriptor()))
             .collect()
     }
 
-    pub fn build(&self, id: &str, window: &mut Window, cx: &mut App) -> Option<AnyView> {
-        self.entries.get(id).map(|p| p.build(window, cx))
-    }
-}
-
-/// Per-window lazy cache of built panel bodies (built on first open, kept after close).
-#[derive(Default)]
-pub struct LazyPanelBodies {
-    built: HashMap<String, AnyView>,
-}
-
-impl LazyPanelBodies {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn is_built(&self, id: &str) -> bool {
-        self.built.contains_key(id)
-    }
-
-    pub fn get(&self, id: &str) -> Option<&AnyView> {
-        self.built.get(id)
-    }
-
-    pub fn ensure_built(
-        &mut self,
-        registry: &PanelRegistry,
-        id: &str,
+    /// Returns the existing live [`DockPanelEntry`] from `catalog`, or builds and caches it on first open.
+    pub fn ensure_in_catalog(
+        &self,
+        catalog: &PanelCatalog,
+        name: &str,
+        i18n: &Entity<I18nEntity>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<AnyView> {
-        if let Some(existing) = self.built.get(id) {
-            return Some(existing.clone());
+    ) -> Option<DockPanelEntry> {
+        if let Some(existing) = catalog.get(name) {
+            return Some(existing);
         }
-        let view = registry.build(id, window, cx)?;
-        self.built.insert(id.to_owned(), view.clone());
-        Some(view)
+        let factory = self.entries.get(name)?;
+        let entry = factory.build_entry(i18n, window, cx);
+        catalog.insert(entry.clone());
+        Some(entry)
     }
 
-    pub fn drop_body(&mut self, id: &str) -> bool {
-        self.built.remove(id).is_some()
-    }
-
-    pub fn built_count(&self) -> usize {
-        self.built.len()
+    /// Binds every registered factory into `hikari-dock`'s global [`PanelRegistry`] backed by `catalog`.
+    pub fn bind_to_dock_registry(
+        &self,
+        catalog: &PanelCatalog,
+        i18n: Entity<I18nEntity>,
+        cx: &mut App,
+    ) {
+        for name in &self.order {
+            let Some(factory) = self.entries.get(name).map(Arc::clone) else {
+                continue;
+            };
+            let catalog = catalog.clone();
+            let i18n = i18n.clone();
+            let key = name.clone();
+            register_panel(cx, name, move |_ctx, window, cx| {
+                if let Some(existing) = catalog.get(&key) {
+                    return existing.panel_view();
+                }
+                let entry = factory.build_entry(&i18n, window, cx);
+                let view = entry.panel_view();
+                catalog.insert(entry);
+                view
+            });
+        }
     }
 }

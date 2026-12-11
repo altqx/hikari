@@ -11,18 +11,18 @@ use hikari_shell::{
     AppLinkRouter, CaptureRefusal, CommandAvailability, CommandError, CommandRegistry,
     ContextMenuHost, ContextMenuSpec, CrashFrame, CrashRecord, CrashScrubber, DialogButton,
     DialogControl, DialogHost, DialogMemoryStore, DialogRequest, DialogResult, DialogSpec,
-    DialogValue, DocumentSessionEntity, FileDialogRole, FileFilter, ForwardedLaunchQueue,
-    ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, MAX_TOASTS,
-    MenuBarHost, MenuItem, PanelMeta, PanelPlacement, PanelRegistry, ProgressSlot, SettingsEntity,
-    SharedSessionEntity, StatusAlignment, StatusBarHost, ToastHost, ToastLevel, WindowRequest,
-    WorkspaceEntity, accel_of_portable, accepted_dialog_value, alias_of_legacy_name,
-    audio_default_hotkeys, cancel_answer, capture_hotkey, clamp_popup_origin, default_menu_bar,
-    diagnose_freeze, display_shortcut, ensure_default_extension, filter_matching_paths,
-    format_accel, format_crash_record, format_plugins_busy, format_selection_status,
-    hotkey_actions, hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of,
-    install_shell_globals, is_ai_command, is_app_link, is_question, is_retired_hotkey,
-    launch_files, legacy_name_of, lyrics_filters, main_default_hotkeys, parse_accel,
-    parse_app_link, parse_crash_record, parse_file_url, parse_legacy_script_hotkeys,
+    DialogValue, DockPanelEntry, DockPlacement, DocumentSessionEntity, FileDialogRole, FileFilter,
+    ForwardedLaunchQueue, ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap,
+    LastDirMemory, MAX_TOASTS, MenuBarHost, MenuItem, PanelDescriptor, PanelRegistrationStore,
+    ProgressSlot, SettingsEntity, SharedSessionEntity, StatusAlignment, StatusBarHost, ToastHost,
+    ToastLevel, WindowRequest, WorkspaceEntity, accel_of_portable, accepted_dialog_value,
+    alias_of_legacy_name, audio_default_hotkeys, cancel_answer, capture_hotkey, clamp_popup_origin,
+    default_menu_bar, diagnose_freeze, display_shortcut, ensure_default_extension,
+    filter_matching_paths, format_accel, format_crash_record, format_plugins_busy,
+    format_selection_status, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_symbol,
+    hotkey_window_of, install_shell_globals, is_ai_command, is_app_link, is_question,
+    is_retired_hotkey, launch_files, legacy_name_of, lyrics_filters, main_default_hotkeys,
+    parse_accel, parse_app_link, parse_crash_record, parse_file_url, parse_legacy_script_hotkeys,
     parse_mnemonic, portable_keys, same_dialog, subtitles_filters, text_field_owns_key,
     text_filters,
 };
@@ -582,31 +582,45 @@ fn headless_gpui_shell_commands_hosts_and_adapters() {
         assert!(did_route);
         assert!(routed.load(Ordering::Relaxed));
 
-        // Panel registry metadata & hint
+        // Panel registration store & hikari-dock metadata bridge
         struct DummyPanel;
         impl hikari_shell::PanelRegistration for DummyPanel {
-            fn meta(&self) -> PanelMeta {
-                let mut m = PanelMeta::new("grid", "main-window-grid");
-                m.default_placement = PanelPlacement::Bottom;
-                m.minimum_body_hint = Size {
+            fn descriptor(&self) -> PanelDescriptor {
+                let mut d = PanelDescriptor::core_panel("grid", "main-window-grid");
+                d.preferred_placement = DockPlacement::Bottom;
+                d.minimum_body_hint = Size {
                     width: px(320.0),
                     height: px(180.0),
                 };
-                m
+                d
             }
 
-            fn build(&self, _window: &mut gpui::Window, _cx: &mut gpui::App) -> gpui::AnyView {
+            fn build_entry(
+                &self,
+                _i18n: &gpui::Entity<I18nEntity>,
+                _window: &mut gpui::Window,
+                _cx: &mut gpui::App,
+            ) -> DockPanelEntry {
                 unreachable!("not built in headless metadata check")
             }
         }
-        cx.update_global::<PanelRegistry, _>(|panels, _| panels.register(DummyPanel));
+        cx.update_global::<PanelRegistrationStore, _>(|panels, _| panels.register(DummyPanel));
         assert_eq!(
-            cx.global::<PanelRegistry>().minimum_body_hint("grid"),
+            cx.global::<PanelRegistrationStore>()
+                .minimum_body_hint("grid"),
             Some(Size {
                 width: px(320.0),
                 height: px(180.0),
             })
         );
+        let dock_meta = cx
+            .global::<PanelRegistrationStore>()
+            .descriptor("grid")
+            .expect("grid registered")
+            .to_dock_meta(&I18n::bundled());
+        assert_eq!(dock_meta.name, "grid");
+        assert_eq!(dock_meta.preferred_placement, DockPlacement::Bottom);
+        assert!(!dock_meta.allowed_in_sidebar);
 
         // Settings + I18n entity adapters
         let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));

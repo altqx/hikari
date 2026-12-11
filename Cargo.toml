@@ -19,6 +19,7 @@ members = [
     "src/media-helper",
     "src/media-protocol",
     "src/motion-data",
+    "src/os-hooks",
     "src/override-tags",
     "src/peak-pyramid",
     "src/perf",
@@ -45,6 +46,7 @@ publish = false
 
 [workspace.dependencies]
 cc = "=1.13.0"
+crash-handler = "=0.8.1"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
 futures = "=0.3.34"
@@ -55,7 +57,9 @@ gpui_platform = "=0.3.0"
 gpui_renderer_d3d11 = "=0.3.0"
 gpui_renderer_wgpu = "=0.3.0"
 image = { version = "=0.25.10", default-features = false }
+interprocess = "=2.4.11"
 memchr = "=2.8.4"
+minidumper = "=0.11.0"
 raw-window-handle = "=0.6.2"
 resvg = { version = "=0.51.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -64,6 +68,7 @@ smallvec = "=1.16.6"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
 hikari-ass = { path = "src/ass" }
+hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
 hikari-helper-framing = { path = "src/helper-framing" }
@@ -72,9 +77,11 @@ hikari-i18n = { path = "src/i18n" }
 hikari-icon-cache = { path = "src/icon-cache" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
+hikari-os-hooks = { path = "src/os-hooks" }
 hikari-perf = { path = "src/perf" }
 hikari-settings = { path = "src/settings" }
 hikari-shape = { path = "src/shape" }
+hikari-shell = { path = "src/shell" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }
