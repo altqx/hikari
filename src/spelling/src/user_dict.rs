@@ -1,0 +1,252 @@
+use crate::scan::legacy_is_number;
+use hashbrown::HashSet;
+use std::fs;
+use std::path::Path;
+
+fn is_safe_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
+}
+
+fn trim_right(s: &str) -> &str {
+    s.trim_end_matches(is_safe_space)
+}
+
+fn non_empty_lines(content: &str) -> impl Iterator<Item = &str> {
+    content.split('\n').filter(|line| !line.is_empty())
+}
+
+/// Words parsed from `UserDic.udic` content: empty and numeric lines skipped.
+pub fn user_dictionary_words(content: &str) -> Vec<String> {
+    non_empty_lines(content)
+        .filter_map(|line| {
+            let word = trim_right(line);
+            if word.is_empty() || legacy_is_number(word) {
+                None
+            } else {
+                Some(word.to_owned())
+            }
+        })
+        .collect()
+}
+
+/// Every non-empty line in `UserDic.udic` after right-trimming ASCII whitespace.
+pub fn user_dictionary_entries(content: &str) -> Vec<String> {
+    non_empty_lines(content)
+        .map(|line| trim_right(line).to_owned())
+        .collect()
+}
+
+/// Appends `word` to existing `UserDic.udic` text (or returns `word` alone when missing/empty).
+pub fn append_user_word(content: Option<&str>, word: &str) -> String {
+    match content {
+        Some(existing) if !existing.is_empty() => {
+            let mut out = String::with_capacity(existing.len() + 1 + word.len());
+            out.push_str(existing);
+            out.push('\n');
+            out.push_str(word);
+            out
+        }
+        _ => word.to_owned(),
+    }
+}
+
+/// Result of removing words from `UserDic.udic` content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedUserWords {
+    pub content: String,
+    pub removed: Vec<String>,
+}
+
+/// Removes any line matching `words`; remaining lines are each followed by CRLF.
+pub fn remove_user_words<S: AsRef<str>>(content: &str, words: &[S]) -> RemovedUserWords {
+    let mut remaining = String::new();
+    let mut removed = Vec::new();
+    for line in non_empty_lines(content) {
+        let current = trim_right(line);
+        if words.iter().any(|w| w.as_ref() == current) {
+            removed.push(current.to_owned());
+        } else {
+            remaining.push_str(current);
+            remaining.push_str("\r\n");
+        }
+    }
+    RemovedUserWords {
+        content: remaining,
+        removed,
+    }
+}
+
+/// Reads `UserDic.udic` honoring platform text-mode rules, BOM detection (UTF-16/UTF-8),
+/// and ISO-8859-1 fallback. Returns `None` when unreadable or empty.
+pub fn read_user_dictionary(file: &Path) -> Option<String> {
+    let raw = fs::read(file).ok()?;
+    #[cfg(windows)]
+    let bytes = {
+        let mut folded = Vec::with_capacity(raw.len());
+        let mut i = 0;
+        while i < raw.len() {
+            if raw[i] == 0x1A {
+                break;
+            }
+            if raw[i] == b'\r' && i + 1 < raw.len() && raw[i + 1] == b'\n' {
+                i += 1;
+                continue;
+            }
+            folded.push(raw[i]);
+            i += 1;
+        }
+        folded
+    };
+    #[cfg(not(windows))]
+    let bytes = raw;
+
+    let text = if bytes.len() >= 2
+        && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF))
+    {
+        let little = bytes[0] == 0xFF;
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[a, b]| {
+                if little {
+                    u16::from_le_bytes([a, b])
+                } else {
+                    u16::from_be_bytes([a, b])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        let slice = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            &bytes[3..]
+        } else {
+            &bytes[..]
+        };
+        match std::str::from_utf8(slice) {
+            Ok(s) => s.to_owned(),
+            Err(_) => slice.iter().map(|&b| char::from(b)).collect(),
+        }
+    };
+
+    if text.is_empty() { None } else { Some(text) }
+}
+
+/// Writes `text` to `file` with a UTF-8 BOM, creating parent directories if needed.
+pub fn write_user_dictionary(file: &Path, text: &str) -> bool {
+    if let Some(parent) = file.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut bytes = Vec::with_capacity(3 + text.len());
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(text.as_bytes());
+    fs::write(file, bytes).is_ok()
+}
+
+/// Reads a newline-delimited project word list (`.hikari/dictionary.txt`), trimmed and deduplicated.
+pub fn read_word_list(file: &Path) -> Vec<String> {
+    let Some(content) = file.exists().then(|| read_user_dictionary(file)).flatten() else {
+        return Vec::new();
+    };
+    let mut words = Vec::new();
+    for raw in content.split('\n') {
+        let line = raw.trim_matches(['\r', ' ', '\t']);
+        if !line.is_empty() && !words.iter().any(|w| w == line) {
+            words.push(line.to_owned());
+        }
+    }
+    words
+}
+
+/// Appends `word` to a project word list if not already present, creating parent directories.
+pub fn append_to_word_list(file: &Path, word: &str) -> bool {
+    let mut words = read_word_list(file);
+    if words.iter().any(|w| w == word) {
+        return true;
+    }
+    words.push(word.to_owned());
+    if let Some(parent) = file.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut out = String::new();
+    for entry in &words {
+        out.push_str(entry);
+        out.push('\n');
+    }
+    fs::write(file, out.as_bytes()).is_ok()
+}
+
+#[cfg(windows)]
+fn is_hidden_entry(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    fs::metadata(path)
+        .map(|m| (m.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0)
+        .unwrap_or(false)
+}
+
+/// Dictionary symbols (`.dic` stems with a same-named `.aff`) in a single folder.
+pub fn available_dictionaries(folder: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut dics = Vec::new();
+    let mut affs = HashSet::new();
+    for entry in entries.flatten() {
+        let Ok(file_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        #[cfg(not(windows))]
+        if file_name.starts_with('.') {
+            continue;
+        }
+        let stem_kind = if let Some(stem) = file_name.strip_suffix(".dic") {
+            (!stem.is_empty()).then_some((true, stem))
+        } else if let Some(stem) = file_name.strip_suffix(".aff") {
+            (!stem.is_empty()).then_some((false, stem))
+        } else {
+            None
+        };
+        let Some((is_dic, stem)) = stem_kind else {
+            continue;
+        };
+        #[cfg(windows)]
+        if is_hidden_entry(&entry.path()) {
+            continue;
+        }
+        let is_dir = match entry.file_type() {
+            Ok(ft) if ft.is_dir() => true,
+            Ok(ft) if ft.is_file() => false,
+            _ => fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()),
+        };
+        if is_dir {
+            continue;
+        }
+        if is_dic {
+            dics.push(stem.to_owned());
+        } else {
+            affs.insert(stem.to_owned());
+        }
+    }
+    dics.into_iter()
+        .filter(|stem| affs.contains(stem))
+        .collect()
+}
+
+/// Dictionary symbols across `folders` in search order, listed once per symbol.
+pub fn available_dictionaries_in_folders(folders: &[impl AsRef<Path>]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in folders {
+        for symbol in available_dictionaries(folder.as_ref()) {
+            if seen.insert(symbol.clone()) {
+                out.push(symbol);
+            }
+        }
+    }
+    out
+}
