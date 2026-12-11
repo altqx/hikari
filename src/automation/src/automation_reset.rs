@@ -3,14 +3,15 @@ use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
 
 pub const AUTOMATION_RESET_VERSION: &str = "0.1.0-beta.4";
 pub const BUNDLED_MANIFEST_NAME: &str = "bundled-files.sha256";
 
 const RECORD_FILE: &str = ".automation-reset";
 const SEED_RECORD_FILE: &str = ".bundled-files";
+const MAX_CONFIG_BYTES: usize = 16 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResetDate {
@@ -151,6 +152,31 @@ fn entries_of(folder: &Path) -> Vec<String> {
     names
 }
 
+fn is_safe_relative_path(rel: &str) -> bool {
+    if rel.is_empty()
+        || rel.contains('\\')
+        || rel.contains('\0')
+        || rel.starts_with('/')
+        || rel.ends_with('/')
+    {
+        return false;
+    }
+    if rel
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return false;
+    }
+    let mut saw_normal = false;
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(seg) if !seg.is_empty() => saw_normal = true,
+            _ => return false,
+        }
+    }
+    saw_normal
+}
+
 fn seeded_versions(root: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Ok(content) = fs::read_to_string(root.join(SEED_RECORD_FILE)) else {
@@ -160,7 +186,8 @@ fn seeded_versions(root: &Path) -> BTreeMap<String, String> {
         let line = raw.trim();
         if let Some((digest, rel)) = line.split_once(' ')
             && !digest.is_empty()
-            && !rel.is_empty()
+            && is_safe_relative_path(rel)
+            && rel.starts_with("automation/")
         {
             out.insert(rel.to_owned(), digest.to_ascii_lowercase());
         }
@@ -248,13 +275,21 @@ fn write_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
-    {
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    let tmp = PathBuf::from(tmp_os);
+    let result = (|| -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(content)?;
         f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)
+    result
 }
 
 fn record_reset(root: &Path) -> bool {
@@ -341,10 +376,27 @@ pub fn reset_automation_folder(root: &Path, today: ResetDate) -> AutomationReset
 
 /// Builds a reinstall plan from a backed-up `l0.DependencyControl.json`.
 pub fn reinstall_plan(config_file: &Path, bundled: &[&str]) -> ReinstallPlan {
+    reinstall_plan_with_limit(config_file, bundled, MAX_CONFIG_BYTES)
+}
+
+fn reinstall_plan_with_limit(
+    config_file: &Path,
+    bundled: &[&str],
+    max_bytes: usize,
+) -> ReinstallPlan {
     let mut plan = ReinstallPlan::default();
-    let Ok(bytes) = fs::read(config_file) else {
+    let Ok(file) = fs::File::open(config_file) else {
         return plan;
     };
+    let mut bytes = Vec::new();
+    if file
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > max_bytes
+    {
+        return plan;
+    }
     let Ok(root) = serde_json::from_slice::<JsonValue>(&bytes) else {
         return plan;
     };
@@ -382,16 +434,19 @@ pub fn reinstall_plan(config_file: &Path, bundled: &[&str]) -> ReinstallPlan {
 }
 
 fn seeded_user_path(bundled_path: &str) -> Option<String> {
-    if let Some(rest) = bundled_path.strip_prefix("Automation/automation/Autoload/") {
-        return Some(format!("automation/autoload/{rest}"));
+    if !is_safe_relative_path(bundled_path) {
+        return None;
     }
-    if let Some(rest) = bundled_path.strip_prefix("Automation/automation/Include/") {
-        return Some(format!("automation/include/{rest}"));
-    }
-    if let Some(rest) = bundled_path.strip_prefix("Automation/automation/") {
-        return Some(format!("automation/{rest}"));
-    }
-    None
+    let candidate = if let Some(rest) = bundled_path.strip_prefix("Automation/automation/Autoload/")
+    {
+        format!("automation/autoload/{rest}")
+    } else if let Some(rest) = bundled_path.strip_prefix("Automation/automation/Include/") {
+        format!("automation/include/{rest}")
+    } else {
+        let rest = bundled_path.strip_prefix("Automation/automation/")?;
+        format!("automation/{rest}")
+    };
+    is_safe_relative_path(&candidate).then_some(candidate)
 }
 
 fn read_seed_record(path: &Path) -> (String, BTreeMap<String, String>) {
@@ -407,7 +462,8 @@ fn read_seed_record(path: &Path) -> (String, BTreeMap<String, String>) {
         };
         if rel == "*" {
             manifest = digest.to_ascii_lowercase();
-        } else if !digest.is_empty() && !rel.is_empty() {
+        } else if !digest.is_empty() && is_safe_relative_path(rel) && rel.starts_with("automation/")
+        {
             versions.insert(rel.to_owned(), digest.to_ascii_lowercase());
         }
     }
@@ -502,4 +558,79 @@ pub fn seed_bundled_automation(root: &Path, program_folder: &Path) -> SeedReport
         write_seed_record(&record_file, &listing_digest, &versions);
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-auto-reset-unit-{tag}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn path_traversal_is_rejected_in_seeded_paths_and_records() {
+        for bad in [
+            "Automation/automation/Autoload/../evil.lua",
+            "Automation/automation/Include/../../outside.lua",
+            "Automation/automation/Autoload/sub\\evil.lua",
+            "Automation/automation/Autoload/bad\0name.lua",
+            "Automation/automation/Autoload/",
+            "/etc/passwd",
+            "Automation/automation/./foo.lua",
+        ] {
+            assert!(
+                seeded_user_path(bad).is_none(),
+                "expected rejection for {bad:?}"
+            );
+        }
+        assert_eq!(
+            seeded_user_path("Automation/automation/Include/karaskel.lua").as_deref(),
+            Some("automation/include/karaskel.lua")
+        );
+
+        let dir = temp_dir("traversal");
+        let good_digest = sha256_hex_bytes(b"ok");
+        let record = format!(
+            "0 *\n\
+             {good_digest} ../escape.lua\n\
+             {good_digest} automation/../escape.lua\n\
+             {good_digest} automation/include\\evil.lua\n\
+             {good_digest} automation/include/bad\0.lua\n\
+             {good_digest} config/settings.toml\n\
+             {good_digest} automation/include/good.lua\n"
+        );
+        fs::write(dir.join(SEED_RECORD_FILE), record).unwrap();
+        let versions = seeded_versions(&dir);
+        assert_eq!(versions.len(), 1);
+        assert!(versions.contains_key("automation/include/good.lua"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reinstall_plan_rejects_oversized_config_files() {
+        let dir = temp_dir("oversized-config");
+        let file = dir.join("l0.DependencyControl.json");
+        let body = r#"{"macros":{"arch.GitSigns":{"recordType":"managed","feed":"https://example.invalid/feed.json","name":"Git Signs"}}}"#;
+        fs::write(&file, body).unwrap();
+
+        let ok = reinstall_plan_with_limit(&file, &[], body.len());
+        assert_eq!(ok.queued.len(), 1);
+
+        let capped = reinstall_plan_with_limit(&file, &[], body.len() - 1);
+        assert!(capped.queued.is_empty());
+        assert!(capped.built_in.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

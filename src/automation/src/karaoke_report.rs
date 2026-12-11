@@ -115,7 +115,11 @@ pub fn karaoke_report_details(r: &KaraokeReport) -> String {
     let mut slowest = r.templates.clone();
     slowest.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
     for t in slowest {
-        let is_code = t.effect.len() >= 4 && t.effect[..4].eq_ignore_ascii_case("code");
+        let is_code = t
+            .effect
+            .as_bytes()
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"code"));
         if is_code {
             lines.push(format!(
                 "Code line {} ({}, {}): {}",
@@ -136,4 +140,48 @@ pub fn karaoke_report_details(r: &KaraokeReport) -> String {
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn details_handles_multibyte_utf8_effects_without_panicking() {
+        let report = KaraokeReport {
+            selected: false,
+            seconds: 0.5,
+            prepare_seconds: 0.1,
+            karaoke_lines: 1,
+            generated: 2,
+            problems: 0,
+            templates: vec![
+                KaraokeReportTemplate {
+                    line: 1,
+                    effect: "日本語".to_owned(),
+                    style: "Default".to_owned(),
+                    seconds: 0.2,
+                    generated: 1,
+                },
+                KaraokeReportTemplate {
+                    line: 2,
+                    effect: "éabc".to_owned(),
+                    style: "Default".to_owned(),
+                    seconds: 0.1,
+                    generated: 1,
+                },
+                KaraokeReportTemplate {
+                    line: 3,
+                    effect: "CODE once".to_owned(),
+                    style: "Default".to_owned(),
+                    seconds: 0.3,
+                    generated: 0,
+                },
+            ],
+        };
+        let details = karaoke_report_details(&report);
+        assert!(details.contains("Code line 3 (CODE once, Default): 300 ms"));
+        assert!(details.contains("Template line 1 (日本語, Default): 200 ms, 1 line(s) generated"));
+        assert!(details.contains("Template line 2 (éabc, Default): 100 ms, 1 line(s) generated"));
+    }
 }
