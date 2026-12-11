@@ -6,6 +6,7 @@ pub mod explorer;
 mod legacy_autosaves;
 pub mod legacy_dir;
 mod project;
+pub mod quick_pick;
 mod recent_files;
 mod session_file;
 mod workspace;
