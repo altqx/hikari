@@ -11,6 +11,9 @@ on:
       - src/**
       - benches/**
       - tools/perf/callgrind-summary.py
+      - tools/rewrite/generate_perf.py
+      - tools/rewrite/generate_parity.py
+      - docs/rewrite/perf.md
       - .github/workflows/perf-gate.yml
   push:
     branches: [main]
@@ -21,6 +24,9 @@ on:
       - src/**
       - benches/**
       - tools/perf/callgrind-summary.py
+      - tools/rewrite/generate_perf.py
+      - tools/rewrite/generate_parity.py
+      - docs/rewrite/perf.md
       - .github/workflows/perf-gate.yml
 
 permissions:
@@ -84,6 +90,28 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
           "$CARGO_DENY" --manifest-path Cargo.toml --locked check licenses bans sources
+
+      - name: Perf and parity tool checks
+        run: |
+          set -euo pipefail
+          python3 -B tests/tools/callgrind_summary_tests.py
+          python3 -B tests/tools/generate_perf_tests.py
+          python3 -B tests/tools/generate_parity_tests.py
+          if git rev-parse --verify qt-final >/dev/null 2>&1; then
+            python3 -B tools/rewrite/generate_perf.py --git-ref qt-final --check
+            python3 -B tools/rewrite/generate_parity.py --git-ref qt-final --sync-rust --check
+          fi
+
+      - name: Wall-clock Rust benches (observe-only vs qt-final)
+        run: |
+          set -euo pipefail
+          mkdir -p out/gungraun
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo run --manifest-path benches/Cargo.toml \
+            --release --locked --bin hikari-perf-rust -- --quick --out out/gungraun/perf-rust.json
+          if git rev-parse --verify qt-final >/dev/null 2>&1; then
+            python3 -B tools/rewrite/generate_perf.py --git-ref qt-final \
+              --apply-rust out/gungraun/perf-rust.json --summary-table | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Base numbers (this change's benchmarks on its parent's crates)
         id: base

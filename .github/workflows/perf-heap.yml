@@ -1,27 +1,28 @@
 name: perf-heap
 
-# heaptrack heap peaks of the non-GUI C++ perf workloads (Q1040, #1675). Each workload runs alone with a fixed
-# operation count, first on the parent with this change's perf sources, then on the change; a peak over 1.10× the
-# parent's (and at least 64 KiB more) fails the job. Only provisioning receives the Qt secret.
+# Valgrind DHAT peak heap (AtTGmaxBytes) over the Rust benchmarks (Q1040, #1675, #1920). Each benchmark runs
+# on the parent's crates with this change's benches and then on this change; a peak over 1.10× the parent's
+# (and at least 64 KiB more) fails the job.
 on:
   pull_request:
     paths:
-      - src/**
-      - '!src/ui/**'
-      - '!src/app/**'
-      - '!src/ai-sidecar/**'
-      - '!src/themes/**'
-      - rust/**
       - rust-toolchain.toml
-      - tests/perf/**
-      - tests/support/perf/**
-      - tests/fixtures/spelling/**
-      - cmake/**
-      - CMakeLists.txt
-      - CMakePresets.json
-      - vcpkg.json
-      - vcpkg-configuration.json
-      - tools/perf/heap-pass.sh
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - benches/**
+      - tools/perf/dhat-peaks.py
+      - tools/perf/heap-compare.py
+      - .github/workflows/perf-heap.yml
+  push:
+    branches: [main]
+    paths:
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - benches/**
+      - tools/perf/dhat-peaks.py
       - tools/perf/heap-compare.py
       - .github/workflows/perf-heap.yml
 
@@ -30,13 +31,99 @@ permissions:
 
 concurrency:
   group: perf-heap-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  disabled:
-    name: No app yet (disabled during GPUI rewrite)
-    runs-on: ubuntu-24.04
+  dhat:
+    name: DHAT heap peak (+10 % and 64 KiB fails)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      GUNGRAUN_HOME: ${{ github.workspace }}/out/gungraun-dhat
+      RUNNER_ROOT: ${{ github.workspace }}/out/gungraun-runner
     steps:
-      - id: noop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Valgrind, the Rust toolchain and the pinned gungraun version
         run: |
-          echo 'No app yet: disabled on main during the GPUI rewrite (#1873 / #1886).'
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends valgrind > /dev/null
+          valgrind --version
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_ROOT/bin" >> "$GITHUB_PATH"
+          pinned() { awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' benches/Cargo.lock; }
+          library=$(pinned gungraun)
+          runner=$(pinned gungraun-runner)
+          echo "benches/Cargo.lock: gungraun $library, gungraun-runner $runner"
+          test -n "$library" && test "$library" = "$runner"
+          echo "GUNGRAUN_VERSION=$library" >> "$GITHUB_ENV"
+
+      - name: gungraun-runner cache (keyed by the pinned version)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/gungraun-runner
+          key: gungraun-runner-${{ runner.os }}-${{ env.GUNGRAUN_VERSION }}
+
+      - name: gungraun-runner at the pinned version
+        run: |
+          set -euo pipefail
+          if [ "$(gungraun-runner --version 2>/dev/null)" != "gungraun-runner $GUNGRAUN_VERSION" ]; then
+            cargo install gungraun-runner --version "$GUNGRAUN_VERSION" --locked --root "$RUNNER_ROOT"
+          fi
+          test "$(gungraun-runner --version)" = "gungraun-runner $GUNGRAUN_VERSION"
+
+      - name: Heap tool tests
+        run: |
+          set -euo pipefail
+          python3 -B tests/tools/heap_compare_tests.py
+          python3 -B tests/tools/dhat_peaks_tests.py
+
+      - name: Base peaks (this change's benchmarks on its parent's crates)
+        id: base
+        run: |
+          set -euo pipefail
+          mkdir -p out/dhat
+          base=$(git rev-parse HEAD^1)
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          rm -rf "$RUNNER_TEMP/base/benches"
+          cp -r benches "$RUNNER_TEMP/base/benches"
+          if CARGO_TARGET_DIR="$RUNNER_TEMP/target-base" cargo bench --manifest-path "$RUNNER_TEMP/base/benches/Cargo.toml" \
+            --locked --bench callgrind -- --default-tool=dhat --output-format=json > out/dhat/base.jsonl \
+            && python3 -I tools/perf/dhat-peaks.py out/dhat/base.jsonl > out/dhat/base.tsv; then
+            echo "note=Base: $base, the parent of $(git rev-parse --short HEAD)." >> "$GITHUB_OUTPUT"
+            echo "compare=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "note=Observe-only: these benchmarks don't build or run on the parent $base." >> "$GITHUB_OUTPUT"
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: DHAT peaks over +10 % and 64 KiB
+        env:
+          COMPARE: ${{ steps.base.outputs.compare }}
+          BASE_NOTE: ${{ steps.base.outputs.note }}
+        run: |
+          set -uo pipefail
+          mkdir -p out/dhat
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo bench --manifest-path benches/Cargo.toml --locked \
+            --bench callgrind -- --default-tool=dhat --output-format=json > out/dhat/pr.jsonl
+          bench=$?
+          if [ "$bench" -ne 0 ]; then
+            exit "$bench"
+          fi
+          python3 -I tools/perf/dhat-peaks.py out/dhat/pr.jsonl > out/dhat/pr.tsv
+          args=(out/dhat/pr.tsv --base-note "$BASE_NOTE")
+          [ "$COMPARE" = true ] && args+=(--base out/dhat/base.tsv)
+          python3 -I tools/perf/heap-compare.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: perf-heap-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/dhat/
+          if-no-files-found: warn
+          retention-days: 14

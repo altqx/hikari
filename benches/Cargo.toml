@@ -1,24 +1,30 @@
 [package]
 name = "hikari-bench"
-description = "Callgrind instruction counts of the Qt-free crates, the PR gate (Q1040)"
+description = "Callgrind instruction counts, DHAT heap peaks, and wall-clock Rust benchmarks (Q1040, #1909)"
 version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+hikari-ass = { path = "../src/ass" }
+hikari-base64 = { path = "../src/base64" }
 hikari-helper-framing = { path = "../src/helper-framing" }
+hikari-keyframes = { path = "../src/keyframes" }
+hikari-perf = { path = "../src/perf" }
 
 [dev-dependencies]
 gungraun = "=0.20.1"
-hikari-ass = { path = "../src/ass" }
 hikari-document = { path = "../src/document" }
 hikari-i18n = { path = "../src/i18n" }
 hikari-icon-cache = { path = "../src/icon-cache" }
-hikari-keyframes = { path = "../src/keyframes" }
 hikari-motion-data = { path = "../src/motion-data" }
 hikari-override-tags = { path = "../src/override-tags" }
 hikari-subtitle = { path = "../src/subtitle" }
+
+[[bin]]
+name = "hikari-perf-rust"
+path = "src/perf_rust.rs"
 
 [[bench]]
 name = "callgrind"

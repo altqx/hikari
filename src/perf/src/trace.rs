@@ -42,6 +42,7 @@ pub fn first<'a>(trace: &'a [TraceEvent], name: &str) -> Option<&'a TraceEvent> 
 mod tests {
     use super::*;
 
+    // parity: PerfTrace.ReadsEventsTimesAndValues
     #[test]
     fn reads_events_times_and_values() {
         let trace = parse(

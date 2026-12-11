@@ -2582,6 +2582,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -2599,6 +2600,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -2809,6 +2811,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "hikari-test-support",
 ]
 
 [[package]]
@@ -2973,6 +2976,21 @@ version = "0.1.0"
 [[package]]
 name = "hikari-task-pool"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-test-support"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "gpui_renderer_d3d11",
+ "gpui_renderer_wgpu",
+ "hikari-perf",
+ "raw-window-handle",
+ "serde_json",
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "hikari-theme"

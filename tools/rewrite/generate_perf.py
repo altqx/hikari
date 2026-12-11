@@ -6,6 +6,7 @@ import argparse
 import collections
 import dataclasses
 import difflib
+import json
 import re
 import subprocess
 import sys
@@ -767,6 +768,113 @@ def run_gate(perf_path: Path) -> int:
     return 0
 
 
+def load_rust_results(paths: list[Path]) -> dict[str, tuple[float, str, str]]:
+    """Parse one or more JSON reports from hikari-perf-rust / hikari-perf-app.
+
+    Returns {workload: (primary_value, unit, formatted_cell)}.
+    """
+    results: dict[str, tuple[float, str, str]] = {}
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for entry in data.get("benchmarks", []):
+            name = entry.get("name")
+            p95 = entry.get("p95")
+            if not name or p95 is None:
+                continue
+            unit = "µs" if entry.get("unit") == "us" else str(entry.get("unit", "µs"))
+            p50 = entry.get("p50")
+            if unit == "MiB":
+                val = float(p50 if p50 is not None else p95)
+                cell = f"{val:.2f} MiB"
+                results[name] = (val, unit, cell)
+            else:
+                val = float(p95)
+                cell = f"{val:.2f} {unit} (p50 {float(p50):.2f} {unit})" if p50 is not None else f"{val:.2f} {unit}"
+                results[name] = (val, unit, cell)
+
+        for entry in data.get("fresh", []):
+            name = entry.get("name")
+            if not name or entry.get("failures", 0):
+                continue
+            spans = entry.get("spans", [])
+            chosen = next(
+                (s for s in spans if s.get("from") == "spawn" and s.get("to") == "first_frame"),
+                spans[0] if spans else None,
+            )
+            if not chosen or not chosen.get("ms"):
+                continue
+            ms = chosen["ms"]
+            p95 = float(ms["p95"])
+            p50 = float(ms["p50"])
+            samples = int(ms.get("samples", 0))
+            cell = f"{p95:.2f} ms (p50 {p50:.2f} ms, {samples} fresh)"
+            results[name] = (p95, "ms", cell)
+    return results
+
+
+def evaluate_rust_status(
+    qt_baseline: str, rust_val: float, rust_unit: str, kind: str
+) -> str:
+    qt_parsed = parse_numeric_value(qt_baseline)
+    if qt_parsed is None:
+        return "observe-only (no Qt baseline)"
+    qt_base, qt_dim = to_base_unit(*qt_parsed)
+    rs_base, rs_dim = to_base_unit(rust_val, rust_unit)
+    if qt_dim != rs_dim or qt_base <= 0:
+        return "observe-only (unit mismatch)"
+    if kind == "memory":
+        ratio = rs_base / qt_base
+        if rs_base <= qt_base * 1.0001:
+            return f"pass ({ratio:.2f}× Qt)"
+        return f"under floor: {ratio:.2f}× vs 1.00× limit"
+    speedup = qt_base / rs_base if rs_base > 0 else float("inf")
+    if rs_base <= (qt_base / 3.0) * 1.0001:
+        return f"pass (aim, {speedup:.2f}× faster)"
+    if rs_base <= (qt_base / 2.0) * 1.0001:
+        return f"pass (floor, {speedup:.2f}× faster)"
+    return f"under floor: {speedup:.2f}× vs 2.00× floor"
+
+
+def apply_rust_results(
+    rows: list[PerfRow],
+    existing: dict[str, ExistingCell],
+    rust_results: dict[str, tuple[float, str, str]],
+    overwrite_status: bool = False,
+) -> tuple[dict[str, ExistingCell], list[tuple[PerfRow, ExistingCell]]]:
+    updated = {k: dataclasses.replace(v) for k, v in existing.items()}
+    applied: list[tuple[PerfRow, ExistingCell]] = []
+    for r in rows:
+        if r.workload not in rust_results:
+            continue
+        val, unit, cell_text = rust_results[r.workload]
+        cell = updated.get(r.workload, ExistingCell())
+        cell.rust_result = cell_text
+        prev_low = cell.status.strip().lower()
+        keep_prev = (not overwrite_status) and prev_low.startswith(("exception:", "drop:"))
+        if not keep_prev:
+            cell.status = evaluate_rust_status(cell.qt_baseline, val, unit, r.kind)
+        updated[r.workload] = cell
+        applied.append((r, cell))
+    return updated, applied
+
+
+def format_summary_table(applied: list[tuple[PerfRow, ExistingCell]]) -> str:
+    lines = [
+        "## Rust vs `qt-final` performance summary",
+        "",
+        "| Workload | Metric | Qt baseline | Floor | Aim | Rust result | Status |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r, cell in applied:
+        floor_s, aim_s = compute_floor_aim(cell.qt_baseline, r.kind)
+        lines.append(
+            f"| `{r.workload}` | {r.metric} | {cell.qt_baseline or '—'} | {floor_s} | {aim_s} | "
+            f"{cell.rust_result or '—'} | {cell.status or '—'} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -776,11 +884,28 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Read tests/perf/*_perf.cpp from a git ref (e.g. qt-final) instead of the working tree.",
     )
+    parser.add_argument(
+        "--apply-rust",
+        type=Path,
+        action="append",
+        default=[],
+        help="Apply Rust benchmark JSON report(s) into `Rust result` and `Status`.",
+    )
+    parser.add_argument(
+        "--overwrite-status",
+        action="store_true",
+        help="With --apply-rust, overwrite existing exception:/drop: statuses too.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="Write docs/rewrite/perf.md (default).")
     mode.add_argument("--check", action="store_true", help="Exit non-zero if docs/rewrite/perf.md is out of date.")
     mode.add_argument("--gate", action="store_true", help="Exit non-zero if any row is open or under floor.")
     mode.add_argument("--stats", action="store_true", help="Print counts without writing.")
+    mode.add_argument(
+        "--summary-table",
+        action="store_true",
+        help="Print a Markdown Qt vs Rust summary table for applied Rust results without writing perf.md.",
+    )
     args = parser.parse_args(argv)
 
     repo_root: Path = args.root.resolve()
@@ -791,6 +916,28 @@ def main(argv: list[str] | None = None) -> int:
 
     rows, cpp_count, blackbox_count = collect_all(repo_root, args.git_ref)
     existing, baseline_block = load_existing(perf_path)
+    applied: list[tuple[PerfRow, ExistingCell]] = []
+    if args.apply_rust:
+        rust_results = load_rust_results(args.apply_rust)
+        known = {r.workload for r in rows}
+        unknown = sorted(set(rust_results) - known)
+        if unknown:
+            print(f"error: unknown workload(s) in Rust report: {', '.join(unknown)}", file=sys.stderr)
+            return 1
+        existing, applied = apply_rust_results(
+            rows, existing, rust_results, overwrite_status=args.overwrite_status
+        )
+
+    if args.summary_table:
+        if not applied:
+            applied = [
+                (r, existing[r.workload])
+                for r in rows
+                if r.workload in existing and existing[r.workload].rust_result
+            ]
+        print(format_summary_table(applied))
+        return 0
+
     rendered = render_markdown(rows, cpp_count, blackbox_count, existing, baseline_block)
 
     if args.stats:
@@ -825,7 +972,8 @@ def main(argv: list[str] | None = None) -> int:
 
     perf_path.parent.mkdir(parents=True, exist_ok=True)
     perf_path.write_text(rendered, encoding="utf-8")
-    print(f"Wrote {perf_path} ({len(rows)} rows: {cpp_count} cpp, {blackbox_count} black-box)")
+    extra = f", {len(applied)} Rust results applied" if applied else ""
+    print(f"Wrote {perf_path} ({len(rows)} rows: {cpp_count} cpp, {blackbox_count} black-box{extra})")
     return 0
 
 

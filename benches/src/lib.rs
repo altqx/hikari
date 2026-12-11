@@ -209,6 +209,64 @@ pub fn json_lines_burst(lines: usize) -> Vec<u8> {
     out
 }
 
+/// The `core_perf.cpp` script generator (plain or TLMode), byte for byte.
+pub fn core_perf_ass(lines: usize, tl_mode: bool) -> Vec<u8> {
+    let mut s = String::from("[Script Info]\nScriptType: v4.00+\n");
+    if tl_mode {
+        s += "TLMode: Yes\nTLMode Style: TLMode Original\n";
+    }
+    s += "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    for i in 0..lines {
+        let start = i as u64 * 1_000;
+        let end = start + 900;
+        if tl_mode {
+            s += &format!(
+                "Comment: 0,{},{},TLMode Original,,0,0,0,,Original {i}\n",
+                timestamp(start),
+                timestamp(end)
+            );
+        }
+        s += &format!(
+            "Dialogue: 0,{},{},Default,,0,0,0,,{{\\i1}}Line {i}{{\\i0}} with some text\n",
+            timestamp(start),
+            timestamp(end)
+        );
+    }
+    s.into_bytes()
+}
+
+/// Deterministic payload matching `base64_perf.cpp`.
+pub fn base64_payload(size: usize) -> Vec<u8> {
+    let mut out = vec![0u8; size];
+    let mut s = 0x1704_2026_u32;
+    for byte in &mut out {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *byte = (s >> 24) as u8;
+    }
+    out
+}
+
+/// x264 2-pass stats file of at least `target_bytes`, matching `keyframes_perf.cpp`.
+pub fn x264_stats(target_bytes: usize) -> Vec<u8> {
+    let mut text = String::with_capacity(target_bytes + 256);
+    text.push_str("#options: 1920x1080 fps=24000/1001 keyint=250 min-keyint=23\n");
+    let mut frame = 0usize;
+    while text.len() < target_bytes {
+        let kind = if frame.is_multiple_of(250) {
+            'I'
+        } else if frame.is_multiple_of(3) {
+            'P'
+        } else {
+            'b'
+        };
+        text.push_str(&format!(
+            "in:{frame} out:{frame} type:{kind} dur:2 cpbdur:2 q:23.00 aq:22.00 tex:123456 mv:7890 misc:1234 imb:56 pmb:78 smb:90 d:- ref:0 ;\n"
+        ));
+        frame += 1;
+    }
+    text.into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -31,6 +31,8 @@ pub fn distribution_of(mut samples: Vec<f64>) -> Distribution {
 mod tests {
     use super::*;
 
+    // parity: PerfHarness.NearestRankPercentiles
+    // parity: PerfTrace.DistributionUsesNearestRank
     #[test]
     fn distribution_uses_nearest_rank() {
         let d = distribution_of((1..=20).rev().map(f64::from).collect());
