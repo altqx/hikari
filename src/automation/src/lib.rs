@@ -12,6 +12,8 @@ pub mod generated_runs;
 pub mod hotkeys;
 pub mod karaoke_syllables;
 pub mod karaoke_templates;
+pub mod language_servers;
+pub mod lsp_connection;
 pub mod macro_transaction;
 pub mod project_automation;
 pub mod registry;
@@ -44,6 +46,19 @@ pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
 };
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
+pub use language_servers::{
+    CompletionItem, DiagnosticSeverity, HeldLanguageProblem, HoverText, LanguageField,
+    LanguageProblem, LanguageProblemFix, LanguageProblemsSink, LanguageProblemsStore,
+    LanguageRequest, LanguageServerConfig, LanguageServerLimits, LanguageServerState,
+    LanguageServers, LanguageServersWiring, OpenDocument, ProblemEdit, RegisteredLanguageServer,
+    ServerScope, ServerText, StoppedLanguageServer, TagHandling, blank_tags, blanked_ranges,
+    diagnostic_problems, line_server_text, quick_fix, server_completions, server_hover,
+    server_text, utf16_len, utf16_range_to_byte_range,
+};
+pub use lsp_connection::{
+    GONE as LSP_GONE, LspAnswer, LspCallbacks, LspConnection, LspFailure, LspHandler, LspLimits,
+    LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
+};
 pub use macro_transaction::{
     MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
     macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,
