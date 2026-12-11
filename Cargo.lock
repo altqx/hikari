@@ -3828,6 +3828,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-workspace"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-subtitle",
+ "hikari-task-pool",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
