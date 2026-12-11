@@ -1,0 +1,52 @@
+#![forbid(unsafe_code)]
+
+pub mod catalogs;
+pub mod collector;
+pub mod faces;
+pub mod filter;
+pub mod fixture;
+pub mod matroska;
+pub mod output;
+pub mod picker;
+pub mod service;
+pub mod session;
+pub mod sfnt;
+
+pub use catalogs::{
+    Catalog, CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, compare_no_case,
+    decode_catalog_bytes, font_catalogs_autosave_file, read_font_catalog_file, same_no_case,
+    write_font_catalog_file,
+};
+pub use collector::{
+    Block, BlockHeader, CollectedFile, CollectorAction, CollectorDocument, CollectorOutput,
+    CollectorResult, CollectorReview, FileReader, FontCollector, Note, NoteKind, ReimportStatus,
+    RendererFile, Scan, Tag, UsedFace, UsedFaceStatus, Variant, parse_tags, scan, variant_key,
+};
+pub use faces::{
+    CachedTextMeasurePort, FontFacePreview, FontFaces, FontPreviewSource, SfntGlyphOutlinePort,
+    reload_subtitle_fonts, subtitle_fonts_generation,
+};
+pub use filter::FontFamilyFilter;
+pub use fixture::{FixturePlacement, owns_placed_fixture, place_fixture_file, remove_fixture_file};
+pub use matroska::{
+    MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus,
+    MatroskaFontsSaved, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension, matroska_fonts,
+    matroska_fonts_from_attachments, read_matroska_fonts, save_matroska_fonts,
+};
+pub use output::{FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput};
+pub use picker::{
+    ExternalFontsLoad, FamilyCheck, FontFamilies, FontListPlatform, PickerResolution,
+    PickerResolutionKind, catalog_choices, catalog_list_partial_index, catalog_view, family_check,
+    filter_characters, font_list_name_index, font_list_partial_index, listed_family,
+    load_external_fonts, picker_resolution,
+};
+pub use service::{
+    CollectedFont, FaceListProgress, FontAttachment, FontCollection, FontError, FontReport,
+    FontRequest, FontServiceEnvironment, FontServicePort, NameMatch, ReimportCheck, RequestReport,
+    ResolvedFace, SelectionStage, SystemFace,
+};
+pub use session::{SessionFonts, sha256_bytes, sha256_hex};
+pub use sfnt::{
+    external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap, measure_face_extents,
+    outline_face_text, read_face_names,
+};
