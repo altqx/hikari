@@ -3276,6 +3276,17 @@ name = "hikari-motion-data"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-node-effects"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-seams",
+ "hikari-subtitle",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-os-hooks"
 version = "0.1.0"
 dependencies = [
