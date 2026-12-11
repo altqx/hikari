@@ -59,7 +59,7 @@ fn pid_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let out = Command::new("tasklist")
+        let out = std::process::Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH"])
             .creation_flags(0x0800_0000)
             .output();
