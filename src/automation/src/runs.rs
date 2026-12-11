@@ -617,7 +617,9 @@ impl AutomationRunLines {
             return Err(format!("Folder does not exist: {}", parent.display()));
         }
         let body = runs.text(self.run_id, self.times, |l| self.accepts(l), true);
-        let tmp = path.with_extension("log.tmp");
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        let tmp = std::path::PathBuf::from(tmp_os);
         let res = (|| -> std::io::Result<()> {
             let mut file = fs::File::create(&tmp)?;
             file.write_all(body.as_bytes())?;
