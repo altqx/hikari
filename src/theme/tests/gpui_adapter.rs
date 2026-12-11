@@ -77,6 +77,7 @@ fn all_four_builtin_themes_map_to_gpui_component_and_semantic_tokens() {
     }
 }
 
+// parity: IconTests::manifestAccountsForTheSet
 #[test]
 fn asset_source_serves_all_bundled_icons_themes_and_component_icons() {
     let assets = HikariAssets;
@@ -265,6 +266,7 @@ fn dpr_sizing_and_icon_bridge_cache_tint_and_mirror() {
     assert_eq!(small.stats().hits, 2);
 }
 
+// parity: IconTests::aPluginIconThemeReplacesTheRolesItCoversUntilItGoes, IconTests::mirroredIconsPaintFlipped
 #[test]
 fn icon_bridge_swaps_to_bgra_mirrors_and_supports_plugin_themes() {
     let bridge = IconBridge::with_default_budget();

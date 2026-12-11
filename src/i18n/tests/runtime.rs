@@ -41,6 +41,7 @@ impl Drop for TempDir {
     }
 }
 
+// parity: Qm.EveryCatalogLoadsFromTheBuild, LanguageTest::catalogsAreTheEmbeddedQm
 #[test]
 fn bundled_catalogs_and_lazy_caching() {
     let mut i18n = I18n::bundled();
@@ -68,6 +69,7 @@ fn bundled_catalogs_and_lazy_caching() {
     assert_eq!(i18n.cached_locale_count(), 2);
 }
 
+// parity: LanguageTest::languageResolution, LanguageTest::firstStartOnAPolishSystemTakesPolish
 #[test]
 fn language_resolution_matches_qt_final() {
     let shipped = ["ko-KR", "pl", "ta", "th-TH"];
@@ -108,6 +110,7 @@ fn language_resolution_matches_qt_final() {
     assert_eq!(native_name("de"), None);
 }
 
+// parity: Qm.HikariSubCatalogsAnswerFinishedEntriesOnly
 #[test]
 fn simple_lookups_borrow_without_allocating_and_fall_back_to_english() {
     let mut i18n = I18n::bundled();
@@ -140,6 +143,7 @@ fn simple_lookups_borrow_without_allocating_and_fall_back_to_english() {
     ));
 }
 
+// parity: Qm.EnglishCatalogGivesTheNumerusForms, LanguageTest::englishCountsHaveTheirPlural
 #[test]
 fn format_into_reuses_scratch_and_evaluates_args_and_plurals() {
     let mut i18n = I18n::bundled();
@@ -187,6 +191,7 @@ fn format_into_reuses_scratch_and_evaluates_args_and_plurals() {
     assert_eq!(out, "missing-key");
 }
 
+// parity: Qm.GettextCatalogsAnswerTheirFinishedEntries, LanguageTest::gettextResolvesThroughTheGettextCatalog
 #[test]
 fn gettext_matches_qt_final_semantics() {
     let mut i18n = I18n::bundled();

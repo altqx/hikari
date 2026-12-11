@@ -1,9 +1,10 @@
 use hikari_settings::{
     Defaults, LayeredStorage, MemoryStorage, SETTING_DEFINITIONS, SetError, SettingDefinition,
-    SettingDisposition, SettingType, SettingValue, Settings, SettingsStorage, UNREAD_SETTINGS,
-    find_setting,
+    SettingDisposition, SettingScope, SettingType, SettingValue, Settings, SettingsStorage,
+    UNREAD_SETTINGS, find_legacy_setting, find_setting, migrations, parse_colour, project_may_set,
 };
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ fn sample_for(setting: &SettingDefinition) -> SettingValue {
     }
 }
 
+// parity: Settings.TheOldPreviewTextDefaultReadsAsTheNewOne
 #[test]
 fn the_old_preview_text_default_reads_as_the_new_one() {
     let fresh = "光 Hikari 日本";
@@ -36,6 +38,7 @@ fn the_old_preview_text_default_reads_as_the_new_one() {
     assert_eq!(settings.text("styles.editFilterText"), "Podgląd");
 }
 
+// parity: Settings.StableOnlyDefaultsOnForAStableBuildAndOffForAPrerelease
 #[test]
 fn stable_only_defaults_on_for_a_stable_build_and_off_for_a_prerelease() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -55,6 +58,7 @@ fn stable_only_defaults_on_for_a_stable_build_and_off_for_a_prerelease() {
     );
 }
 
+// parity: Settings.AnExplicitStableOnlyChoiceOutlivesTheBuild
 #[test]
 fn an_explicit_stable_only_choice_outlives_the_build() {
     let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::for_build(true));
@@ -66,6 +70,7 @@ fn an_explicit_stable_only_choice_outlives_the_build() {
     assert!(!settings.boolean("updater.checkForStable"));
 }
 
+// parity: SettingsRegistry.UnreadSettingsAreMappedLegacySettingsTheStoreStillKeeps
 #[test]
 fn unread_settings_are_mapped_legacy_settings_the_store_still_keeps() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -79,6 +84,7 @@ fn unread_settings_are_mapped_legacy_settings_the_store_still_keeps() {
     }
 }
 
+// parity: SettingsRegistry.EverySettingRoundTripsAndResets, SettingsStoreTests::withoutAFileValuesStayInMemory
 #[test]
 fn every_setting_round_trips_and_resets() {
     let heard = Rc::new(RefCell::new(Vec::new()));
@@ -124,6 +130,7 @@ fn set_refuses_an_unknown_or_excluded_id() {
     assert_eq!(settings.value("no.such.setting"), SettingValue::Bool(false));
 }
 
+// parity: SettingsRegistry.ValuesAreConvertedToTheSettingsType
 #[test]
 fn values_are_converted_to_the_settings_type() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -142,6 +149,7 @@ fn project_with(values: &[(&str, SettingValue)]) -> Arc<MemoryStorage> {
     Arc::new(project)
 }
 
+// parity: ProjectSettings.AProjectOverridesTheUserPerKey
 #[test]
 fn a_project_overrides_the_user_per_key() {
     let mut settings = Settings::new(LayeredStorage::new(MemoryStorage::default()));
@@ -165,6 +173,7 @@ fn a_project_overrides_the_user_per_key() {
     assert!(!settings.storage().trusted());
 }
 
+// parity: ProjectSettings.AProjectNeverSetsWhatIsOffTheAllowlist
 #[test]
 fn a_project_never_sets_what_is_off_the_allowlist() {
     let mut layered = LayeredStorage::new(MemoryStorage::default());
@@ -183,6 +192,7 @@ fn a_project_never_sets_what_is_off_the_allowlist() {
     assert!(!settings.is_set("shortcuts.hotkeys"));
 }
 
+// parity: ProjectSettings.AWideningValueWaitsForTrust
 #[test]
 fn a_widening_value_waits_for_trust() {
     let translator = setting("translation.translator");
@@ -196,6 +206,7 @@ fn a_widening_value_waits_for_trust() {
     assert!(!layered.waits_for_trust(translator));
 }
 
+// parity: ProjectSettings.WritesGoToTheUsersTier
 #[test]
 fn writes_go_to_the_users_tier() {
     let project = project_with(&[]);
@@ -206,4 +217,292 @@ fn writes_go_to_the_users_tier() {
     let id = setting("editor.dictionaryLanguage");
     assert_eq!(settings.storage().user().read(id), Some("de_DE".into()));
     assert_eq!(project.read(id), None);
+}
+
+// parity: SettingsRegistry.NoColourSettingOutsideThemeColours
+#[test]
+fn no_colour_setting_outside_theme_colours() {
+    let mut colour_settings = BTreeSet::new();
+    for s in SETTING_DEFINITIONS {
+        let lower = s.id.to_ascii_lowercase();
+        let colour_default = match s.default.to_value() {
+            SettingValue::Text(ref text) if !text.is_empty() => parse_colour(text).is_some(),
+            _ => false,
+        };
+        let is_text = matches!(
+            s.setting_type,
+            SettingType::String | SettingType::StringList
+        );
+        let colour_name = is_text && (lower.contains("colour") || lower.contains("color"));
+        if colour_default || colour_name {
+            colour_settings.insert(s.id);
+        }
+    }
+    assert_eq!(
+        colour_settings,
+        BTreeSet::from(["appearance.colours", "colourPicker.recentColours"])
+    );
+    let colours = setting("appearance.colours");
+    assert!(colours.legacy_key.is_empty());
+    assert_eq!(colours.scope, SettingScope::Profile);
+
+    let mut settings = Settings::new(MemoryStorage::default());
+    assert_eq!(migrations::RETIRED_SETTINGS.len(), 16);
+    assert!(find_legacy_setting("EDITOR_ON").is_none());
+    for &id in migrations::RETIRED_SETTINGS {
+        assert!(find_setting(id).is_none(), "{id}");
+        assert_eq!(settings.set(id, "#123456"), Err(SetError::NotFound), "{id}");
+    }
+}
+
+// parity: SettingsRegistry.AppearanceSettingsAndDefaults
+#[test]
+fn appearance_settings_and_defaults() {
+    let settings = Settings::new(MemoryStorage::default());
+    assert_eq!(settings.text("appearance.theme"), "dark");
+    assert!(settings.boolean("appearance.followSystem"));
+    assert_eq!(settings.text("appearance.lightTheme"), "light");
+    assert_eq!(settings.text("appearance.darkTheme"), "dark");
+    assert_eq!(
+        settings.text("appearance.highContrastLightTheme"),
+        "highContrastWhite"
+    );
+    assert_eq!(
+        settings.text("appearance.highContrastDarkTheme"),
+        "highContrastBlack"
+    );
+    assert!(settings.list("appearance.accents").is_empty());
+    assert!(settings.list("appearance.colours").is_empty());
+    for folded in migrations::FOLDED_SETTINGS {
+        assert!(find_setting(folded.from).is_none(), "{}", folded.from);
+        assert!(find_setting(folded.to).is_some(), "{}", folded.to);
+    }
+    assert_eq!(settings.text("appearance.titleBar"), "auto");
+    assert_eq!(settings.text("appearance.aiSideBar"), "start");
+    assert_eq!(settings.text("appearance.iconTheme"), "hikarisub");
+
+    let mut count = 0usize;
+    for s in SETTING_DEFINITIONS {
+        if s.id.starts_with("appearance.") {
+            count += 1;
+            assert!(s.legacy_key.is_empty(), "{}", s.id);
+            assert_eq!(s.scope, SettingScope::Profile, "{}", s.id);
+        }
+    }
+    assert_eq!(count, 11);
+}
+
+// parity: SettingsRegistry.TheOldHideTagsFlagIsATagsMode
+#[test]
+fn the_old_hide_tags_flag_is_a_tags_mode() {
+    use migrations::{GridTagsMode, grid_tags_mode_of_hide_tags};
+
+    assert!(find_setting(migrations::RETIRED_HIDE_TAGS_SETTING).is_none());
+    let mode = find_legacy_setting("GRID_HIDE_TAGS").expect("GRID_HIDE_TAGS");
+    assert_eq!(mode.id, migrations::GRID_TAGS_MODE_SETTING);
+    assert_eq!(mode.setting_type, SettingType::Int);
+    assert_eq!(
+        mode.default.to_value(),
+        SettingValue::Int(GridTagsMode::Show as i64)
+    );
+    assert_eq!(grid_tags_mode_of_hide_tags(false, None), GridTagsMode::Show);
+    assert_eq!(
+        grid_tags_mode_of_hide_tags(false, Some("")),
+        GridTagsMode::Show
+    );
+    assert_eq!(
+        grid_tags_mode_of_hide_tags(true, None),
+        GridTagsMode::ReplaceWithSymbol
+    );
+    assert_eq!(
+        grid_tags_mode_of_hide_tags(true, Some("*")),
+        GridTagsMode::ReplaceWithSymbol
+    );
+    assert_eq!(
+        grid_tags_mode_of_hide_tags(true, Some("")),
+        GridTagsMode::Hide
+    );
+}
+
+// parity: SettingsRegistry.GridMarksTheCurrentFrameByDefaultAsAegisubDoes
+#[test]
+fn grid_marks_the_current_frame_by_default() {
+    let mark = setting("grid.markCurrentFrame");
+    assert_eq!(mark.setting_type, SettingType::Bool);
+    assert_eq!(mark.scope, SettingScope::Profile);
+    assert!(mark.legacy_key.is_empty());
+    assert_eq!(mark.default.to_value(), SettingValue::Bool(true));
+}
+
+// parity: SettingsRegistry.FoldingKeepsAnEntryAlreadyInTheList
+#[test]
+fn folding_keeps_an_entry_already_in_the_list() {
+    let dark = &migrations::FOLDED_SETTINGS[1];
+    assert_eq!(
+        migrations::fold_into(vec![], dark, "purple"),
+        vec!["dark=purple"]
+    );
+    assert_eq!(
+        migrations::fold_into(vec!["light=blue".to_owned()], dark, "purple"),
+        vec!["light=blue", "dark=purple"]
+    );
+    assert_eq!(
+        migrations::fold_into(vec!["dark=red".to_owned()], dark, "purple"),
+        vec!["dark=red"]
+    );
+    assert_eq!(
+        migrations::fold_into(vec!["dark=red".to_owned()], dark, ""),
+        vec!["dark=red"]
+    );
+}
+
+// parity: SettingsRegistry.ThemesAreExcludedAndUnresolvedOnesKept
+#[test]
+fn themes_are_excluded_and_unresolved_ones_kept() {
+    let theme = find_legacy_setting("PROGRAM_THEME").expect("PROGRAM_THEME");
+    assert_eq!(theme.disposition, SettingDisposition::Excluded);
+    let mut settings = Settings::new(MemoryStorage::default());
+    assert_eq!(
+        settings.set(theme.id, "LightSentro"),
+        Err(SetError::Excluded)
+    );
+    assert!(!settings.is_set(theme.id));
+
+    for key in [
+        "AUDIO_DRAW_TIME_CURSOR",
+        "COLORPICKER_RECENT_COLORS",
+        "FFMS2_VIDEO_SEEKING",
+        "SHIFT_TIMES_BY_TIME",
+        "SHIFT_TIMES_MOVE_FORWARD",
+        "SHIFT_TIMES_PROFILES",
+        "VIDEO_GPU_CONVERSION",
+        "VSFILTER_INSTANCE",
+        "DONT_SHOW_CRASH_INFO",
+    ] {
+        let s = find_legacy_setting(key).unwrap_or_else(|| panic!("missing {key}"));
+        assert_eq!(s.disposition, SettingDisposition::Unresolved, "{key}");
+        let sample = sample_for(s);
+        assert_eq!(settings.set(s.id, sample.clone()), Ok(()), "{key}");
+        assert_eq!(settings.value(s.id), sample, "{key}");
+    }
+}
+
+// parity: SettingsRegistry.InterimKeysNameSettingsOfTheirType
+#[test]
+fn interim_keys_name_settings_of_their_type() {
+    for entry in migrations::INTERIM_KEYS {
+        let s = find_setting(entry.setting).unwrap_or_else(|| panic!("missing {}", entry.setting));
+        assert!(entry.key.contains('/'), "{}", entry.key);
+        assert_ne!(
+            s.disposition,
+            SettingDisposition::Excluded,
+            "{}",
+            entry.setting
+        );
+    }
+    let options = setting("shiftTimes.options");
+    assert_eq!(options.setting_type, SettingType::Int);
+    for bit in migrations::INTERIM_SHIFT_OPTION_BITS {
+        assert!(bit.key.starts_with("ShiftTimes/"), "{}", bit.key);
+        assert!(bit.bit > 0 && (bit.bit & (bit.bit - 1)) == 0, "{}", bit.key);
+    }
+    let auto = setting(migrations::AUTOMATION_HOTKEYS_SETTING);
+    assert!(auto.legacy_key.is_empty());
+}
+
+// parity: ProjectSettings.TheAllowlistCoversTheProjectDataSettings
+#[test]
+fn the_allowlist_covers_the_project_data_settings() {
+    for id in [
+        "editor.dictionaryLanguage",
+        "editor.spellchecker",
+        "grammar.language",
+        "grammar.group.properNouns",
+        "scriptProperties.title",
+        "scriptProperties.updateOn",
+        "scriptProperties.askForChange",
+        "translation.autoMoveTagsFromOriginal",
+        "ai.exclude",
+        "translation.sourceLanguage",
+        "translation.targetLanguage",
+        "export.format",
+        "explorer.exclude",
+        "new.styleCatalog",
+    ] {
+        assert!(setting(id).projectable(), "{id}");
+    }
+    for id in [
+        "privacy.usageData",
+        "updater.autoInstall",
+        "ai.off",
+        "ai.webSearch",
+        "plugins.network",
+        "trust.folders",
+        "program.theme",
+        "program.font",
+        "shortcuts.hotkeys",
+        "scriptProperties.linkResolutions",
+        "translation.showOriginal",
+        "export.choices",
+        "ai.inline.translateTo",
+        "explorer.allFiles",
+        "explorer.groupByName",
+    ] {
+        assert!(!setting(id).projectable(), "{id}");
+    }
+    let widening: Vec<&str> = SETTING_DEFINITIONS
+        .iter()
+        .filter(|s| s.widens())
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(
+        widening,
+        vec![
+            "privacy.discordDetails",
+            "privacy.discordState",
+            "privacy.discordShow",
+            "translation.translator",
+            "translation.reviewer",
+        ]
+    );
+}
+
+// parity: ProjectSettings.NoProjectValueWidensWhatTheAiMayDo
+#[test]
+fn no_project_value_widens_what_the_ai_may_do() {
+    for s in SETTING_DEFINITIONS {
+        if !s.id.starts_with("ai.") && !s.id.starts_with("trust.") && !s.id.starts_with("privacy.")
+        {
+            continue;
+        }
+        let narrows = s.id == "ai.exclude" || s.id == "privacy.discordProject";
+        let presence_text = matches!(
+            s.id,
+            "privacy.discordShow" | "privacy.discordDetails" | "privacy.discordState"
+        );
+        assert_eq!(project_may_set(s, false), narrows, "{}", s.id);
+        assert_eq!(
+            project_may_set(s, true),
+            narrows || presence_text,
+            "{}",
+            s.id
+        );
+    }
+}
+
+// parity: ProjectSettings.AProjectReplacesListsWholesale
+#[test]
+fn a_project_replaces_lists_wholesale() {
+    let mut layered = LayeredStorage::new(MemoryStorage::default());
+    let list_setting = setting("ai.exclude");
+    layered.user_mut().write(
+        list_setting,
+        vec!["mine".to_owned(), "shared".to_owned()].into(),
+    );
+    let project = project_with(&[("ai.exclude", vec!["theirs".to_owned()].into())]);
+    layered.set_project(project, false);
+    assert_eq!(
+        layered.read(list_setting),
+        Some(SettingValue::List(vec!["theirs".to_owned()]))
+    );
 }

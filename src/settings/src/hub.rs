@@ -71,6 +71,10 @@ impl Hub {
         }
     }
 
+    pub fn defaults(&self) -> Defaults {
+        self.layers.defaults
+    }
+
     /// Calls `apply` with the setting's value in `window` whenever a write changes it. Binding
     /// does not apply the current value; read it with [`value`](Self::value).
     pub fn bind(
