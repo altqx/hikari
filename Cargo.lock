@@ -2976,6 +2976,15 @@ name = "hikari-base64"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-crash-report"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hikari-settings",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-dock"
 version = "0.1.0"
 dependencies = [
@@ -3211,6 +3220,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",
