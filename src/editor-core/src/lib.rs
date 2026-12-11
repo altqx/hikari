@@ -9,12 +9,14 @@ pub mod measures {
 }
 pub mod screen_sampler;
 pub mod snippet;
+pub mod style_values;
 pub mod syntax;
 pub mod tag_buttons;
 pub mod tag_cleanup;
 pub mod tag_commands;
 pub mod tag_list;
 pub mod tag_list_controller;
+pub mod tag_transfer;
 pub mod text_projection;
 pub mod word_diff;
 
@@ -47,6 +49,10 @@ pub use screen_sampler::{
     ScreenSamplerUnavailableReason, ScreenSize, move_to_pointer_origin, route_for,
 };
 pub use snippet::{Expansion, MirroredEdit, Place, SnippetWalk, Stop, Walk, WalkAfter};
+pub use style_values::{
+    StyleColour, StyleValues, decode_style_record, decode_styles, parse_style_colour,
+    style_tag_value,
+};
 pub use syntax::{
     SYNTAX_ROLE_COUNT, SyntaxRole, SyntaxRun, TextState, colour_runs, colour_runs_into, text_state,
 };
@@ -69,6 +75,14 @@ pub use tag_list::{
 pub use tag_list_controller::{
     ActiveHover, CompletionQuery, HoverQuery, PluginSnippet, ProviderHover, ProviderRow,
     TagListController, TagListPut, TagListRow, utf16_range_to_utf8,
+};
+pub use tag_transfer::{
+    MAX_TAG_TRANSFER_STYLES, MAX_TAG_TRANSFER_TAGS, MAX_TAG_TRANSFER_UNITS, OriginalTags,
+    RUN_ORDER_KEY, RunPlacement, TagRun, TagSetter, TagState, TranslationDraft,
+    compose_translation, draft_of_original, has_unplaced_runs, keep_held_placements,
+    keeps_own_formatting, match_runs, next_unplaced_run, place_run, placement_holds,
+    read_original_tags, read_translation, read_translation_in_order, relabel_runs, run_order,
+    run_order_value, run_with_property, saved_run_order, shift_placements, suggest_placements,
 };
 pub use text_projection::{
     MapRefusal, PROTECTED_MARKER, Projection, ProjectionSpan, SpanKind, display_offset,
