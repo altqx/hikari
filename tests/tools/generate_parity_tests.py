@@ -365,6 +365,69 @@ mod tests {
             self.assertEqual(rc, 1)
             self.assertIn("neither Linux nor Windows", err.getvalue())
 
+    def test_parity_drops_toml_persists_and_blocks_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out = root / "docs" / "rewrite" / "parity.md"
+            drops = root / "docs" / "rewrite" / "parity-drops.toml"
+            write(
+                root / "tests" / "core" / "a_tests.cpp",
+                "TEST(Alpha, One) {}\nTEST(Alpha, Two) {}\nTEST(Alpha, Three) {}\n",
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--write"]), 0)
+
+            write(
+                root / "src" / "alpha" / "Cargo.toml",
+                '[package]\nname = "hikari-alpha"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            write(
+                root / "src" / "alpha" / "src" / "lib.rs",
+                "// parity: Alpha.One\n#[test]\nfn one() {}\n",
+            )
+            write(
+                drops,
+                '[[drop]]\ndecision = "Q1153"\nreason = "backend removed"\nids = ["Alpha.Two"]\n\n'
+                '[[drop]]\ndecision = "Q1154"\nreason = "legacy removed"\nid = "Alpha.Three"\n',
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check-tags"]), 0)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--write", "--sync-rust"]), 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("| `Alpha.Two` | Alpha.Two | `tests/core/a_tests.cpp:2` |  | DROP (Q1153: backend removed) |", text)
+            self.assertIn("| `Alpha.Three` | Alpha.Three | `tests/core/a_tests.cpp:3` |  | DROP (Q1154: legacy removed) |", text)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check", "--sync-rust"]), 0)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--gate"]), 0)
+
+            write(
+                root / "src" / "alpha" / "src" / "lib.rs",
+                "// parity: Alpha.One\n#[test]\nfn one() {}\n// parity: Alpha.Two\n#[test]\nfn two() {}\n",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("parity conflict for `Alpha.Two`", err.getvalue())
+
+            write(
+                root / "src" / "alpha" / "src" / "lib.rs",
+                "// parity: Alpha.One\n#[test]\nfn one() {}\n",
+            )
+            write(drops, '[[drop]]\ndecision = "Q1153"\nreason = "bad"\nid = "Alpha.Nope"\n')
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("unknown parity test ID `Alpha.Nope`", err.getvalue())
+
+            write(
+                drops,
+                '[[drop]]\ndecision = "Q1153"\nreason = "dup"\nids = ["Alpha.Two", "Alpha.Two"]\n',
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("duplicate DROP entry", err.getvalue())
+
     def test_verify_nextest_linux_and_windows_os_coverage(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

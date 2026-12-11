@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 AREA_ORDER = [
@@ -755,19 +756,89 @@ def render_markdown(
     return "\n".join(out)
 
 
-def run_gate(perf_path: Path) -> int:
+def load_perf_exceptions(
+    exc_path: Path,
+    known_workloads: set[str],
+) -> tuple[dict[str, str], list[str]]:
+    """Read owner-approved performance exceptions and drops from perf-exceptions.toml."""
+    if not exc_path.exists():
+        return {}, []
+    try:
+        data = tomllib.loads(exc_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return {}, [f"{exc_path.name}: invalid TOML ({exc})"]
+
+    unknown_keys = sorted(set(data) - {"entry"})
+    if unknown_keys:
+        return {}, [f"{exc_path.name}: unexpected top-level key(s): {', '.join(unknown_keys)}"]
+    entries = data.get("entry", [])
+    if not isinstance(entries, list):
+        return {}, [f"{exc_path.name}: `entry` must be an array of tables"]
+
+    statuses: dict[str, str] = {}
+    errors: list[str] = []
+    for idx, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict):
+            errors.append(f"{exc_path.name}: entry[{idx}] must be a table")
+            continue
+        bad_fields = sorted(set(entry) - {"workload", "kind", "decision", "reason"})
+        if bad_fields:
+            errors.append(f"{exc_path.name}: entry[{idx}] has unknown field(s): {', '.join(bad_fields)}")
+            continue
+        workload = entry.get("workload")
+        kind = entry.get("kind")
+        decision = entry.get("decision")
+        reason = entry.get("reason")
+        if not isinstance(workload, str) or not workload.strip():
+            errors.append(f"{exc_path.name}: entry[{idx}] requires non-empty string `workload`")
+            continue
+        wl = workload.strip()
+        if wl not in known_workloads:
+            errors.append(f"{exc_path.name}: unknown workload `{wl}`")
+            continue
+        if wl in statuses:
+            errors.append(f"{exc_path.name}: duplicate entry for workload `{wl}`")
+            continue
+        if kind not in ("exception", "drop"):
+            errors.append(f"{exc_path.name}: entry[{idx}] `kind` must be `exception` or `drop`")
+            continue
+        if not isinstance(decision, str) or not decision.strip():
+            errors.append(f"{exc_path.name}: entry[{idx}] requires non-empty string `decision`")
+            continue
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append(f"{exc_path.name}: entry[{idx}] requires non-empty string `reason`")
+            continue
+        safe_reason = reason.strip().replace("|", "\\|")
+        safe_decision = decision.strip().replace("|", "\\|")
+        statuses[wl] = f"{kind}: {safe_decision} — {safe_reason}"
+
+    return statuses, errors
+
+
+def run_gate(perf_path: Path, exc_path: Path | None = None) -> int:
     if not perf_path.exists():
         print(f"missing {perf_path}", file=sys.stderr)
         return 1
     row_re = re.compile(
         r"^\|\s*`([^`]+)`\s*\|\s*([^|]*?)\s*\|\s*`[^`]+`\s*\|\s*(.*?)\s*\|\s*[^|]*\|\s*[^|]*\|\s*(.*?)\s*\|\s*(.*?)\s*\|$"
     )
+    lines = perf_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    known_workloads = {m.group(1) for line in lines if (m := row_re.match(line))}
+    eff_exc = exc_path if exc_path is not None else perf_path.with_name("perf-exceptions.toml")
+    exc_statuses: dict[str, str] = {}
+    if eff_exc.exists():
+        exc_statuses, exc_errors = load_perf_exceptions(eff_exc, known_workloads)
+        if exc_errors:
+            for err in exc_errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1
+
     current_area = ""
     failures_by_area: dict[str, list[str]] = collections.defaultdict(list)
     totals: collections.Counter[str] = collections.Counter()
     total_rows = 0
 
-    for line in perf_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in lines:
         if line.startswith("## "):
             current_area = line[3:].strip()
             continue
@@ -775,6 +846,8 @@ def run_gate(perf_path: Path) -> int:
         if not m:
             continue
         wl, metric, qt_b, rs_r, status = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+        if wl in exc_statuses:
+            status = exc_statuses[wl]
         kind = "memory" if "memory" in metric.lower() else "time"
         st = classify_status(status, qt_b, rs_r, kind)
         totals[st] += 1
@@ -910,6 +983,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument(
+        "--exceptions",
+        type=Path,
+        default=None,
+        help="Path to durable owner exception/drop TOML (default: perf-exceptions.toml next to --output).",
+    )
+    parser.add_argument(
         "--git-ref",
         default=None,
         help="Read tests/perf/*_perf.cpp from a git ref (e.g. qt-final) instead of the working tree.",
@@ -945,20 +1024,40 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root: Path = args.root.resolve()
     perf_path: Path = args.output.resolve() if args.output else (repo_root / "docs" / "rewrite" / "perf.md")
+    exc_path: Path = args.exceptions.resolve() if args.exceptions else perf_path.with_name("perf-exceptions.toml")
 
     if args.gate:
-        return run_gate(perf_path)
+        return run_gate(perf_path, exc_path)
 
     rows, cpp_count, blackbox_count = collect_all(repo_root, args.git_ref)
     existing, baseline_block = load_existing(perf_path)
+    known = {r.workload for r in rows}
+    exc_statuses, exc_errors = load_perf_exceptions(exc_path, known)
+    if exc_errors:
+        for err in exc_errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+
+    preserve_summary = (not args.summary) and (bool(args.apply_rust) or args.check)
+    if not preserve_summary:
+        for wl, status_text in exc_statuses.items():
+            cell = existing.get(wl, ExistingCell())
+            cell.status = status_text
+            existing[wl] = cell
+
     applied: list[tuple[PerfRow, ExistingCell]] = []
     if args.apply_rust:
         rust_results = load_rust_results(args.apply_rust)
-        known = {r.workload for r in rows}
         unknown = sorted(set(rust_results) - known)
         if unknown:
             print(f"error: unknown workload(s) in Rust report: {', '.join(unknown)}", file=sys.stderr)
             return 1
+        if preserve_summary and not args.overwrite_status:
+            for wl in rust_results:
+                if wl in exc_statuses:
+                    cell = existing.get(wl, ExistingCell())
+                    cell.status = exc_statuses[wl]
+                    existing[wl] = cell
         existing, applied = apply_rust_results(
             rows, existing, rust_results, overwrite_status=args.overwrite_status
         )
@@ -973,7 +1072,6 @@ def main(argv: list[str] | None = None) -> int:
         print(format_summary_table(applied))
         return 0
 
-    preserve_summary = (not args.summary) and (bool(args.apply_rust) or args.check)
     existing_summary = load_existing_summary(perf_path) if preserve_summary else None
     rendered = render_markdown(
         rows,
