@@ -152,6 +152,12 @@ int32_t hk_media_chapters(const uint8_t *path, size_t path_len, hk_media_chapter
 int32_t hk_media_subtitles(const uint8_t *path, size_t path_len, int32_t track, hk_media_subtitle_fn each,
                            void *context);
 
+#ifdef _WIN32
+void *hk_media_protect_stdout_handle(void);
+#else
+int32_t hk_media_protect_stdout(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

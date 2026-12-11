@@ -27,6 +27,7 @@ members = [
     "src/test-support",
     "src/theme",
     "src/thread-store",
+    "src/vcpkg-build",
     "src/video-panel-fit",
 ]
 exclude = ["fuzz", "benches", "src/ai-sidecar"]
@@ -39,6 +40,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+cc = "=1.13.0"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
 futures = "=0.3.34"
@@ -68,6 +70,7 @@ hikari-perf = { path = "src/perf" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }
+hikari-vcpkg-build = { path = "src/vcpkg-build" }
 
 [patch.crates-io]
 gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }

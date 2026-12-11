@@ -7,13 +7,30 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+vcpkg = []
+
 [lib]
 test = false
 doctest = false
 
+[[bin]]
+name = "hikari-media-helper"
+path = "src/bin/hikari-media-helper.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "ffms2"
+path = "tests/ffms2.rs"
+required-features = ["vcpkg"]
+
 [dependencies]
 hikari-media-helper.workspace = true
 hikari-media-protocol.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+hikari-vcpkg-build.workspace = true
 
 [lints]
 workspace = true

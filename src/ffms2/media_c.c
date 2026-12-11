@@ -11,16 +11,28 @@
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(HK_MEDIA_TRACK_VIDEO == FFMS_TYPE_VIDEO, "track type");
-_Static_assert(HK_MEDIA_TRACK_AUDIO == FFMS_TYPE_AUDIO, "track type");
-_Static_assert(HK_MEDIA_TRACK_SUBTITLE == FFMS_TYPE_SUBTITLE, "track type");
-_Static_assert(HK_MEDIA_TRACK_ATTACHMENT == FFMS_TYPE_ATTACHMENT, "track type");
-_Static_assert(HK_MEDIA_DELAY_NO_SHIFT == FFMS_DELAY_NO_SHIFT, "delay mode");
-_Static_assert(HK_MEDIA_DELAY_FIRST_VIDEO_TRACK == FFMS_DELAY_FIRST_VIDEO_TRACK, "delay mode");
-_Static_assert(HK_MEDIA_SAMPLE_S16 == FFMS_FMT_S16, "sample format");
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+_Static_assert((int)HK_MEDIA_TRACK_VIDEO == (int)FFMS_TYPE_VIDEO, "track type");
+_Static_assert((int)HK_MEDIA_TRACK_AUDIO == (int)FFMS_TYPE_AUDIO, "track type");
+_Static_assert((int)HK_MEDIA_TRACK_SUBTITLE == (int)FFMS_TYPE_SUBTITLE, "track type");
+_Static_assert((int)HK_MEDIA_TRACK_ATTACHMENT == (int)FFMS_TYPE_ATTACHMENT, "track type");
+_Static_assert((int)HK_MEDIA_DELAY_NO_SHIFT == (int)FFMS_DELAY_NO_SHIFT, "delay mode");
+_Static_assert((int)HK_MEDIA_DELAY_FIRST_VIDEO_TRACK == (int)FFMS_DELAY_FIRST_VIDEO_TRACK, "delay mode");
+_Static_assert((int)HK_MEDIA_SAMPLE_S16 == (int)FFMS_FMT_S16, "sample format");
 
 _Static_assert(sizeof(hk_media_video_properties) == 48, "layout");
 _Static_assert(offsetof(hk_media_video_properties, fps_num) == 0, "layout");
@@ -542,3 +554,27 @@ int32_t hk_media_subtitles(const uint8_t *path, size_t path_len, int32_t track, 
     avformat_close_input(&fmt);
     return 0;
 }
+
+#ifdef _WIN32
+void *hk_media_protect_stdout_handle(void)
+{
+    fflush(stdout);
+    _setmode(_fileno(stdin), _O_BINARY);
+    HANDLE orig = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE dup_h = INVALID_HANDLE_VALUE;
+    if (!DuplicateHandle(GetCurrentProcess(), orig, GetCurrentProcess(), &dup_h, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return NULL;
+    _dup2(2, 1);
+    SetStdHandle(STD_OUTPUT_HANDLE, GetStdHandle(STD_ERROR_HANDLE));
+    return dup_h;
+}
+#else
+int32_t hk_media_protect_stdout(void)
+{
+    fflush(stdout);
+    int fd = dup(1);
+    if (fd >= 0)
+        (void)dup2(2, 1);
+    return (int32_t)fd;
+}
+#endif
