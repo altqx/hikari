@@ -3,3 +3,21 @@ workload = "api.catalog.read.20_plugins"
 kind = "exception"
 decision = "Q1155"
 reason = "1.73× vs qt-final (owner approved)"
+
+[[entry]]
+workload = "subtitles.heavy.video_1080p"
+kind = "exception"
+decision = "Q1161"
+reason = "Single-threaded C ass_render_frame floor; parallel libass rendering tracked in beta.8 #2043"
+
+[[entry]]
+workload = "subtitles.heavy.screen_1080p.video_720p"
+kind = "exception"
+decision = "Q1161"
+reason = "Single-threaded C ass_render_frame floor; parallel libass rendering tracked in beta.8 #2043"
+
+[[entry]]
+workload = "subtitles.heavy.screen_4k.video_1080p"
+kind = "exception"
+decision = "Q1161"
+reason = "Single-threaded C ass_render_frame floor; parallel libass rendering tracked in beta.8 #2043"
