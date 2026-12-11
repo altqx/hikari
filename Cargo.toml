@@ -65,6 +65,7 @@ hikari-override-tags = { path = "src/override-tags" }
 hikari-perf = { path = "src/perf" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
+hikari-settings-ui = { path = "src/settings-ui" }
 hikari-shape = { path = "src/shape" }
 hikari-shell = { path = "src/shell" }
 hikari-subtitle = { path = "src/subtitle" }

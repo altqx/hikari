@@ -1,31 +1,32 @@
 use crate::convert::convert;
 use crate::hub::{Hub, WindowId};
+use crate::ids;
 use crate::schema::{SettingDisposition, find_setting};
 use crate::value::{SettingType, SettingValue};
 use std::collections::BTreeMap;
 
 /// Appearance settings exposed on the Settings window outside `OptionsBinding`.
 pub const APPEARANCE_SETTINGS: &[&str] = &[
-    "appearance.titleBar",
-    "appearance.theme",
-    "appearance.followSystemTheme",
-    "appearance.aiSideBar",
-    "appearance.lightTheme",
-    "appearance.darkTheme",
-    "appearance.highContrastLightTheme",
-    "appearance.highContrastDarkTheme",
-    "appearance.themeAccents",
-    "appearance.themeColours",
-    "appearance.iconTheme",
+    ids::APPEARANCE_TITLE_BAR,
+    ids::APPEARANCE_THEME,
+    ids::APPEARANCE_FOLLOW_SYSTEM,
+    ids::APPEARANCE_AI_SIDE_BAR,
+    ids::APPEARANCE_LIGHT_THEME,
+    ids::APPEARANCE_DARK_THEME,
+    ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME,
+    ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME,
+    ids::APPEARANCE_ACCENTS,
+    ids::APPEARANCE_COLOURS,
+    ids::APPEARANCE_ICON_THEME,
 ];
 
 /// List settings carried directly by the Settings window snapshot.
 pub const EXTRA_DIALOG_SETTINGS: &[&str] = &[
-    "notices.hiddenQuestions",
-    "automation.dialogAnswers",
-    "trust.folders",
-    "privacy.discordActivities",
-    "ai.agent.customAgents",
+    ids::NOTICES_HIDDEN_QUESTIONS,
+    ids::AUTOMATION_DIALOG_ANSWERS,
+    ids::TRUST_FOLDERS,
+    ids::PRIVACY_DISCORD_ACTIVITIES,
+    ids::AI_AGENTS_CUSTOM,
 ];
 
 pub fn valid_ai_sidebar_edge(edge: &str) -> bool {
@@ -39,20 +40,20 @@ pub fn valid_title_bar(value: &str) -> bool {
 /// Validates an appearance setting write before applying it from the Settings dialog.
 pub fn valid_appearance_value(id: &str, value: &SettingValue) -> bool {
     match id {
-        "appearance.titleBar" => matches!(value, SettingValue::Text(s) if valid_title_bar(s)),
-        "appearance.aiSideBar" => {
+        ids::APPEARANCE_TITLE_BAR => matches!(value, SettingValue::Text(s) if valid_title_bar(s)),
+        ids::APPEARANCE_AI_SIDE_BAR => {
             matches!(value, SettingValue::Text(s) if valid_ai_sidebar_edge(s))
         }
-        "appearance.followSystemTheme" => matches!(value, SettingValue::Bool(_)),
-        "appearance.themeAccents" | "appearance.themeColours" => {
+        ids::APPEARANCE_FOLLOW_SYSTEM => matches!(value, SettingValue::Bool(_)),
+        ids::APPEARANCE_ACCENTS | ids::APPEARANCE_COLOURS => {
             matches!(value, SettingValue::List(_))
         }
-        "appearance.theme"
-        | "appearance.lightTheme"
-        | "appearance.darkTheme"
-        | "appearance.highContrastLightTheme"
-        | "appearance.highContrastDarkTheme"
-        | "appearance.iconTheme" => matches!(value, SettingValue::Text(s) if !s.is_empty()),
+        ids::APPEARANCE_THEME
+        | ids::APPEARANCE_LIGHT_THEME
+        | ids::APPEARANCE_DARK_THEME
+        | ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME
+        | ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME
+        | ids::APPEARANCE_ICON_THEME => matches!(value, SettingValue::Text(s) if !s.is_empty()),
         _ => false,
     }
 }
@@ -95,9 +96,9 @@ pub fn apply_settings_batch(
     }
 
     for &id in &[
-        "notices.hiddenQuestions",
-        "privacy.discordActivities",
-        "ai.agent.customAgents",
+        ids::NOTICES_HIDDEN_QUESTIONS,
+        ids::PRIVACY_DISCORD_ACTIVITIES,
+        ids::AI_AGENTS_CUSTOM,
     ] {
         if let Some(value) = values.get(id)
             && let SettingValue::List(list) = convert(value, SettingType::StringList)
