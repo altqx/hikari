@@ -63,6 +63,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
+name = "clipper2-rust"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a819bf1ac62433c3cafaa74a58450ddc961539fc17f6a380c7977c68f0660ca5"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -316,6 +325,7 @@ dependencies = [
  "hikari-motion-data",
  "hikari-override-tags",
  "hikari-perf",
+ "hikari-shape",
  "hikari-subtitle",
 ]
 
@@ -387,6 +397,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hikari-shape"
+version = "0.1.0"
+dependencies = [
+ "clipper2-rust",
 ]
 
 [[package]]

@@ -945,6 +945,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clipper2-rust"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a819bf1ac62433c3cafaa74a58450ddc961539fc17f6a380c7977c68f0660ca5"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3156,6 +3165,9 @@ dependencies = [
 [[package]]
 name = "hikari-shape"
 version = "0.1.0"
+dependencies = [
+ "clipper2-rust",
+]
 
 [[package]]
 name = "hikari-shell"

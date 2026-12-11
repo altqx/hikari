@@ -11,6 +11,10 @@ use hikari_helper_framing::{Decoder, LineFramer};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
 use hikari_motion_data::Track;
+use hikari_shape::{
+    CombineOp, DrawingScratch, FlatContours, JoinType, Point, combine, offset,
+    read_drawing_flat_into, write_flat_drawing_into,
+};
 
 fn loaded_mixed(lines: usize) -> Loaded {
     load_ass(&mixed_ass(lines))
@@ -354,6 +358,66 @@ fn i18n_load_locale(mut i18n: I18n) -> (bool, I18n) {
     (ok, i18n)
 }
 
+fn sample_curved_drawing() -> Vec<u8> {
+    let mut s = String::new();
+    for i in 0..50 {
+        let ox = (i % 10) as f64 * 120.0;
+        let oy = (i / 10) as f64 * 120.0;
+        s.push_str(&format!(
+            "m {ox} {oy} b {} {} {} {} {} {} b {} {} {} {} {ox} {oy} ",
+            ox + 40.0,
+            oy - 60.0,
+            ox + 80.0,
+            oy - 60.0,
+            ox + 100.0,
+            oy,
+            ox + 80.0,
+            oy + 60.0,
+            ox + 40.0,
+            oy + 60.0,
+        ));
+    }
+    s.into_bytes()
+}
+
+fn sample_shape_pair() -> (Vec<Vec<Point>>, Vec<Vec<Point>>) {
+    let circle = |cx: f64, cy: f64| -> Vec<Vec<Point>> {
+        vec![
+            (0..64)
+                .map(|i| {
+                    let a = 2.0 * std::f64::consts::PI * (i as f64) / 64.0;
+                    Point {
+                        x: cx + 40.0 * a.cos(),
+                        y: cy + 40.0 * a.sin(),
+                    }
+                })
+                .collect(),
+        ]
+    };
+    (circle(50.0, 50.0), circle(75.0, 50.0))
+}
+
+#[library_benchmark]
+#[bench::curved_50_contours(setup = sample_curved_drawing)]
+fn shape_drawing_parse_flatten_write(drawing: Vec<u8>) -> usize {
+    let mut scratch = DrawingScratch::new();
+    let mut flat = FlatContours::default();
+    let mut out = String::new();
+    for _ in 0..10 {
+        read_drawing_flat_into(black_box(&drawing), 0.25, &mut scratch, &mut flat);
+        write_flat_drawing_into(&flat.points, &flat.lengths, 2, &mut out);
+    }
+    black_box(out.len())
+}
+
+#[library_benchmark]
+#[bench::circles_64v(setup = sample_shape_pair)]
+fn shape_combine_offset((a, b): (Vec<Vec<Point>>, Vec<Vec<Point>>)) -> usize {
+    let united = combine(black_box(&a), black_box(&b), CombineOp::Unite);
+    let inflated = offset(black_box(&united), 4.0, JoinType::Round, 2.0);
+    black_box(inflated.iter().map(Vec::len).sum())
+}
+
 library_benchmark_group!(
     name = ass,
     benchmarks = [
@@ -400,6 +464,11 @@ library_benchmark_group!(
     ]
 );
 
+library_benchmark_group!(
+    name = shape,
+    benchmarks = [shape_drawing_parse_flatten_write, shape_combine_offset]
+);
+
 main!(
     library_benchmark_groups = [
         ass,
@@ -409,6 +478,7 @@ main!(
         override_tags,
         icon_cache,
         motion_data,
-        i18n
+        i18n,
+        shape
     ]
 );
