@@ -2,7 +2,7 @@ use hikari_settings::{
     Defaults, FileStorage, FileStore, HotkeyOverride, QtImportOptions, QtImportOutcome,
     SETTING_DEFINITIONS, SettingDisposition, SettingValue, Settings, SettingsFile, SettingsStorage,
     UserFolder, UserFolderEnv, WindowId, file_of, find_setting, ids, import_qt_profile,
-    load_project_toml,
+    load_project_toml, migrations,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -53,6 +53,7 @@ fn ids_match_every_definition_one_to_one() {
     }
 }
 
+// parity: UserFolderTests::linuxFollowsXdgAndTheOverride, UserFolderTests::windowsUsesAppDataAndLocalAppData, UserFolderTests::theOldFoldersAreQtsAppFolders
 #[test]
 fn user_folder_follows_xdg_windows_portable_and_override() {
     let linux = UserFolder::locate(&UserFolderEnv {
@@ -115,6 +116,7 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
     assert_eq!(old_linux.data, Path::new("/xdg/data/HikariSub"));
 }
 
+// parity: SettingsStoreTests::everySettingRoundTripsThroughTheFiles
 #[test]
 fn every_setting_round_trips_through_the_three_files() {
     let tmp = TempDir::new("roundtrip");
@@ -141,6 +143,7 @@ fn every_setting_round_trips_through_the_three_files() {
     }
 }
 
+// parity: SettingsStoreTests::onlyValuesThatDifferFromTheDefaultAreWritten, SettingsStoreTests::unknownKeysStay
 #[test]
 fn only_values_differing_from_default_are_kept_and_unknown_keys_stay() {
     let tmp = TempDir::new("defaults-unknown");
@@ -166,6 +169,7 @@ fn only_values_differing_from_default_are_kept_and_unknown_keys_stay() {
     assert!(text.contains("keep = \"yes\""));
 }
 
+// parity: SettingsStoreTests::listsAreArraysAndTables
 #[test]
 fn structured_tag_buttons_presets_state_and_hotkeys_round_trip() {
     let tmp = TempDir::new("structured");
@@ -218,6 +222,7 @@ fn structured_tag_buttons_presets_state_and_hotkeys_round_trip() {
     );
 }
 
+// parity: SettingsStoreTests::aBrokenFileIsKeptAndItsSettingsAreDefaults, SettingsStoreTests::aNewerVersionIsBroken
 #[test]
 fn broken_and_newer_version_files_are_kept_aside() {
     let tmp = TempDir::new("broken");
@@ -232,6 +237,7 @@ fn broken_and_newer_version_files_are_kept_aside() {
     assert!(!tmp.path().join("state.json").exists());
 }
 
+// parity: SettingsStoreTests::anotherProcessesChangesStay, SettingsStoreTests::handEditsShowWhileItRuns
 #[test]
 fn reload_keeps_uncommitted_changes_and_merges_concurrent_edits() {
     let tmp = TempDir::new("reload-merge");
@@ -291,6 +297,7 @@ fn project_toml_layers_with_trust_in_file_store() {
     assert_eq!(store.text(ids::PRIVACY_DISCORD_DETAILS, w), "Secret Show");
 }
 
+// parity: SettingsStoreTests::trustedScriptFoldersBecomeTrustedFoldersOnce, SettingsStoreTests::theOldHideTagsFlagBecomesTheTagsMode, SettingsStoreTests::oldAccentAndColourSettingsFoldIntoTheThemeLists
 #[test]
 fn golden_modern_qt_profile_imports_once_with_migrations() {
     let tmp = TempDir::new("golden-modern");
@@ -351,6 +358,7 @@ fn golden_modern_qt_profile_imports_once_with_migrations() {
     assert_eq!(second.outcome, QtImportOutcome::AlreadyImported);
 }
 
+// parity: SettingsStoreTests::hikariIniConvertsIntoTheThreeFiles, SettingsStoreTests::interimKeysConvertOntoTheirSettings, SettingsStoreTests::anInisHideTagsFlagBecomesTheTagsMode, SettingsStoreTests::anInisTrustedScriptFoldersBecomeTrustedFolders, UserFolderTests::aPopulatedOldFolderMovesIn, UserFolderTests::theOldDependencyControlStaysBehind
 #[test]
 fn golden_legacy_ini_profile_imports_with_interim_migrations_and_stay_list() {
     let tmp = TempDir::new("golden-legacy-ini");
@@ -431,6 +439,196 @@ fn golden_legacy_ini_profile_imports_with_interim_migrations_and_stay_list() {
     assert!(inplace_dir.join("settings.toml").exists());
     assert!(inplace_dir.join("hikari.ini.old").exists());
     assert!(!inplace_dir.join("hikari.ini").exists());
+}
+
+// parity: SettingsStoreTests::aHotkeyArrayGivesItsFirstShortcut
+#[test]
+fn a_hotkey_array_gives_its_first_shortcut_and_preserves_unknown_keys() {
+    let tmp = TempDir::new("hotkey-array");
+    fs::write(
+        tmp.path().join("hotkeys.toml"),
+        "version = 1\nfutureOption = \"keep\"\n[global]\n\"file.save\" = [\"Ctrl+Shift+W\", \"F2\"]\n\"edit.undo\" = [\"F3\"]\n\"later.command\" = \"F4\"\n",
+    )
+    .unwrap();
+
+    let mut storage = FileStorage::open(tmp.path());
+    assert_eq!(
+        storage.ignored(),
+        &[String::from(
+            "global.file.save: only the first shortcut is used"
+        )]
+    );
+    assert!(storage.hotkey_overrides().contains(&HotkeyOverride {
+        window: String::from("global"),
+        action: String::from("file.save"),
+        shortcut: String::from("Ctrl+Shift+W"),
+    }));
+    assert!(storage.hotkey_overrides().contains(&HotkeyOverride {
+        window: String::from("global"),
+        action: String::from("edit.undo"),
+        shortcut: String::from("F3"),
+    }));
+
+    for ov in storage.hotkey_overrides() {
+        storage.set_hotkey_override(&ov.window, &ov.action, &ov.shortcut);
+    }
+    storage.set_hotkey_override("global", "edit.redo", "F6");
+    assert!(storage.flush());
+    let text = fs::read_to_string(tmp.path().join("hotkeys.toml")).unwrap();
+    assert!(text.contains("futureOption = \"keep\""));
+    assert!(text.contains("\"later.command\" = \"F4\""));
+    assert!(text.contains("\"file.save\" = \"Ctrl+Shift+W\""));
+    assert!(text.contains("\"edit.redo\" = \"F6\""));
+}
+
+// parity: SettingsStoreTests::handEditedValuesConvert
+#[test]
+fn hand_edited_values_convert_to_setting_types() {
+    let tmp = TempDir::new("hand-edited");
+    fs::write(
+        tmp.path().join("settings.toml"),
+        "version = 1\n[audio]\ncacheFilesLimit = \"20\"\nautoCommit = 0\nvolume = { x = 1 }\n[grid]\nfilterStyles = \"Sign\"\n",
+    )
+    .unwrap();
+    let store = FileStore::open(tmp.path(), Defaults::default());
+    let w = WindowId(1);
+    assert_eq!(store.integer(ids::AUDIO_CACHE_FILES_LIMIT, w), 20);
+    assert!(!store.boolean(ids::AUDIO_AUTO_COMMIT, w));
+    assert_eq!(store.integer(ids::AUDIO_VOLUME, w), 50);
+    assert_eq!(store.list(ids::GRID_FILTER_STYLES, w), vec!["Sign"]);
+}
+
+// parity: SettingsStoreTests::aBeta3FileTakesThePrereleaseDefaultForStableOnly
+#[test]
+fn a_beta3_file_takes_the_prerelease_default_for_stable_only() {
+    let tmp = TempDir::new("beta3-stable");
+    let settings_path = tmp.path().join("settings.toml");
+    fs::write(&settings_path, "version = 1\n[updater]\nautoCheck = true\n").unwrap();
+    let w = WindowId(1);
+
+    let mut prerelease = FileStore::open(tmp.path(), Defaults::for_build(true));
+    assert!(!prerelease.boolean(ids::UPDATER_CHECK_FOR_STABLE, w));
+    prerelease
+        .set(ids::UPDATER_CHECK_FOR_STABLE, false)
+        .unwrap();
+    assert!(prerelease.flush());
+    let text = fs::read_to_string(&settings_path).unwrap();
+    assert!(!text.contains("checkForStable"));
+
+    prerelease.set(ids::UPDATER_CHECK_FOR_STABLE, true).unwrap();
+    assert!(prerelease.flush());
+    let text = fs::read_to_string(&settings_path).unwrap();
+    assert!(text.contains("checkForStable = true"));
+
+    fs::write(&settings_path, "version = 1\n[updater]\nautoCheck = true\n").unwrap();
+    let stable = FileStore::open(tmp.path(), Defaults::for_build(false));
+    assert!(stable.boolean(ids::UPDATER_CHECK_FOR_STABLE, w));
+}
+
+// parity: SettingsStoreTests::withdrawnColourSettingsLeaveTheProfile
+#[test]
+fn withdrawn_colour_settings_leave_the_profile() {
+    let tmp = TempDir::new("withdrawn-colours");
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    let mut ini = String::from("[registry]\nschema=1\n\n[profile]\n");
+    for &id in migrations::RETIRED_SETTINGS {
+        if id != "workspace.editorOn" {
+            ini.push_str(&format!("{id}=#112233\n"));
+        }
+    }
+    ini.push_str("appearance.highContrastBlack.accent=#00FF00\n");
+    ini.push_str("audio.spectrumOn=true\n");
+    ini.push_str("\n[workspace]\nworkspace.editorOn=false\nworkspace.audioBoxHeight=230\n");
+    fs::write(src.join("hikari.ini"), ini).unwrap();
+
+    let target = UserFolder::new(tmp.path().join("user"), tmp.path().join("cache"));
+    let report = import_qt_profile(&QtImportOptions::new(src, target.clone()));
+    assert_eq!(report.outcome, QtImportOutcome::Imported);
+    assert!(report.converted_ini);
+
+    let store = FileStore::open(target.root(), Defaults::default());
+    let w = WindowId(1);
+    assert_eq!(
+        store.list(ids::APPEARANCE_COLOURS, w),
+        vec!["highContrastBlack/accent=#00FF00"]
+    );
+    assert!(store.boolean(ids::AUDIO_SPECTRUM_ON, w));
+    assert_eq!(store.integer(ids::WORKSPACE_AUDIO_BOX_HEIGHT, w), 230);
+
+    let combined = fs::read_to_string(target.root().join("settings.toml")).unwrap_or_default()
+        + &fs::read_to_string(target.root().join("state.json")).unwrap_or_default();
+    assert!(!combined.contains("spectrumBackground"));
+    assert!(!combined.contains("icons"));
+    assert!(!combined.contains("editorOn"));
+    assert!(combined.contains("audioBoxHeight"));
+}
+
+// parity: SettingsStoreTests::aFolderInAFilesPlaceIsNotRead
+#[test]
+fn a_folder_in_a_files_place_is_not_read() {
+    let tmp = TempDir::new("folder-in-file-place");
+    let state_dir = tmp.path().join("state.json");
+    fs::create_dir_all(state_dir.join("x")).unwrap();
+
+    let mut storage = FileStorage::open(tmp.path());
+    assert_eq!(storage.problems().len(), 1);
+    assert!(storage.problems()[0].kept_as.is_none());
+    storage.write(
+        find_setting(ids::RECENT_VIDEO).unwrap(),
+        SettingValue::List(vec![String::from("/v.mkv")]),
+    );
+    let _ = storage.flush();
+    assert!(state_dir.is_dir());
+}
+
+// parity: SettingsStoreTests::aFileKeepsItsPermissions
+#[cfg(unix)]
+#[test]
+fn a_file_keeps_its_posix_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("keep-perms");
+    let state = tmp.path().join("state.json");
+    fs::write(&state, "{\"version\": 1}\n").unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut store = FileStore::open(tmp.path(), Defaults::default());
+    store
+        .set(ids::RECENT_VIDEO, vec![String::from("/v.mkv")])
+        .unwrap();
+    assert!(store.flush());
+
+    assert!(fs::read_to_string(&state).unwrap().contains("/v.mkv"));
+    let mode = fs::metadata(&state).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+// parity: SettingsStoreTests::aConvertedFileIsAsPrivateAsHikariIni
+#[cfg(unix)]
+#[test]
+fn a_converted_file_is_as_private_as_hikari_ini() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("ini-perms");
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    let ini = src.join("hikari.ini");
+    fs::write(&ini, "[profile]\naudio.volume=70\n").unwrap();
+    fs::set_permissions(&ini, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let target = UserFolder::new(tmp.path().join("user"), tmp.path().join("cache"));
+    let report = import_qt_profile(&QtImportOptions::new(src, target.clone()));
+    assert_eq!(report.outcome, QtImportOutcome::Imported);
+    assert!(report.converted_ini);
+
+    for name in ["settings.toml", "hotkeys.toml", "state.json"] {
+        let path = target.root().join(name);
+        if path.exists() {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{name}");
+        }
+    }
 }
 
 trait SettingValueExt {

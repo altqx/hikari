@@ -693,6 +693,7 @@ fn write_automation_hotkeys(file: &mut toml::Table, rows: Option<&[String]>) {
 /// Persistent settings storage backed by `settings.toml`, `hotkeys.toml`, and `state.json`.
 pub struct FileStorage {
     folder: PathBuf,
+    defaults: Defaults,
     settings: toml::Table,
     hotkeys: toml::Table,
     state: JsonMap<String, JsonValue>,
@@ -707,8 +708,14 @@ pub struct FileStorage {
 impl FileStorage {
     /// Opens the three settings files in `folder`, running one-time TOML schema migrations.
     pub fn open(folder: impl AsRef<Path>) -> Self {
+        Self::open_with_defaults(folder, Defaults::default())
+    }
+
+    /// Opens the three settings files in `folder` using `defaults` for default omission.
+    pub fn open_with_defaults(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
         let mut storage = Self {
             folder: folder.as_ref().to_path_buf(),
+            defaults,
             settings: toml::Table::new(),
             hotkeys: toml::Table::new(),
             state: JsonMap::new(),
@@ -1320,7 +1327,7 @@ impl SettingsStorage for FileStorage {
             return;
         }
         let file = file_of(setting);
-        if typed == setting.default.to_value() && file != SettingsFile::Hotkeys {
+        if typed == self.defaults.value(setting) && file != SettingsFile::Hotkeys {
             self.remove(setting);
             return;
         }
@@ -1384,7 +1391,7 @@ pub struct FileStore {
 
 impl FileStore {
     pub fn open(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
-        let files = FileStorage::open(folder);
+        let files = FileStorage::open_with_defaults(folder, defaults);
         let mut hub = Hub::new(defaults);
         hub.reload(files.to_memory_storage());
         Self { files, hub }
@@ -1459,7 +1466,12 @@ impl FileStore {
         let value = value.into();
         self.hub.set(id, value.clone())?;
         if let Some(setting) = find_setting(id) {
-            self.files.write(setting, value);
+            let converted = convert(&value, setting.setting_type);
+            if converted == self.hub.defaults().value(setting) {
+                self.files.remove(setting);
+            } else {
+                self.files.write(setting, converted);
+            }
         }
         Ok(())
     }

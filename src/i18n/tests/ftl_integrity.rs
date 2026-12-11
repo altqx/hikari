@@ -46,6 +46,7 @@ impl Drop for TempDir {
     }
 }
 
+// parity: Qm.EveryCatalogLoadsFromTheBuild, CheckedIn.TranslationsKeepTheSourcesPlaceholders
 #[test]
 fn every_ftl_file_parses_and_evaluates_cleanly() {
     let locales_dir = repo_locales_dir();
@@ -81,6 +82,7 @@ fn rejects_duplicate_id_across_files() {
     );
 }
 
+// parity: CheckedIn.TranslationsKeepTheSourcesPlaceholders
 #[test]
 fn rejects_unknown_variable_in_translation() {
     let dir = TempDir::new("var");
@@ -93,6 +95,7 @@ fn rejects_unknown_variable_in_translation() {
     );
 }
 
+// parity: Qm.HikariSubCatalogsAnswerFinishedEntriesOnly
 #[test]
 fn rejects_active_and_pending_overlap() {
     let dir = TempDir::new("overlap");

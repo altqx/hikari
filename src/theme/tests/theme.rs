@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+// parity: BuiltinThemes.PassTheSchemaAndTheContrastCheck, ThemeTests::rolesMeetContrast, ThemeTests::accentPresetsMeetContrast
 #[test]
 fn all_four_builtin_themes_load_and_pass_contrast() {
     for builtin in BuiltinTheme::ALL {
@@ -30,6 +31,7 @@ fn all_four_builtin_themes_load_and_pass_contrast() {
     }
 }
 
+// parity: ThemeVectors.LoadReportsEachVectorsFirstProblem, Theme.LightAndDarkNeedControl, Theme.ContrastCheckNamesThePairAndTheRatio, Theme.HighContrastNeedsSevenToOne, Theme.EachAccentChoiceIsChecked
 #[test]
 fn contrast_vectors_match_qt_final_expectations() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -70,6 +72,7 @@ fn contrast_vectors_match_qt_final_expectations() {
     }
 }
 
+// parity: Theme.UserColoursApplyOnlyToListedRoles, ThemeTests::tintFillsAreTheRoleAtTheirAlphaExceptInHighContrast, ThemeTests::eachModeKeepsItsAccent, ThemeTests::highContrastPickersSetThreeRoles
 #[test]
 fn accent_and_user_colour_picks_resolve_correctly() {
     let dark = builtin_file(BuiltinTheme::Dark);

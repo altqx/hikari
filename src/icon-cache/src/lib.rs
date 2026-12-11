@@ -535,6 +535,7 @@ mod tests {
 
     const SAMPLE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12"/><g id="accent"><circle cx="8" cy="8" r="2" fill="currentColor"/></g></svg>"#;
 
+    // parity: IconTests::tintPaintsTwoColoursOnly
     #[test]
     fn tint_matches_cpp_accent_and_base_rules() {
         let tinted = tint_svg(SAMPLE_SVG, Rgb::from_u32(0x1e2329), Rgb::from_u32(0x145c4c));
@@ -643,6 +644,7 @@ mod tests {
         ));
     }
 
+    // parity: IconTests::mirroredIconsPaintFlipped
     #[test]
     fn mirrored_flips_pixels_horizontally() {
         let asym = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="0" y="0" width="4" height="16" fill="currentColor"/></svg>"#;

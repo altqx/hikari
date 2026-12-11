@@ -210,9 +210,9 @@ pub fn load_owned_file(
             problem: None,
         };
     };
-    let kept = broken_name(path);
-    let kept_as = if fs::rename(path, &kept).is_ok() {
-        Some(kept)
+    let kept_as = if meta.is_file() {
+        let kept = broken_name(path);
+        fs::rename(path, &kept).ok().map(|()| kept)
     } else {
         None
     };
