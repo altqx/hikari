@@ -150,6 +150,7 @@ impl EditorPanel {
         let tag_button_popover = cx.new(|_| TagButtonEditorPopover::new(i18n.clone()));
         let colour_popover = cx.new(|cx| {
             ColourPopover::new(
+                i18n.clone(),
                 settings.clone(),
                 settings_window,
                 default_sampler_route(),
@@ -186,6 +187,17 @@ impl EditorPanel {
         panel.attach_session(initial_session, cx);
         panel.load_settings(cx);
         panel.sync_timebase_from_media(cx);
+
+        cx.on_release(|this, cx| {
+            if let (Some(session), Some(hook_id)) =
+                (this.active_session.take(), this.flush_hook_id.take())
+            {
+                session.update(cx, |doc, _| {
+                    doc.remove_before_history_move_hook(hook_id);
+                });
+            }
+        })
+        .detach();
 
         let sub_ws = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
             this.attach_session(event.session.clone(), cx);

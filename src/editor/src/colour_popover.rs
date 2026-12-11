@@ -7,7 +7,7 @@ use hikari_editor_core::{
     colour_to_html, html_to_colour, parse_ass_colour,
 };
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{SettingsEntity, active_theme, colour_to_rgba};
+use hikari_shell::{I18nEntity, SettingsEntity, active_theme, colour_to_rgba};
 
 /// Events emitted by [`ColourPopover`] during live preview, accept, cancel, or eyedropper triggers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub enum ColourPopoverEvent {
 
 /// Live-preview ASS colour picker popover with RGB/HSV/HSL, recent swatches, and screen eyedropper hook.
 pub struct ColourPopover {
+    i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     window_id: WindowId,
     picker: ColourPickerState,
@@ -36,6 +37,7 @@ impl EventEmitter<ColourPopoverEvent> for ColourPopover {}
 
 impl ColourPopover {
     pub fn new(
+        i18n: Entity<I18nEntity>,
         settings: Entity<SettingsEntity>,
         window_id: WindowId,
         route: ScreenSamplerRoute,
@@ -51,6 +53,7 @@ impl ColourPopover {
             .boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, window_id);
         let initial = TagColour::default();
         Self {
+            i18n,
             settings,
             window_id,
             picker,
@@ -261,7 +264,15 @@ impl Render for ColourPopover {
                     ),
             )
             .child(recent_row)
-            .child(
+            .child({
+                let (eyedropper_label, ok_label, cancel_label) = {
+                    let i18n = self.i18n.read(cx);
+                    (
+                        SharedString::from(i18n.get("colours-pick-a-colour-from-the").into_owned()),
+                        SharedString::from(i18n.get("main-window-ok").into_owned()),
+                        SharedString::from(i18n.get("editor-cancel").into_owned()),
+                    )
+                };
                 div()
                     .flex()
                     .gap_2()
@@ -273,14 +284,14 @@ impl Render for ColourPopover {
                                 .py_1()
                                 .rounded(px(4.0))
                                 .bg(colour_to_rgba(roles.control()))
-                                .a11y_button("Pick from screen")
+                                .a11y_button(eyedropper_label.clone())
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|_, _, _, cx| {
                                         cx.emit(ColourPopoverEvent::StartScreenSample);
                                     }),
                                 )
-                                .child("Eyedropper"),
+                                .child(eyedropper_label),
                         )
                     })
                     .child(
@@ -290,14 +301,14 @@ impl Render for ColourPopover {
                             .py_1()
                             .rounded(px(4.0))
                             .bg(colour_to_rgba(roles.accent()))
-                            .a11y_button("OK")
+                            .a11y_button(ok_label.clone())
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.accept(cx);
                                 }),
                             )
-                            .child("OK"),
+                            .child(ok_label),
                     )
                     .child(
                         div()
@@ -306,15 +317,15 @@ impl Render for ColourPopover {
                             .py_1()
                             .rounded(px(4.0))
                             .bg(colour_to_rgba(roles.control()))
-                            .a11y_button("Cancel")
+                            .a11y_button(cancel_label.clone())
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.cancel(cx);
                                 }),
                             )
-                            .child("Cancel"),
-                    ),
-            )
+                            .child(cancel_label),
+                    )
+            })
     }
 }

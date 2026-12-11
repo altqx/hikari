@@ -468,7 +468,14 @@ impl Render for TagButtonEditorPopover {
                         .child(SharedString::from(format!("{problem:?}"))),
                 )
             })
-            .child(
+            .child({
+                let (save_label, cancel_label) = {
+                    let i18n = self.i18n.read(cx);
+                    (
+                        SharedString::from(i18n.get("editor-save").into_owned()),
+                        SharedString::from(i18n.get("editor-cancel").into_owned()),
+                    )
+                };
                 div()
                     .flex()
                     .gap_2()
@@ -483,14 +490,14 @@ impl Render for TagButtonEditorPopover {
                             } else {
                                 roles.disabled()
                             }))
-                            .a11y_button("OK")
+                            .a11y_button(save_label.clone())
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.try_save(cx);
                                 }),
                             )
-                            .child("OK"),
+                            .child(save_label),
                     )
                     .child(
                         div()
@@ -499,16 +506,16 @@ impl Render for TagButtonEditorPopover {
                             .py_1()
                             .rounded(px(4.0))
                             .bg(colour_to_rgba(roles.control()))
-                            .a11y_button("Cancel")
+                            .a11y_button(cancel_label.clone())
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.close(cx);
                                 }),
                             )
-                            .child("Cancel"),
-                    ),
-            )
+                            .child(cancel_label),
+                    )
+            })
     }
 }
 
