@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde::{Deserialize, Serialize};
@@ -290,7 +290,14 @@ impl SideBarFrameState {
         }
 
         let palette = DockPalette::from_app(cx);
+        let sidebar_label = match edge {
+            SideBarEdge::Left => labels.left_sidebar.clone(),
+            SideBarEdge::Right => labels.right_sidebar.clone(),
+        };
         let mut strip = h_flex()
+            .id(SharedString::from(format!("hikari-sb-tabs-{edge:?}")))
+            .role(accesskit::Role::TabList)
+            .aria_label(sidebar_label)
             .h(palette.sidebar_strip_height)
             .px_2()
             .gap_1()
@@ -299,7 +306,8 @@ impl SideBarFrameState {
             .border_b(palette.separator_thickness)
             .border_color(palette.line);
 
-        for name in &slot.panels {
+        let tab_count = slot.panels.len();
+        for (ix, name) in slot.panels.iter().enumerate() {
             let title = catalog
                 .get(name)
                 .map(|entry| entry.title())
@@ -310,6 +318,11 @@ impl SideBarFrameState {
             strip = strip.child(
                 div()
                     .id(SharedString::from(format!("hikari-sb-tab-{edge:?}-{name}")))
+                    .role(accesskit::Role::Tab)
+                    .aria_label(title.clone())
+                    .aria_selected(is_active)
+                    .aria_position_in_set(ix)
+                    .aria_size_of_set(tab_count)
                     .px_2()
                     .py_1()
                     .rounded(palette.radius)
@@ -340,6 +353,9 @@ impl SideBarFrameState {
                 .into_any_element()
         } else if let Some(entry) = slot.active.as_deref().and_then(|name| catalog.get(name)) {
             div()
+                .id(SharedString::from(format!("hikari-sb-pane-{edge:?}")))
+                .role(accesskit::Role::Pane)
+                .aria_label(entry.title())
                 .flex_1()
                 .min_h_0()
                 .child(entry.any_view())

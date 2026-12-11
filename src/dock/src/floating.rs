@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Task,
-    TitlebarOptions, Window, WindowDecorations, WindowKind, WindowOptions, div, px,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, TitlebarOptions, Window, WindowDecorations, WindowKind, WindowOptions,
+    accesskit, div, px,
 };
 use gpui_component::{Root, button::Button, h_flex, v_flex};
 
@@ -52,6 +53,12 @@ impl Render for FloatingWindowView {
             .text_color(palette.text)
             .child(
                 h_flex()
+                    .id(SharedString::from(format!(
+                        "hikari-floating-header-{}",
+                        self.panel_name
+                    )))
+                    .role(accesskit::Role::TitleBar)
+                    .aria_label(self.title.clone())
                     .h(palette.header_height)
                     .px_3()
                     .justify_between()
@@ -71,7 +78,18 @@ impl Render for FloatingWindowView {
                         }),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(self.entry.any_view()))
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "hikari-floating-pane-{}",
+                        self.panel_name
+                    )))
+                    .role(accesskit::Role::Pane)
+                    .aria_label(self.title.clone())
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.entry.any_view()),
+            )
     }
 }
 

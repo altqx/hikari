@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString, Window,
+    accesskit, div, prelude::*, px,
 };
+use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_theme::ThemeMetrics;
@@ -317,8 +318,12 @@ impl Render for StatusBarHost {
             .items_center()
             .gap(px(ThemeMetrics::SPACING[2]));
 
-        for seg in &self.segments {
-            let item = div().text_color(muted).child(seg.text.clone());
+        for (idx, seg) in self.segments.iter().enumerate() {
+            let item = div()
+                .id(("hikari-status-seg", idx))
+                .a11y_static_text(seg.text.clone())
+                .text_color(muted)
+                .child(seg.text.clone());
             match seg.alignment {
                 StatusAlignment::Left => left = left.child(item),
                 StatusAlignment::Right => right = right.child(item),
@@ -334,24 +339,33 @@ impl Render for StatusBarHost {
             }
             let stop_label = self.cached_stop_label.clone();
             let fill_px = px(slot.fraction.unwrap_or(0.35) * 96.0);
+            let mut bar_track = div()
+                .id("hikari-status-progress")
+                .role(accesskit::Role::ProgressIndicator)
+                .aria_label(slot.label.clone())
+                .aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(1.0)
+                .w(px(96.0))
+                .h(px(6.0))
+                .rounded(px(3.0))
+                .bg(control)
+                .overflow_hidden()
+                .child(div().h_full().w(fill_px).bg(accent));
+            if let Some(frac) = slot.fraction {
+                bar_track = bar_track.aria_numeric_value(f64::from(frac));
+            }
             let mut progress_box = div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(ThemeMetrics::SPACING[1]))
                 .child(div().text_color(text).child(slot.label.clone()))
-                .child(
-                    div()
-                        .w(px(96.0))
-                        .h(px(6.0))
-                        .rounded(px(3.0))
-                        .bg(control)
-                        .overflow_hidden()
-                        .child(div().h_full().w(fill_px).bg(accent)),
-                );
+                .child(bar_track);
             if slot.cancellable && !slot.cancelled {
                 progress_box = progress_box.child(
                     div()
+                        .id("hikari-status-stop")
+                        .a11y_button(stop_label.clone())
                         .px(px(ThemeMetrics::SPACING[1]))
                         .rounded(radius)
                         .border_1()
@@ -372,6 +386,9 @@ impl Render for StatusBarHost {
         }
 
         div()
+            .id("hikari-status-bar")
+            .role(accesskit::Role::Status)
+            .aria_label("Status bar")
             .flex()
             .flex_row()
             .items_center()

@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
-use crate::chrome::{DockLabels, DockPalette, create_dock_area};
+use crate::chrome::{DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible};
 use crate::envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, RestoreOutcome, WorkspaceEnvelope,
 };
@@ -21,6 +21,7 @@ use crate::tabs::{TabLayoutController, TabSwitchOutcome};
 pub struct DockWorkspace {
     dock_area: Entity<DockArea>,
     skin: Rc<DockSkin>,
+    a11y: Rc<DockA11yShared>,
     catalog: PanelCatalog,
     floating_host: Entity<FloatingHost>,
     tabs: TabLayoutController,
@@ -44,9 +45,16 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let main_window = window.window_handle();
-        let (dock_area, skin) = create_dock_area(id, Some(ENVELOPE_SCHEMA_VERSION), window, cx);
-        let initial = build_initial(&dock_area, window, cx);
         let labels = config.labels.clone();
+        let (dock_area, skin, a11y) = create_dock_area_accessible(
+            id,
+            Some(ENVELOPE_SCHEMA_VERSION),
+            catalog.clone(),
+            labels.clone(),
+            window,
+            cx,
+        );
+        let initial = build_initial(&dock_area, window, cx);
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
         let tabs = TabLayoutController::new(initial_tab_id, initial.clone(), translation_preset);
@@ -54,6 +62,7 @@ impl DockWorkspace {
         Self {
             dock_area,
             skin,
+            a11y,
             catalog,
             floating_host,
             tabs,
@@ -102,9 +111,49 @@ impl DockWorkspace {
 
     pub fn set_labels(&mut self, labels: DockLabels, cx: &mut Context<Self>) {
         self.labels = labels.clone();
+        *self.a11y.labels.borrow_mut() = labels.clone();
         self.floating_host
             .update(cx, |host, cx| host.set_labels(labels, cx));
         cx.notify();
+    }
+
+    /// Marks which panel's header options menu is currently expanded for screen readers.
+    pub fn set_open_menu_panel(&mut self, panel: Option<String>, cx: &mut Context<Self>) {
+        *self.a11y.open_menu_panel.borrow_mut() = panel;
+        self.dock_area.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    pub fn open_menu_panel(&self) -> Option<String> {
+        self.a11y.open_menu_panel.borrow().clone()
+    }
+
+    /// Sets an accessible description on a docked panel's `Pane` node (e.g. `"Editing: episode.ass"`).
+    pub fn set_panel_description(
+        &mut self,
+        panel_name: impl Into<String>,
+        description: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.a11y
+            .panel_descriptions
+            .borrow_mut()
+            .insert(panel_name.into(), description.into());
+        self.dock_area.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    pub fn clear_panel_description(&mut self, panel_name: &str, cx: &mut Context<Self>) {
+        if self
+            .a11y
+            .panel_descriptions
+            .borrow_mut()
+            .remove(panel_name)
+            .is_some()
+        {
+            self.dock_area.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
     }
 
     pub fn is_locked(&self, cx: &App) -> bool {
