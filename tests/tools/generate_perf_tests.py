@@ -227,6 +227,57 @@ void runAll() {
             out_md.write_text(broken, encoding="utf-8")
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 1)
 
+    def test_perf_exceptions_toml_persists_across_apply_rust_and_summary(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_md = root / "docs" / "rewrite" / "perf.md"
+            exc_toml = root / "docs" / "rewrite" / "perf-exceptions.toml"
+            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_api_perf api_perf.cpp)\n")
+            write(
+                root / "tests" / "perf" / "api_perf.cpp",
+                'perf::run({"api.catalog.read.20_plugins", 5, 200});\n',
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
+            text = out_md.read_text(encoding="utf-8").replace(
+                "| `api.catalog.read.20_plugins` | time (p95 µs) | `tests/perf/api_perf.cpp:1` |  | ½ × Qt | ⅓ × Qt |  |  |",
+                "| `api.catalog.read.20_plugins` | time (p95 µs) | `tests/perf/api_perf.cpp:1` | 321.19 µs | ≤ 160.59 µs | ≤ 107.06 µs |  |  |",
+            )
+            out_md.write_text(text, encoding="utf-8")
+
+            write(
+                exc_toml,
+                '[[entry]]\nworkload = "api.catalog.read.20_plugins"\nkind = "exception"\n'
+                'decision = "Q1155"\nreason = "1.73× vs qt-final (owner approved)"\n',
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--summary", "--check"]), 1)
+
+            report = root / "rust-report.json"
+            report.write_text(
+                json.dumps({"benchmarks": [{"name": "api.catalog.read.20_plugins", "unit": "µs", "p50": 180.0, "p95": 185.0}]}),
+                encoding="utf-8",
+            )
+            before_summary = GP.load_existing_summary(out_md)
+            self.assertEqual(
+                GP.main(["--root", str(root), "--output", str(out_md), "--apply-rust", str(report), "--write"]),
+                0,
+            )
+            applied_md = out_md.read_text(encoding="utf-8")
+            self.assertIn("185.00 µs (p50 180.00 µs) | exception: Q1155 — 1.73× vs qt-final (owner approved)", applied_md)
+            self.assertEqual(GP.load_existing_summary(out_md), before_summary)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
+
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--summary", "--write"]), 0)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--summary", "--check"]), 0)
+
+            write(
+                exc_toml,
+                '[[entry]]\nworkload = "api.nonexistent"\nkind = "exception"\ndecision = "Q1155"\nreason = "bad"\n',
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 1)
+
     def test_real_repo_perf_table_matches_and_covers_all_twenty_suites(self) -> None:
         perf_files = sorted((TREE / "tests" / "perf").glob("*_perf.cpp"))
         if not perf_files:

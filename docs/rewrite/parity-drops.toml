@@ -1,0 +1,78 @@
+[[drop]]
+decision = "Q1153"
+reason = "CSRI subtitle renderer backend dropped in beta.7 GPUI rewrite"
+ids = [
+  "Csri.ProvidersListTheRenderersThenLibass",
+  "Csri.TheNamedRendererElseTheDefault",
+  "Csri.NoRendererIsCannotInitializeCsri",
+  "Csri.TheScriptIsOpenedFromMemoryUpToItsFirstNul",
+  "Csri.ARendererThatThrowsCannotCreateTheInstance",
+  "Csri.TheOverlayIsDrawnWholeOntoAClearedBgraFrame",
+  "Csri.ABufferIsReusedClearedWhereItWasDrawn",
+  "Csri.BgraRefusedFallsBackToBgrx",
+  "Csri.BgrxDrawsEveryFrameOntoCleanWhite",
+  "Csri.VsfilterModIsAskedForBgraThenBgrx",
+  "Csri.AnUnsupportedFormatClosesTheInstance",
+  "Csri.LeasedFontsAreAddedForTheContextsLifetime",
+  "Csri.AKeptFontHoldsItsLeasesBytes",
+  "Csri.AFontsReloadAddsTheNextContextsFontsAgain",
+  "ShellTest::fontCollectorDoesNotCertifyACsriRenderer",
+]
+
+[[drop]]
+decision = "Q1153"
+reason = "VsfilterMod CSRI backend dropped in beta.7 GPUI rewrite"
+ids = [
+  "VsfilterMod.LoadsThroughCsri",
+  "VsfilterMod.DrawsWithTheSnapshotsLeasedFonts",
+  "VsfilterMod.AFontsReloadReachesTheKeptRenderer",
+  "VsfilterMod.OverlayMatchesDrawingOnTheFrame",
+  "VsfilterMod.DrawsTheScriptsAttachedImageAndFonts",
+  "VsfilterMod.ReadsBackTheFacesItDrewWith",
+  "VsfilterMod.MatchesTheLegacyAppsCaptures",
+]
+
+[[drop]]
+decision = "Q1154"
+reason = "DirectShow video backend dropped in beta.7 GPUI rewrite"
+ids = [
+  "DirectShowFrames.PlanesConvertToTheCpuPathsBytes",
+  "DirectShowFrames.PackedSamplesStayBgra",
+  "DirectShowFrames.AShortSampleGivesNothing",
+  "DirectShowPlayerTests::opensWithTheLegacyGraph",
+  "DirectShowPlayerTests::seekDeliversTheRequestedFrame",
+  "DirectShowPlayerTests::playbackDeliversFramesInOrderAndAnchorsTheClock",
+  "DirectShowPlayerTests::playsToTheEnd",
+  "DirectShowPlayerTests::replacedRequestsResolveStaleAndFailuresAreExplicit",
+  "DirectShowPlayerTests::volumeIsLegacysHundredthsOfADecibel",
+  "DirectShowPlayerTests::filterPropertyPagesOpen",
+  "DirectShowPlayerTests::framesConvertWithTheScriptsMatrix",
+  "CheckedIn.DirectShowOpenMessagesAreMarked",
+  "directshow_workflow",
+]
+
+[[drop]]
+decision = "Q1154"
+reason = "Qt Multimedia GeneralPlayer backend dropped in beta.7 GPUI rewrite"
+ids = [
+  "GeneralPlayerTests::unknownDurationIsReported",
+  "GeneralPlayerTests::subtitlesShowWhenSelectedAndStaySuppressedOtherwise",
+  "GeneralPlayerTests::av1PlaysOrFailsWithoutAFrame",
+  "GeneralPlayerTests::aSlowFirstSeekIsNotTakenForAnUndecodableVideo",
+  "GeneralPlayerTests::aPlayerThatDecodedAFrameNeverReportsNoVideoFrame",
+  "GeneralPlayerTests::aSeekOnlyPassesTheSoughtFrames",
+  "GeneralPlayerTests::clockIsAnEstimateOnlyWhilePlaying",
+  "GeneralPlayerTests::tenBitFramesAreConverted",
+  "GeneralPlayerTests::framesDoNotBacklogWhileTheGuiThreadIsBusy",
+  "GeneralPlayerTests::outputDeviceFollowsTheRequest",
+  "GeneralPlayerTests::playbackFollowsTheRouteWhenItsDeviceGoesAway",
+]
+
+[[drop]]
+decision = "Q1154"
+reason = "Qt Multimedia QVideoFrame conversion dropped (YUV->BGRA correctness remains covered by Rust bit-exact goldens)"
+ids = [
+  "VideoFrameBgraTests::matchesQtsOwnConversion",
+  "VideoFrameBgraTests::otherFormatsGoThroughQt",
+]
+

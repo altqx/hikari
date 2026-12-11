@@ -811,13 +811,19 @@ def render_markdown(
     return "\n".join(out)
 
 
-def run_gate(parity_path: Path) -> int:
+def run_gate(parity_path: Path, drops_path: Path | None = None) -> int:
     if not parity_path.exists():
         print(f"missing {parity_path}", file=sys.stderr)
         return 1
-    row_re = re.compile(
-        r"^\|\s*`([^`]+)`\s*\|\s*[^|]*\|\s*`([^`:]+):\d+`\s*\|\s*[^|]*\|\s*(.*?)\s*\|$"
-    )
+    row_keys, _ = load_parity_row_keys(parity_path)
+    resolved_drops: dict[tuple[str, str], str] = {}
+    eff_drops = drops_path if drops_path is not None else parity_path.with_name("parity-drops.toml")
+    if eff_drops.exists():
+        resolved_drops, drop_errors = load_parity_drops(eff_drops, row_keys)
+        if drop_errors:
+            for err in drop_errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1
     current_area = ""
     open_by_area: collections.Counter[str] = collections.Counter()
     total = covered = drops = open_rows = 0
@@ -825,11 +831,13 @@ def run_gate(parity_path: Path) -> int:
         if line.startswith("## "):
             current_area = line[3:].strip()
             continue
-        m = row_re.match(line)
+        m = _PARITY_ROW_RE.match(line)
         if not m:
             continue
         total += 1
-        status = classify_mapping(m.group(3))
+        key = (m.group(2), m.group(1))
+        cell = resolved_drops.get(key, m.group(3))
+        status = classify_mapping(cell)
         if status == "covered":
             covered += 1
         elif status == "drop":
@@ -1365,6 +1373,88 @@ def load_parity_row_keys(
     return row_keys, existing
 
 
+def load_parity_drops(
+    drops_path: Path,
+    row_keys: list[tuple[str, str]],
+) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """Read owner-approved DROPs from docs/rewrite/parity-drops.toml."""
+    if not drops_path.exists():
+        return {}, []
+    try:
+        data = tomllib.loads(drops_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return {}, [f"{drops_path.name}: invalid TOML ({exc})"]
+
+    unknown_keys = sorted(set(data) - {"drop"})
+    if unknown_keys:
+        return {}, [f"{drops_path.name}: unexpected top-level key(s): {', '.join(unknown_keys)}"]
+    entries = data.get("drop", [])
+    if not isinstance(entries, list):
+        return {}, [f"{drops_path.name}: `drop` must be an array of tables"]
+
+    by_name: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
+    for key in row_keys:
+        by_name[key[1]].append(key)
+
+    drops: dict[tuple[str, str], str] = {}
+    errors: list[str] = []
+    for idx, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict):
+            errors.append(f"{drops_path.name}: drop[{idx}] must be a table")
+            continue
+        bad_fields = sorted(set(entry) - {"id", "ids", "decision", "reason"})
+        if bad_fields:
+            errors.append(f"{drops_path.name}: drop[{idx}] has unknown field(s): {', '.join(bad_fields)}")
+            continue
+        decision = entry.get("decision")
+        reason = entry.get("reason")
+        if not isinstance(decision, str) or not decision.strip():
+            errors.append(f"{drops_path.name}: drop[{idx}] requires non-empty string `decision`")
+            continue
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append(f"{drops_path.name}: drop[{idx}] requires non-empty string `reason`")
+            continue
+
+        raw_ids: list[str] = []
+        if "id" in entry:
+            if not isinstance(entry["id"], str) or not entry["id"].strip():
+                errors.append(f"{drops_path.name}: drop[{idx}] `id` must be a non-empty string")
+                continue
+            raw_ids.append(entry["id"].strip())
+        if "ids" in entry:
+            if not isinstance(entry["ids"], list) or not all(isinstance(x, str) and x.strip() for x in entry["ids"]):
+                errors.append(f"{drops_path.name}: drop[{idx}] `ids` must be a list of non-empty strings")
+                continue
+            raw_ids.extend(x.strip() for x in entry["ids"])
+        if not raw_ids:
+            errors.append(f"{drops_path.name}: drop[{idx}] must specify `id` or `ids`")
+            continue
+
+        cell = f"DROP ({escape_cell(decision.strip())}: {escape_cell(reason.strip())})"
+        for tid in raw_ids:
+            source_filter: str | None = None
+            lookup_name = tid
+            if "#" in tid:
+                source_filter, lookup_name = tid.split("#", 1)
+            candidates = by_name.get(lookup_name, [])
+            if source_filter is not None:
+                candidates = [k for k in candidates if k[0] == source_filter]
+            if not candidates:
+                errors.append(f"{drops_path.name}: unknown parity test ID `{tid}`")
+                continue
+            if len(candidates) > 1:
+                files = ", ".join(k[0] for k in candidates)
+                errors.append(f"{drops_path.name}: ambiguous parity test ID `{tid}` (matches {files}; qualify with file#Test)")
+                continue
+            key = candidates[0]
+            if key in drops:
+                errors.append(f"{drops_path.name}: duplicate DROP entry for `{tid}` ({key[0]})")
+                continue
+            drops[key] = cell
+
+    return drops, errors
+
+
 def resolve_rust_parity_hits(
     row_keys: list[tuple[str, str]],
     existing: dict[tuple[str, str], str],
@@ -1566,6 +1656,7 @@ def _discover_hits_from_git_ref(repo_root: Path, git_ref: str) -> tuple[list[Rus
 def run_check_tags(
     repo_root: Path,
     parity_path: Path,
+    drops_path: Path,
     git_ref: str | None,
     verify_nextest: Path | None,
     target_os: str,
@@ -1602,14 +1693,22 @@ def run_check_tags(
             print(f"error: no parity rows found in {parity_path}", file=sys.stderr)
             return 1
 
+    drops, drop_errors = load_parity_drops(drops_path, row_keys)
+    effective_existing = dict(existing)
+    if drops_path.exists():
+        effective_existing = {
+            k: v for k, v in existing.items() if not v.strip().upper().startswith("DROP")
+        }
+        effective_existing.update(drops)
+
     hits, tag_errors = discover_rust_parity_tag_hits(repo_root)
-    resolved, resolve_errors = resolve_rust_parity_hits(row_keys, existing, hits)
+    resolved, resolve_errors = resolve_rust_parity_hits(row_keys, effective_existing, hits)
     nextest_errors: list[str] = []
     verified = skipped = 0
     if verify_nextest is not None:
         verified, skipped, nextest_errors = verify_hits_against_nextest(hits, verify_nextest, target_os)
 
-    all_errors = [*tag_errors, *resolve_errors, *nextest_errors]
+    all_errors = [*drop_errors, *tag_errors, *resolve_errors, *nextest_errors]
     if all_errors:
         for err in all_errors:
             print(f"error: {err}", file=sys.stderr)
@@ -1656,6 +1755,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument(
+        "--drops",
+        type=Path,
+        default=None,
+        help="Path to durable owner DROP TOML (default: parity-drops.toml next to --output).",
+    )
+    parser.add_argument(
         "--git-ref",
         default=None,
         help="Read tests/ and docs/fixtures/ from a git ref (e.g. qt-final) instead of the working tree.",
@@ -1699,14 +1804,16 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root: Path = args.root.resolve()
     parity_path: Path = args.output.resolve() if args.output else (repo_root / "docs" / "rewrite" / "parity.md")
+    drops_path: Path = args.drops.resolve() if args.drops else parity_path.with_name("parity-drops.toml")
 
     if args.gate:
-        return run_gate(parity_path)
+        return run_gate(parity_path, drops_path)
 
     if args.check_tags:
         return run_check_tags(
             repo_root=repo_root,
             parity_path=parity_path,
+            drops_path=drops_path,
             git_ref=args.git_ref,
             verify_nextest=args.verify_nextest.resolve() if args.verify_nextest else None,
             target_os=args.target_os,
@@ -1724,6 +1831,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         rows, shots, data_inventory, perf_benches = collect_all(repo_root)
     existing, existing_shots = load_existing_mappings(parity_path)
+    row_keys = [(r.source_file, r.test_name) for r in rows]
+    drops, drop_errors = load_parity_drops(drops_path, row_keys)
+    if drop_errors:
+        for err in drop_errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+    if drops_path.exists():
+        existing = {k: v for k, v in existing.items() if not v.strip().upper().startswith("DROP")}
+        existing.update(drops)
     synced_rust = 0
     if args.sync_rust:
         rust_tags, tag_errors = discover_rust_parity_tags(repo_root)

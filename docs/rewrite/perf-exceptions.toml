@@ -1,0 +1,5 @@
+[[entry]]
+workload = "api.catalog.read.20_plugins"
+kind = "exception"
+decision = "Q1155"
+reason = "1.73× vs qt-final (owner approved)"

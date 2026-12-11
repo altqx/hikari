@@ -17,6 +17,8 @@ on:
       - tools/rewrite/generate_parity.py
       - tests/tools/generate_perf_tests.py
       - tests/tools/generate_parity_tests.py
+      - docs/rewrite/parity-drops.toml
+      - docs/rewrite/perf-exceptions.toml
       - docs/rewrite/perf.md
       - .github/workflows/perf-gate.yml
   push:
@@ -33,6 +35,8 @@ on:
       - tools/rewrite/generate_parity.py
       - tests/tools/generate_perf_tests.py
       - tests/tools/generate_parity_tests.py
+      - docs/rewrite/parity-drops.toml
+      - docs/rewrite/perf-exceptions.toml
       - .github/workflows/perf-gate.yml
 
 permissions:
