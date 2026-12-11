@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use gpui::{
-    AnyView, App, Context, Entity, Global, Pixels, SharedString, Size, Window, WindowId, px, size,
+    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, Pixels, SharedString, Size,
+    Window, WindowId, px, size,
 };
 use gpui_component::Placement;
 pub use gpui_component::dock::{
@@ -12,6 +13,7 @@ pub use gpui_component::dock::{
 };
 
 type RemoveFn = Arc<dyn Fn(&mut DockArea, &mut Window, &mut Context<DockArea>) + Send + Sync>;
+type FocusFn = Arc<dyn Fn(&App) -> FocusHandle + Send + Sync>;
 
 /// Static metadata describing a panel's identity and placement rules.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +56,7 @@ pub struct DockPanelEntry {
     meta: DockPanelMeta,
     handle: Arc<dyn PanelView>,
     remove_fn: RemoveFn,
+    focus_fn: FocusFn,
 }
 
 impl DockPanelEntry {
@@ -62,10 +65,13 @@ impl DockPanelEntry {
         let remove_fn: RemoveFn = Arc::new(move |area, window, cx| {
             area.remove_panel(entity_for_remove.clone(), window, cx);
         });
+        let entity_for_focus = entity.clone();
+        let focus_fn: FocusFn = Arc::new(move |cx| entity_for_focus.focus_handle(cx));
         Self {
             meta,
             handle: Arc::new(entity),
             remove_fn,
+            focus_fn,
         }
     }
 
@@ -91,6 +97,10 @@ impl DockPanelEntry {
 
     pub fn any_view(&self) -> AnyView {
         self.handle.view()
+    }
+
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        (self.focus_fn)(cx)
     }
 
     pub fn dump_state(&self, cx: &App) -> PanelState {

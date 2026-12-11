@@ -1,20 +1,26 @@
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    TestAppContext, VisualTestContext, Window, div, point, px, size,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use gpui_component::{Placement, Root};
 use hikari_dock::{
-    BasePanel, DEFAULT_MAX_PANELS, DockArea, DockError, DockLayout, DockPalette, DockPanelEntry,
-    DockPanelMeta, DockPlacement, DockWorkspace, DropZone, ENVELOPE_SCHEMA_VERSION,
-    FloatingPanelState, FloatingWindowConfig, InsertTarget, Panel, PanelCatalog, PanelEvent,
-    PanelId, PanelInfo, PanelState, ResizeEdges, RestoreOutcome, SIDEBAR_MIN_WIDTH,
-    SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, TabSwitchOutcome,
-    WorkspaceEnvelope, clamp_window_to_available, dock_panel_right_of, drop_keeps_its_group,
-    find_panel_placement, groups_by_nearness, mostly_on_screens, register_catalog_panels,
-    resized_from, whole_on_screen_at, whole_on_screens, window_catalog,
+    BasePanel, DEFAULT_MAX_PANELS, DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET,
+    DockArea, DockError, DockLayout, DockPalette, DockPanelEntry, DockPanelMeta, DockPlacement,
+    DockWorkspace, DockWorkspaceEvent, DropZone, ENVELOPE_SCHEMA_VERSION, FloatingPanelState,
+    FloatingWindowConfig, HeaderFocusDirection, HeaderFocusTarget, HeaderMode, InsertTarget,
+    MenuTrigger, Panel, PanelCatalog, PanelEvent, PanelHeaderDescriptor, PanelId, PanelInfo,
+    PanelState, ResizeEdges, RestoreOutcome, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH,
+    SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, TabMeasurement,
+    TabSwitchOutcome, ToolbarSpec, WorkspaceEnvelope, clamp_window_to_available,
+    compute_group_header_layout, dock_panel_right_of, drop_keeps_its_group, find_panel_placement,
+    groups_by_nearness, mostly_on_screens, register_catalog_panels, resized_from,
+    step_header_focus, whole_on_screen_at, whole_on_screens, window_catalog,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks};
 use serde::{Deserialize, Serialize};
@@ -114,7 +120,10 @@ impl Panel for TestPanel {
 impl Render for TestPanel {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.last_render_window = Some(window.window_handle().window_id().as_u64());
-        div().size_full().child(self.title.clone())
+        div()
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .child(self.title.clone())
     }
 }
 
@@ -1790,4 +1799,720 @@ async fn closed_window_leaves_none_of_its_panels(cx: &mut TestAppContext) {
             Some(DockPlacement::Center)
         );
     });
+}
+
+// parity: DockingQualification::oneHeaderRowPerGroup
+#[gpui::test]
+async fn one_header_row_per_group(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_header(
+                PANEL_GRID,
+                PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("gridToolbar", 96.0)),
+                cx,
+            );
+        });
+
+        let video_hdr =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_VIDEO, 400.0, cx)
+                .expect("video group layout");
+        assert_eq!(video_hdr.mode, HeaderMode::Title);
+        assert_eq!(video_hdr.header_height, DOCK_HEADER_HEIGHT);
+        assert_eq!(video_hdr.body_y, DOCK_HEADER_HEIGHT);
+        assert_eq!(video_hdr.menu_button_width, DOCK_MENU_BUTTON_SIZE);
+        assert_eq!(video_hdr.menu_button_height, DOCK_MENU_BUTTON_SIZE);
+        assert_eq!(
+            video_hdr.menu_button_x + video_hdr.menu_button_width,
+            400.0 - DOCK_MENU_INSET
+        );
+        assert!(!video_hdr.toolbar_visible);
+
+        let grid_hdr =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_GRID, 800.0, cx)
+                .expect("grid group layout");
+        assert_eq!(grid_hdr.mode, HeaderMode::Tab);
+        assert_eq!(grid_hdr.body_y, DOCK_HEADER_HEIGHT);
+        assert_eq!(grid_hdr.tabs.len(), 1);
+        assert!(grid_hdr.tabs[0].selected);
+        assert!(grid_hdr.toolbar_visible);
+        assert_eq!(grid_hdr.toolbar_id.as_deref(), Some("gridToolbar"));
+
+        let dock = f.ws.read(cx).dock_area().clone();
+        let editor_id = PanelId::from(f.editor.entity_id());
+        let audio_id = PanelId::from(f.audio.entity_id());
+        let editor_node = dock
+            .read(cx)
+            .layout(DockPlacement::Bottom)
+            .and_then(|tree| tree.find_panel_node(editor_id))
+            .expect("editor node");
+        dock.update(cx, |area, cx| {
+            area.move_panel(
+                audio_id,
+                InsertTarget::Tabs {
+                    node: editor_node,
+                    ix: None,
+                    activate: true,
+                },
+                window,
+                cx,
+            );
+        });
+
+        let group_hdr =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_AUDIO, 600.0, cx)
+                .expect("tabbed group layout");
+        assert_eq!(group_hdr.mode, HeaderMode::Tab);
+        assert_eq!(group_hdr.tabs.len(), 2);
+        let selected = &group_hdr.tabs[group_hdr.selected_index];
+        assert!(selected.selected);
+        assert!(group_hdr.menu_button_x >= selected.x);
+        assert_eq!(
+            (selected.x + selected.width) - (group_hdr.menu_button_x + group_hdr.menu_button_width),
+            DOCK_MENU_INSET
+        );
+
+        dock.update(cx, |area, cx| area.select_panel(editor_id, window, cx));
+        let switched =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_EDITOR, 600.0, cx)
+                .expect("switched group layout");
+        let new_selected = &switched.tabs[switched.selected_index];
+        assert_eq!(new_selected.panel_name, PANEL_EDITOR);
+        assert!(switched.menu_button_x >= new_selected.x);
+        assert_eq!(
+            (new_selected.x + new_selected.width)
+                - (switched.menu_button_x + switched.menu_button_width),
+            DOCK_MENU_INSET
+        );
+    });
+}
+
+// parity: DockingQualification::headerFollowsThePanelsDescription
+#[gpui::test]
+async fn header_follows_the_panels_description(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    vcx.update(|_, cx| {
+        let initial_video =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_VIDEO, 500.0, cx)
+                .unwrap();
+        assert_eq!(initial_video.mode, HeaderMode::Title);
+        assert!(!initial_video.toolbar_visible);
+        assert_eq!(initial_video.toolbar_id, None);
+
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_header(
+                PANEL_VIDEO,
+                PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("videoToolbar", 40.0)),
+                cx,
+            );
+        });
+        let video_with_tb =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_VIDEO, 500.0, cx)
+                .unwrap();
+        assert_eq!(video_with_tb.mode, HeaderMode::Tab);
+        assert!(video_with_tb.toolbar_visible);
+        assert_eq!(video_with_tb.toolbar_id.as_deref(), Some("videoToolbar"));
+
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_header(PANEL_VIDEO, PanelHeaderDescriptor::title_only(), cx);
+        });
+        let video_restored =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_VIDEO, 500.0, cx)
+                .unwrap();
+        assert_eq!(video_restored.mode, HeaderMode::Title);
+        assert!(!video_restored.toolbar_visible);
+        assert_eq!(video_restored.toolbar_id, None);
+
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_header(
+                PANEL_GRID,
+                PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("gridToolbar", 64.0)),
+                cx,
+            );
+        });
+        assert_eq!(
+            f.ws.read(cx)
+                .group_header_layout(PANEL_GRID, 600.0, cx)
+                .unwrap()
+                .toolbar_id
+                .as_deref(),
+            Some("gridToolbar")
+        );
+
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_header(
+                PANEL_GRID,
+                PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("otherGridToolbar", 40.0)),
+                cx,
+            );
+        });
+        let swapped =
+            f.ws.read(cx)
+                .group_header_layout(PANEL_GRID, 600.0, cx)
+                .unwrap();
+        assert_eq!(swapped.mode, HeaderMode::Tab);
+        assert_eq!(swapped.toolbar_id.as_deref(), Some("otherGridToolbar"));
+    });
+}
+
+// parity: DockingQualification::theMenuIsReachedByPointerAndKeyboard
+#[gpui::test]
+async fn header_menu_is_reached_by_pointer_and_keyboard(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let events: Rc<RefCell<Vec<(String, MenuTrigger)>>> = Rc::new(RefCell::new(Vec::new()));
+    let events_sink = events.clone();
+
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(&f.ws, move |_, event, _| {
+            if let DockWorkspaceEvent::MenuRequested {
+                panel_name,
+                trigger,
+                ..
+            } = event
+            {
+                events_sink
+                    .borrow_mut()
+                    .push((panel_name.clone(), *trigger));
+            }
+        })
+    });
+
+    vcx.update(|_, cx| {
+        for (panel, trigger) in [
+            (PANEL_VIDEO, MenuTrigger::MenuButtonClick),
+            (PANEL_VIDEO, MenuTrigger::HeaderRightClick),
+            (PANEL_EDITOR, MenuTrigger::MenuButtonKey),
+            (PANEL_EDITOR, MenuTrigger::ContextMenuKey),
+            (PANEL_EDITOR, MenuTrigger::KeyboardContextMenu),
+        ] {
+            f.ws.update(cx, |w, cx| w.request_panel_menu(panel, trigger, cx));
+            assert_eq!(f.ws.read(cx).open_menu_panel().as_deref(), Some(panel));
+        }
+        f.ws.update(cx, |w, cx| w.close_panel_menu(cx));
+        assert_eq!(f.ws.read(cx).open_menu_panel(), None);
+    });
+
+    let recorded = events.borrow();
+    assert_eq!(recorded.len(), 5);
+    assert_eq!(
+        recorded[0],
+        (PANEL_VIDEO.into(), MenuTrigger::MenuButtonClick)
+    );
+    assert_eq!(
+        recorded[1],
+        (PANEL_VIDEO.into(), MenuTrigger::HeaderRightClick)
+    );
+    assert_eq!(
+        recorded[2],
+        (PANEL_EDITOR.into(), MenuTrigger::MenuButtonKey)
+    );
+    assert_eq!(
+        recorded[3],
+        (PANEL_EDITOR.into(), MenuTrigger::ContextMenuKey)
+    );
+    assert_eq!(
+        recorded[4],
+        (PANEL_EDITOR.into(), MenuTrigger::KeyboardContextMenu)
+    );
+
+    let step1 = step_header_focus(
+        HeaderMode::Tab,
+        2,
+        0,
+        HeaderFocusTarget::Tab(0),
+        HeaderFocusDirection::Right,
+    );
+    assert_eq!(step1.focus, HeaderFocusTarget::MenuButton);
+    assert_eq!(step1.active_tab, 0);
+
+    let step2 = step_header_focus(
+        HeaderMode::Tab,
+        2,
+        0,
+        step1.focus,
+        HeaderFocusDirection::Left,
+    );
+    assert_eq!(step2.focus, HeaderFocusTarget::Tab(0));
+    assert_eq!(step2.active_tab, 0);
+
+    let step3 = step_header_focus(
+        HeaderMode::Tab,
+        2,
+        0,
+        HeaderFocusTarget::MenuButton,
+        HeaderFocusDirection::Right,
+    );
+    assert_eq!(step3.focus, HeaderFocusTarget::Tab(1));
+    assert_eq!(step3.active_tab, 1);
+}
+
+// parity: DockingQualification::crowdedTabsKeepTheSelectedOneWhole
+#[test]
+fn crowded_tabs_keep_selected_tab_whole() {
+    let tabs = [
+        TabMeasurement::new(PANEL_VIDEO, "Video", 50.0),
+        TabMeasurement::new(PANEL_AUDIO, "Audio", 50.0),
+        TabMeasurement::new(PANEL_EDITOR, "Line editor", 82.0),
+    ];
+    let desc = PanelHeaderDescriptor::default();
+
+    let roomy = compute_group_header_layout(&tabs, 2, &desc, 400.0);
+    for tab in &roomy.tabs {
+        assert_eq!(tab.width, tab.natural_width);
+        assert!(!tab.cut_off);
+        assert_eq!(tab.fade_width, 0.0);
+    }
+    let natural_total: f32 = roomy.tabs.iter().map(|t| t.natural_width).sum();
+
+    let crowded_width = (natural_total * 0.75).floor();
+    let crowded = compute_group_header_layout(&tabs, 2, &desc, crowded_width);
+    let used: f32 = crowded.tabs.iter().map(|t| t.width).sum();
+    assert!(used <= crowded_width + 0.5);
+
+    for (ix, tab) in crowded.tabs.iter().enumerate() {
+        if ix == crowded.selected_index {
+            assert_eq!(tab.width, tab.natural_width);
+            assert!(!tab.cut_off);
+            assert_eq!(tab.fade_width, 0.0);
+        } else {
+            assert!(tab.cut_off);
+            assert!(tab.width < tab.natural_width);
+            assert!(tab.width >= tab.least_width);
+            assert_eq!(tab.fade_width, 20.0f32.min(tab.width - 1.0));
+        }
+    }
+}
+
+// parity: DockingQualification::toolbarShowsWholeOrNotAtAll
+#[test]
+fn toolbar_shows_whole_or_not_at_all() {
+    let tabs = [TabMeasurement::new(PANEL_GRID, "Grid", 32.0)];
+
+    let fits = compute_group_header_layout(
+        &tabs,
+        0,
+        &PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("gridToolbar", 120.0)),
+        320.0,
+    );
+    assert!(fits.toolbar_visible);
+    assert_eq!(fits.toolbar_width, 120.0);
+
+    let too_wide = compute_group_header_layout(
+        &tabs,
+        0,
+        &PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("gridToolbar", 600.0)),
+        320.0,
+    );
+    assert!(!too_wide.toolbar_visible);
+    assert_eq!(too_wide.toolbar_width, 0.0);
+    assert_eq!(too_wide.tabs[0].width, too_wide.tabs[0].natural_width);
+}
+
+// parity: DockingQualification::aToolbarWithACompactFormShrinksToItsRoomInsteadOfHiding
+#[test]
+fn compact_toolbar_shrinks_to_room_instead_of_hiding() {
+    let tabs = [TabMeasurement::new(PANEL_GRID, "Grid", 32.0)];
+
+    let compact = compute_group_header_layout(
+        &tabs,
+        0,
+        &PanelHeaderDescriptor::with_toolbar(
+            ToolbarSpec::new("gridToolbar", 600.0).with_folded_width(24.0),
+        ),
+        320.0,
+    );
+    assert!(compact.toolbar_room < 600.0);
+    assert!(compact.toolbar_visible);
+    assert_eq!(compact.toolbar_width, compact.toolbar_room);
+
+    let folded_too_wide = compute_group_header_layout(
+        &tabs,
+        0,
+        &PanelHeaderDescriptor::with_toolbar(
+            ToolbarSpec::new("gridToolbar", 600.0).with_folded_width(compact.toolbar_room + 1.0),
+        ),
+        320.0,
+    );
+    assert!(!folded_too_wide.toolbar_visible);
+    assert_eq!(folded_too_wide.toolbar_width, 0.0);
+}
+
+// parity: DockingQualification::doubleClickFloatsAndDocks
+#[gpui::test]
+async fn double_click_floats_and_docks(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let float_video = vcx.update(|window, cx| {
+        DockWorkspace::handle_header_double_click(&f.ws, PANEL_VIDEO, window, cx)
+    });
+    vcx.run_until_parked();
+    assert!(float_video.await.unwrap());
+    vcx.update(|_, cx| {
+        assert!(
+            f.ws.read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_VIDEO)
+        );
+    });
+
+    let dock_video = vcx.update(|window, cx| {
+        DockWorkspace::handle_header_double_click(&f.ws, PANEL_VIDEO, window, cx)
+    });
+    vcx.run_until_parked();
+    assert!(!dock_video.await.unwrap());
+    vcx.update(|_, cx| {
+        assert!(
+            !f.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_VIDEO)
+        );
+        assert_eq!(
+            find_panel_placement(
+                f.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f.video.entity_id())
+            ),
+            Some(DockPlacement::Center)
+        );
+    });
+
+    let float_grid = vcx.update(|window, cx| {
+        DockWorkspace::handle_header_double_click(&f.ws, PANEL_GRID, window, cx)
+    });
+    vcx.run_until_parked();
+    assert!(float_grid.await.unwrap());
+    let dock_grid =
+        vcx.update(|window, cx| DockWorkspace::toggle_floating(&f.ws, PANEL_GRID, window, cx));
+    vcx.run_until_parked();
+    assert!(!dock_grid.await.unwrap());
+    vcx.update(|_, cx| {
+        assert!(
+            !f.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_GRID)
+        );
+    });
+}
+
+// parity: DockingQualification::aLockedLayoutRefusesDragsAndDoubleClicksButResizes
+#[gpui::test]
+async fn locked_layout_refuses_drags_and_double_clicks_but_resizes(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let refused_count = Rc::new(RefCell::new(0usize));
+    let refused_sink = refused_count.clone();
+
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(&f.ws, move |_, event, _| {
+            if matches!(event, DockWorkspaceEvent::LayoutChangeRefused { .. }) {
+                *refused_sink.borrow_mut() += 1;
+            }
+        })
+    });
+
+    vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| w.set_locked(true, window, cx))
+            .unwrap();
+        let before = DockWorkspace::save_layout_json(&f.ws, cx).unwrap();
+
+        let drag_err =
+            f.ws.update(cx, |w, cx| w.refuse_drag_if_locked(Some(PANEL_AUDIO), cx))
+                .unwrap_err();
+        assert!(matches!(drag_err, DockError::LayoutLocked));
+        assert_eq!(DockWorkspace::save_layout_json(&f.ws, cx).unwrap(), before);
+    });
+
+    let dclick = vcx.update(|window, cx| {
+        DockWorkspace::handle_header_double_click(&f.ws, PANEL_VIDEO, window, cx)
+    });
+    assert!(matches!(dclick.await, Err(DockError::LayoutLocked)));
+
+    let toggle =
+        vcx.update(|window, cx| DockWorkspace::toggle_floating(&f.ws, PANEL_VIDEO, window, cx));
+    assert!(matches!(toggle.await, Err(DockError::LayoutLocked)));
+    assert!(*refused_count.borrow() >= 3);
+
+    vcx.update(|window, cx| {
+        assert!(
+            !f.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_VIDEO)
+        );
+        let before_width = f.ws.read(cx).dock_extent(DockPlacement::Left, cx).unwrap();
+        let target = before_width - px(40.0);
+        let resized = f.ws.update(cx, |w, cx| {
+            w.resize_dock_clamped(DockPlacement::Left, target, window, cx)
+        });
+        assert_eq!(resized, target);
+        assert_eq!(
+            f.ws.read(cx).dock_extent(DockPlacement::Left, cx),
+            Some(target)
+        );
+
+        f.ws.update(cx, |w, cx| w.set_locked(false, window, cx))
+            .unwrap();
+        assert!(
+            f.ws.update(cx, |w, cx| w.refuse_drag_if_locked(Some(PANEL_AUDIO), cx))
+                .is_ok()
+        );
+    });
+}
+
+// parity: DockingQualification::minimumSizesHoldTheLayout
+#[gpui::test]
+async fn minimum_sizes_hold_the_layout(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let initial_json = vcx.update(|_, cx| DockWorkspace::save_layout_json(&f.ws, cx).unwrap());
+
+    vcx.update(|window, cx| {
+        let min = size(px(300.0), px(260.0));
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_min_size(PANEL_EDITOR, Some(min), window, cx)
+        });
+        assert_eq!(f.ws.read(cx).panel_min_size(PANEL_EDITOR), Some(min));
+        let min_bottom = px(260.0 + DOCK_HEADER_HEIGHT);
+        assert!(
+            f.ws.read(cx)
+                .dock_extent(DockPlacement::Bottom, cx)
+                .unwrap()
+                >= min_bottom
+        );
+
+        let clamped = f.ws.update(cx, |w, cx| {
+            w.resize_dock_clamped(DockPlacement::Bottom, px(100.0), window, cx)
+        });
+        assert_eq!(clamped, min_bottom);
+        assert!(
+            f.ws.read(cx)
+                .dock_extent(DockPlacement::Bottom, cx)
+                .unwrap()
+                >= min_bottom
+        );
+    });
+
+    let restore = vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.restore_layout_json(&initial_json, false, None, window, cx)
+        })
+    });
+    vcx.run_until_parked();
+    assert!(matches!(
+        restore.await.unwrap(),
+        RestoreOutcome::Restored(_)
+    ));
+
+    vcx.update(|window, cx| {
+        let min_bottom = px(260.0 + DOCK_HEADER_HEIGHT);
+        assert!(
+            f.ws.read(cx)
+                .dock_extent(DockPlacement::Bottom, cx)
+                .unwrap()
+                >= min_bottom
+        );
+
+        f.ws.update(cx, |w, cx| {
+            w.set_panel_min_size(PANEL_EDITOR, None, window, cx)
+        });
+        assert_eq!(f.ws.read(cx).panel_min_size(PANEL_EDITOR), None);
+        let relaxed = f.ws.update(cx, |w, cx| {
+            w.resize_dock_clamped(DockPlacement::Bottom, px(140.0), window, cx)
+        });
+        assert_eq!(relaxed, px(140.0));
+    });
+}
+
+// parity: SideBarsShellTests::showingASideBarPanelShowsItInItsSideBar
+#[gpui::test]
+async fn showing_a_sidebar_panel_shows_it_in_its_sidebar(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.sidebars_mut().right.panels = vec![PANEL_EXPLORER.into(), PANEL_TIMING.into()];
+            w.sidebars_mut().right.active = Some(PANEL_EXPLORER.into());
+            w.sidebars_mut().right.open = false;
+            cx.notify();
+        });
+        assert!(!f.ws.read(cx).sidebars().right.open);
+
+        f.ws.update(cx, |w, cx| w.show_panel(PANEL_TIMING, window, cx))
+            .unwrap();
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    vcx.update(|window, cx| {
+        assert!(f.ws.read(cx).sidebars().right.open);
+        assert_eq!(
+            f.ws.read(cx).sidebars().right.active.as_deref(),
+            Some(PANEL_TIMING)
+        );
+        assert!(f.timing.focus_handle(cx).is_focused(window));
+        assert_eq!(
+            find_panel_placement(
+                f.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f.timing.entity_id())
+            ),
+            None
+        );
+    });
+}
+
+// parity: SideBarsShellTests::closeTakesTheIconOffTheStrip
+#[gpui::test]
+async fn close_takes_the_icon_off_the_strip(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.move_panel_to_sidebar(PANEL_QC_NOTES, SideBarEdge::Right, window, cx)
+        })
+        .unwrap();
+        assert_eq!(
+            f.ws.read(cx).sidebars().contains_panel(PANEL_QC_NOTES),
+            Some(SideBarEdge::Right)
+        );
+
+        f.ws.update(cx, |w, cx| w.close_panel(PANEL_QC_NOTES, window, cx))
+            .unwrap();
+        assert_eq!(
+            f.ws.read(cx).sidebars().contains_panel(PANEL_QC_NOTES),
+            None
+        );
+        let serialized = serde_json::to_string(f.ws.read(cx).sidebars()).unwrap();
+        assert!(!serialized.contains(PANEL_QC_NOTES));
+        assert_eq!(
+            find_panel_placement(
+                f.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f.qc.entity_id())
+            ),
+            None
+        );
+    });
+}
+
+// parity: SideBarsShellTests::shiftF10OnASideBarIconOpensItsPanelMenu
+#[gpui::test]
+async fn shift_f10_on_a_sidebar_icon_opens_its_panel_menu(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let menu_events: Rc<RefCell<Vec<DockWorkspaceEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let menu_sink = menu_events.clone();
+
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(&f.ws, move |_, event, _| {
+            if matches!(event, DockWorkspaceEvent::MenuRequested { .. }) {
+                menu_sink.borrow_mut().push(event.clone());
+            }
+        })
+    });
+
+    vcx.update(|_, cx| {
+        f.ws.update(cx, |w, cx| {
+            w.sidebars_mut().right.panels = vec![
+                PANEL_EXPLORER.into(),
+                PANEL_TIMING.into(),
+                PANEL_STYLES.into(),
+            ];
+            w.sidebars_mut().right.active = Some(PANEL_TIMING.into());
+            w.sidebars_mut().right.open = true;
+            w.request_panel_menu(PANEL_TIMING, MenuTrigger::SideBarIconContextMenu, cx);
+        });
+        assert_eq!(
+            f.ws.read(cx).open_menu_panel().as_deref(),
+            Some(PANEL_TIMING)
+        );
+        f.ws.update(cx, |w, cx| w.close_panel_menu(cx));
+        assert_eq!(f.ws.read(cx).open_menu_panel(), None);
+    });
+
+    let recorded = menu_events.borrow();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        recorded[0],
+        DockWorkspaceEvent::MenuRequested {
+            panel_name: PANEL_TIMING.into(),
+            trigger: MenuTrigger::SideBarIconContextMenu,
+            in_sidebar: true,
+            can_move_left: true,
+            can_move_right: true,
+        }
+    );
+}
+
+// parity: SideBarsShellTests::f6GoesFromTheLeftSideBarThroughTheMiddleToTheRight
+#[gpui::test]
+async fn f6_goes_from_left_sidebar_through_middle_to_right(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(2200.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        assert!(f.ws.read(cx).sidebars().left.open);
+        assert!(f.ws.read(cx).sidebars().right.open);
+
+        let cycle = f.ws.read(cx).f6_panel_cycle(cx);
+        assert!(cycle.len() > 2);
+        assert_eq!(cycle.first().map(String::as_str), Some(PANEL_AGENT));
+        assert_eq!(cycle.last().map(String::as_str), Some(PANEL_EXPLORER));
+        assert!(cycle.iter().any(|name| name == PANEL_GRID));
+
+        let first = f.ws.update(cx, |w, cx| w.cycle_focus_f6(false, window, cx));
+        assert_eq!(first.as_deref(), Some(PANEL_AGENT));
+        let second = f.ws.update(cx, |w, cx| w.cycle_focus_f6(false, window, cx));
+        assert_eq!(second.as_deref(), Some(cycle[1].as_str()));
+    });
+}
+
+// parity: SideBarsShellTests::draggingTheInnerEdgeResizesTheSideBar
+#[test]
+fn dragging_the_inner_edge_resizes_the_sidebar() {
+    let middle_least = 600.0;
+    let window_width = 1600.0;
+
+    for edge in [SideBarEdge::Left, SideBarEdge::Right] {
+        let mut sb = SideBarFrameState::with_defaults(&[PANEL_AGENT], &[PANEL_EXPLORER], 2200.0);
+        assert!(sb.left.open && sb.right.open);
+
+        for outward in [80.0f32, -40.0] {
+            let room = sb.side_bar_room(window_width, middle_least);
+            let before = sb.effective_width(edge, window_width, middle_least);
+            let expected = (before + outward).min(room).round();
+            let after = sb.resize_edge_by(edge, outward, window_width, middle_least);
+            assert_eq!(after, expected);
+            assert_eq!(sb.slot(edge).width, expected);
+            let (_, middle_w, _) = sb.resolved_widths(window_width, middle_least);
+            assert!(middle_w >= middle_least);
+        }
+    }
+}
+
+// parity: SideBarsShellTests::aNarrowWindowShrinksTheSideBarsBeforeTheMiddle
+#[test]
+fn narrow_window_shrinks_sidebars_before_the_middle() {
+    let sb = SideBarFrameState::with_defaults(&[PANEL_AGENT], &[PANEL_EXPLORER], 2200.0);
+    assert!(sb.left.open && sb.right.open);
+    assert_eq!(sb.left.width, SIDEBAR_DEFAULT_WIDTH);
+    assert_eq!(sb.right.width, SIDEBAR_DEFAULT_WIDTH);
+
+    let window_width = 1280.0;
+    let middle_least = 700.0;
+    let (left_w, middle_w, right_w) = sb.resolved_widths(window_width, middle_least);
+    assert!(middle_w >= middle_least);
+    assert!(left_w + middle_w + right_w <= window_width);
+    assert!(left_w < SIDEBAR_DEFAULT_WIDTH);
+    assert!(left_w >= SIDEBAR_MIN_WIDTH);
+    assert!(right_w < SIDEBAR_DEFAULT_WIDTH);
+    assert!(right_w >= SIDEBAR_MIN_WIDTH);
 }
