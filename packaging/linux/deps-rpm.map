@@ -13,4 +13,5 @@ depends hicolor-icon-theme
 depends fontconfig
 depends curl
 depends ca-certificates
+recommends vulkan-loader
 recommends polkit

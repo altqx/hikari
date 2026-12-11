@@ -1,6 +1,4 @@
 #!/bin/sh
-# usr/lib/hikarisub's qt.conf points Qt at the bundled plugins and QML modules; usr/lib/hikarisub-runtime/lib holds
-# the libraries a host may lack, ahead of the host's.
 HERE=$(dirname "$(readlink -f "$0")")
 APPDIR=${APPDIR:-$HERE}
 export APPDIR

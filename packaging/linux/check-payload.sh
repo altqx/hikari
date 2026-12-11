@@ -2,7 +2,7 @@
 # Fails when an ELF file needs glibc above --min-glibc or has a run path that is not $ORIGIN-relative, or a file
 # matches a glob of packaging/linux/appimage/host-libs.txt (never bundled).
 #
-#   check-payload.sh --min-glibc <version> <dir>...
+#   check-payload.sh --min-glibc <version> [--max-glibcxx <version>] <dir>...
 set -euf
 LC_ALL=C
 export LC_ALL
@@ -10,11 +10,15 @@ export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 host_list=$here/appimage/host-libs.txt
 min_glibc=''
-if [ "${1-}" = --min-glibc ]; then
-    min_glibc=$2
-    shift 2
-fi
-[ -n "$min_glibc" ] && [ $# -ge 1 ] || { echo "usage: $0 --min-glibc <version> <dir>..." >&2; exit 2; }
+max_glibcxx=''
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --min-glibc) min_glibc=$2; shift 2 ;;
+        --max-glibcxx) max_glibcxx=$2; shift 2 ;;
+        *) break ;;
+    esac
+done
+[ -n "$min_glibc" ] && [ $# -ge 1 ] || { echo "usage: $0 --min-glibc <version> [--max-glibcxx <version>] <dir>..." >&2; exit 2; }
 
 status=0
 elves=$(mktemp)
@@ -38,6 +42,19 @@ if [ -n "$top" ] && [ "$(printf '%s\n%s\n' "$top" "$min_glibc" | sort -V | tail 
     status=1
 fi
 echo "glibc ceiling: GLIBC_${top:-none} (floor $min_glibc)"
+
+if [ -n "$max_glibcxx" ]; then
+    top_cxx=$(tr '\n' '\0' < "$elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' |
+        sort -uV | tail -1)
+    if [ -n "$top_cxx" ] && [ "$(printf '%s\n%s\n' "$top_cxx" "$max_glibcxx" | sort -V | tail -1)" != "$max_glibcxx" ]; then
+        echo "error: the payload needs GLIBCXX_$top_cxx, above the floor $max_glibcxx:" >&2
+        while IFS= read -r f; do
+            objdump -T "$f" 2>/dev/null | grep -q "GLIBCXX_$top_cxx" && echo "  $f" >&2
+        done < "$elves"
+        status=1
+    fi
+    echo "libstdc++ ceiling: GLIBCXX_${top_cxx:-none} (floor $max_glibcxx)"
+fi
 
 while IFS= read -r f; do
     readelf -dW "$f" 2>/dev/null | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\]/\2/p' | tr ':' '\n' |

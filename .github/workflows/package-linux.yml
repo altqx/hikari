@@ -1,33 +1,33 @@
 name: Linux packages
 
-# Builds on the Linux floor (AlmaLinux 9 + gcc-toolset-14, glibc 2.34), makes the tar.gz, AppImage, deb and rpm,
+# Builds on the Linux floor (AlmaLinux 9 + gcc-toolset-14, glibc 2.34), makes the tar.gz, AppImage, Flatpak, deb and rpm,
 # and tests them in distro containers and the AUR package; release.yml calls it.
-# Only the provisioning step receives the Qt installer secret; the vcpkg binary cache is this workflow's own.
 on:
   push:
     branches: [main]
     paths:
-      - CMakeLists.txt
-      - CMakePresets.json
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - vcpkg.json
       - vcpkg-configuration.json
-      - cmake/**
-      - rust-toolchain.toml
-      - rust/**
-      - Thirdparty/corrosion/**
-      - tools/rust/**
       - ports/**
-      - triplets/**
+      - triplets/x64-hikari-linux-release.cmake
       - src/**
-      - Automation/**
+      - assets/**
+      - i18n/locales/**
       - packaging/linux/**
+      - tools/ci/apt-install.sh
+      - tools/crash/**
       - tools/release/host-sonames.sh
+      - tools/rust/**
+      - tools/sdk/**
       - tests/packaging/linux/**
       - .github/workflows/package-linux.yml
   workflow_dispatch:
     inputs:
       version_suffix:
-        description: Prerelease suffix (HIKARI_VERSION_SUFFIX), for example beta.2; empty for a stable version
+        description: Prerelease suffix (HIKARI_VERSION_SUFFIX), for example beta.7; empty for a stable version
         type: string
         default: ''
       release:
@@ -47,8 +47,6 @@ on:
         description: The packaged version
         value: ${{ jobs.build.outputs.version }}
     secrets:
-      QT_INSTALLER_JWT_TOKEN:
-        required: true
       # The PostHog project key; release builds only.
       HIKARI_POSTHOG_KEY:
         required: false
@@ -65,12 +63,363 @@ env:
 
 jobs:
   build:
-    name: No app yet (disabled during GPUI rewrite)
-    runs-on: ubuntu-24.04
+    name: Floor build and packages (AlmaLinux 9)
+    runs-on: ubuntu-26.04
+    container:
+      image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
+    timeout-minutes: 180
     outputs:
-      version: ${{ steps.noop.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - id: noop
+      - name: Git for the checkout
+        run: dnf -y -q install git-core > /dev/null
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Floor and GPUI prerequisites
         run: |
-          echo 'No app yet: disabled on main during the GPUI rewrite (#1873 / #1886).'
-          echo 'version=' >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          sh packaging/linux/floor/almalinux9.sh
+          dnf -y -q install \
+            zstd libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          mkdir -p out/evidence
+          rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' | sort > out/evidence/floor-packages.tsv
+
+      - name: Version
+        id: version
+        env:
+          SUFFIX: ${{ inputs.version_suffix }}
+        run: |
+          set -euo pipefail
+          core=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          version=$core${SUFFIX:+-$SUFFIX}
+          case "$version" in 0.0.*) echo "Current versions start at 0.1.0" >&2; exit 1 ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Normalize ownership of restored vcpkg tool cache
+        run: |
+          if [ -d out/sdk/vcpkg ]; then
+            chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
+          fi
+
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
+          restore-keys: |
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          restore-keys: |
+            cargo-Linux-
+
+      - name: Normalize ownership of restored Cargo cache
+        run: |
+          if [ -d ~/.cargo ]; then
+            chown -R "$(id -u):$(id -g)" ~/.cargo
+          fi
+
+      - name: Build hikarisub and hikari-media-helper on the floor
+        env:
+          HIKARI_VERSION_SUFFIX: ${{ inputs.version_suffix }}
+          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          cargo fetch --locked
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikarisub
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
+
+      - name: Stage payload and build packages
+        env:
+          RELEASE: ${{ inputs.release && '1' || '0' }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          python3 -B tests/tools/packaging_tests.py
+          python3 packaging/linux/render-desktop.py --version "$VERSION" --out out/package-desktop
+          python3 packaging/linux/stage-payload.py --bin-dir target/dist --out out/package-payload
+
+          allow=''
+          if [ "$RELEASE" != 1 ] && [ ! -f packaging/linux/update-helper/hikarisub-update-helper ]; then
+            echo "::warning::packaging/linux/update-helper is missing; test packages carry a placeholder helper"
+            allow=--allow-missing-update-helper
+          fi
+          mkdir -p out/dist out/dist-old out/packaging-tools
+          packaging/linux/make-packages.sh \
+            --payload out/package-payload --desktop-dir out/package-desktop \
+            --version "$VERSION" --out out/dist --tools out/packaging-tools \
+            --stage out/package-stage --symbols-out out/package-stage/symbols $allow
+
+          if [ "$RELEASE" = 1 ] && grep -rlq HIKARISUB_UPDATE_FEED out/package-stage/tree; then
+            echo "A release payload contains HIKARISUB_UPDATE_FEED" >&2
+            exit 1
+          fi
+
+          core=${VERSION%%-*}
+          before=$core-0
+          case $VERSION in *-[A-Za-z]*) before=$core-a ;; esac
+          python3 packaging/linux/render-desktop.py --version "$before" --out out/package-desktop-old
+          packaging/linux/make-packages.sh \
+            --payload out/package-payload --desktop-dir out/package-desktop-old \
+            --version "$before" --out out/dist-old --tools out/packaging-tools \
+            --stage out/package-stage-old --formats native $allow
+          tests/packaging/linux/make-test-packages.sh --tools out/packaging-tools --out out/dist-old --version "$VERSION"
+          (cd out/dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          ls -la out/dist out/dist-old
+
+      - name: Symbols and PostHog dry-run check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          S=out/package-stage/symbols
+          for dbg in hikarisub.debug hikari-media-helper.debug; do
+            test -f "$S/$dbg" || { echo "no symbols for $dbg" >&2; exit 1; }
+          done
+          left=0
+          while IFS= read -r -d '' f; do
+            if [[ $(readelf -S --wide "$f" 2>/dev/null) == *' .debug_info '* ]]; then
+              echo "debug info left in $f" >&2
+              left=1
+            fi
+          done < <(find out/package-stage/tree -type f -print0)
+          [ "$left" = 0 ]
+
+          mkdir -p out/symbols
+          (cd "$S" && tar -cJf "$OLDPWD/out/symbols/hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" \
+            --sort=name --owner=0 --group=0 --numeric-owner .)
+          ls -la out/symbols
+
+          cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
+          python3 tools/crash/posthog_symbols.py "$S" --dry-run
+
+      - name: Asset names
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd out/dist
+          for f in *; do
+            echo "$f" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' || { echo "bad asset name: $f" >&2; exit 1; }
+          done
+          for f in "HikariSub-$VERSION-linux-x86_64.AppImage" "HikariSub-$VERSION-linux-x86_64.AppImage.zsync" \
+                   "hikarisub-$VERSION-linux-amd64.deb" "hikarisub-$VERSION-linux-x86_64.rpm" \
+                   "hikarisub-$VERSION-linux-x86_64.tar.gz"; do
+            test -f "$f" || { echo "missing $f" >&2; exit 1; }
+          done
+
+      - name: Collect evidence
+        if: always()
+        run: |
+          mkdir -p out/evidence
+          { grep -E '^PRETTY_NAME=' /etc/os-release; ldd --version | head -1; . /etc/profile.d/hikari-floor.sh; g++ --version | head -1; } > out/evidence/floor.txt 2>&1 || true
+          [ -d out/package-stage/tree ] && tools/release/host-sonames.sh out/package-stage/tree > out/evidence/host-sonames.txt || true
+          cp out/package-stage/deps/* out/evidence/ 2>/dev/null || true
+          cp out/package-stage/nfpm.yaml out/evidence/ 2>/dev/null || true
+          [ -d out/package-stage/AppDir ] && ls out/package-stage/AppDir/usr/lib/hikarisub-runtime/lib > out/evidence/appimage-runtime-libs.txt || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-packages
+          path: out/dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-stripped-tree
+          path: |
+            out/package-stage/tree/
+            out/package-desktop/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-symbols
+          path: out/symbols/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-test-packages
+          path: out/dist-old/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: package-linux-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+  flatpak:
+    name: Flatpak bundle (Ubuntu)
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-stripped-tree
+          path: out/flatpak-input
+
+      - name: Install flatpak and Freedesktop 24.08 runtime
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh flatpak flatpak-builder
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+
+      - name: Build Flatpak bundle
+        run: |
+          set -euo pipefail
+          packaging/linux/make-flatpak.sh \
+            --payload out/flatpak-input/package-stage/tree \
+            --desktop-dir out/flatpak-input/package-desktop \
+            --version "$VERSION" \
+            --out out/flatpak-dist
+          (cd out/flatpak-dist && sha256sum -- *)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-flatpak
+          path: out/flatpak-dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  test:
+    name: ${{ matrix.image }} (${{ matrix.tests }})
+    needs: build
+    runs-on: ubuntu-26.04
+    container:
+      image: ${{ matrix.digest }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'appimage,tar'}
+          - {image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'native,helper,upgrade,remove'}
+          - {image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'appimage,tar'}
+          - {image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'native,helper,upgrade,remove'}
+          - {image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'appimage'}
+          - {image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'native,helper,upgrade,remove'}
+          - {image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'appimage'}
+          - {image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'native,helper,upgrade,remove'}
+          - {image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'appimage'}
+          - {image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'native,helper,upgrade,remove'}
+          - {image: 'archlinux:latest', digest: 'archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0', tests: 'appimage'}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-packages
+          path: /tmp/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-test-packages
+          path: /tmp/dist-old
+      - name: Package tests
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TESTS: ${{ matrix.tests }}
+        run: |
+          bash tests/packaging/linux/container-test.sh --dist /tmp/dist --old /tmp/dist-old --version "$VERSION" \
+            --tests "$TESTS" --expect-version-switch
+
+  aur:
+    name: AUR hikarisub-beta-bin (archlinux)
+    needs: build
+    runs-on: ubuntu-26.04
+    container:
+      image: archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-packages
+          path: /tmp/dist
+      - name: Render, build, lint, install and remove
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash tests/packaging/linux/aur-test.sh --dist /tmp/dist --version "$VERSION" --expect-version-switch
+          mkdir -p /tmp/aur && cp /home/builder/aur/pkg/PKGBUILD /home/builder/aur/pkg/.SRCINFO /tmp/aur/
+          [ "$(vercmp 0.0.9 0.1.0)" = -1 ]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-aur-ci
+          path: /tmp/aur/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  aur-scripts:
+    name: AUR scripts (archlinux)
+    runs-on: ubuntu-26.04
+    container:
+      image: archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Test
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed base-devel git python > /dev/null
+          useradd -m builder
+          runuser -u builder -- sh tests/packaging/linux/aur-scripts-test.sh
