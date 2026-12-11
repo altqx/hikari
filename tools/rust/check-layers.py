@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 EXPLICIT_LAYERS: dict[str, str] = {
     "hikari-a11y-core": "L0",
     "hikari-agent-catalog": "L0",
+    "hikari-ai": "L0",
     "hikari-ass": "L0",
     "hikari-audio-library": "L0",
     "hikari-base64": "L0",
