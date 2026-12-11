@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-i18n.workspace = true
 hikari-settings.workspace = true

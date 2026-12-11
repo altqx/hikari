@@ -1,0 +1,18 @@
+[package]
+name = "hikari-os-hooks"
+description = "L1 OS hooks: cross-platform single-instance IPC and out-of-process crash capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crash-handler.workspace = true
+interprocess.workspace = true
+minidumper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

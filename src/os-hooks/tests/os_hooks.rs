@@ -1,0 +1,136 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use hikari_os_hooks::{
+    AcquireOutcome, CrashGuard, InstanceEndpoint, SingleInstancePayload, acquire_or_forward,
+    discover_pending_dumps, run_crash_monitor_server, session_scope_key, write_panic_record,
+};
+
+fn unique_temp_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "hikari-os-hooks-{tag}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn single_instance_primary_receives_forwarded_launches_and_wakes() {
+    let dir = unique_temp_dir("single");
+    let scope = format!("test-scope-{}", dir.display());
+    let endpoint = InstanceEndpoint::for_scope(&dir, &scope).expect("endpoint");
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let primary = match acquire_or_forward(
+        endpoint.clone(),
+        &SingleInstancePayload::default(),
+        Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::Relaxed);
+        })),
+    )
+    .expect("acquire primary")
+    {
+        AcquireOutcome::Primary(server) => server,
+        AcquireOutcome::Forwarded => panic!("expected primary instance"),
+    };
+
+    let forwarded_payload = SingleInstancePayload {
+        files: vec![
+            "/tmp/episode01.ass".to_owned(),
+            "hikarisub://settings/theme".to_owned(),
+        ],
+        activation_token: "xdg-token-42".to_owned(),
+        window_mode: "new".to_owned(),
+        pick_folder: true,
+    };
+
+    let second =
+        acquire_or_forward(endpoint.clone(), &forwarded_payload, None).expect("forward to primary");
+    assert!(matches!(second, AcquireOutcome::Forwarded));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut received = Vec::new();
+    while Instant::now() < deadline {
+        received.extend(primary.drain());
+        if !received.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(received, vec![forwarded_payload]);
+    assert!(wakes.load(Ordering::Relaxed) >= 1);
+
+    drop(primary);
+
+    // After primary drops cleanly, a new instance can acquire the same endpoint.
+    let reacquired = acquire_or_forward(endpoint, &SingleInstancePayload::default(), None)
+        .expect("reacquire after drop");
+    assert!(matches!(reacquired, AcquireOutcome::Primary(_)));
+    drop(reacquired);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn crash_monitor_round_trip_and_pending_dump_discovery() {
+    let dir = unique_temp_dir("crash");
+    let socket = dir.join("crash.sock");
+    let dumps = dir.join("dumps");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let socket_srv = socket.clone();
+    let dumps_srv = dumps.clone();
+    let server_thread =
+        thread::spawn(move || run_crash_monitor_server(&socket_srv, &dumps_srv, &stop_srv));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let guard = loop {
+        match CrashGuard::attach_to_server(&socket, None) {
+            Ok(g) => break g,
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(15)),
+            Err(err) => panic!("failed to attach to crash monitor: {err}"),
+        }
+    };
+    guard.ping().expect("ping crash monitor");
+
+    drop(guard);
+    stop.store(true, Ordering::Release);
+    server_thread
+        .join()
+        .expect("join monitor thread")
+        .expect("monitor exits cleanly");
+
+    let record_path = dir.join("panic-record.txt");
+    write_panic_record(&record_path, "0.1.0-beta.7").expect("write panic record");
+    let record_text = fs::read_to_string(&record_path).expect("read panic record");
+    assert!(record_text.starts_with("hikari-crash 1\n"));
+    assert!(record_text.contains("type rust-panic\n"));
+    assert!(record_text.contains("mechanism panic\n"));
+
+    fs::create_dir_all(&dumps).expect("create dumps dir");
+    fs::write(dumps.join("b.dmp"), b"MDMP").expect("write b.dmp");
+    fs::write(dumps.join("a.dmp"), b"MDMP").expect("write a.dmp");
+    fs::write(dumps.join("ignore.txt"), b"nope").expect("write ignore.txt");
+
+    let found = discover_pending_dumps(&dumps);
+    assert_eq!(found.len(), 2);
+    assert!(found[0].ends_with("a.dmp"));
+    assert!(found[1].ends_with("b.dmp"));
+
+    let scope = session_scope_key(&dir);
+    assert!(scope.contains(&dir.to_string_lossy().into_owned()));
+
+    let _ = fs::remove_dir_all(&dir);
+}
