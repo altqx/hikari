@@ -1,0 +1,156 @@
+use crate::convert::convert;
+use crate::hub::{Hub, WindowId};
+use crate::schema::{SettingDisposition, find_setting};
+use crate::value::{SettingType, SettingValue};
+use std::collections::BTreeMap;
+
+/// Appearance settings exposed on the Settings window outside `OptionsBinding`.
+pub const APPEARANCE_SETTINGS: &[&str] = &[
+    "appearance.titleBar",
+    "appearance.theme",
+    "appearance.followSystemTheme",
+    "appearance.aiSideBar",
+    "appearance.lightTheme",
+    "appearance.darkTheme",
+    "appearance.highContrastLightTheme",
+    "appearance.highContrastDarkTheme",
+    "appearance.themeAccents",
+    "appearance.themeColours",
+    "appearance.iconTheme",
+];
+
+/// List settings carried directly by the Settings window snapshot.
+pub const EXTRA_DIALOG_SETTINGS: &[&str] = &[
+    "notices.hiddenQuestions",
+    "automation.dialogAnswers",
+    "trust.folders",
+    "privacy.discordActivities",
+    "ai.agent.customAgents",
+];
+
+pub fn valid_ai_sidebar_edge(edge: &str) -> bool {
+    matches!(edge, "start" | "end")
+}
+
+pub fn valid_title_bar(value: &str) -> bool {
+    matches!(value, "auto" | "system" | "custom")
+}
+
+/// Validates an appearance setting write before applying it from the Settings dialog.
+pub fn valid_appearance_value(id: &str, value: &SettingValue) -> bool {
+    match id {
+        "appearance.titleBar" => matches!(value, SettingValue::Text(s) if valid_title_bar(s)),
+        "appearance.aiSideBar" => {
+            matches!(value, SettingValue::Text(s) if valid_ai_sidebar_edge(s))
+        }
+        "appearance.followSystemTheme" => matches!(value, SettingValue::Bool(_)),
+        "appearance.themeAccents" | "appearance.themeColours" => {
+            matches!(value, SettingValue::List(_))
+        }
+        "appearance.theme"
+        | "appearance.lightTheme"
+        | "appearance.darkTheme"
+        | "appearance.highContrastLightTheme"
+        | "appearance.highContrastDarkTheme"
+        | "appearance.iconTheme" => matches!(value, SettingValue::Text(s) if !s.is_empty()),
+        _ => false,
+    }
+}
+
+/// Captures the Settings window's extra appearance and list settings for `window`.
+pub fn settings_window_extras(hub: &Hub, window: WindowId) -> BTreeMap<String, SettingValue> {
+    let mut out = BTreeMap::new();
+    for &id in APPEARANCE_SETTINGS
+        .iter()
+        .chain(EXTRA_DIALOG_SETTINGS.iter())
+    {
+        out.insert(id.to_owned(), hub.value_by_id(id, window));
+    }
+    out
+}
+
+/// Applies validated Settings window values onto `hub`, optionally resetting all settings first.
+pub fn apply_settings_batch(
+    hub: &mut Hub,
+    values: &BTreeMap<String, SettingValue>,
+    reset_all: bool,
+) -> Vec<&'static str> {
+    if reset_all {
+        hub.reset_all();
+    }
+    let mut written = Vec::new();
+    for &id in APPEARANCE_SETTINGS {
+        let Some(value) = values.get(id) else {
+            continue;
+        };
+        if !valid_appearance_value(id, value) {
+            continue;
+        }
+        if hub.value_by_id(id, WindowId(0)) != *value
+            && hub.set(id, value.clone()).is_ok()
+            && let Some(def) = find_setting(id)
+        {
+            written.push(def.id);
+        }
+    }
+
+    for &id in &[
+        "notices.hiddenQuestions",
+        "privacy.discordActivities",
+        "ai.agent.customAgents",
+    ] {
+        if let Some(value) = values.get(id)
+            && let SettingValue::List(list) = convert(value, SettingType::StringList)
+            && hub.list(id, WindowId(0)) != list
+            && hub.set(id, list).is_ok()
+            && let Some(def) = find_setting(id)
+        {
+            written.push(def.id);
+        }
+    }
+
+    if let Some(value) = values.get("automation.dialogAnswers")
+        && let SettingValue::List(list) = convert(value, SettingType::StringList)
+        && list.is_empty()
+        && !hub.list("automation.dialogAnswers", WindowId(0)).is_empty()
+        && hub
+            .set("automation.dialogAnswers", Vec::<String>::new())
+            .is_ok()
+        && let Some(def) = find_setting("automation.dialogAnswers")
+    {
+        written.push(def.id);
+    }
+
+    if let Some(value) = values.get("trust.folders")
+        && let SettingValue::List(mut list) = convert(value, SettingType::StringList)
+    {
+        let kept = hub.list("trust.folders", WindowId(0));
+        list.retain(|folder| kept.contains(folder));
+        if list != kept
+            && hub.set("trust.folders", list).is_ok()
+            && let Some(def) = find_setting("trust.folders")
+        {
+            written.push(def.id);
+        }
+    }
+
+    for (id, value) in values {
+        if APPEARANCE_SETTINGS.contains(&id.as_str())
+            || EXTRA_DIALOG_SETTINGS.contains(&id.as_str())
+        {
+            continue;
+        }
+        let Some(def) = find_setting(id) else {
+            continue;
+        };
+        if def.disposition == SettingDisposition::Excluded {
+            continue;
+        }
+        let typed = convert(value, def.setting_type);
+        if hub.value_by_id(def.id, WindowId(0)) != typed && hub.set(def.id, typed).is_ok() {
+            written.push(def.id);
+        }
+    }
+
+    written
+}

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod apply;
+pub mod catalogue;
 pub mod colour;
 pub mod convert;
 mod definitions;
@@ -15,6 +17,17 @@ pub mod storage;
 pub mod user_folder;
 pub mod value;
 
+pub use apply::{
+    APPEARANCE_SETTINGS, EXTRA_DIALOG_SETTINGS, apply_settings_batch, settings_window_extras,
+    valid_ai_sidebar_edge, valid_appearance_value, valid_title_bar,
+};
+pub use catalogue::{
+    CATALOGUE_PAGES, CATALOGUE_ROWS, CATALOGUE_SECTIONS, CataloguePage, CatalogueRow,
+    CatalogueSearchResult, CatalogueSection, PluginCatalogueRow, ResolvedCataloguePage,
+    ResolvedCatalogueSection, catalogue_description, catalogue_label, catalogue_page_of,
+    catalogue_pages, catalogue_projectable, catalogue_section_of, catalogue_section_title,
+    catalogue_settings, search_catalogue, section_shows_in_project, section_shows_in_yours,
+};
 pub use colour::parse_colour;
 pub use convert::{convert, parse_integer};
 pub use definitions::SETTING_DEFINITIONS;
