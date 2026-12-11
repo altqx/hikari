@@ -351,6 +351,10 @@ fn launch_args_app_links_and_crash_records() {
         parse_file_url("file:///tmp/my%20ep.ass"),
         Some(PathBuf::from("/tmp/my ep.ass"))
     );
+    assert_eq!(
+        parse_file_url("file:///C:/Users/alice/ep%2001.ass"),
+        Some(PathBuf::from("C:/Users/alice/ep 01.ass"))
+    );
     assert_eq!(parse_file_url("file://remote.host/tmp/ep.ass"), None);
 
     let files = launch_files(
@@ -362,14 +366,13 @@ fn launch_args_app_links_and_crash_records() {
         ],
         Path::new("/work/sub"),
     );
+    assert_eq!(files.len(), 3);
     assert_eq!(
-        files,
-        vec![
-            "/work/sub/ep01.ass".to_owned(),
-            "/tmp/ep02.ass".to_owned(),
-            "hikarisub://settings/theme".to_owned(),
-        ]
+        PathBuf::from(&files[0]),
+        Path::new("/work/sub").join("ep01.ass")
     );
+    assert_eq!(PathBuf::from(&files[1]), Path::new("/tmp").join("ep02.ass"));
+    assert_eq!(files[2], "hikarisub://settings/theme");
 
     let mut queue = ForwardedLaunchQueue::new();
     queue.take_request(ForwardedRequest {
@@ -446,12 +449,35 @@ fn crash_scrubber_scrubs_known_texts_paths_names_and_quotes() {
 
     let mut unkeyed = CrashScrubber::new();
     unkeyed.set_known_texts(
-        Box::new(|| vec!["Kenta waits at the station, line 0.9".to_owned()]),
+        Box::new(|| {
+            vec![
+                "Kenta waits at the station, line 0.9".to_owned(),
+                "Other equal-length subtitle line 1.2".to_owned(),
+                "Kenta waits at the station, line 0.9".to_owned(),
+            ]
+        }),
         None,
     );
     let out = unkeyed.scrub("notice: Kenta waits at the station, line 0.9");
     assert!(!out.contains("Kenta waits"));
     assert!(out.contains("\u{2039}text\u{203A}"));
+
+    let mut keyed_dups = CrashScrubber::new();
+    keyed_dups.set_known_texts(
+        Box::new(|| {
+            vec![
+                "alpha beta".to_owned(),
+                "gamma delt".to_owned(),
+                "alpha beta".to_owned(),
+                "gamma delt".to_owned(),
+            ]
+        }),
+        Some(Box::new(|| vec![1])),
+    );
+    assert_eq!(
+        keyed_dups.scrub("said alpha beta and gamma delt"),
+        "said \u{2039}text\u{203A} and \u{2039}text\u{203A}"
+    );
 }
 
 #[test]

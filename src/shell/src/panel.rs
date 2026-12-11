@@ -70,7 +70,7 @@ impl PanelMeta {
     }
 }
 
-/// Registration contract implemented by every L3 panel crate and consumed by `hikari-dock` and `hikari-app`.
+/// Registration contract implemented by L3 panel crates and consumed by `hikari-shell` and `hikari-app`.
 pub trait PanelRegistration: Send + Sync + 'static {
     fn meta(&self) -> PanelMeta;
 

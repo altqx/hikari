@@ -180,7 +180,7 @@ pub enum MenuBarEvent {
     MenuClosed,
 }
 
-/// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`ShellTheme`].
+/// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
     model: MenuBarModel,
     i18n: Entity<I18nEntity>,
@@ -188,6 +188,8 @@ pub struct MenuBarHost {
     open_menu: Option<usize>,
     open_submenu: Option<usize>,
     highlighted_item: Option<usize>,
+    cached_i18n_gen: u64,
+    cached_top_labels: Vec<SharedString>,
 }
 
 impl EventEmitter<MenuBarEvent> for MenuBarHost {}
@@ -201,6 +203,8 @@ impl MenuBarHost {
             open_menu: None,
             open_submenu: None,
             highlighted_item: None,
+            cached_i18n_gen: 0,
+            cached_top_labels: Vec::new(),
         }
     }
 
@@ -209,6 +213,7 @@ impl MenuBarHost {
     }
 
     pub fn model_mut(&mut self) -> &mut MenuBarModel {
+        self.cached_i18n_gen = 0;
         &mut self.model
     }
 
@@ -365,17 +370,19 @@ impl Render for MenuBarHost {
         let radius = px(ThemeMetrics::RADIUS);
         let popup_radius = px(ThemeMetrics::POPUP_RADIUS);
 
-        let top_labels: Vec<SharedString> = {
+        let i18n_gen = self.i18n.read(cx).generation();
+        if self.cached_i18n_gen != i18n_gen
+            || self.cached_top_labels.len() != self.model.menus.len()
+        {
             let i18n = self.i18n.read(cx).runtime();
-            self.model
-                .menus
-                .iter()
-                .map(|m| {
+            self.cached_top_labels.clear();
+            self.cached_top_labels
+                .extend(self.model.menus.iter().map(|m| {
                     let raw = i18n.get(m.label_ftl.as_ref());
                     SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                })
-                .collect()
-        };
+                }));
+            self.cached_i18n_gen = i18n_gen;
+        }
 
         let mut bar = div()
             .relative()
@@ -391,7 +398,7 @@ impl Render for MenuBarHost {
             .border_color(border)
             .text_color(text);
 
-        for (idx, label) in top_labels.into_iter().enumerate() {
+        for (idx, label) in self.cached_top_labels.iter().cloned().enumerate() {
             let is_open = self.open_menu == Some(idx);
             let mut btn = div()
                 .flex()
@@ -491,8 +498,12 @@ impl Render for MenuBarHost {
                                     }),
                                 );
                         }
-                        let prefix = if checked { "✓ " } else { "" };
-                        row = row.child(format!("{prefix}{label_text}"));
+                        let display_label = if checked {
+                            SharedString::from(format!("✓ {label_text}"))
+                        } else {
+                            label_text
+                        };
+                        row = row.child(display_label);
                         if let Some(sc) = shortcut {
                             row = row.child(div().text_color(muted).child(sc));
                         }

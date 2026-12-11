@@ -295,7 +295,7 @@ impl CrashScrubber {
         };
         let mut texts = texts_fn();
         texts.retain(|t| t.trim().chars().count() >= 4 && t.len() >= 4);
-        texts.sort_unstable_by_key(|a| std::cmp::Reverse(a.len()));
+        texts.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         texts.dedup();
         self.prefix_index.reserve(texts.len());
         for (idx, text) in texts.iter().enumerate() {
@@ -363,7 +363,7 @@ impl CrashScrubber {
         if matches.is_empty() {
             return text;
         }
-        matches.sort_unstable_by_key(|a| std::cmp::Reverse(a.len()));
+        matches.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         matches.dedup();
         for needle in &matches {
             if text.contains(needle) {
@@ -383,7 +383,7 @@ impl CrashScrubber {
                 .map(|n| file_name_of(&n).to_owned())
                 .filter(|n| n.chars().count() >= 3)
                 .collect();
-            names.sort_unstable_by_key(|a| std::cmp::Reverse(a.len()));
+            names.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
             names.dedup();
             for name in names {
                 let mut from = 0;

@@ -123,7 +123,22 @@ pub fn parse_file_url(arg: &str) -> Option<PathBuf> {
         rest.to_owned()
     };
     let decoded = percent_decode_utf8(&path_part)?;
-    Some(PathBuf::from(decoded))
+    let normalized = strip_windows_drive_slash(&decoded);
+    Some(PathBuf::from(normalized))
+}
+
+fn strip_windows_drive_slash(path: &str) -> &str {
+    let b = path.as_bytes();
+    if b.len() >= 4
+        && b[0] == b'/'
+        && b[1].is_ascii_alphabetic()
+        && b[2] == b':'
+        && (b[3] == b'/' || b[3] == b'\\')
+    {
+        &path[1..]
+    } else {
+        path
+    }
 }
 
 fn clean_path(path: &Path) -> PathBuf {

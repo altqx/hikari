@@ -238,6 +238,7 @@ pub struct LocaleChanged {
 /// Thin GPUI [`gpui::Entity`] adapter over UI-thread [`hikari_i18n::I18n`].
 pub struct I18nEntity {
     runtime: I18n,
+    generation: u64,
 }
 
 impl EventEmitter<LocaleChanged> for I18nEntity {}
@@ -246,11 +247,19 @@ impl I18nEntity {
     pub fn bundled() -> Self {
         Self {
             runtime: I18n::bundled(),
+            generation: 1,
         }
     }
 
     pub fn new(runtime: I18n) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            generation: 1,
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn runtime(&self) -> &I18n {
@@ -292,6 +301,7 @@ impl I18nEntity {
     pub fn set_language(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
         let changed = self.runtime.set_language(tag);
         if changed {
+            self.generation = self.generation.wrapping_add(1);
             cx.emit(LocaleChanged {
                 language: self.runtime.language().to_owned(),
                 locale: self.runtime.locale().to_owned(),
@@ -307,6 +317,7 @@ impl I18nEntity {
             return;
         }
         self.runtime.set_pseudo(pseudo);
+        self.generation = self.generation.wrapping_add(1);
         cx.emit(LocaleChanged {
             language: self.runtime.language().to_owned(),
             locale: self.runtime.locale().to_owned(),

@@ -138,6 +138,8 @@ pub struct StatusBarHost {
     segments: Vec<StatusSegment>,
     progress: Option<ProgressSlot>,
     next_progress_id: u64,
+    cached_i18n_gen: u64,
+    cached_stop_label: SharedString,
 }
 
 impl EventEmitter<StatusBarEvent> for StatusBarHost {}
@@ -149,6 +151,8 @@ impl StatusBarHost {
             segments: Vec::new(),
             progress: None,
             next_progress_id: 1,
+            cached_i18n_gen: 0,
+            cached_stop_label: SharedString::default(),
         }
     }
 
@@ -322,8 +326,13 @@ impl Render for StatusBarHost {
         }
 
         if let Some(slot) = &self.progress {
-            let stop_label: SharedString =
-                SharedString::from(self.i18n.read(cx).get("status-bar-stop").into_owned());
+            let i18n_gen = self.i18n.read(cx).generation();
+            if self.cached_i18n_gen != i18n_gen {
+                self.cached_stop_label =
+                    SharedString::from(self.i18n.read(cx).get("status-bar-stop").into_owned());
+                self.cached_i18n_gen = i18n_gen;
+            }
+            let stop_label = self.cached_stop_label.clone();
             let fill_px = px(slot.fraction.unwrap_or(0.35) * 96.0);
             let mut progress_box = div()
                 .flex()

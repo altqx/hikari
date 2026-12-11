@@ -56,9 +56,9 @@ pub use menu_data::default_menu_bar;
 pub use overlays::{
     ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogButton, DialogButtonRole,
     DialogCallback, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, LastDialogAnswer, MAX_TOASTS,
-    NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastHost,
-    ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
+    DialogResult, DialogSpec, DialogValue, DialogValueType, LastDialogAnswer, MAX_DIALOG_MEMORY,
+    MAX_TOASTS, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
+    ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
     clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result, is_question,
     last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
 };

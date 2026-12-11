@@ -16,6 +16,7 @@ use crate::menu_bar::{MenuItem, parse_mnemonic};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MAX_TOASTS: usize = 5;
+pub const MAX_DIALOG_MEMORY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogValueType {
@@ -274,15 +275,24 @@ pub fn safe_prefill(request: &DialogRequest, last: &LastDialogAnswer) -> DialogR
     out
 }
 
-/// Remembers prior dialog answers keyed by dialog identifier.
+/// Remembers prior dialog answers keyed by dialog identifier (bounded to [`MAX_DIALOG_MEMORY`]).
 #[derive(Debug, Default)]
 pub struct DialogMemoryStore {
     answers: HashMap<String, LastDialogAnswer>,
+    order: VecDeque<String>,
 }
 
 impl DialogMemoryStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.answers.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.answers.is_empty()
     }
 
     pub fn record(
@@ -294,8 +304,20 @@ impl DialogMemoryStore {
         if cancel_answer(request, answer.pressed) || is_question(request) {
             return;
         }
-        self.answers
-            .insert(dialog_id.into(), last_dialog_answer(request, answer));
+        let id = dialog_id.into();
+        if self.answers.contains_key(&id) {
+            self.order.retain(|k| k != &id);
+        } else {
+            while self.answers.len() >= MAX_DIALOG_MEMORY {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.answers.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+        self.order.push_back(id.clone());
+        self.answers.insert(id, last_dialog_answer(request, answer));
     }
 
     pub fn prefill(&self, dialog_id: &str, request: &DialogRequest) -> DialogResult {
@@ -1110,8 +1132,12 @@ impl Render for ContextMenuHost {
                                 }),
                             );
                     }
-                    let prefix = if checked { "✓ " } else { "" };
-                    row = row.child(format!("{prefix}{label_text}"));
+                    let display_label = if checked {
+                        SharedString::from(format!("✓ {label_text}"))
+                    } else {
+                        label_text
+                    };
+                    row = row.child(display_label);
                     if let Some(sc) = shortcut {
                         row = row.child(div().text_color(muted).child(sc));
                     }
