@@ -27,14 +27,15 @@ pub use grants::{
 };
 pub use install_link::{install_link_id, is_plugin_id};
 pub use manifest::{
-    AiTool, ColourTheme, Command, CompletionProvider, Confinement, ContentFile, Dictionary,
-    FileGrantRequest, FormatContribution, HoverProvider, IconTheme, Keybinding, LanguageServer,
-    LanguageServerScope, LanguageServerTags, MANIFEST_NAME, Manifest, ManifestProblem,
-    ManifestProblemKind, McpServer, MenuLocation, MenuPlacement, MinisignPublicKey,
-    NodeContribution, NodePort, OwnIcon, Panel, PanelArea, PermissionIncrease, Permissions,
-    Program, ProgramDownload, ProgramRun, Screenshot, Setting, SettingType, Snippet, StatusItem,
-    Tier, TrustTier, WebViewPanelSpec, compare_versions, manifest_schema, parse_manifest,
-    permission_increase, read_permissions, setting_refusal, setting_values,
+    AiTool, ColourTheme, Command, CompletionProvider, Confinement, ContentFile, DEFAULT_PANEL_ICON,
+    Dictionary, FileGrantRequest, FormatContribution, HoverProvider, IconTheme, Keybinding,
+    LanguageServer, LanguageServerScope, LanguageServerTags, MANIFEST_NAME, Manifest,
+    ManifestProblem, ManifestProblemKind, McpServer, MenuLocation, MenuPlacement, MinHikariVersion,
+    MinisignPublicKey, NodeContribution, NodePort, OwnIcon, Panel, PanelArea, PanelIcon,
+    PermissionIncrease, Permissions, Program, ProgramDownload, ProgramRun, Screenshot, Setting,
+    SettingType, Snippet, StatusItem, Tier, TrustTier, WebViewPanelSpec, compare_versions,
+    effective_min_hikari, manifest_schema, minimum_version_for_api, parse_manifest,
+    parse_manifest_for_app, permission_increase, read_permissions, setting_refusal, setting_values,
 };
 pub use project_plugins::{
     ProjectPlugins, missing_plugins, plugin_on, plugin_runs_anywhere, project_settings, projectable,

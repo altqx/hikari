@@ -25,6 +25,12 @@
       "type": "integer",
       "minimum": 1
     },
+    "hikari": {
+      "description": "The oldest stable HikariSub version the plugin needs, as >=MAJOR.MINOR.PATCH (stable versions only, never pre-release tags).",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^>=(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
     "main": {
       "description": "The plugin's code: a Lua file the helper runs, or a program from contributes.programs that speaks the plugin protocol over JSON-RPC. Without main the package runs no code of its own.",
       "oneOf": [
