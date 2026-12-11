@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use hikari_seams::{NodePluginDescriptor, NodePluginProvider};
 use serde_json::{Map, Value, json};
@@ -106,6 +106,14 @@ pub struct FieldCondition {
     pub values: Vec<Value>,
 }
 
+/// Translatable display metadata and optional grouping for one choice field value (#1621).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceOption {
+    pub id: String,
+    pub label_key: String,
+    pub group_key: Option<String>,
+}
+
 /// Schema specification for one constant field on a node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldSpec {
@@ -114,6 +122,7 @@ pub struct FieldSpec {
     pub fallback: Value,
     pub summary: String,
     pub choices: Vec<String>,
+    pub choices_meta: Vec<ChoiceOption>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
     pub unit: String,
@@ -161,6 +170,7 @@ pub fn plugin_of_node_type(node_type: &str) -> Option<String> {
 #[derive(Default)]
 struct PluginRegistry {
     by_type: BTreeMap<String, Arc<PluginNode>>,
+    interned: BTreeMap<String, Vec<Weak<PluginNode>>>,
     unavailable: BTreeMap<String, String>,
 }
 
@@ -214,13 +224,35 @@ pub fn set_plugin_nodes(nodes: Vec<PluginNode>, unavailable: BTreeMap<String, St
     let mut next = BTreeMap::new();
     for node in nodes {
         let id = node.spec.id.clone();
-        if let Some(existing) = reg.by_type.get(&id)
-            && existing.as_ref() == &node
-        {
-            next.insert(id, Arc::clone(existing));
-        } else {
-            next.insert(id, Arc::new(node));
-        }
+        let reused = reg
+            .by_type
+            .get(&id)
+            .filter(|existing| existing.as_ref() == &node)
+            .cloned()
+            .or_else(|| {
+                let bucket = reg.interned.entry(id.clone()).or_default();
+                let mut found = None;
+                bucket.retain(|w| {
+                    if let Some(arc) = w.upgrade() {
+                        if found.is_none() && arc.as_ref() == &node {
+                            found = Some(arc);
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                });
+                found
+            });
+        let arc = reused.unwrap_or_else(|| {
+            let created = Arc::new(node);
+            reg.interned
+                .entry(id.clone())
+                .or_default()
+                .push(Arc::downgrade(&created));
+            created
+        });
+        next.insert(id, arc);
     }
     reg.by_type = next;
     reg.unavailable = unavailable;
@@ -433,6 +465,7 @@ fn field(name: &str, kind: FieldKind, fallback: Value, summary: &str) -> FieldSp
         fallback,
         summary: summary.to_owned(),
         choices: Vec::new(),
+        choices_meta: Vec::new(),
         minimum: None,
         maximum: None,
         unit: String::new(),
@@ -448,6 +481,7 @@ fn choice(name: &str, choices: &[&str], summary: &str, fallback: Option<&str>) -
         fallback: json!(default_val),
         summary: summary.to_owned(),
         choices: choices.iter().map(|s| (*s).to_owned()).collect(),
+        choices_meta: Vec::new(),
         minimum: None,
         maximum: None,
         unit: String::new(),
@@ -462,11 +496,300 @@ fn choice_owned(name: &str, choices: Vec<String>, summary: &str, fallback: &str)
         fallback: json!(fallback),
         summary: summary.to_owned(),
         choices,
+        choices_meta: Vec::new(),
         minimum: None,
         maximum: None,
         unit: String::new(),
         shown_when: None,
     }
+}
+
+fn precision_field() -> FieldSpec {
+    choice(
+        "precision",
+        &["auto", "0", "1", "2", "3", "4", "5", "6"],
+        "Decimal places for generated tag numbers (auto uses per-tag defaults).",
+        Some("auto"),
+    )
+}
+
+fn choice_option_meta(
+    node_type: &str,
+    field_name: &str,
+    id: &str,
+) -> (&'static str, Option<&'static str>) {
+    match (node_type, field_name, id) {
+        (_, "precision", "auto") => ("nodes-choice-precision-auto", None),
+        (_, "precision", "0") => ("nodes-choice-precision-0", None),
+        (_, "precision", "1") => ("nodes-choice-precision-1", None),
+        (_, "precision", "2") => ("nodes-choice-precision-2", None),
+        (_, "precision", "3") => ("nodes-choice-precision-3", None),
+        (_, "precision", "4") => ("nodes-choice-precision-4", None),
+        (_, "precision", "5") => ("nodes-choice-precision-5", None),
+        (_, "precision", "6") => ("nodes-choice-precision-6", None),
+        (_, "scope", "graph") => ("nodes-the-graph-s-seed", None),
+        (_, "scope", "line") => ("nodes-each-line", None),
+        (_, "scope", "unit") => ("nodes-each-unit", None),
+        (_, "scope", "element") => ("nodes-each-piece", None),
+        ("audio.peaks", "anchor", "span") => ("nodes-span", None),
+        ("audio.peaks", "anchor", "start") => ("nodes-start", None),
+        ("audio.peaks", "anchor", "middle") => ("nodes-middle", None),
+        ("audio.peaks", "anchor", "end") => ("nodes-end", None),
+        ("units.for_each", "unit", "syl") => ("nodes-choice-unit-syl", None),
+        ("units.for_each", "unit", "line") => ("nodes-choice-unit-line", None),
+        ("units.for_each", "unit", "char") => ("nodes-choice-unit-char", None),
+        ("units.for_each", "unit", "furi") => ("nodes-choice-unit-furi", None),
+        ("units.clip_gradient", "direction", "across") => ("nodes-choice-direction-across", None),
+        ("units.clip_gradient", "direction", "down") => ("nodes-choice-direction-down", None),
+        ("units.array", "shape", "grid") => ("nodes-choice-shape-grid", None),
+        ("units.array", "shape", "circle") => ("nodes-choice-shape-circle", None),
+        ("units.array", "shape", "path") => ("nodes-choice-shape-path", None),
+        ("units.particles", "area", "rectangle") => ("nodes-choice-area-rectangle", None),
+        ("units.particles", "area", "ellipse") => ("nodes-choice-area-ellipse", None),
+        ("values.choose", "type", "number") => ("nodes-choice-type-number", None),
+        ("values.choose", "type", "text") => ("nodes-choice-type-text", None),
+        ("values.choose", "type", "colour") => ("nodes-choice-type-colour", None),
+        ("values.choose", "type", "alpha") => ("nodes-choice-type-alpha", None),
+        ("values.choose", "type", "time") => ("nodes-choice-type-time", None),
+        (_, "ease", "linear") => ("nodes-choice-ease-linear", None),
+        (_, "ease", "in") => ("nodes-choice-ease-in", None),
+        (_, "ease", "out") => ("nodes-choice-ease-out", None),
+        (_, "ease", "in_out") => ("nodes-choice-ease-in-out", None),
+        ("math.compare", "op", "less") => ("nodes-choice-cmp-less", None),
+        ("math.compare", "op", "less_or_equal") => ("nodes-choice-cmp-less-or-equal", None),
+        ("math.compare", "op", "equal") => ("nodes-choice-cmp-equal", None),
+        ("math.compare", "op", "not_equal") => ("nodes-choice-cmp-not-equal", None),
+        ("math.compare", "op", "greater_or_equal") => ("nodes-choice-cmp-greater-or-equal", None),
+        ("math.compare", "op", "greater") => ("nodes-choice-cmp-greater", None),
+        ("math.calculate", "op", "add") => {
+            ("nodes-choice-calc-add", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "subtract") => {
+            ("nodes-choice-calc-subtract", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "multiply") => {
+            ("nodes-choice-calc-multiply", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "divide") => {
+            ("nodes-choice-calc-divide", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "modulo") => {
+            ("nodes-choice-calc-modulo", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "power") => {
+            ("nodes-choice-calc-power", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "square_root") => (
+            "nodes-choice-calc-square-root",
+            Some("nodes-group-arithmetic"),
+        ),
+        ("math.calculate", "op", "log") => {
+            ("nodes-choice-calc-log", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "exp") => {
+            ("nodes-choice-calc-exp", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "absolute") => {
+            ("nodes-choice-calc-absolute", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "negate") => {
+            ("nodes-choice-calc-negate", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "sign") => {
+            ("nodes-choice-calc-sign", Some("nodes-group-arithmetic"))
+        }
+        ("math.calculate", "op", "floor") => {
+            ("nodes-choice-calc-floor", Some("nodes-group-rounding"))
+        }
+        ("math.calculate", "op", "ceil") => {
+            ("nodes-choice-calc-ceil", Some("nodes-group-rounding"))
+        }
+        ("math.calculate", "op", "round") => {
+            ("nodes-choice-calc-round", Some("nodes-group-rounding"))
+        }
+        ("math.calculate", "op", "fraction") => {
+            ("nodes-choice-calc-fraction", Some("nodes-group-rounding"))
+        }
+        ("math.calculate", "op", "snap") => {
+            ("nodes-choice-calc-snap", Some("nodes-group-rounding"))
+        }
+        ("math.calculate", "op", "minimum") => {
+            ("nodes-choice-calc-minimum", Some("nodes-group-comparison"))
+        }
+        ("math.calculate", "op", "maximum") => {
+            ("nodes-choice-calc-maximum", Some("nodes-group-comparison"))
+        }
+        ("math.calculate", "op", "clamp") => {
+            ("nodes-choice-calc-clamp", Some("nodes-group-comparison"))
+        }
+        ("math.calculate", "op", "sine") => {
+            ("nodes-choice-calc-sine", Some("nodes-group-waves-trig"))
+        }
+        ("math.calculate", "op", "cosine") => {
+            ("nodes-choice-calc-cosine", Some("nodes-group-waves-trig"))
+        }
+        ("math.calculate", "op", "tangent") => {
+            ("nodes-choice-calc-tangent", Some("nodes-group-waves-trig"))
+        }
+        ("math.calculate", "op", "atan2") => {
+            ("nodes-choice-calc-atan2", Some("nodes-group-waves-trig"))
+        }
+        ("math.calculate", "op", "wave_sine") => (
+            "nodes-choice-calc-wave-sine",
+            Some("nodes-group-waves-trig"),
+        ),
+        ("math.calculate", "op", "wave_triangle") => (
+            "nodes-choice-calc-wave-triangle",
+            Some("nodes-group-waves-trig"),
+        ),
+        ("math.calculate", "op", "wave_square") => (
+            "nodes-choice-calc-wave-square",
+            Some("nodes-group-waves-trig"),
+        ),
+        ("math.calculate", "op", "wave_saw") => {
+            ("nodes-choice-calc-wave-saw", Some("nodes-group-waves-trig"))
+        }
+        ("math.calculate", "op", "lerp") => {
+            ("nodes-choice-calc-lerp", Some("nodes-group-curves-mapping"))
+        }
+        ("math.calculate", "op", "map_range") => (
+            "nodes-choice-calc-map-range",
+            Some("nodes-group-curves-mapping"),
+        ),
+        ("math.calculate", "op", "ease") => {
+            ("nodes-choice-calc-ease", Some("nodes-group-curves-mapping"))
+        }
+        ("math.calculate", "op", "distance") => {
+            ("nodes-choice-calc-distance", Some("nodes-group-points"))
+        }
+        ("math.calculate", "op", "angle") => {
+            ("nodes-choice-calc-angle", Some("nodes-group-points"))
+        }
+        ("time.retime", "mode", "line") => {
+            ("nodes-choice-retime-line", Some("nodes-group-retime-line"))
+        }
+        ("time.retime", "mode", "preline") => (
+            "nodes-choice-retime-preline",
+            Some("nodes-group-retime-line"),
+        ),
+        ("time.retime", "mode", "postline") => (
+            "nodes-choice-retime-postline",
+            Some("nodes-group-retime-line"),
+        ),
+        ("time.retime", "mode", "syl") => {
+            ("nodes-choice-retime-syl", Some("nodes-group-retime-syl"))
+        }
+        ("time.retime", "mode", "presyl") => {
+            ("nodes-choice-retime-presyl", Some("nodes-group-retime-syl"))
+        }
+        ("time.retime", "mode", "postsyl") => (
+            "nodes-choice-retime-postsyl",
+            Some("nodes-group-retime-syl"),
+        ),
+        ("time.retime", "mode", "start2syl") => (
+            "nodes-choice-retime-start2syl",
+            Some("nodes-group-retime-syl"),
+        ),
+        ("time.retime", "mode", "syl2end") => (
+            "nodes-choice-retime-syl2end",
+            Some("nodes-group-retime-syl"),
+        ),
+        ("time.retime", "mode", "sylpct") => {
+            ("nodes-choice-retime-sylpct", Some("nodes-group-retime-syl"))
+        }
+        ("time.retime", "mode", "set") => (
+            "nodes-choice-retime-set",
+            Some("nodes-group-retime-absolute"),
+        ),
+        ("time.stagger", "from", "start") => ("nodes-start", None),
+        ("time.stagger", "from", "end") => ("nodes-end", None),
+        ("time.stagger", "from", "centre") => ("nodes-choice-stagger-centre", None),
+        ("tags.move", "mode", "line") => ("nodes-choice-move-line", None),
+        ("tags.move", "mode", "pieces") => ("nodes-choice-move-pieces", None),
+        ("tags.move", "timing", "by_length") => ("nodes-choice-timing-by-length", None),
+        ("tags.move", "timing", "even") => ("nodes-choice-timing-even", None),
+        ("drawings.combine", "op", "unite") => ("nodes-choice-combine-unite", None),
+        ("drawings.combine", "op", "subtract") => ("nodes-choice-combine-subtract", None),
+        ("drawings.combine", "op", "intersect") => ("nodes-choice-combine-intersect", None),
+        ("drawings.combine", "op", "exclude") => ("nodes-choice-combine-exclude", None),
+        (_, "unit_text", "stripped") => ("nodes-choice-unit-text-stripped", None),
+        (_, "unit_text", "raw") => ("nodes-choice-unit-text-raw", None),
+        (_, "unit_text", "none") => ("nodes-choice-unit-text-none", None),
+        ("output.build", "per", "line") => ("nodes-each-line", None),
+        ("output.build", "per", "unit") => ("nodes-each-unit", None),
+        ("tags.tag", "tag", "an") => ("nodes-choice-tag-an", Some("nodes-group-tag-position")),
+        ("tags.tag", "tag", "a") => ("nodes-choice-tag-a", Some("nodes-group-tag-position")),
+        ("tags.tag", "tag", "pos") => ("nodes-choice-tag-pos", Some("nodes-group-tag-position")),
+        ("tags.tag", "tag", "org") => ("nodes-choice-tag-org", Some("nodes-group-tag-position")),
+        ("tags.tag", "tag", "q") => ("nodes-choice-tag-q", Some("nodes-group-tag-position")),
+        ("tags.tag", "tag", "pbo") => ("nodes-choice-tag-pbo", Some("nodes-group-tag-position")),
+        ("tags.tag", "tag", "c") => ("nodes-choice-tag-c", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "1c") => ("nodes-choice-tag-1c", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "2c") => ("nodes-choice-tag-2c", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "3c") => ("nodes-choice-tag-3c", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "4c") => ("nodes-choice-tag-4c", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "alpha") => ("nodes-choice-tag-alpha", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "1a") => ("nodes-choice-tag-1a", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "2a") => ("nodes-choice-tag-2a", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "3a") => ("nodes-choice-tag-3a", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "4a") => ("nodes-choice-tag-4a", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "fade") => ("nodes-choice-tag-fade", Some("nodes-group-tag-colour")),
+        ("tags.tag", "tag", "bord") => ("nodes-choice-tag-bord", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "xbord") => ("nodes-choice-tag-xbord", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "ybord") => ("nodes-choice-tag-ybord", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "shad") => ("nodes-choice-tag-shad", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "xshad") => ("nodes-choice-tag-xshad", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "yshad") => ("nodes-choice-tag-yshad", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "be") => ("nodes-choice-tag-be", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "blur") => ("nodes-choice-tag-blur", Some("nodes-group-tag-border")),
+        ("tags.tag", "tag", "fn") => ("nodes-choice-tag-fn", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "fs") => ("nodes-choice-tag-fs", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "fscx") => ("nodes-choice-tag-fscx", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "fscy") => ("nodes-choice-tag-fscy", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "fsp") => ("nodes-choice-tag-fsp", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "b") => ("nodes-choice-tag-b", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "i") => ("nodes-choice-tag-i", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "u") => ("nodes-choice-tag-u", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "s") => ("nodes-choice-tag-s", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "fe") => ("nodes-choice-tag-fe", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "r") => ("nodes-choice-tag-r", Some("nodes-group-tag-font")),
+        ("tags.tag", "tag", "fr") => ("nodes-choice-tag-fr", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "frx") => ("nodes-choice-tag-frx", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "fry") => ("nodes-choice-tag-fry", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "frz") => ("nodes-choice-tag-frz", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "fax") => ("nodes-choice-tag-fax", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "fay") => ("nodes-choice-tag-fay", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "clip") => ("nodes-choice-tag-clip", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "iclip") => {
+            ("nodes-choice-tag-iclip", Some("nodes-group-tag-transform"))
+        }
+        ("tags.tag", "tag", "p") => ("nodes-choice-tag-p", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "raw") => ("nodes-choice-tag-raw", Some("nodes-group-tag-transform")),
+        ("tags.tag", "tag", "k") => ("nodes-choice-tag-k", Some("nodes-group-tag-karaoke")),
+        ("tags.tag", "tag", "kf") => ("nodes-choice-tag-kf", Some("nodes-group-tag-karaoke")),
+        ("tags.tag", "tag", "ko") => ("nodes-choice-tag-ko", Some("nodes-group-tag-karaoke")),
+        ("tags.tag", "tag", "K") => ("nodes-choice-tag-K", Some("nodes-group-tag-karaoke")),
+        ("tags.tag", "tag", "kt") => ("nodes-choice-tag-kt", Some("nodes-group-tag-karaoke")),
+        _ => ("", None),
+    }
+}
+
+fn populate_choice_meta(node_type: &str, field: &mut FieldSpec) {
+    if field.kind != FieldKind::Choice {
+        return;
+    }
+    field.choices_meta = field
+        .choices
+        .iter()
+        .map(|id| {
+            let (label_key, group_key) = choice_option_meta(node_type, &field.name, id);
+            ChoiceOption {
+                id: id.clone(),
+                label_key: label_key.to_owned(),
+                group_key: group_key.map(str::to_owned),
+            }
+        })
+        .collect();
 }
 
 fn at_least(mut spec: FieldSpec, minimum: f64) -> FieldSpec {
@@ -507,9 +830,12 @@ fn node(
     summary: &str,
     inputs: Vec<PortSpec>,
     outputs: Vec<PortSpec>,
-    fields: Vec<FieldSpec>,
+    mut fields: Vec<FieldSpec>,
     dynamic_ports: bool,
 ) -> NodeSpec {
+    for f in &mut fields {
+        populate_choice_meta(id, f);
+    }
     NodeSpec {
         id: id.to_owned(),
         category: category.to_owned(),
@@ -667,6 +993,7 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     ),
                     "px",
                 ),
+                precision_field(),
             ],
             false,
         ),
@@ -1277,6 +1604,7 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     node_tag_default_value("fade"),
                     "Seven fade values: a1, a2, a3 (0 to 255) and t1, t2, t3, t4 (ms).",
                 ),
+                precision_field(),
             ],
             false,
         ),
@@ -1286,12 +1614,15 @@ fn make_catalogue() -> Vec<NodeSpec> {
             "Several override tags after Before, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.",
             vec![port("before", Tags)],
             vec![port("tags", Tags)],
-            vec![field(
-                "tags",
-                FieldKind::List,
-                json!([]),
-                "The tag rows, each a tag, its value and an optional input flag.",
-            )],
+            vec![
+                field(
+                    "tags",
+                    FieldKind::List,
+                    json!([]),
+                    "The tag rows, each a tag, its value and an optional input flag.",
+                ),
+                precision_field(),
+            ],
             true,
         ),
         node(
@@ -1400,6 +1731,7 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     "mode",
                     vec![json!("pieces")],
                 ),
+                precision_field(),
             ],
             false,
         ),
@@ -1421,6 +1753,7 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     json!(0),
                     "The fade out, in ms.",
                 ),
+                precision_field(),
             ],
             false,
         ),
@@ -1449,6 +1782,7 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     field("accel", FieldKind::Number, json!(1), "The acceleration."),
                     0.0,
                 ),
+                precision_field(),
             ],
             false,
         ),

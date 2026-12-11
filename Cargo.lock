@@ -3292,9 +3292,13 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-lua-protocol",
+ "hikari-override-tags",
  "hikari-seams",
+ "hikari-shape",
  "hikari-subtitle",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
