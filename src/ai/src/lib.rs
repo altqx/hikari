@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
+pub mod broker;
+pub mod ca_bundle;
 pub mod cli;
 pub mod compaction;
+pub mod config_store;
 pub mod http_relay;
 pub mod inline;
 pub mod inline_run;
@@ -14,9 +17,11 @@ pub mod providers;
 pub mod requests;
 pub mod search_suggestions;
 pub mod sidecar_host;
+pub mod signin;
 pub mod tasks;
 pub mod thread;
 pub mod tools;
+pub mod updater;
 
 use serde_json::Value;
 
