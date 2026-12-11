@@ -1251,7 +1251,7 @@ mod tests {
                     state_file.display()
                 ),
                 "hang" => format!(
-                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then cat \"{}\"; exit 0; fi\nsleep 30\n",
+                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then cat \"{}\"; exit 0; fi\nexec sleep 30\n",
                     state_file.display()
                 ),
                 other => {
@@ -1812,12 +1812,31 @@ mod tests {
     #[test]
     fn agent_cli_hanging_update_times_out_or_is_cancelled() {
         let dir = TempDir::new("update-hang");
-        let cli = make_fake_cli(&dir, "claude", "2.1.4", "hang");
-        let install = AgentInstall {
-            method: AgentInstallMethod::Native,
-            program: cli.clone(),
-            arguments: vec!["update".to_owned()],
-            ..AgentInstall::default()
+        #[cfg(windows)]
+        let (install, cli) = {
+            let cli = make_fake_cli(&dir, "claude", "2.1.4", "same");
+            (
+                AgentInstall {
+                    method: AgentInstallMethod::Native,
+                    program: "ping.exe".to_owned(),
+                    arguments: vec!["-n".to_owned(), "30".to_owned(), "127.0.0.1".to_owned()],
+                    ..AgentInstall::default()
+                },
+                cli,
+            )
+        };
+        #[cfg(not(windows))]
+        let (install, cli) = {
+            let cli = make_fake_cli(&dir, "claude", "2.1.4", "hang");
+            (
+                AgentInstall {
+                    method: AgentInstallMethod::Native,
+                    program: cli.clone(),
+                    arguments: vec!["update".to_owned()],
+                    ..AgentInstall::default()
+                },
+                cli,
+            )
         };
         let timed =
             start_agent_update(install.clone(), cli.clone(), "2.1.4".to_owned(), 250).wait();
@@ -1853,6 +1872,13 @@ mod tests {
             .unwrap();
         assert!(!catalog.refreshing());
         assert_eq!(changes.load(AtomicOrdering::SeqCst), 1);
+        #[cfg(windows)]
+        assert!(
+            catalog.path("claude").eq_ignore_ascii_case(&cli),
+            "{} != {cli}",
+            catalog.path("claude")
+        );
+        #[cfg(not(windows))]
         assert_eq!(catalog.path("claude"), cli);
         assert_eq!(catalog.real_path("claude"), canonical_agent_path(&cli));
         assert!(catalog.path("codex").is_empty());
