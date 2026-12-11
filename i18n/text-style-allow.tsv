@@ -79,3 +79,9 @@ HikariSub.Nodes	Keeps Value between Low and High.	title-case	names Calculate’s
 HikariSub.Nodes	Rounds Value to the nearest multiple of Step.	title-case	names Calculate’s inputs by their Node panel labels
 HikariSub.Nodes	How far it is from From to To.	title-case	names Calculate’s inputs by their Node panel labels
 HikariSub.Nodes	The graph’s seed	leading-the	choice label from docs/node-effects.md, beside Each line, Each unit and Each piece
+HikariSub.Fonts	Load %n catalog	spelling	carried from qt-final hikarisub_en.ts plural form (frozen during beta)
+HikariSub.Fonts	Load %n catalogs	spelling	carried from qt-final hikarisub_en.ts plural form (frozen during beta)
+HikariSub.Fonts	Loaded %n font catalog	spelling	carried from qt-final hikarisub_en.ts plural form (frozen during beta)
+HikariSub.Fonts	Loaded %n font catalogs	spelling	carried from qt-final hikarisub_en.ts plural form (frozen during beta)
+HikariSub.Layers	%n line has no border and skips Border.	title-case	names the Border layer toggle
+HikariSub.Layers	%n lines have no border and skip Border.	title-case	names the Border layer toggle

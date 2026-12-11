@@ -1,0 +1,9 @@
+# Intentional or temporary non-FTL UI string literals in Rust UI crates, checked by tools/rust/check-ui-strings.py (#1963).
+# Every entry requires a concrete reason and fails CI once stale (no longer present in code).
+path	literal	reason
+src/app/src/main.rs	HikariSub	application brand name in temporary EmptyWindow until S0 #1944 mounts the shell
+src/dock/src/chrome.rs	Dock	DockLabels::default fallback pending B15 PR 2 DockLabels::from_i18n (#1963)
+src/dock/src/chrome.rs	Float	DockLabels::default fallback pending B15 PR 2 DockLabels::from_i18n (#1963)
+src/dock/src/chrome.rs	Drag a panel here	DockLabels::default fallback pending B15 PR 2 DockLabels::from_i18n (#1963)
+src/dock/src/chrome.rs	HikariSub	application brand name prefix in DockLabels::default
+src/theme/src/parse.rs	{fore_path} {} on {back_name} {}{} measures {}:1, below {}:1	theme-author contrast diagnostic log message (non-UI prose)
