@@ -3074,6 +3074,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-audio-core"
+version = "0.1.0"
+dependencies = [
+ "hikari-audio-library",
+ "hikari-helper-framing",
+ "hikari-helper-messages",
+ "hikari-media-protocol",
+ "hikari-peak-pyramid",
+ "hikari-task-pool",
+ "realfft",
+ "rustfft",
+]
+
+[[package]]
 name = "hikari-audio-library"
 version = "0.1.0"
 
