@@ -11,6 +11,7 @@ members = [
     "src/dock",
     "src/document",
     "src/ffms2",
+    "src/grid-core",
     "src/helper-endpoint",
     "src/helper-framing",
     "src/helper-messages",
@@ -81,6 +82,7 @@ hikari-icon-cache = { path = "src/icon-cache" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-os-hooks = { path = "src/os-hooks" }
+hikari-override-tags = { path = "src/override-tags" }
 hikari-perf = { path = "src/perf" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }

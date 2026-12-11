@@ -1,0 +1,1981 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use hikari_ass::ass_time_text;
+use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
+use hikari_subtitle::{
+    GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine, SubtitleFormat,
+};
+
+use crate::animation::{StyleValues, decode_styles};
+use crate::filtering::{HiddenBlockKind, is_filtered};
+use crate::measures::{MeasureOptions, legacy_cps, measure_line};
+use crate::tags::{GridTagsMode, format_grid_text};
+use crate::timebase::LegacyTimebase;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum GridColumn {
+    Number = 0,
+    Layer = 1,
+    Start = 2,
+    End = 3,
+    Style = 4,
+    Actor = 5,
+    MarginLeft = 6,
+    MarginRight = 7,
+    MarginVertical = 8,
+    Effect = 9,
+    Cps = 10,
+    Wraps = 11,
+    Text = 12,
+    Translation = 13,
+}
+
+impl GridColumn {
+    pub const COUNT: usize = 14;
+
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Number,
+        Self::Layer,
+        Self::Start,
+        Self::End,
+        Self::Style,
+        Self::Actor,
+        Self::MarginLeft,
+        Self::MarginRight,
+        Self::MarginVertical,
+        Self::Effect,
+        Self::Cps,
+        Self::Wraps,
+        Self::Text,
+        Self::Translation,
+    ];
+
+    pub const fn hide_bit(self) -> u32 {
+        match self {
+            Self::Layer => 1,
+            Self::Start => 2,
+            Self::End => 4,
+            Self::Style => 8,
+            Self::Actor => 16,
+            Self::MarginLeft => 32,
+            Self::MarginRight => 64,
+            Self::MarginVertical => 128,
+            Self::Effect => 256,
+            Self::Cps => 512,
+            Self::Wraps => 8192,
+            Self::Number | Self::Text | Self::Translation => 0,
+        }
+    }
+}
+
+const AUTO_HIDE_BITS: u32 = GridColumn::Layer.hide_bit()
+    | GridColumn::Actor.hide_bit()
+    | GridColumn::MarginLeft.hide_bit()
+    | GridColumn::MarginRight.hide_bit()
+    | GridColumn::MarginVertical.hide_bit()
+    | GridColumn::Effect.hide_bit();
+
+/// Typed row classification shared by `.ass` and `.hss` Grid + minimap (#1667).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RowKind {
+    #[default]
+    Dialogue,
+    Comment,
+    GroupHeader,
+    FoldedRun,
+    GeneratedLine,
+    KaraokeBlock,
+    IncludedLine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadingLimits {
+    pub cps_warning: i32,
+    pub cps_error: i32,
+    pub line_length: usize,
+    pub max_lines: usize,
+}
+
+impl Default for ReadingLimits {
+    fn default() -> Self {
+        Self {
+            cps_warning: 15,
+            cps_error: 30,
+            line_length: 43,
+            max_lines: 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScriptReadingLimits {
+    pub cps_warning: Option<i32>,
+    pub cps_error: Option<i32>,
+    pub line_length: Option<usize>,
+    pub max_lines: Option<usize>,
+}
+
+impl ScriptReadingLimits {
+    pub fn over(self, profile: ReadingLimits) -> ReadingLimits {
+        ReadingLimits {
+            cps_warning: self.cps_warning.unwrap_or(profile.cps_warning),
+            cps_error: self.cps_error.unwrap_or(profile.cps_error),
+            line_length: self.line_length.unwrap_or(profile.line_length),
+            max_lines: self.max_lines.unwrap_or(profile.max_lines),
+        }
+    }
+}
+
+pub fn cps_severity(limits: ReadingLimits, cps: i32) -> f64 {
+    let from = limits.cps_warning;
+    let to = from.max(limits.cps_error);
+    if cps <= from {
+        return 0.0;
+    }
+    ((cps - from + 1) as f64 / (to - from + 1) as f64).min(1.0)
+}
+
+fn parse_positive_i32(bytes: Option<&[u8]>) -> Option<i32> {
+    let s = std::str::from_utf8(bytes?).ok()?.trim();
+    let v = s.parse::<i32>().ok()?;
+    (v > 0).then_some(v)
+}
+
+pub fn script_reading_limits(doc: &SubtitleDocument) -> ScriptReadingLimits {
+    ScriptReadingLimits {
+        cps_warning: parse_positive_i32(doc.script_info(b"Hikari CPS Warning")),
+        cps_error: parse_positive_i32(doc.script_info(b"Hikari CPS Error")),
+        line_length: parse_positive_i32(doc.script_info(b"Hikari Line Length")).map(|v| v as usize),
+        max_lines: parse_positive_i32(doc.script_info(b"Hikari Max Lines")).map(|v| v as usize),
+    }
+}
+
+pub mod line_state {
+    pub const CHANGED: u32 = 1;
+    pub const SAVED: u32 = 2;
+    pub const UNCONFIRMED: u32 = 4;
+    pub const BOOKMARKED: u32 = 8;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelSlot {
+    Normal = 0,
+    Modified = 1,
+    Saved = 2,
+    Doubtful = 3,
+}
+
+pub fn label_slot(state: u32) -> LabelSlot {
+    match state {
+        0 => LabelSlot::Normal,
+        1 => LabelSlot::Modified,
+        2 => LabelSlot::Saved,
+        _ => LabelSlot::Doubtful,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ComparisonKind {
+    #[default]
+    None,
+    Match,
+    Mismatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Rgb {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+}
+
+pub const DEFAULT_COMPARISON_COLOURS: [Rgb; 5] = [
+    Rgb::new(0x27, 0x00, 0xFF),
+    Rgb::new(0x27, 0x2B, 0x32),
+    Rgb::new(0x3A, 0x3E, 0x45),
+    Rgb::new(0x00, 0x31, 0x76),
+    Rgb::new(0x36, 0x62, 0xA1),
+];
+
+pub fn theme_label_colours(dark: bool) -> [Rgb; 4] {
+    if dark {
+        [
+            Rgb::new(0x2F, 0x31, 0x36),
+            Rgb::new(0x32, 0x2F, 0x4E),
+            Rgb::new(0x20, 0x22, 0x25),
+            Rgb::new(0x92, 0x5B, 0x1F),
+        ]
+    } else {
+        [
+            Rgb::new(0xE8, 0xEA, 0xED),
+            Rgb::new(0xB0, 0xAD, 0xD8),
+            Rgb::new(0xF5, 0xF6, 0xF8),
+            Rgb::new(0xF5, 0xC9, 0x7A),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineComparison {
+    pub matched_row: Option<usize>,
+    pub differences: bool,
+    pub marks: Vec<i32>,
+}
+
+impl Default for LineComparison {
+    fn default() -> Self {
+        Self {
+            matched_row: None,
+            differences: true,
+            marks: Vec::new(),
+        }
+    }
+}
+
+impl LineComparison {
+    pub fn mismatch(&self) -> bool {
+        !self.marks.is_empty()
+    }
+
+    pub fn is_match(&self) -> bool {
+        !self.differences
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectionChange {
+    pub active_moved: bool,
+    pub changed_runs: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftChange {
+    pub changed_rows: Vec<usize>,
+    pub empty_columns_changed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldState {
+    NotRunFirst,
+    Folded,
+    Unfolded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentMisspell {
+    pub line: LineId,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MarkColour {
+    #[default]
+    Accent,
+    Success,
+    Warning,
+    Danger,
+    Muted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowMark {
+    pub colour: MarkColour,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewState {
+    None,
+    Waiting,
+    EditedSince,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewMark {
+    pub edited_since: bool,
+    pub before: Option<Line>,
+}
+
+pub type ChangeStateFn = Box<dyn Fn(&Line) -> u32 + Send + Sync>;
+pub type SpellMarksFn =
+    Box<dyn Fn(&str, SubtitleFormat, Option<usize>) -> Vec<(usize, usize)> + Send + Sync>;
+
+#[derive(Debug, Clone, Default)]
+struct CachedMeasures {
+    generation: u64,
+    cps: String,
+    wraps: String,
+    cps_severity: f64,
+    bad_wraps: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CachedShownText {
+    generation: u64,
+    text: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CachedSpellMarks {
+    generation: u64,
+    marks: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Clone)]
+struct Row {
+    line: SharedLine,
+    block_mark: HiddenBlockKind,
+    group_closed: bool,
+    comparison: ComparisonKind,
+    comparison_marks: Vec<(i32, i32)>,
+    state: u32,
+    run_index: Option<usize>,
+    review: Option<ReviewMark>,
+    measures: RefCell<Option<CachedMeasures>>,
+    shown_text: RefCell<Option<CachedShownText>>,
+    spell_marks: RefCell<Option<CachedSpellMarks>>,
+}
+
+impl Row {
+    fn new(line: SharedLine, state: u32) -> Self {
+        Self {
+            line,
+            block_mark: HiddenBlockKind::None,
+            group_closed: false,
+            comparison: ComparisonKind::None,
+            comparison_marks: Vec::new(),
+            state,
+            run_index: None,
+            review: None,
+            measures: RefCell::new(None),
+            shown_text: RefCell::new(None),
+            spell_marks: RefCell::new(None),
+        }
+    }
+
+    fn invalidate_caches(&self) {
+        *self.measures.borrow_mut() = None;
+        *self.shown_text.borrow_mut() = None;
+        *self.spell_marks.borrow_mut() = None;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GeneratedRun {
+    pub first: usize,
+    pub count: usize,
+    pub earliest: usize,
+    pub latest: usize,
+    pub block_row: usize,
+    pub styles: String,
+    pub effects: String,
+}
+
+fn is_graph_name(bytes: &[u8]) -> bool {
+    !bytes.is_empty()
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b' ' | b'.'))
+}
+
+pub fn is_foldable_generated_line(line: &Line) -> bool {
+    if line.comment {
+        return false;
+    }
+    line.effect.as_slice() == b"fx"
+        || line.effect.as_slice() == b"Effector [fx]"
+        || line.effect.strip_prefix(b"fx ").is_some_and(is_graph_name)
+}
+
+fn blank_bytes(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| b == b' ' || b == b'\t')
+}
+
+fn empty_columns_of(line: &Line) -> u32 {
+    let mut bits = 0u32;
+    if line.layer.value == 0 {
+        bits |= GridColumn::Layer.hide_bit();
+    }
+    if blank_bytes(&line.actor) {
+        bits |= GridColumn::Actor.hide_bit();
+    }
+    if line.margin_left.value == 0 {
+        bits |= GridColumn::MarginLeft.hide_bit();
+    }
+    if line.margin_right.value == 0 {
+        bits |= GridColumn::MarginRight.hide_bit();
+    }
+    if line.margin_vertical.value == 0 {
+        bits |= GridColumn::MarginVertical.hide_bit();
+    }
+    if blank_bytes(&line.effect) {
+        bits |= GridColumn::Effect.hide_bit();
+    }
+    bits
+}
+
+fn format_legacy_time(ms: i64, frame: Option<i64>, format: SubtitleFormat) -> String {
+    match format {
+        SubtitleFormat::Srt => {
+            let h = ms / 3_600_000;
+            let m = (ms / 60_000) % 60;
+            let s = (ms / 1_000) % 60;
+            let f = ms % 1_000;
+            format!("{h:02}:{m:02}:{s:02},{f:03}")
+        }
+        SubtitleFormat::TmPlayer => {
+            let h = ms / 3_600_000;
+            let m = (ms / 60_000) % 60;
+            let s = (ms / 1_000) % 60;
+            format!("{h:02}:{m:02}:{s:02}")
+        }
+        SubtitleFormat::MicroDvd => frame.unwrap_or(0).to_string(),
+        SubtitleFormat::Mpl2 => (((ms as f32) * (10.0_f32 / 1000.0_f32)).ceil() as i64).to_string(),
+        _ => ass_time_text(ms),
+    }
+}
+
+fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
+    if format == SubtitleFormat::Srt {
+        let mut out = String::with_capacity(text.len());
+        let bytes = text.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let Some(open_rel) = memchr::memchr(b'<', &bytes[i..]) else {
+                out.push_str(&text[i..]);
+                break;
+            };
+            let open = i + open_rel;
+            let limit = memchr::memchr(b'<', &bytes[open + 1..])
+                .map_or(bytes.len(), |next_open| open + 1 + next_open);
+            let Some(close_rel) = memchr::memrchr(b'>', &bytes[open + 1..limit]) else {
+                out.push_str(&text[i..limit]);
+                i = limit;
+                continue;
+            };
+            let close = open + 1 + close_rel;
+            out.push_str(&text[i..open]);
+            if swap.contains('&') {
+                let matched = &text[open..=close];
+                for ch in swap.chars() {
+                    if ch == '&' {
+                        out.push_str(matched);
+                    } else {
+                        out.push(ch);
+                    }
+                }
+            } else {
+                out.push_str(swap);
+            }
+            i = close + 1;
+        }
+        return out;
+    }
+    let (formatted, _) = format_grid_text(
+        text,
+        if swap.is_empty() {
+            GridTagsMode::Hide
+        } else {
+            GridTagsMode::ReplaceWithSymbol
+        },
+        swap,
+    );
+    formatted
+}
+
+fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
+    if translation_mode && !line.translation.is_empty() {
+        &line.translation
+    } else {
+        &line.text
+    }
+}
+
+/// Pure-Rust Grid table model with O(1) lazy invalidation and chunk-level incremental document updates.
+pub struct LineTableModel {
+    rows: Vec<Row>,
+    row_by_id: HashMap<LineId, usize>,
+    prev_doc: Option<SubtitleDocument>,
+    draft: Option<Row>,
+    draft_row: Option<usize>,
+    selection: Selection,
+    anchor: Option<LineId>,
+    format: SubtitleFormat,
+    profile_limits: ReadingLimits,
+    script_limits: ScriptReadingLimits,
+    limits: ReadingLimits,
+    translation_mode: bool,
+    show_original: bool,
+    run_marks: bool,
+    styles: Vec<StyleValues>,
+    filtered: bool,
+    runs: Vec<GeneratedRun>,
+    fold_generated: bool,
+    unfolded: HashSet<LineId>,
+    qc_marks: HashMap<LineId, Vec<String>>,
+    qc_current: Option<LineId>,
+    current_misspell: Option<CurrentMisspell>,
+    row_marks: HashMap<LineId, Vec<RowMark>>,
+    on_frame: HashSet<LineId>,
+    header_block: HiddenBlockKind,
+    hidden_columns: u32,
+    auto_hide: bool,
+    empty_columns: u32,
+    frames: Option<LegacyTimebase>,
+    tags_mode: GridTagsMode,
+    tag_swap: String,
+    comparison_colours: [Rgb; 5],
+    label_colours: [Rgb; 4],
+    change_state: Option<ChangeStateFn>,
+    spelling: Option<SpellMarksFn>,
+    has_comparison: bool,
+    measures_gen: u64,
+    shown_text_gen: u64,
+    spell_gen: u64,
+    run_marks_gen: u64,
+    selection_gen: u64,
+    structure_gen: u64,
+    content_gen: u64,
+    last_updated_rows: Vec<usize>,
+}
+
+impl Default for LineTableModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LineTableModel {
+    pub fn new() -> Self {
+        Self {
+            rows: Vec::new(),
+            row_by_id: HashMap::new(),
+            prev_doc: None,
+            draft: None,
+            draft_row: None,
+            selection: Selection::default(),
+            anchor: None,
+            format: SubtitleFormat::Ass,
+            profile_limits: ReadingLimits::default(),
+            script_limits: ScriptReadingLimits::default(),
+            limits: ReadingLimits::default(),
+            translation_mode: false,
+            show_original: false,
+            run_marks: false,
+            styles: Vec::new(),
+            filtered: false,
+            runs: Vec::new(),
+            fold_generated: false,
+            unfolded: HashSet::new(),
+            qc_marks: HashMap::new(),
+            qc_current: None,
+            current_misspell: None,
+            row_marks: HashMap::new(),
+            on_frame: HashSet::new(),
+            header_block: HiddenBlockKind::None,
+            hidden_columns: 0,
+            auto_hide: false,
+            empty_columns: 0,
+            frames: None,
+            tags_mode: GridTagsMode::Show,
+            tag_swap: String::new(),
+            comparison_colours: DEFAULT_COMPARISON_COLOURS,
+            label_colours: theme_label_colours(true),
+            change_state: None,
+            spelling: None,
+            has_comparison: false,
+            measures_gen: 1,
+            shown_text_gen: 1,
+            spell_gen: 1,
+            run_marks_gen: 1,
+            selection_gen: 1,
+            structure_gen: 1,
+            content_gen: 1,
+            last_updated_rows: Vec::new(),
+        }
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn column_count(&self) -> usize {
+        GridColumn::COUNT
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    pub fn anchor(&self) -> Option<LineId> {
+        self.anchor
+    }
+
+    pub fn selection_generation(&self) -> u64 {
+        self.selection_gen
+    }
+
+    pub fn structure_generation(&self) -> u64 {
+        self.structure_gen
+    }
+
+    pub fn content_generation(&self) -> u64 {
+        self.content_gen
+    }
+
+    pub fn last_updated_rows(&self) -> &[usize] {
+        &self.last_updated_rows
+    }
+
+    pub fn run_marks_generation(&self) -> u64 {
+        self.run_marks_gen
+    }
+
+    pub fn set_change_state(&mut self, f: ChangeStateFn) {
+        self.change_state = Some(f);
+    }
+
+    pub fn set_spelling(&mut self, f: SpellMarksFn) {
+        self.spelling = Some(f);
+        self.spell_gen += 1;
+    }
+
+    pub fn set_tags_mode(&mut self, mode: GridTagsMode, swap: impl Into<String>) -> bool {
+        let swap = swap.into();
+        if self.tags_mode == mode && self.tag_swap == swap {
+            return false;
+        }
+        self.tags_mode = mode;
+        self.tag_swap = swap;
+        self.shown_text_gen += 1;
+        self.spell_gen += 1;
+        true
+    }
+
+    pub fn tags_mode(&self) -> GridTagsMode {
+        self.tags_mode
+    }
+
+    pub fn comparison_colours(&self) -> [Rgb; 5] {
+        self.comparison_colours
+    }
+
+    pub fn set_comparison_colours(&mut self, colours: [Rgb; 5]) -> bool {
+        if self.comparison_colours == colours {
+            return false;
+        }
+        self.comparison_colours = colours;
+        true
+    }
+
+    pub fn label_colours(&self) -> [Rgb; 4] {
+        self.label_colours
+    }
+
+    pub fn set_label_colours(&mut self, colours: [Rgb; 4]) -> bool {
+        if self.label_colours == colours {
+            return false;
+        }
+        self.label_colours = colours;
+        true
+    }
+
+    pub fn header_text(&self, col: GridColumn) -> &'static str {
+        match col {
+            GridColumn::Number => "#",
+            GridColumn::Layer => "L.",
+            GridColumn::Start => "Start",
+            GridColumn::End => "End",
+            GridColumn::Style => "Style",
+            GridColumn::Actor => "Actor",
+            GridColumn::MarginLeft => "L",
+            GridColumn::MarginRight => "R",
+            GridColumn::MarginVertical => "V",
+            GridColumn::Effect => "Effect",
+            GridColumn::Cps => "CPS",
+            GridColumn::Wraps => "Wraps",
+            GridColumn::Text => {
+                if self.show_original && self.translation_mode {
+                    "Original text"
+                } else {
+                    "Text"
+                }
+            }
+            GridColumn::Translation => "Translation",
+        }
+    }
+
+    pub fn header_tooltip(&self, col: GridColumn) -> Option<&'static str> {
+        match col {
+            GridColumn::Layer => Some("Layer"),
+            GridColumn::MarginLeft => Some("Left margin"),
+            GridColumn::MarginRight => Some("Right margin"),
+            GridColumn::MarginVertical => Some("Vertical margin"),
+            GridColumn::Cps => Some("Characters per second"),
+            _ => None,
+        }
+    }
+
+    fn tags_swapped(&self) -> bool {
+        self.tags_mode != GridTagsMode::Show && !self.translation_mode
+    }
+
+    fn effective_tag_swap(&self) -> &str {
+        if self.tags_mode == GridTagsMode::Hide {
+            ""
+        } else {
+            &self.tag_swap
+        }
+    }
+
+    pub fn set_reading_limits(&mut self, profile: ReadingLimits) -> bool {
+        self.profile_limits = profile;
+        let next = self.script_limits.over(profile);
+        if next == self.limits {
+            return false;
+        }
+        self.limits = next;
+        self.measures_gen += 1;
+        true
+    }
+
+    pub fn reading_limits(&self) -> ReadingLimits {
+        self.limits
+    }
+
+    pub fn set_hidden_columns(&mut self, mask: u32) -> bool {
+        if self.hidden_columns == mask {
+            return false;
+        }
+        self.hidden_columns = mask;
+        true
+    }
+
+    pub fn hidden_columns(&self) -> u32 {
+        self.hidden_columns
+    }
+
+    pub fn set_auto_hide_columns(&mut self, on: bool) -> bool {
+        if self.auto_hide == on {
+            return false;
+        }
+        self.auto_hide = on;
+        true
+    }
+
+    pub fn auto_hide_columns(&self) -> bool {
+        self.auto_hide
+    }
+
+    pub fn empty_columns(&self) -> u32 {
+        if !self.auto_hide {
+            return 0;
+        }
+        match &self.draft {
+            Some(d) => self.empty_columns & empty_columns_of(&d.line),
+            None => self.empty_columns,
+        }
+    }
+
+    pub fn column_shown(&self, col: GridColumn) -> bool {
+        let ass = matches!(self.format, SubtitleFormat::Ass | SubtitleFormat::PlainText);
+        let tmp = self.format == SubtitleFormat::TmPlayer;
+        match col {
+            GridColumn::Layer
+            | GridColumn::Style
+            | GridColumn::Actor
+            | GridColumn::MarginLeft
+            | GridColumn::MarginRight
+            | GridColumn::MarginVertical
+            | GridColumn::Effect => {
+                if !ass {
+                    return false;
+                }
+            }
+            GridColumn::End | GridColumn::Cps => {
+                if tmp {
+                    return false;
+                }
+            }
+            GridColumn::Translation => return self.show_original,
+            _ => {}
+        }
+        ((self.hidden_columns | self.empty_columns()) & col.hide_bit()) == 0
+    }
+
+    pub fn set_show_original(&mut self, show: bool) {
+        if self.show_original == show {
+            return;
+        }
+        self.show_original = show;
+        self.shown_text_gen += 1;
+    }
+
+    pub fn show_original(&self) -> bool {
+        self.show_original
+    }
+
+    pub fn set_run_marks(&mut self, on: bool) {
+        if self.run_marks == on {
+            return;
+        }
+        self.run_marks = on;
+        self.run_marks_gen += 1;
+    }
+
+    pub fn set_frame_timebase(&mut self, mut frames: Option<LegacyTimebase>) {
+        if frames.as_ref().is_some_and(|f| !f.exact()) {
+            frames = None;
+        }
+        self.frames = frames;
+    }
+
+    pub fn set_qc_marks(&mut self, marks: HashMap<LineId, Vec<String>>, current: Option<LineId>) {
+        self.qc_marks = marks;
+        self.qc_current = current;
+    }
+
+    pub fn set_current_misspell(&mut self, misspell: Option<CurrentMisspell>) {
+        self.current_misspell = misspell;
+    }
+
+    pub fn set_row_marks(&mut self, marks: HashMap<LineId, Vec<RowMark>>) {
+        self.row_marks = marks;
+    }
+
+    pub fn set_lines_on_frame(&mut self, lines: &[LineId]) -> Vec<LineId> {
+        let next: HashSet<LineId> = lines.iter().copied().collect();
+        if next == self.on_frame {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        for &id in &self.on_frame {
+            if !next.contains(&id) {
+                changed.push(id);
+            }
+        }
+        for &id in &next {
+            if !self.on_frame.contains(&id) {
+                changed.push(id);
+            }
+        }
+        self.on_frame = next;
+        changed
+    }
+
+    pub fn lines_on_frame(&self) -> &HashSet<LineId> {
+        &self.on_frame
+    }
+
+    pub fn set_fold_generated(&mut self, on: bool) {
+        if self.fold_generated == on {
+            return;
+        }
+        self.fold_generated = on;
+        self.unfolded.clear();
+        self.structure_gen += 1;
+    }
+
+    pub fn fold_generated(&self) -> bool {
+        self.fold_generated
+    }
+
+    pub fn set_run_folded(&mut self, first: LineId, folded: bool) {
+        let Some(row) = self.row_of(first) else {
+            return;
+        };
+        if !self.fold_generated
+            || self.run_first_row(row) != Some(row)
+            || self.run_folded(row) == folded
+        {
+            return;
+        }
+        if folded {
+            self.unfolded.remove(&first);
+        } else {
+            self.unfolded.insert(first);
+        }
+        self.structure_gen += 1;
+    }
+
+    pub fn run_first_row(&self, row: usize) -> Option<usize> {
+        let run_idx = self.rows.get(row)?.run_index?;
+        Some(self.runs[run_idx].first)
+    }
+
+    pub fn run_folded(&self, first_row: usize) -> bool {
+        self.fold_generated
+            && self.run_first_row(first_row) == Some(first_row)
+            && !self.unfolded.contains(&self.rows[first_row].line.id)
+    }
+
+    pub fn folded_member(&self, row: usize) -> bool {
+        self.run_first_row(row)
+            .is_some_and(|first| first != row && self.run_folded(first))
+    }
+
+    pub fn run_size(&self, first_row: usize) -> usize {
+        if self.run_first_row(first_row) != Some(first_row) {
+            return 0;
+        }
+        self.rows[first_row]
+            .run_index
+            .map_or(0, |idx| self.runs[idx].count)
+    }
+
+    pub fn run_lines(&self, first_row: usize) -> Vec<LineId> {
+        if self.run_first_row(first_row) != Some(first_row) {
+            return Vec::new();
+        }
+        let Some(idx) = self.rows[first_row].run_index else {
+            return Vec::new();
+        };
+        let run = &self.runs[idx];
+        (run.first..run.first + run.count)
+            .map(|r| self.rows[r].line.id)
+            .collect()
+    }
+
+    pub fn folded_runs(&self) -> Vec<usize> {
+        self.runs
+            .iter()
+            .filter(|run| self.run_folded(run.first))
+            .map(|run| run.first)
+            .collect()
+    }
+
+    fn compute_state(&self, line: &Line) -> u32 {
+        let base = self.change_state.as_ref().map_or(0, |f| f(line));
+        base | if line.unconfirmed {
+            line_state::UNCONFIRMED
+        } else {
+            0
+        } | if line.bookmark {
+            line_state::BOOKMARKED
+        } else {
+            0
+        }
+    }
+
+    fn try_incremental_update(&mut self, document: &SubtitleDocument) -> bool {
+        let Some(prev) = &self.prev_doc else {
+            return false;
+        };
+        if prev.parts().format != document.parts().format
+            || prev.parts().sections.len() != document.parts().sections.len()
+        {
+            return false;
+        }
+
+        let mut events_section: Option<usize> = None;
+        for (i, (a, b)) in prev
+            .parts()
+            .sections
+            .iter()
+            .zip(document.parts().sections.iter())
+            .enumerate()
+        {
+            if Arc::ptr_eq(a, b) {
+                continue;
+            }
+            if a.kind != SectionKind::Events || b.kind != SectionKind::Events {
+                return false;
+            }
+            if events_section.is_some() {
+                return false;
+            }
+            events_section = Some(i);
+        }
+
+        let Some(ev_idx) = events_section else {
+            self.draft = None;
+            self.draft_row = None;
+            return true;
+        };
+
+        let old_sec = &prev.parts().sections[ev_idx];
+        let new_sec = &document.parts().sections[ev_idx];
+        let Some(diff_chunks) = old_sec.records.differing_chunks_pairwise(&new_sec.records) else {
+            return false;
+        };
+        if diff_chunks.len() > 8 {
+            return false;
+        }
+
+        let mut updated_rows: Vec<(usize, SharedLine)> = Vec::new();
+        for (_chunk_start, new_slice) in diff_chunks {
+            for record in new_slice {
+                let Record::Line(new_line) = record else {
+                    continue;
+                };
+                let Some(&row_idx) = self.row_by_id.get(&new_line.id) else {
+                    return false;
+                };
+                let old_row = &self.rows[row_idx];
+                if Arc::ptr_eq(old_row.line.as_arc(), new_line.as_arc()) {
+                    continue;
+                }
+                if old_row.line.visibility != new_line.visibility
+                    || old_row.line.group != new_line.group
+                    || old_row.line.outer_groups != new_line.outer_groups
+                    || is_foldable_generated_line(&old_row.line)
+                        != is_foldable_generated_line(new_line)
+                {
+                    return false;
+                }
+                let old_empty = empty_columns_of(&old_row.line);
+                let new_empty = empty_columns_of(new_line);
+                if (!old_empty & new_empty) != 0 {
+                    return false;
+                }
+                updated_rows.push((row_idx, new_line.clone()));
+            }
+        }
+
+        self.last_updated_rows.clear();
+        if !updated_rows.is_empty() {
+            for (row_idx, new_line) in updated_rows {
+                let state = self.compute_state(&new_line);
+                self.empty_columns &= empty_columns_of(&new_line);
+                let row = &mut self.rows[row_idx];
+                row.line = new_line;
+                row.state = state;
+                row.invalidate_caches();
+                self.last_updated_rows.push(row_idx);
+            }
+            self.content_gen += 1;
+        }
+        self.draft = None;
+        self.draft_row = None;
+        self.prev_doc = Some(document.clone());
+        true
+    }
+
+    pub fn set_document(
+        &mut self,
+        document: &SubtitleDocument,
+        comparison: Option<&[LineComparison]>,
+    ) {
+        if comparison.is_none() && !self.has_comparison && self.try_incremental_update(document) {
+            return;
+        }
+
+        self.rows.clear();
+        self.row_by_id.clear();
+        self.draft = None;
+        self.draft_row = None;
+        self.format = document.parts().format;
+        self.script_limits = script_reading_limits(document);
+        self.limits = self.script_limits.over(self.profile_limits);
+        self.translation_mode = document.script_info(b"TLMode") == Some(b"Yes");
+        self.styles.clear();
+        if self.run_marks && self.translation_mode {
+            self.styles = decode_styles(document);
+        }
+
+        let mut empty = AUTO_HIDE_BITS;
+        for line in document.lines() {
+            empty &= empty_columns_of(line);
+            let idx = self.rows.len();
+            let state = self.compute_state(line);
+            self.row_by_id.insert(line.id, idx);
+            self.rows.push(Row::new(line.clone(), state));
+        }
+        self.empty_columns = empty;
+        self.filtered = is_filtered(document);
+
+        let n = self.rows.len();
+        let mut hidden_run = vec![0usize; n + 1];
+        for k in (0..n).rev() {
+            hidden_run[k] = if self.rows[k].line.visibility == LineVisibility::Hidden {
+                hidden_run[k + 1] + 1
+            } else {
+                0
+            };
+        }
+        let mark_after = |rows: &[Row], row: isize| -> HiddenBlockKind {
+            let first = (row + 1) as usize;
+            if first < n && rows[first].line.visibility == LineVisibility::VisibleBlock {
+                if first == 0 || rows[first - 1].line.visibility != LineVisibility::VisibleBlock {
+                    return HiddenBlockKind::Revealed;
+                }
+                return HiddenBlockKind::None;
+            }
+            if first <= n && hidden_run[first] > 0 {
+                HiddenBlockKind::Hidden
+            } else {
+                HiddenBlockKind::None
+            }
+        };
+        self.header_block = mark_after(&self.rows, -1);
+        for r in 0..n {
+            let mark = mark_after(&self.rows, r as isize);
+            let group_closed = if r + 1 < n && self.rows[r].line.group == GroupMarker::Description {
+                let level = group_depth(&self.rows[r].line);
+                let next = group_memberships(&self.rows[r + 1].line);
+                next.get(level) == Some(&GroupMarker::Closed)
+            } else {
+                false
+            };
+            self.rows[r].block_mark = mark;
+            self.rows[r].group_closed = group_closed;
+        }
+
+        self.runs.clear();
+        let mut unfolded = HashSet::new();
+        let mut raw_runs: Vec<(usize, usize)> = Vec::new();
+        for (r, row) in self.rows.iter().enumerate() {
+            if !is_foldable_generated_line(&row.line) {
+                continue;
+            }
+            if let Some(last) = raw_runs.last_mut()
+                && last.0 + last.1 == r
+            {
+                last.1 += 1;
+            } else {
+                raw_runs.push((r, 1));
+            }
+        }
+        for (first, count) in raw_runs {
+            let run_idx = self.runs.len();
+            let mut earliest = first;
+            let mut latest = first;
+            let mut block_row = first;
+            let mut styles: Vec<String> = Vec::new();
+            let mut seen_styles: HashSet<String> = HashSet::new();
+            let mut effects: Vec<String> = Vec::new();
+            let mut seen_effects: HashSet<String> = HashSet::new();
+            let note = |list: &mut Vec<String>, seen: &mut HashSet<String>, name: String| {
+                if list.len() > 8 || !seen.insert(name.clone()) {
+                    return;
+                }
+                if list.len() == 8 {
+                    list.push("…".to_owned());
+                } else {
+                    list.push(name);
+                }
+            };
+            for r in first..first + count {
+                self.rows[r].run_index = Some(run_idx);
+                if self.rows[r].line.start.value < self.rows[earliest].line.start.value {
+                    earliest = r;
+                }
+                if self.rows[r].line.end.value > self.rows[latest].line.end.value {
+                    latest = r;
+                }
+                if self.rows[r].line.visibility != LineVisibility::Hidden {
+                    block_row = r;
+                }
+                note(
+                    &mut styles,
+                    &mut seen_styles,
+                    String::from_utf8_lossy(&self.rows[r].line.style).into_owned(),
+                );
+                note(
+                    &mut effects,
+                    &mut seen_effects,
+                    String::from_utf8_lossy(&self.rows[r].line.effect).into_owned(),
+                );
+            }
+            let first_id = self.rows[first].line.id;
+            if self.unfolded.contains(&first_id) {
+                unfolded.insert(first_id);
+            }
+            self.runs.push(GeneratedRun {
+                first,
+                count,
+                earliest,
+                latest,
+                block_row,
+                styles: styles.join(", "),
+                effects: effects.join(", "),
+            });
+        }
+        self.unfolded = unfolded;
+
+        self.has_comparison = comparison.is_some();
+        if let Some(comp) = comparison {
+            for (r, c) in comp.iter().enumerate().take(n) {
+                self.rows[r].comparison = if c.mismatch() {
+                    ComparisonKind::Mismatch
+                } else if c.is_match() {
+                    ComparisonKind::Match
+                } else {
+                    ComparisonKind::None
+                };
+                self.rows[r].comparison_marks.clear();
+                let mut m = 1usize;
+                while m + 1 < c.marks.len() {
+                    self.rows[r]
+                        .comparison_marks
+                        .push((c.marks[m], c.marks[m + 1]));
+                    m += 2;
+                }
+            }
+        }
+
+        self.selection
+            .selected
+            .retain(|id| self.row_by_id.contains_key(id));
+        if self
+            .selection
+            .active
+            .is_some_and(|id| !self.row_by_id.contains_key(&id))
+        {
+            self.selection.active = None;
+        }
+        if self
+            .anchor
+            .is_some_and(|id| !self.row_by_id.contains_key(&id))
+        {
+            self.anchor = None;
+        }
+        self.prev_doc = Some(document.clone());
+        self.last_updated_rows.clear();
+        self.structure_gen += 1;
+        self.content_gen += 1;
+    }
+
+    pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
+        let mut rows: Vec<usize> = ids.iter().filter_map(|&id| self.row_of(id)).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for row in rows {
+            if let Some(last) = runs.last_mut()
+                && row == last.1 + 1
+            {
+                last.1 = row;
+            } else {
+                runs.push((row, row));
+            }
+        }
+        runs
+    }
+
+    pub fn set_selection(
+        &mut self,
+        selection: Selection,
+        anchor: Option<LineId>,
+    ) -> SelectionChange {
+        let active_moved = selection.active != self.selection.active;
+        let changed_runs = if self.selection.selected.len() + selection.selected.len() > 256 {
+            if self.rows.is_empty() {
+                Vec::new()
+            } else {
+                vec![(0, self.rows.len() - 1)]
+            }
+        } else {
+            let mut dirty_ids: Vec<LineId> = Vec::new();
+            if self.selection.active != selection.active {
+                if let Some(id) = self.selection.active {
+                    dirty_ids.push(id);
+                }
+                if let Some(id) = selection.active {
+                    dirty_ids.push(id);
+                }
+            }
+            if self.anchor != anchor {
+                if let Some(id) = self.anchor {
+                    dirty_ids.push(id);
+                }
+                if let Some(id) = anchor {
+                    dirty_ids.push(id);
+                }
+            }
+            for &id in &self.selection.selected {
+                if !selection.selected.contains(&id) {
+                    dirty_ids.push(id);
+                }
+            }
+            for &id in &selection.selected {
+                if !self.selection.selected.contains(&id) {
+                    dirty_ids.push(id);
+                }
+            }
+            self.changed_row_runs(&dirty_ids)
+        };
+        self.selection = selection;
+        self.anchor = anchor;
+        self.selection_gen += 1;
+        SelectionChange {
+            active_moved,
+            changed_runs,
+        }
+    }
+
+    pub fn set_draft(&mut self, draft: Option<Line>) -> DraftChange {
+        let prev_empty = self.empty_columns();
+        let prev_row = self.draft_row;
+        self.draft = None;
+        self.draft_row = None;
+        let mut changed_rows = Vec::new();
+        if let Some(draft_line) = draft
+            && let Some(row_idx) = self.row_of(draft_line.id)
+        {
+            let mut shown = self.rows[row_idx].clone();
+            let committed = &shown.line;
+            if compared_text(&draft_line, self.translation_mode)
+                != compared_text(committed, self.translation_mode)
+                || draft_line.start.value != committed.start.value
+                || draft_line.end.value != committed.end.value
+                || draft_line.style != committed.style
+            {
+                shown.comparison = ComparisonKind::None;
+                shown.comparison_marks.clear();
+            }
+            shown.line = SharedLine::new(draft_line);
+            shown.invalidate_caches();
+            self.draft = Some(shown);
+            self.draft_row = Some(row_idx);
+        }
+        if let Some(r) = prev_row
+            && Some(r) != self.draft_row
+        {
+            changed_rows.push(r);
+        }
+        if let Some(r) = self.draft_row {
+            changed_rows.push(r);
+        }
+        changed_rows.sort_unstable();
+        if !changed_rows.is_empty() {
+            self.structure_gen += 1;
+        }
+        DraftChange {
+            changed_rows,
+            empty_columns_changed: self.empty_columns() != prev_empty,
+        }
+    }
+
+    pub fn set_review_marks(&mut self, marks: &HashMap<LineId, ReviewMark>) {
+        for row in &mut self.rows {
+            row.review = marks.get(&row.line.id).cloned();
+        }
+        if let Some(draft) = &mut self.draft {
+            draft.review = marks.get(&draft.line.id).cloned();
+        }
+    }
+
+    pub fn review_mark(&self, row: usize) -> Option<&ReviewMark> {
+        self.shown_row(row).and_then(|r| r.review.as_ref())
+    }
+
+    pub fn row_of(&self, id: LineId) -> Option<usize> {
+        self.row_by_id.get(&id).copied()
+    }
+
+    pub fn line_at(&self, row: usize) -> Option<LineId> {
+        self.rows.get(row).map(|r| r.line.id)
+    }
+
+    pub fn record_at(&self, row: usize) -> Option<&Line> {
+        self.rows.get(row).map(|r| &*r.line)
+    }
+
+    fn shown_row(&self, row: usize) -> Option<&Row> {
+        if self.draft_row == Some(row)
+            && let Some(draft) = &self.draft
+        {
+            return Some(draft);
+        }
+        self.rows.get(row)
+    }
+
+    pub fn is_draft_row(&self, row: usize) -> bool {
+        self.draft_row == Some(row)
+    }
+
+    pub fn is_filtered(&self) -> bool {
+        self.filtered
+    }
+
+    pub fn header_block(&self) -> HiddenBlockKind {
+        self.header_block
+    }
+
+    pub fn row_kind(&self, row: usize) -> RowKind {
+        let Some(r) = self.shown_row(row) else {
+            return RowKind::Dialogue;
+        };
+        if self.run_folded(row) {
+            return RowKind::FoldedRun;
+        }
+        if r.line.group == GroupMarker::Description {
+            return RowKind::GroupHeader;
+        }
+        if r.run_index.is_some() {
+            return RowKind::GeneratedLine;
+        }
+        if r.line.comment {
+            return RowKind::Comment;
+        }
+        RowKind::Dialogue
+    }
+
+    pub fn fold_state(&self, row: usize) -> FoldState {
+        let Some(r) = self.shown_row(row) else {
+            return FoldState::NotRunFirst;
+        };
+        if !self.fold_generated {
+            return FoldState::NotRunFirst;
+        }
+        let Some(idx) = r.run_index else {
+            return FoldState::NotRunFirst;
+        };
+        if self.runs[idx].first != row {
+            return FoldState::NotRunFirst;
+        }
+        if self.run_folded(row) {
+            FoldState::Folded
+        } else {
+            FoldState::Unfolded
+        }
+    }
+
+    pub fn block_mark(&self, row: usize) -> HiddenBlockKind {
+        let Some(r) = self.shown_row(row) else {
+            return HiddenBlockKind::None;
+        };
+        if let Some(idx) = r.run_index
+            && self.runs[idx].first == row
+            && self.run_folded(row)
+        {
+            return self.rows[self.runs[idx].block_row].block_mark;
+        }
+        r.block_mark
+    }
+
+    pub fn hidden_block_row(&self, row: usize) -> usize {
+        if let Some(r) = self.shown_row(row)
+            && let Some(idx) = r.run_index
+            && self.runs[idx].first == row
+            && self.run_folded(row)
+        {
+            return self.runs[idx].block_row;
+        }
+        row
+    }
+
+    pub fn group_closed(&self, row: usize) -> bool {
+        self.shown_row(row).is_some_and(|r| r.group_closed)
+    }
+
+    pub fn group_depth_at(&self, row: usize) -> usize {
+        self.shown_row(row).map_or(0, |r| group_depth(&r.line))
+    }
+
+    pub fn comparison_kind(&self, row: usize) -> ComparisonKind {
+        if self.run_folded(row) {
+            return ComparisonKind::None;
+        }
+        self.shown_row(row)
+            .map_or(ComparisonKind::None, |r| r.comparison)
+    }
+
+    pub fn comparison_marks(&self, row: usize) -> Vec<(i32, i32)> {
+        if self.run_folded(row) {
+            return Vec::new();
+        }
+        self.shown_row(row)
+            .map(|r| r.comparison_marks.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn line_state_at(&self, row: usize) -> u32 {
+        if self.run_folded(row) {
+            return 0;
+        }
+        self.shown_row(row).map_or(0, |r| r.state)
+    }
+
+    pub fn is_on_frame(&self, row: usize) -> bool {
+        self.shown_row(row)
+            .is_some_and(|r| self.on_frame.contains(&r.line.id))
+    }
+
+    pub fn is_selected(&self, row: usize) -> bool {
+        self.shown_row(row)
+            .is_some_and(|r| self.selection.selected.contains(&r.line.id))
+    }
+
+    pub fn is_active(&self, row: usize) -> bool {
+        self.shown_row(row)
+            .is_some_and(|r| self.selection.active == Some(r.line.id))
+    }
+
+    pub fn is_anchor(&self, row: usize) -> bool {
+        self.shown_row(row)
+            .is_some_and(|r| self.anchor == Some(r.line.id))
+    }
+
+    pub fn is_untranslated(&self, row: usize) -> bool {
+        if self.run_folded(row) {
+            return false;
+        }
+        self.shown_row(row).is_some_and(|r| {
+            self.translation_mode
+                && !self.show_original
+                && !r.line.comment
+                && r.line.translation.is_empty()
+        })
+    }
+
+    fn ensure_measures(&self, r: &Row) {
+        let needs = r
+            .measures
+            .borrow()
+            .as_ref()
+            .is_none_or(|c| c.generation != self.measures_gen);
+        if !needs {
+            return;
+        }
+        let mut cached = CachedMeasures {
+            generation: self.measures_gen,
+            ..CachedMeasures::default()
+        };
+        if !r.line.comment {
+            let text_bytes = if self.translation_mode && !r.line.translation.is_empty() {
+                &r.line.translation
+            } else {
+                &r.line.text
+            };
+            let text = String::from_utf8_lossy(text_bytes);
+            let measured = measure_line(
+                &text,
+                self.format,
+                MeasureOptions {
+                    line_length: self.limits.line_length,
+                    max_lines: self.limits.max_lines,
+                    ..MeasureOptions::default()
+                },
+            );
+            if self.format != SubtitleFormat::TmPlayer {
+                let cps = legacy_cps(
+                    measured.chars,
+                    r.line.start.value.microseconds() / 1_000,
+                    r.line.end.value.microseconds() / 1_000,
+                );
+                cached.cps = cps.to_string();
+                cached.cps_severity = cps_severity(self.limits, cps);
+            }
+            cached.wraps = measured.wraps;
+            cached.bad_wraps = measured.bad_wraps;
+        }
+        *r.measures.borrow_mut() = Some(cached);
+    }
+
+    pub fn cps_severity_at(&self, row: usize) -> f64 {
+        if self.run_folded(row) {
+            return 0.0;
+        }
+        let Some(r) = self.shown_row(row) else {
+            return 0.0;
+        };
+        self.ensure_measures(r);
+        r.measures.borrow().as_ref().map_or(0.0, |m| m.cps_severity)
+    }
+
+    pub fn bad_wraps_at(&self, row: usize) -> bool {
+        if self.run_folded(row) {
+            return false;
+        }
+        let Some(r) = self.shown_row(row) else {
+            return false;
+        };
+        self.ensure_measures(r);
+        r.measures.borrow().as_ref().is_some_and(|m| m.bad_wraps)
+    }
+
+    fn shown_text_of(&self, r: &Row) -> String {
+        if let Some(cached) = r.shown_text.borrow().as_ref()
+            && cached.generation == self.shown_text_gen
+        {
+            return cached.text.clone();
+        }
+        let src = if !self.show_original && self.translation_mode && !r.line.translation.is_empty()
+        {
+            &r.line.translation
+        } else {
+            &r.line.text
+        };
+        let mut text = String::from_utf8_lossy(src).into_owned();
+        if self.tags_swapped() {
+            text = swap_tags_str(&text, self.format, self.effective_tag_swap());
+        }
+        *r.shown_text.borrow_mut() = Some(CachedShownText {
+            generation: self.shown_text_gen,
+            text: text.clone(),
+        });
+        text
+    }
+
+    pub fn spell_marks_at(&self, row: usize) -> Vec<(usize, usize)> {
+        if self.run_folded(row) {
+            return Vec::new();
+        }
+        let Some(r) = self.shown_row(row) else {
+            return Vec::new();
+        };
+        if let Some(cached) = r.spell_marks.borrow().as_ref()
+            && cached.generation == self.spell_gen
+        {
+            return cached.marks.clone();
+        }
+        let marks = if let Some(ref spell) = self.spelling
+            && !r.line.comment
+            && !r.line.text.is_empty()
+            && !self.translation_mode
+        {
+            let text = String::from_utf8_lossy(&r.line.text);
+            let swap_len = self
+                .tags_swapped()
+                .then(|| self.effective_tag_swap().encode_utf16().count());
+            spell(&text, self.format, swap_len)
+        } else {
+            Vec::new()
+        };
+        *r.spell_marks.borrow_mut() = Some(CachedSpellMarks {
+            generation: self.spell_gen,
+            marks: marks.clone(),
+        });
+        marks
+    }
+
+    pub fn current_spell_mark_at(&self, row: usize) -> Option<(usize, usize)> {
+        if self.run_folded(row) {
+            return None;
+        }
+        let misspell = self.current_misspell?;
+        let r = self.shown_row(row)?;
+        if r.line.id != misspell.line {
+            return None;
+        }
+        let raw = String::from_utf8_lossy(&r.line.text);
+        let raw_u16: Vec<u16> = raw.encode_utf16().collect();
+        let shown_offset = |raw_off: usize| -> usize {
+            if !self.tags_swapped() {
+                return raw_off;
+            }
+            let prefix = String::from_utf16_lossy(&raw_u16[..raw_off.min(raw_u16.len())]);
+            swap_tags_str(&prefix, self.format, self.effective_tag_swap())
+                .encode_utf16()
+                .count()
+        };
+        let start = shown_offset(misspell.start);
+        let end = shown_offset(misspell.end + 1).saturating_sub(1);
+        self.spell_marks_at(row)
+            .into_iter()
+            .find(|&(s, e)| s <= end && e >= start)
+    }
+
+    pub fn qc_notes_at(&self, row: usize) -> &[String] {
+        self.shown_row(row)
+            .and_then(|r| self.qc_marks.get(&r.line.id))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn row_marks_at(&self, row: usize) -> &[RowMark] {
+        self.shown_row(row)
+            .and_then(|r| self.row_marks.get(&r.line.id))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    fn start_text(&self, line: &Line) -> String {
+        if let Some(frames) = &self.frames {
+            return frames
+                .frame_at((line.start.value.microseconds() / 1_000) as i32)
+                .to_string();
+        }
+        format_legacy_time(
+            line.start.value.microseconds() / 1_000,
+            line.start_frame,
+            self.format,
+        )
+    }
+
+    fn end_text(&self, line: &Line) -> String {
+        if let Some(frames) = &self.frames {
+            return (frames.frame_at((line.end.value.microseconds() / 1_000) as i32) - 1)
+                .to_string();
+        }
+        format_legacy_time(
+            line.end.value.microseconds() / 1_000,
+            line.end_frame,
+            self.format,
+        )
+    }
+
+    pub fn display_text(&self, row: usize, column: GridColumn) -> String {
+        let Some(r) = self.shown_row(row) else {
+            return String::new();
+        };
+        if let Some(idx) = r.run_index
+            && self.runs[idx].first == row
+            && self.run_folded(row)
+        {
+            let run = &self.runs[idx];
+            return match column {
+                GridColumn::Number => format!("{}–{}", run.first + 1, run.first + run.count),
+                GridColumn::Start => self.start_text(&self.rows[run.earliest].line),
+                GridColumn::End => self.end_text(&self.rows[run.latest].line),
+                GridColumn::Style => run.styles.clone(),
+                GridColumn::Effect => run.effects.clone(),
+                GridColumn::Text => format!("{} generated lines", run.count),
+                _ => String::new(),
+            };
+        }
+        match column {
+            GridColumn::Number => (row + 1).to_string(),
+            GridColumn::Layer => r.line.layer.value.to_string(),
+            GridColumn::Start => self.start_text(&r.line),
+            GridColumn::End => self.end_text(&r.line),
+            GridColumn::Style => String::from_utf8_lossy(&r.line.style).into_owned(),
+            GridColumn::Actor => String::from_utf8_lossy(&r.line.actor).into_owned(),
+            GridColumn::MarginLeft => r.line.margin_left.value.to_string(),
+            GridColumn::MarginRight => r.line.margin_right.value.to_string(),
+            GridColumn::MarginVertical => r.line.margin_vertical.value.to_string(),
+            GridColumn::Effect => String::from_utf8_lossy(&r.line.effect).into_owned(),
+            GridColumn::Cps => {
+                self.ensure_measures(r);
+                r.measures
+                    .borrow()
+                    .as_ref()
+                    .map(|m| m.cps.clone())
+                    .unwrap_or_default()
+            }
+            GridColumn::Wraps => {
+                self.ensure_measures(r);
+                r.measures
+                    .borrow()
+                    .as_ref()
+                    .map(|m| m.wraps.clone())
+                    .unwrap_or_default()
+            }
+            GridColumn::Text => self.shown_text_of(r),
+            GridColumn::Translation => String::from_utf8_lossy(&r.line.translation).into_owned(),
+        }
+    }
+
+    pub fn matches_text(&self, row: usize, needle: &str) -> bool {
+        let Some(line) = self.record_at(row) else {
+            return false;
+        };
+        let lower_needle = needle.to_lowercase();
+        let has = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .to_lowercase()
+                .contains(&lower_needle)
+        };
+        let has_without_tags = |bytes: &[u8]| {
+            let s = String::from_utf8_lossy(bytes);
+            swap_tags_str(&s, self.format, "")
+                .to_lowercase()
+                .contains(&lower_needle)
+        };
+        has_without_tags(&line.text)
+            || (self.translation_mode && has_without_tags(&line.translation))
+            || has(&line.actor)
+            || has(&line.effect)
+            || has(&line.style)
+    }
+}
+
+pub type FilterPredicate = Box<dyn Fn(&Line) -> bool + Send + Sync>;
+
+/// Filtered row projection over [`LineTableModel`], avoiding refilters on marks/selection-only updates.
+pub struct LineFilterModel {
+    predicate: Option<FilterPredicate>,
+    text: String,
+    pinned: Option<LineId>,
+    visible_rows: Vec<usize>,
+    source_to_proxy: HashMap<usize, usize>,
+    last_structure_gen: u64,
+    last_content_gen: u64,
+    refilter_count: u64,
+}
+
+impl Default for LineFilterModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LineFilterModel {
+    pub fn new() -> Self {
+        Self {
+            predicate: None,
+            text: String::new(),
+            pinned: None,
+            visible_rows: Vec::new(),
+            source_to_proxy: HashMap::new(),
+            last_structure_gen: 0,
+            last_content_gen: 0,
+            refilter_count: 0,
+        }
+    }
+
+    pub fn refilter_count(&self) -> u64 {
+        self.refilter_count
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn set_predicate(&mut self, model: &LineTableModel, predicate: Option<FilterPredicate>) {
+        self.predicate = predicate;
+        self.rebuild(model);
+    }
+
+    pub fn set_text(&mut self, model: &LineTableModel, text: impl Into<String>) {
+        let next = text.into();
+        if self.text == next {
+            return;
+        }
+        self.text = next;
+        self.pin_active(model);
+        self.rebuild(model);
+    }
+
+    pub fn on_active_changed(&mut self, model: &LineTableModel) {
+        let prev = self.pinned;
+        self.pin_active(model);
+        if !self.text.is_empty() && self.pinned != prev {
+            self.rebuild(model);
+        }
+    }
+
+    pub fn sync(&mut self, model: &LineTableModel) {
+        if self.last_structure_gen != model.structure_generation() {
+            self.rebuild(model);
+            return;
+        }
+        let next_content = model.content_generation();
+        if self.last_content_gen == next_content {
+            return;
+        }
+        if self.predicate.is_none() && self.text.is_empty() {
+            self.last_content_gen = next_content;
+            return;
+        }
+        if next_content != self.last_content_gen + 1 {
+            self.rebuild(model);
+            return;
+        }
+        let flipped = model.last_updated_rows().iter().any(|&row| {
+            let check = if model.folded_member(row) {
+                model.run_first_row(row).unwrap_or(row)
+            } else {
+                row
+            };
+            self.source_to_proxy.contains_key(&check) != self.accepts_row(model, check)
+        });
+        if flipped {
+            self.rebuild(model);
+        } else {
+            self.last_content_gen = next_content;
+        }
+    }
+
+    fn pin_active(&mut self, model: &LineTableModel) {
+        let active = model.selection().active;
+        let row = active.and_then(|id| model.row_of(id));
+        self.pinned = if let Some(r) = row
+            && !self.text.is_empty()
+            && model.matches_text(r, &self.text)
+        {
+            active
+        } else {
+            None
+        };
+    }
+
+    pub fn passes(&self, model: &LineTableModel, source_row: usize) -> bool {
+        if self.predicate.is_none() && self.text.is_empty() {
+            return true;
+        }
+        let Some(record) = model.record_at(source_row) else {
+            return false;
+        };
+        let pred_ok = self.predicate.as_ref().is_none_or(|p| p(record));
+        let text_ok = self.text.is_empty()
+            || Some(record.id) == self.pinned
+            || model.matches_text(source_row, &self.text);
+        pred_ok && text_ok
+    }
+
+    fn accepts_row(&self, model: &LineTableModel, source_row: usize) -> bool {
+        if model.folded_member(source_row) {
+            return false;
+        }
+        if model.run_folded(source_row) {
+            let end = source_row + model.run_size(source_row);
+            return (source_row..end).any(|r| self.passes(model, r));
+        }
+        self.passes(model, source_row)
+    }
+
+    pub fn rebuild(&mut self, model: &LineTableModel) {
+        self.visible_rows.clear();
+        self.source_to_proxy.clear();
+        for source_row in 0..model.row_count() {
+            if self.accepts_row(model, source_row) {
+                let proxy = self.visible_rows.len();
+                self.visible_rows.push(source_row);
+                self.source_to_proxy.insert(source_row, proxy);
+            }
+        }
+        self.last_structure_gen = model.structure_generation();
+        self.last_content_gen = model.content_generation();
+        self.refilter_count += 1;
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.visible_rows.len()
+    }
+
+    pub fn source_row(&self, proxy_row: usize) -> Option<usize> {
+        self.visible_rows.get(proxy_row).copied()
+    }
+
+    pub fn proxy_row(&self, source_row: usize) -> Option<usize> {
+        self.source_to_proxy.get(&source_row).copied()
+    }
+
+    pub fn hidden_selected_count(&self, model: &LineTableModel) -> usize {
+        model
+            .selection()
+            .selected
+            .iter()
+            .filter(|&&id| model.row_of(id).is_some_and(|r| !self.passes(model, r)))
+            .count()
+    }
+
+    pub fn nearest_visible_row(&self, model: &LineTableModel, id: LineId) -> Option<usize> {
+        let source = model.row_of(id)? as isize;
+        let rows = model.row_count() as isize;
+        for distance in 0..rows {
+            for candidate in [source + distance, source - distance] {
+                if candidate < 0 || candidate >= rows {
+                    continue;
+                }
+                if let Some(proxy) = self.proxy_row(candidate as usize) {
+                    return Some(proxy);
+                }
+            }
+        }
+        None
+    }
+}

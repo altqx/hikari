@@ -9,18 +9,19 @@ publish = false
 [dependencies]
 hikari-ass = { path = "../src/ass" }
 hikari-base64 = { path = "../src/base64" }
+hikari-document = { path = "../src/document" }
+hikari-grid-core = { path = "../src/grid-core" }
 hikari-helper-framing = { path = "../src/helper-framing" }
 hikari-keyframes = { path = "../src/keyframes" }
 hikari-perf = { path = "../src/perf" }
+hikari-subtitle = { path = "../src/subtitle" }
 
 [dev-dependencies]
 gungraun = "=0.20.1"
-hikari-document = { path = "../src/document" }
 hikari-i18n = { path = "../src/i18n" }
 hikari-icon-cache = { path = "../src/icon-cache" }
 hikari-motion-data = { path = "../src/motion-data" }
 hikari-override-tags = { path = "../src/override-tags" }
-hikari-subtitle = { path = "../src/subtitle" }
 
 [[bin]]
 name = "hikari-perf-rust"

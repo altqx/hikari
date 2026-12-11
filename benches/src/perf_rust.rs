@@ -1,16 +1,20 @@
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_bench::{base64_payload, core_perf_ass, x264_stats};
+use hikari_bench::{base64_payload, core_perf_ass, mixed_ass, x264_stats};
+use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+use hikari_grid_core::{LineFilterModel, LineTableModel};
 use hikari_perf::bench::{
     BenchSpec, BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
-    run as run_bench, wants_workload, write_report,
+    run as run_bench, run_with_setup, wants_workload, write_report,
 };
 use hikari_perf::host;
+use hikari_subtitle::{LineId, LineVisibility};
 
 struct Options {
     out: PathBuf,
@@ -31,6 +35,9 @@ const WORKLOADS: &[&str] = &[
     "application.keyframes.open_50mib_x264_stats",
     "api.base64.encode.4m",
     "api.base64.decode.4m",
+    "ui.grid_filter.select_all_toggle.50k_lines",
+    "ui.grid_filter.run_marks_toggle.50k_lines",
+    "ui.grid_model.commit_one_line.50k",
 ];
 
 fn parse_options() -> Result<Options, String> {
@@ -189,6 +196,130 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 assert_eq!(out.len(), raw_len);
                 out
             })
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+    }
+
+    if selected(opts, "ui.grid_filter.select_all_toggle.50k_lines")
+        || selected(opts, "ui.grid_filter.run_marks_toggle.50k_lines")
+        || selected(opts, "ui.grid_model.commit_one_line.50k")
+    {
+        let script = mixed_ass(50_000);
+        let document = SubtitleDocument::new(load_ass(&script).document);
+        let mut model = LineTableModel::new();
+        model.set_document(&document, None);
+        let mut shown = LineFilterModel::new();
+        shown.set_predicate(
+            &model,
+            Some(Box::new(|line| line.visibility != LineVisibility::Hidden)),
+        );
+        assert_eq!(shown.row_count(), model.row_count());
+
+        if selected(opts, "ui.grid_filter.select_all_toggle.50k_lines") {
+            let mut all_ids = BTreeSet::new();
+            for row in 0..model.row_count() {
+                if let Some(id) = model.line_at(row) {
+                    all_ids.insert(id);
+                }
+            }
+            let first = model.line_at(0);
+            let all = Selection {
+                active: first,
+                selected: all_ids,
+                anchor: first,
+                extent: None,
+            };
+            let one = Selection {
+                active: first,
+                selected: first.into_iter().collect(),
+                anchor: first,
+                extent: None,
+            };
+            let mut select_all = false;
+            let res = run_bench(
+                &spec_for("ui.grid_filter.select_all_toggle.50k_lines", opts.quick),
+                || {
+                    select_all = !select_all;
+                    let next = if select_all { all.clone() } else { one.clone() };
+                    let changed = model.set_selection(next, one.active);
+                    shown.sync(&model);
+                    changed.changed_runs.len()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+
+        if selected(opts, "ui.grid_filter.run_marks_toggle.50k_lines") {
+            let mut marks = false;
+            let res = run_bench(
+                &spec_for("ui.grid_filter.run_marks_toggle.50k_lines", opts.quick),
+                || {
+                    marks = !marks;
+                    model.set_run_marks(marks);
+                    shown.sync(&model);
+                    model.run_marks_generation()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+
+        if selected(opts, "ui.grid_model.commit_one_line.50k") {
+            use std::cell::RefCell;
+
+            const COMMITS_BEFORE_NEW_HISTORY: usize = 250;
+            let spread: Vec<LineId> = document.lines().map(|l| l.id).collect();
+            let mut session: Option<DocumentSession> = None;
+            let mut commits = 0usize;
+            let init_model = LineTableModel::new();
+            let mut init_shown = LineFilterModel::new();
+            init_shown.set_predicate(
+                &init_model,
+                Some(Box::new(|line| line.visibility != LineVisibility::Hidden)),
+            );
+            let grid_state = RefCell::new((init_model, init_shown));
+            let res = run_with_setup(
+                &spec_for("ui.grid_model.commit_one_line.50k", opts.quick),
+                || {
+                    if commits.is_multiple_of(COMMITS_BEFORE_NEW_HISTORY) || session.is_none() {
+                        let s = DocumentSession::new(document.clone(), false);
+                        let mut guard = grid_state.borrow_mut();
+                        let (m, sh) = &mut *guard;
+                        m.set_document(s.document(), None);
+                        sh.sync(m);
+                        session = Some(s);
+                    }
+                    let s = session.as_mut().expect("session initialized");
+                    let line = spread[(commits * 7_919) % spread.len()];
+                    let number = commits.to_string();
+                    commits += 1;
+                    s.set_selection(Selection {
+                        active: Some(line),
+                        selected: BTreeSet::from([line]),
+                        anchor: Some(line),
+                        extent: None,
+                    });
+                    assert!(s.edit_draft_text(line, format!("Edit {number}").into_bytes()));
+                    assert!(s.commit_draft());
+                    (
+                        s.document().clone(),
+                        s.draft_record(),
+                        s.selection().clone(),
+                    )
+                },
+                |(doc, draft, sel)| {
+                    let mut guard = grid_state.borrow_mut();
+                    let (m, sh) = &mut *guard;
+                    m.set_document(&doc, None);
+                    m.set_draft(draft);
+                    let anchor = sel.anchor;
+                    m.set_selection(sel, anchor);
+                    sh.sync(m);
+                    m.row_count()
+                },
+            )
             .map_err(|e| e.to_string())?;
             results.push(res);
         }
