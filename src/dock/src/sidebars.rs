@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde::{Deserialize, Serialize};
@@ -283,10 +283,11 @@ impl SideBarFrameState {
     ) -> AnyElement {
         let slot = self.slot(edge);
         if !slot.open {
-            return div()
-                .id(SharedString::from(format!("hikari-sb-closed-{edge:?}")))
-                .w(px(0.0))
-                .into_any_element();
+            let closed_id = match edge {
+                SideBarEdge::Left => "hikari-sb-closed-left",
+                SideBarEdge::Right => "hikari-sb-closed-right",
+            };
+            return div().id(closed_id).w(px(0.0)).into_any_element();
         }
 
         let palette = DockPalette::from_app(cx);
@@ -294,8 +295,12 @@ impl SideBarFrameState {
             SideBarEdge::Left => labels.left_sidebar.clone(),
             SideBarEdge::Right => labels.right_sidebar.clone(),
         };
+        let tabs_id = match edge {
+            SideBarEdge::Left => "hikari-sb-tabs-left",
+            SideBarEdge::Right => "hikari-sb-tabs-right",
+        };
         let mut strip = h_flex()
-            .id(SharedString::from(format!("hikari-sb-tabs-{edge:?}")))
+            .id(tabs_id)
             .role(accesskit::Role::TabList)
             .aria_label(sidebar_label)
             .h(palette.sidebar_strip_height)
@@ -307,6 +312,10 @@ impl SideBarFrameState {
             .border_color(palette.line);
 
         let tab_count = slot.panels.len();
+        let tab_prefix = match edge {
+            SideBarEdge::Left => "hikari-sb-tab-left",
+            SideBarEdge::Right => "hikari-sb-tab-right",
+        };
         for (ix, name) in slot.panels.iter().enumerate() {
             let title = catalog
                 .get(name)
@@ -317,7 +326,7 @@ impl SideBarFrameState {
             let cb = on_click_icon.clone();
             strip = strip.child(
                 div()
-                    .id(SharedString::from(format!("hikari-sb-tab-{edge:?}-{name}")))
+                    .id((tab_prefix, ix))
                     .role(accesskit::Role::Tab)
                     .aria_label(title.clone())
                     .aria_selected(is_active)
@@ -352,8 +361,12 @@ impl SideBarFrameState {
                 .child(labels.empty_sidebar.clone())
                 .into_any_element()
         } else if let Some(entry) = slot.active.as_deref().and_then(|name| catalog.get(name)) {
+            let pane_id = match edge {
+                SideBarEdge::Left => "hikari-sb-pane-left",
+                SideBarEdge::Right => "hikari-sb-pane-right",
+            };
             div()
-                .id(SharedString::from(format!("hikari-sb-pane-{edge:?}")))
+                .id(pane_id)
                 .role(accesskit::Role::Pane)
                 .aria_label(entry.title())
                 .flex_1()
@@ -364,8 +377,12 @@ impl SideBarFrameState {
             div().flex_1().into_any_element()
         };
 
+        let open_id = match edge {
+            SideBarEdge::Left => "hikari-sb-open-left",
+            SideBarEdge::Right => "hikari-sb-open-right",
+        };
         let container = v_flex()
-            .id(SharedString::from(format!("hikari-sb-open-{edge:?}")))
+            .id(open_id)
             .w(px(slot.width.max(SIDEBAR_MIN_WIDTH)))
             .h_full()
             .bg(palette.panel)

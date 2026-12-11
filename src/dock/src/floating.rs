@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, TitlebarOptions, Window, WindowDecorations, WindowKind, WindowOptions,
-    accesskit, div, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window, WindowDecorations,
+    WindowKind, WindowOptions, accesskit, div, px,
 };
 use gpui_component::{Root, button::Button, h_flex, v_flex};
 
@@ -31,6 +31,10 @@ pub struct FloatingEntry {
 
 struct FloatingWindowView {
     panel_name: String,
+    shell_id: ElementId,
+    header_id: ElementId,
+    dock_back_id: ElementId,
+    pane_id: ElementId,
     title: SharedString,
     entry: DockPanelEntry,
     host: Entity<FloatingHost>,
@@ -44,19 +48,13 @@ impl Render for FloatingWindowView {
         let host = self.host.clone();
 
         v_flex()
-            .id(SharedString::from(format!(
-                "hikari-floating-shell-{}",
-                self.panel_name
-            )))
+            .id(self.shell_id.clone())
             .size_full()
             .bg(palette.panel)
             .text_color(palette.text)
             .child(
                 h_flex()
-                    .id(SharedString::from(format!(
-                        "hikari-floating-header-{}",
-                        self.panel_name
-                    )))
+                    .id(self.header_id.clone())
                     .role(accesskit::Role::TitleBar)
                     .aria_label(self.title.clone())
                     .h(palette.header_height)
@@ -68,22 +66,16 @@ impl Render for FloatingWindowView {
                     .border_color(palette.line)
                     .child(div().text_sm().child(self.title.clone()))
                     .child(
-                        Button::new(SharedString::from(format!(
-                            "hikari-dock-back-{}",
-                            self.panel_name
-                        )))
-                        .label(self.labels.dock_back.clone())
-                        .on_click(move |_, _, cx| {
-                            let _ = host.update(cx, |host, cx| host.dock_back(&panel_name, cx));
-                        }),
+                        Button::new(self.dock_back_id.clone())
+                            .label(self.labels.dock_back.clone())
+                            .on_click(move |_, _, cx| {
+                                let _ = host.update(cx, |host, cx| host.dock_back(&panel_name, cx));
+                            }),
                     ),
             )
             .child(
                 div()
-                    .id(SharedString::from(format!(
-                        "hikari-floating-pane-{}",
-                        self.panel_name
-                    )))
+                    .id(self.pane_id.clone())
                     .role(accesskit::Role::Pane)
                     .aria_label(self.title.clone())
                     .flex_1()
@@ -201,7 +193,25 @@ impl FloatingHost {
 
         // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
         window.activate_window();
-        Self::open_floating_window(host, entry, placement, bounds, cx)
+        let opening =
+            Self::open_floating_window(host.clone(), entry.clone(), placement, bounds, cx);
+        cx.spawn(async move |cx| {
+            let result = opening.await;
+            if result.is_err() {
+                cx.update(|cx| {
+                    let (main_window, dock_area) = {
+                        let state = host.read(cx);
+                        (state.main_window, state.dock_area.clone())
+                    };
+                    let _ = main_window.update(cx, |_, window, cx| {
+                        dock_area.update(cx, |area, cx| {
+                            area.add_panel_view(entry.panel_view(), placement, None, window, cx);
+                        });
+                    });
+                });
+            }
+            result
+        })
     }
 
     /// Opens a `WindowKind::Floating` window hosting `entry` directly (used by tear-out and restore).
@@ -270,8 +280,20 @@ impl FloatingHost {
                 true
             });
 
+            let shell_id =
+                ElementId::Name(format!("hikari-floating-shell-{panel_name_for_view}").into());
+            let header_id =
+                ElementId::Name(format!("hikari-floating-header-{panel_name_for_view}").into());
+            let dock_back_id =
+                ElementId::Name(format!("hikari-dock-back-{panel_name_for_view}").into());
+            let pane_id =
+                ElementId::Name(format!("hikari-floating-pane-{panel_name_for_view}").into());
             let view = cx.new(|_| FloatingWindowView {
                 panel_name: panel_name_for_view,
+                shell_id,
+                header_id,
+                dock_back_id,
+                pane_id,
                 title,
                 entry: entry_for_view,
                 host: host_for_view,
