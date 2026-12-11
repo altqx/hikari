@@ -1,4 +1,16 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::owned_file::write_file_atomically;
+
+pub const MANIFEST_NAME: &str = "bundled-files.txt";
+const SEED_RECORD: &str = ".bundled-files";
+const MOVE_RECORD: &str = ".old-folders";
+const LEFT_BEHIND: &str = "old-HikariSub";
 
 /// Inputs to [`UserFolder::locate`], separated from process environment for deterministic tests.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -208,4 +220,600 @@ impl UserFolder {
     pub fn qt_import_marker(&self) -> PathBuf {
         self.root.join(".qt-imported")
     }
+
+    pub fn plugin_data(&self) -> PathBuf {
+        self.root.join("plugin-data")
+    }
+
+    pub fn plugin_programs(&self) -> PathBuf {
+        self.root.join("plugin-programs")
+    }
+
+    pub fn plugin_registry(&self) -> PathBuf {
+        self.root.join("plugins.json")
+    }
+
+    pub fn plugin_cache(&self) -> PathBuf {
+        self.cache.join("plugins")
+    }
+
+    pub fn audio_cache(&self) -> PathBuf {
+        self.cache.join("AudioCache")
+    }
+
+    pub fn indices(&self) -> PathBuf {
+        self.cache.join("Indices")
+    }
+
+    /// Maps a bundled program-relative path into its user-folder destination, or `None` when not seeded.
+    pub fn seeded_path(bundled_path: &str) -> Option<String> {
+        const AUTOLOAD: &str = "Automation/automation/Autoload/";
+        const INCLUDE: &str = "Automation/automation/Include/";
+        const DICTIONARY: &str = "Dictionary/";
+        if bundled_path.contains("..") || bundled_path.contains('\\') {
+            return None;
+        }
+        if let Some(rest) = bundled_path.strip_prefix(AUTOLOAD)
+            && !rest.is_empty()
+        {
+            return Some(format!("automation/autoload/{rest}"));
+        }
+        if let Some(rest) = bundled_path.strip_prefix(INCLUDE)
+            && !rest.is_empty()
+        {
+            return Some(format!("automation/include/{rest}"));
+        }
+        if let Some(name) = bundled_path.strip_prefix(DICTIONARY)
+            && !name.contains('/')
+            && (name.ends_with(".dic") || name.ends_with(".aff"))
+        {
+            return Some(format!("dictionaries/{name}"));
+        }
+        None
+    }
+
+    /// Seeds bundled scripts and dictionaries listed in `<program_folder>/bundled-files.txt`.
+    pub fn seed(&self, program_folder: &Path) -> SeedReport {
+        let mut report = SeedReport::default();
+        let Ok(listing) = fs::read(program_folder.join(MANIFEST_NAME)) else {
+            return report;
+        };
+        let listing_digest = sha256_hex_bytes(&listing);
+        let record_file = self.root.join(SEED_RECORD);
+        let mut record = read_seed_record(&record_file);
+        let same_bundle = record.manifest == listing_digest;
+        let mut changed = !same_bundle;
+        let mut listed = BTreeSet::new();
+
+        for raw in listing.split(|&b| b == b'\n') {
+            let line = trim_ascii_bytes(raw);
+            let Some(space) = line.iter().position(|&b| b == b' ') else {
+                continue;
+            };
+            if space == 0 {
+                continue;
+            }
+            let Ok(bundled_hash) = std::str::from_utf8(&line[..space]) else {
+                continue;
+            };
+            let bundled = bundled_hash.to_ascii_lowercase();
+            let Ok(bundled_path) = std::str::from_utf8(&line[space + 1..]) else {
+                continue;
+            };
+            let Some(user) = Self::seeded_path(bundled_path) else {
+                continue;
+            };
+            listed.insert(user.clone());
+            let source = join_rel(program_folder, bundled_path);
+            let target = join_rel(&self.root, &user);
+
+            if !target.exists() {
+                if copy_over(&source, &target) {
+                    report.copied.push(user.clone());
+                    record.version.insert(user, bundled);
+                    changed = true;
+                } else {
+                    report.failed.push(user);
+                }
+                continue;
+            }
+            if same_bundle || record.version.get(&user).map(String::as_str) == Some(&bundled) {
+                continue;
+            }
+            let have = sha256_hex_file(&target);
+            if have.as_deref() == Some(bundled.as_str()) {
+                record.version.insert(user, bundled);
+                changed = true;
+            } else if record
+                .version
+                .get(&user)
+                .is_some_and(|recorded| have.as_deref() == Some(recorded.as_str()))
+            {
+                if copy_over(&source, &target) {
+                    report.updated.push(user.clone());
+                    record.version.insert(user, bundled);
+                    changed = true;
+                } else {
+                    report.failed.push(user);
+                }
+            } else {
+                report.kept.push(user);
+            }
+        }
+
+        if !same_bundle {
+            let recorded: Vec<String> = record.version.keys().cloned().collect();
+            for user in recorded {
+                if listed.contains(&user) {
+                    continue;
+                }
+                let target = join_rel(&self.root, &user);
+                if target.exists()
+                    && sha256_hex_file(&target).as_deref()
+                        == record.version.get(&user).map(String::as_str)
+                {
+                    if fs::remove_file(&target).is_err() {
+                        report.failed.push(user);
+                        continue;
+                    }
+                    report.removed.push(user.clone());
+                }
+                record.version.remove(&user);
+                changed = true;
+            }
+        }
+
+        if report.failed.is_empty() {
+            record.manifest = listing_digest;
+        }
+        if changed {
+            let _ = fs::create_dir_all(&self.root);
+            let _ = write_seed_record(&record_file, &record);
+        }
+        report
+    }
+
+    /// Moves earlier `HikariSub/HikariSub` config and data folders into this user folder once.
+    pub fn move_in(&self, old_folders: &OldAppFolders, portable: bool) -> MoveReport {
+        let mut report = MoveReport::default();
+        let record_path = self.root.join(MOVE_RECORD);
+        if record_path.exists() {
+            return report;
+        }
+        let finish = |report: MoveReport| {
+            if !report.from.is_empty() || report.earlier_settings.is_some() {
+                let _ = fs::create_dir_all(&self.root);
+            }
+            if self.root.is_dir() {
+                let _ = File::create(&record_path);
+            }
+            report
+        };
+
+        if self.settings_file().exists()
+            || self.root.join("hikari.ini").exists()
+            || self.root.join("hikari.ini.old").exists()
+        {
+            return finish(report);
+        }
+        if portable {
+            if let Some(cfg) = &old_folders.config
+                && cfg.join("hikari.ini").exists()
+            {
+                report.earlier_settings = Some(cfg.clone());
+            }
+            return finish(report);
+        }
+
+        let mut old = old_folders.clone();
+        if let Some(data) = &old.data
+            && data.starts_with(&self.root)
+            && data != &self.root
+            && data.is_dir()
+        {
+            let renamed = self.root.join(LEFT_BEHIND);
+            if !renamed.exists() && fs::rename(data, &renamed).is_ok() {
+                old.data = Some(renamed);
+            }
+        }
+
+        let mut stay = Vec::new();
+        let mut pairs: Vec<(bool, Option<&PathBuf>, Option<&PathBuf>)> = vec![
+            (true, old.config.as_ref(), old_folders.config.as_ref()),
+            (false, old.data.as_ref(), old_folders.data.as_ref()),
+        ];
+
+        for (is_config, folder_opt, orig_opt) in pairs.drain(..) {
+            let Some(folder) = folder_opt else {
+                continue;
+            };
+            if !folder.is_dir() {
+                continue;
+            }
+            let moves = if is_config {
+                config_moves(folder, &self.root, &self.cache)
+            } else {
+                data_moves(folder, &self.root, &self.cache, &mut stay)
+            };
+            if !moves.is_empty() {
+                report
+                    .from
+                    .push(orig_opt.cloned().unwrap_or_else(|| folder.clone()));
+            }
+            for (source, target) in moves {
+                move_entry(
+                    &source,
+                    &target,
+                    &mut report.left_over,
+                    &stay,
+                    &mut report.kept_back,
+                );
+            }
+            remove_empty_dirs(folder);
+            if let Some(parent) = folder.parent()
+                && parent != self.root
+            {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+        finish(report)
+    }
+}
+
+/// Summary returned by [`UserFolder::seed`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeedReport {
+    pub copied: Vec<String>,
+    pub updated: Vec<String>,
+    pub kept: Vec<String>,
+    pub removed: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// Pre-user-folder `HikariSub/HikariSub` config and data folders moved by [`UserFolder::move_in`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OldAppFolders {
+    pub config: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+}
+
+impl OldAppFolders {
+    pub fn of(env: &UserFolderEnv) -> Self {
+        let home = non_empty(&env.home).unwrap_or("");
+        if env.windows {
+            let config = non_empty(&env.local_app_data)
+                .map(|lad| join_clean(lad, "HikariSub/HikariSub", true));
+            let data =
+                non_empty(&env.app_data).map(|ad| join_clean(ad, "HikariSub/HikariSub", true));
+            Self { config, data }
+        } else {
+            let config = xdg_dir(&env.xdg_config_home, home, ".config")
+                .join("HikariSub")
+                .join("HikariSub");
+            let data = xdg_dir(&env.xdg_data_home, home, ".local/share")
+                .join("HikariSub")
+                .join("HikariSub");
+            Self {
+                config: Some(config),
+                data: Some(data),
+            }
+        }
+    }
+}
+
+/// Summary returned by [`UserFolder::move_in`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MoveReport {
+    pub from: Vec<PathBuf>,
+    pub left_over: Vec<PathBuf>,
+    pub kept_back: Vec<PathBuf>,
+    pub earlier_settings: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct SeedRecord {
+    manifest: String,
+    version: BTreeMap<String, String>,
+}
+
+const MAX_SEED_RECORD_BYTES: u64 = 1024 * 1024;
+
+fn read_seed_record(path: &Path) -> SeedRecord {
+    let mut record = SeedRecord::default();
+    let Ok(file) = File::open(path) else {
+        return record;
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_SEED_RECORD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_SEED_RECORD_BYTES
+    {
+        return record;
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return record;
+    };
+    for raw in text.lines() {
+        let line = raw.trim();
+        let Some((digest, rel)) = line.split_once(' ') else {
+            continue;
+        };
+        if rel == "*" {
+            record.manifest = digest.to_owned();
+        } else {
+            record.version.insert(rel.to_owned(), digest.to_owned());
+        }
+    }
+    record
+}
+
+fn write_seed_record(path: &Path, record: &SeedRecord) -> bool {
+    let mut out = String::new();
+    out.push_str(&record.manifest);
+    out.push_str(" *\n");
+    for (rel, digest) in &record.version {
+        out.push_str(digest);
+        out.push(' ');
+        out.push_str(rel);
+        out.push('\n');
+    }
+    write_file_atomically(path, out.as_bytes(), None).is_ok()
+}
+
+fn join_rel(base: &Path, rel: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for seg in rel.split('/') {
+        if !seg.is_empty() {
+            out.push(seg);
+        }
+    }
+    out
+}
+
+fn trim_ascii_bytes(mut s: &[u8]) -> &[u8] {
+    while let Some(&first) = s.first() {
+        if first.is_ascii_whitespace() {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = s.last() {
+        if last.is_ascii_whitespace() {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn sha256_hex_bytes(bytes: &[u8]) -> String {
+    hex_lower(&Sha256::digest(bytes))
+}
+
+fn sha256_hex_file(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let read = file.read(&mut buf).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Some(hex_lower(&hasher.finalize()))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn copy_unsynced(source: &Path, target: &Path) -> bool {
+    let (Ok(mut input), Ok(mut output)) = (File::open(source), File::create(target)) else {
+        return false;
+    };
+    let mut buf = [0u8; 65536];
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if output.write_all(&buf[..n]).is_err() {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    output.flush().is_ok()
+}
+
+fn copy_over(source: &Path, target: &Path) -> bool {
+    if let Some(parent) = target.parent()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return false;
+    }
+    let mut part = target.as_os_str().to_os_string();
+    part.push(".hikari-part");
+    let part_path = PathBuf::from(part);
+    let _ = fs::remove_file(&part_path);
+    if !copy_unsynced(source, &part_path) {
+        let _ = fs::remove_file(&part_path);
+        return false;
+    }
+    if target.exists() && fs::remove_file(target).is_err() {
+        let _ = fs::remove_file(&part_path);
+        return false;
+    }
+    if fs::rename(&part_path, target).is_err() {
+        let _ = fs::remove_file(&part_path);
+        return false;
+    }
+    true
+}
+
+fn sorted_entry_names(dir: &Path) -> Vec<String> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = rd
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+fn config_moves(folder: &Path, root: &Path, cache: &Path) -> Vec<(PathBuf, PathBuf)> {
+    sorted_entry_names(folder)
+        .into_iter()
+        .map(|name| {
+            let target = if name == "Dictionary" {
+                root.join("dictionaries")
+            } else if name == "Catalog" {
+                root.join("catalogs")
+            } else if name.starts_with("FontCatalogs") && name.ends_with(".txt") {
+                root.join("catalogs").join(&name)
+            } else if name == "layouts.json" {
+                root.join("presets").join(&name)
+            } else if name == "AudioCache" || name == "Indices" {
+                cache.join(&name)
+            } else {
+                root.join(&name)
+            };
+            (folder.join(&name), target)
+        })
+        .collect()
+}
+
+fn data_moves(
+    folder: &Path,
+    root: &Path,
+    cache: &Path,
+    stay: &mut Vec<PathBuf>,
+) -> Vec<(PathBuf, PathBuf)> {
+    let mut out = Vec::new();
+    for name in sorted_entry_names(folder) {
+        let path = folder.join(&name);
+        if name == "Recovery" {
+            out.push((path, root.join("recovery")));
+        } else if name.starts_with("HandedOn-") {
+            out.push((path, cache.join(&name)));
+        } else if name == "Automation" && path.is_dir() {
+            for sub in sorted_entry_names(&path) {
+                if sub != "automation" {
+                    out.push((path.join(&sub), root.join(&sub)));
+                    continue;
+                }
+                let scripts = path.join(&sub);
+                let mut parts = sorted_entry_names(&scripts);
+                let rank = |part: &str| match part {
+                    "autoload" => 0,
+                    "Autoload" => 1,
+                    "Include" => 2,
+                    "include" => 3,
+                    _ => 4,
+                };
+                parts.sort_by_key(|p| rank(p));
+                for part in parts {
+                    let lower = match part.as_str() {
+                        "Autoload" => "autoload",
+                        "Include" => "include",
+                        other => other,
+                    };
+                    let part_path = scripts.join(&part);
+                    if lower == "include" {
+                        stay.push(part_path.join("l0").join("DependencyControl.moon"));
+                        stay.push(part_path.join("l0").join("DependencyControl"));
+                    } else if lower == "autoload" {
+                        stay.push(part_path.join("l0.DependencyControl.Toolbox.moon"));
+                    }
+                    out.push((part_path, root.join("automation").join(lower)));
+                }
+            }
+        } else {
+            out.push((path, root.join(&name)));
+        }
+    }
+    out
+}
+
+fn move_entry(
+    source: &Path,
+    target: &Path,
+    left_over: &mut Vec<PathBuf>,
+    stay: &[PathBuf],
+    kept_back: &mut Vec<PathBuf>,
+) {
+    if stay.iter().any(|s| s == source) {
+        kept_back.push(source.to_path_buf());
+        return;
+    }
+    let holds_stay = stay.iter().any(|s| s.starts_with(source) && s != source);
+    let Ok(from_meta) = fs::symlink_metadata(source) else {
+        return;
+    };
+    let to_meta = fs::symlink_metadata(target).ok();
+
+    if let Some(to_m) = to_meta {
+        if !from_meta.file_type().is_dir()
+            || from_meta.file_type().is_symlink()
+            || !to_m.file_type().is_dir()
+            || to_m.file_type().is_symlink()
+        {
+            left_over.push(source.to_path_buf());
+            return;
+        }
+    } else {
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if !holds_stay && fs::rename(source, target).is_ok() {
+            return;
+        }
+        if !from_meta.file_type().is_dir() || from_meta.file_type().is_symlink() {
+            if fs::copy(source, target).is_ok() && fs::remove_file(source).is_ok() {
+                return;
+            }
+            left_over.push(source.to_path_buf());
+            return;
+        }
+        let _ = fs::create_dir_all(target);
+    }
+
+    for name in sorted_entry_names(source) {
+        move_entry(
+            &source.join(&name),
+            &target.join(&name),
+            left_over,
+            stay,
+            kept_back,
+        );
+    }
+    let _ = fs::remove_dir(source);
+}
+
+fn remove_empty_dirs(folder: &Path) {
+    let Ok(rd) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p)
+            && meta.file_type().is_dir()
+            && !meta.file_type().is_symlink()
+        {
+            remove_empty_dirs(&p);
+        }
+    }
+    let _ = fs::remove_dir(folder);
 }
