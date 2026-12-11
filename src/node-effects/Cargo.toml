@@ -13,9 +13,13 @@ layer = "L0"
 [dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-lua-protocol.workspace = true
+hikari-override-tags.workspace = true
 hikari-seams.workspace = true
+hikari-shape.workspace = true
 hikari-subtitle.workspace = true
 serde_json.workspace = true
+unicode-segmentation.workspace = true
 
 [lints]
 workspace = true
