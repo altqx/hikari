@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -177,6 +177,7 @@ impl Backend {
 
 struct OffscreenWindow {
     inner: Box<dyn PlatformWindow>,
+    bounds: Cell<Bounds<Pixels>>,
     backend: Option<Backend>,
     capture: Rc<CaptureSlot>,
 }
@@ -195,22 +196,25 @@ impl HasDisplayHandle for OffscreenWindow {
 
 impl PlatformWindow for OffscreenWindow {
     fn bounds(&self) -> Bounds<Pixels> {
-        self.inner.bounds()
+        self.bounds.get()
     }
     fn is_maximized(&self) -> bool {
         self.inner.is_maximized()
     }
     fn window_bounds(&self) -> WindowBounds {
-        self.inner.window_bounds()
+        WindowBounds::Windowed(self.bounds.get())
     }
     fn content_size(&self) -> Size<Pixels> {
-        self.inner.content_size()
+        self.bounds.get().size
     }
     fn resize(&mut self, size: Size<Pixels>) {
+        let mut bounds = self.bounds.get();
+        bounds.size = size;
+        self.bounds.set(bounds);
         self.inner.resize(size);
     }
     fn scale_factor(&self) -> f32 {
-        self.inner.scale_factor()
+        1.0
     }
     fn appearance(&self) -> WindowAppearance {
         self.inner.appearance()
@@ -313,8 +317,8 @@ impl PlatformWindow for OffscreenWindow {
     }
     fn draw(&self, scene: &Scene) {
         *self.capture.draw_count.borrow_mut() += 1;
-        let logical = self.inner.content_size();
-        let scale = self.inner.scale_factor();
+        let logical = self.content_size();
+        let scale = self.scale_factor();
         let device_size = Size {
             width: DevicePixels((f32::from(logical.width) * scale).round().max(1.0) as i32),
             height: DevicePixels((f32::from(logical.height) * scale).round().max(1.0) as i32),
@@ -427,7 +431,9 @@ impl Platform for OffscreenPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
-        let inner = self.inner.open_window(handle, options)?;
+        let requested_bounds = options.bounds;
+        let mut inner = self.inner.open_window(handle, options)?;
+        inner.resize(requested_bounds.size);
         let backend = if self.enable_readback {
             match Backend::new(inner.as_ref()) {
                 Ok(b) => Some(b),
@@ -441,6 +447,7 @@ impl Platform for OffscreenPlatform {
         };
         Ok(Box::new(OffscreenWindow {
             inner,
+            bounds: Cell::new(requested_bounds),
             backend,
             capture: Rc::clone(&self.capture),
         }))
