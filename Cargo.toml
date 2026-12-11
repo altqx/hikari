@@ -19,6 +19,7 @@ members = [
     "src/helper-framing",
     "src/helper-host",
     "src/helper-messages",
+    "src/hunspell",
     "src/i18n",
     "src/icon-cache",
     "src/keyframes",
@@ -110,6 +111,7 @@ hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
 hikari-shape = { path = "src/shape" }
 hikari-shell = { path = "src/shell" }
+hikari-spelling = { path = "src/spelling" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }
