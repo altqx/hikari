@@ -1,0 +1,29 @@
+[package]
+name = "hikari-pcre2"
+description = "L1 PCRE2 regular expression engine implementing hikari-seams RegexEngine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[features]
+vcpkg = []
+
+[[test]]
+name = "regex"
+path = "tests/regex.rs"
+required-features = ["vcpkg"]
+
+[dependencies]
+hikari-seams.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+hikari-vcpkg-build.workspace = true
+
+[lints]
+workspace = true
