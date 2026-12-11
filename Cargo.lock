@@ -3138,6 +3138,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-external-aligner"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-ffms2"
 version = "0.1.0"
 dependencies = [
