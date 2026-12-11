@@ -3,9 +3,13 @@
 mod driver;
 mod platform;
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::rc::Rc;
+
+use futures::FutureExt as _;
 
 use gpui::{
     AnyView, App, AppContext, Application, AsyncApp, Bounds, Entity, Pixels, Render, Result, Size,
@@ -120,7 +124,8 @@ where
 {
     let capture = CaptureSlot::new();
     let platform = Rc::new(OffscreenPlatform::new(Rc::clone(&capture), enable_readback));
-    let outcome: Rc<RefCell<Option<Result<R>>>> = Rc::new(RefCell::new(None));
+    type Outcome<T> = std::result::Result<Result<T>, Box<dyn Any + Send>>;
+    let outcome: Rc<RefCell<Option<Outcome<R>>>> = Rc::new(RefCell::new(None));
     let outcome_slot = Rc::clone(&outcome);
 
     Application::with_platform(platform).run(move |cx: &mut App| {
@@ -129,18 +134,20 @@ where
                 capture: Rc::clone(&capture),
                 app: cx.clone(),
             };
-            let result = body(session).await;
+            let result = AssertUnwindSafe(body(session)).catch_unwind().await;
             *outcome_slot.borrow_mut() = Some(result);
             cx.update(|cx| cx.quit());
         })
         .detach();
     });
 
-    outcome.borrow_mut().take().unwrap_or_else(|| {
-        Err(gpui::private::anyhow::anyhow!(
+    match outcome.borrow_mut().take() {
+        Some(Ok(result)) => result,
+        Some(Err(payload)) => resume_unwind(payload),
+        None => Err(gpui::private::anyhow::anyhow!(
             "headless app did not launch"
-        ))
-    })
+        )),
+    }
 }
 
 /// Asserts that `actual` RGBA is within `tolerance` per channel of `expected`.
