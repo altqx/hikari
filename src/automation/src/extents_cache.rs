@@ -83,7 +83,7 @@ pub struct ExtentsCacheResult {
 
 pub struct ExtentsCache<'a, M: TextMeasurePort + ?Sized> {
     measure: &'a mut M,
-    cache: HashMap<(String, String), Option<TextExtents>>,
+    cache: HashMap<String, HashMap<String, Option<TextExtents>>>,
     measured: usize,
 }
 
@@ -111,8 +111,9 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
     }
 
     pub fn measure(&mut self, style: &[String], text: &str) -> ExtentsCacheResult {
-        let key = (Self::style_key(style), text.to_owned());
-        if let Some(&extents) = self.cache.get(&key) {
+        let style_key = Self::style_key(style);
+        let entries = self.cache.entry(style_key).or_default();
+        if let Some(&extents) = entries.get(text) {
             return ExtentsCacheResult {
                 extents,
                 measured_now: false,
@@ -120,7 +121,7 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
         }
         self.measured += 1;
         let extents = self.measure.measure(style, text);
-        self.cache.insert(key, extents);
+        entries.insert(text.to_owned(), extents);
         ExtentsCacheResult {
             extents,
             measured_now: true,
@@ -129,11 +130,11 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
 
     pub fn measure_many(&mut self, style: &[String], texts: &[String]) -> Vec<ExtentsCacheResult> {
         let style_key = Self::style_key(style);
+        let entries = self.cache.entry(style_key).or_default();
         let mut misses = Vec::new();
-        let mut missed = HashSet::new();
+        let mut missed: HashSet<&str> = HashSet::new();
         for text in texts {
-            let lookup = (style_key.clone(), text.clone());
-            if !self.cache.contains_key(&lookup) && missed.insert(text.clone()) {
+            if !entries.contains_key(text.as_str()) && missed.insert(text.as_str()) {
                 misses.push(text.clone());
             }
         }
@@ -142,19 +143,15 @@ impl<'a, M: TextMeasurePort + ?Sized> ExtentsCache<'a, M> {
             self.measured += misses.len();
             for (i, text) in misses.into_iter().enumerate() {
                 let extents = measured.get(i).copied().flatten();
-                self.cache.insert((style_key.clone(), text), extents);
+                entries.insert(text, extents);
             }
         }
         let mut out = Vec::with_capacity(texts.len());
         for text in texts {
-            let extents = self
-                .cache
-                .get(&(style_key.clone(), text.clone()))
-                .copied()
-                .flatten();
+            let extents = entries.get(text.as_str()).copied().flatten();
             out.push(ExtentsCacheResult {
                 extents,
-                measured_now: missed.remove(text),
+                measured_now: missed.remove(text.as_str()),
             });
         }
         out

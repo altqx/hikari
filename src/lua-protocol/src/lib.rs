@@ -636,13 +636,21 @@ pub trait LuaNodePort {
     fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure>;
 }
 
-fn read_count(reader: &mut Reader<'_>, payload_size: usize) -> Option<usize> {
+const MAX_PREALLOC: usize = 4096;
+const MAX_ZERO_PORT_ROWS: usize = 65_536;
+
+fn read_count(
+    reader: &mut Reader<'_>,
+    payload_size: usize,
+    min_entry_bytes: usize,
+) -> Option<usize> {
     let n = reader.i32();
     if !reader.ok() || n < 0 {
         return None;
     }
     let n = n as usize;
-    if n > payload_size {
+    let remaining = payload_size.saturating_sub(reader.position());
+    if n > remaining / min_entry_bytes.max(1) {
         return None;
     }
     Some(n)
@@ -696,8 +704,8 @@ pub fn decode_info(payload: &[u8]) -> Option<ScriptInfo> {
         version: read_string(&mut reader),
         ..ScriptInfo::default()
     };
-    let n_macros = read_count(&mut reader, payload.len())?;
-    info.macros.reserve(n_macros);
+    let n_macros = read_count(&mut reader, payload.len(), 10)?;
+    info.macros.reserve(n_macros.min(MAX_PREALLOC));
     for _ in 0..n_macros {
         if !reader.ok() {
             return None;
@@ -709,16 +717,16 @@ pub fn decode_info(payload: &[u8]) -> Option<ScriptInfo> {
             has_is_active: reader.u8() != 0,
         });
     }
-    let n_files = read_count(&mut reader, payload.len())?;
-    info.loaded_files.reserve(n_files);
+    let n_files = read_count(&mut reader, payload.len(), 4)?;
+    info.loaded_files.reserve(n_files.min(MAX_PREALLOC));
     for _ in 0..n_files {
         if !reader.ok() {
             return None;
         }
         info.loaded_files.push(read_string(&mut reader));
     }
-    let n_filters = read_count(&mut reader, payload.len())?;
-    info.filters.reserve(n_filters);
+    let n_filters = read_count(&mut reader, payload.len(), 13)?;
+    info.filters.reserve(n_filters.min(MAX_PREALLOC));
     for _ in 0..n_filters {
         if !reader.ok() {
             return None;
@@ -776,9 +784,9 @@ pub fn encode_dialog_request(request: &DialogRequest) -> Vec<u8> {
 
 pub fn decode_dialog_request(payload: &[u8]) -> Option<DialogRequest> {
     let mut reader = Reader::new(payload);
-    let n_controls = read_count(&mut reader, payload.len())?;
+    let n_controls = read_count(&mut reader, payload.len(), 85)?;
     let mut request = DialogRequest::default();
-    request.controls.reserve(n_controls);
+    request.controls.reserve(n_controls.min(MAX_PREALLOC));
     for _ in 0..n_controls {
         if !reader.ok() {
             return None;
@@ -803,8 +811,8 @@ pub fn decode_dialog_request(payload: &[u8]) -> Option<DialogRequest> {
             checked: reader.u8() != 0,
             items: Vec::new(),
         };
-        let n_items = read_count(&mut reader, payload.len())?;
-        control.items.reserve(n_items);
+        let n_items = read_count(&mut reader, payload.len(), 4)?;
+        control.items.reserve(n_items.min(MAX_PREALLOC));
         for _ in 0..n_items {
             if !reader.ok() {
                 return None;
@@ -813,9 +821,9 @@ pub fn decode_dialog_request(payload: &[u8]) -> Option<DialogRequest> {
         }
         request.controls.push(control);
     }
-    let n_buttons = read_count(&mut reader, payload.len())?;
-    request.buttons.reserve(n_buttons);
-    request.button_ids.reserve(n_buttons);
+    let n_buttons = read_count(&mut reader, payload.len(), 8)?;
+    request.buttons.reserve(n_buttons.min(MAX_PREALLOC));
+    request.button_ids.reserve(n_buttons.min(MAX_PREALLOC));
     for _ in 0..n_buttons {
         if !reader.ok() {
             return None;
@@ -857,7 +865,7 @@ pub fn encode_dialog_result(result: &DialogResult) -> Vec<u8> {
 pub fn decode_dialog_result(payload: &[u8], request: &DialogRequest) -> Option<DialogResult> {
     let mut reader = Reader::new(payload);
     let pressed = reader.i32();
-    let n = read_count(&mut reader, payload.len())?;
+    let n = read_count(&mut reader, payload.len(), 1)?;
     let buttons = if request.buttons.is_empty() {
         2
     } else {
@@ -866,7 +874,7 @@ pub fn decode_dialog_result(payload: &[u8], request: &DialogRequest) -> Option<D
     if n != request.controls.len() || pressed < -1 || pressed >= buttons {
         return None;
     }
-    let mut values = Vec::with_capacity(n);
+    let mut values = Vec::with_capacity(n.min(MAX_PREALLOC));
     for control in &request.controls {
         let value = match reader.u8() {
             0 => DialogValue::None,
@@ -964,8 +972,8 @@ fn read_lists(
     Vec<MacroStyleLine>,
     Vec<MacroDialogueLine>,
 )> {
-    let n_info = read_count(reader, payload_size)?;
-    let mut info = Vec::with_capacity(n_info);
+    let n_info = read_count(reader, payload_size, 8)?;
+    let mut info = Vec::with_capacity(n_info.min(MAX_PREALLOC));
     for _ in 0..n_info {
         if !reader.ok() {
             return None;
@@ -975,14 +983,14 @@ fn read_lists(
             value: read_string(reader),
         });
     }
-    let n_styles = read_count(reader, payload_size)?;
-    let mut styles = Vec::with_capacity(n_styles);
+    let n_styles = read_count(reader, payload_size, 4)?;
+    let mut styles = Vec::with_capacity(n_styles.min(MAX_PREALLOC));
     for _ in 0..n_styles {
         if !reader.ok() {
             return None;
         }
-        let n_fields = read_count(reader, payload_size)?;
-        let mut fields = Vec::with_capacity(n_fields);
+        let n_fields = read_count(reader, payload_size, 4)?;
+        let mut fields = Vec::with_capacity(n_fields.min(MAX_PREALLOC));
         for _ in 0..n_fields {
             if !reader.ok() {
                 return None;
@@ -991,8 +999,8 @@ fn read_lists(
         }
         styles.push(MacroStyleLine { fields });
     }
-    let n_dialogues = read_count(reader, payload_size)?;
-    let mut dialogues = Vec::with_capacity(n_dialogues);
+    let n_dialogues = read_count(reader, payload_size, 74)?;
+    let mut dialogues = Vec::with_capacity(n_dialogues.min(MAX_PREALLOC));
     for _ in 0..n_dialogues {
         if !reader.ok() {
             return None;
@@ -1020,8 +1028,8 @@ fn read_lists(
         } else {
             read_string(reader)
         };
-        let n_extra = read_count(reader, payload_size)?;
-        line.extra.reserve(n_extra);
+        let n_extra = read_count(reader, payload_size, 8)?;
+        line.extra.reserve(n_extra.min(MAX_PREALLOC));
         for _ in 0..n_extra {
             if !reader.ok() {
                 return None;
@@ -1061,8 +1069,8 @@ pub fn encode_snapshot(snapshot: &MacroSnapshot) -> Vec<u8> {
 pub fn decode_snapshot(reader: &mut Reader<'_>, payload_size: usize) -> Option<MacroSnapshot> {
     let revision = reader.i64() as u64;
     let (info, styles, dialogues) = read_lists(reader, payload_size)?;
-    let n_selected = read_count(reader, payload_size)?;
-    let mut selected = Vec::with_capacity(n_selected);
+    let n_selected = read_count(reader, payload_size, 4)?;
+    let mut selected = Vec::with_capacity(n_selected.min(MAX_PREALLOC));
     for _ in 0..n_selected {
         if !reader.ok() {
             return None;
@@ -1115,8 +1123,8 @@ pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
     let mut reader = Reader::new(payload);
     let (info, styles, dialogues) = read_lists(&mut reader, payload.len())?;
     let selected = if reader.u8() != 0 {
-        let n = read_count(&mut reader, payload.len())?;
-        let mut rows = Vec::with_capacity(n);
+        let n = read_count(&mut reader, payload.len(), 4)?;
+        let mut rows = Vec::with_capacity(n.min(MAX_PREALLOC));
         for _ in 0..n {
             if !reader.ok() {
                 return None;
@@ -1133,8 +1141,8 @@ pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
     let valid = reader.u8() != 0;
     let validation_error = read_string(&mut reader);
     let report = read_string(&mut reader);
-    let n_steps = read_count(&mut reader, payload.len())?;
-    let mut undo_steps = Vec::with_capacity(n_steps);
+    let n_steps = read_count(&mut reader, payload.len(), 16)?;
+    let mut undo_steps = Vec::with_capacity(n_steps.min(MAX_PREALLOC));
     for _ in 0..n_steps {
         if !reader.ok() {
             return None;
@@ -1183,8 +1191,8 @@ pub fn encode_macro_checks(checks: &[MacroCheck]) -> Vec<u8> {
 
 pub fn decode_macro_checks(payload: &[u8]) -> Option<Vec<MacroCheck>> {
     let mut reader = Reader::new(payload);
-    let n = read_count(&mut reader, payload.len())?;
-    let mut checks = Vec::with_capacity(n);
+    let n = read_count(&mut reader, payload.len(), 14)?;
+    let mut checks = Vec::with_capacity(n.min(MAX_PREALLOC));
     for _ in 0..n {
         if !reader.ok() {
             return None;
@@ -1219,8 +1227,8 @@ fn write_strings(writer: &mut Writer, values: &[String]) {
 }
 
 fn read_integers(reader: &mut Reader<'_>, payload_size: usize) -> Option<Vec<i64>> {
-    let n = read_count(reader, payload_size)?;
-    let mut out = Vec::with_capacity(n);
+    let n = read_count(reader, payload_size, 8)?;
+    let mut out = Vec::with_capacity(n.min(MAX_PREALLOC));
     for _ in 0..n {
         if !reader.ok() {
             return None;
@@ -1231,8 +1239,8 @@ fn read_integers(reader: &mut Reader<'_>, payload_size: usize) -> Option<Vec<i64
 }
 
 fn read_strings(reader: &mut Reader<'_>, payload_size: usize) -> Option<Vec<String>> {
-    let n = read_count(reader, payload_size)?;
-    let mut out = Vec::with_capacity(n);
+    let n = read_count(reader, payload_size, 4)?;
+    let mut out = Vec::with_capacity(n.min(MAX_PREALLOC));
     for _ in 0..n {
         if !reader.ok() {
             return None;
@@ -1298,8 +1306,8 @@ pub fn decode_host_reply(payload: &[u8]) -> Option<HostServiceReply> {
         return None;
     }
     let integers = read_integers(&mut reader, payload.len())?;
-    let n_numbers = read_count(&mut reader, payload.len())?;
-    let mut numbers = Vec::with_capacity(n_numbers);
+    let n_numbers = read_count(&mut reader, payload.len(), 8)?;
+    let mut numbers = Vec::with_capacity(n_numbers.min(MAX_PREALLOC));
     for _ in 0..n_numbers {
         if !reader.ok() {
             return None;
@@ -1388,9 +1396,19 @@ fn write_ports(writer: &mut Writer, ports: &[NodePortSpec]) {
     }
 }
 
+fn min_node_value_bytes(port_type: NodePortType) -> usize {
+    match port_type {
+        NodePortType::Text | NodePortType::Tags => 4,
+        NodePortType::Bool => 1,
+        NodePortType::Colour => 12,
+        NodePortType::Point => 16,
+        _ => 8,
+    }
+}
+
 fn read_ports(reader: &mut Reader<'_>, payload_size: usize) -> Option<Vec<NodePortSpec>> {
-    let n = read_count(reader, payload_size)?;
-    let mut ports = Vec::with_capacity(n);
+    let n = read_count(reader, payload_size, 8)?;
+    let mut ports = Vec::with_capacity(n.min(MAX_PREALLOC));
     for _ in 0..n {
         if !reader.ok() {
             return None;
@@ -1421,8 +1439,20 @@ fn read_rows(
     payload_size: usize,
     ports: &[NodePortSpec],
 ) -> Option<NodeRows> {
-    let n = read_count(reader, payload_size)?;
-    let mut rows = Vec::with_capacity(n);
+    let min_row_bytes: usize = ports
+        .iter()
+        .map(|p| min_node_value_bytes(p.port_type))
+        .sum();
+    let n = if min_row_bytes == 0 {
+        let count = reader.i32();
+        if !reader.ok() || count < 0 || (count as usize) > MAX_ZERO_PORT_ROWS {
+            return None;
+        }
+        count as usize
+    } else {
+        read_count(reader, payload_size, min_row_bytes)?
+    };
+    let mut rows = Vec::with_capacity(n.min(MAX_PREALLOC));
     for _ in 0..n {
         if !reader.ok() {
             return None;
@@ -1758,6 +1788,50 @@ mod tests {
         assert_eq!(
             decode_macro_checks(&encode_macro_checks(&checks)),
             Some(checks)
+        );
+    }
+
+    #[test]
+    fn malformed_oversized_counts_and_zero_port_rows_are_rejected() {
+        let mut huge_controls = Writer::new();
+        huge_controls.i32(100_000);
+        huge_controls.bytes(&vec![0u8; 256]);
+        assert!(decode_dialog_request(huge_controls.as_slice()).is_none());
+
+        let mut huge_dialogues = Writer::new();
+        huge_dialogues.i64(1).i32(0).i32(0).i32(100_000);
+        huge_dialogues.bytes(&vec![0u8; 256]);
+        let mut snap_reader = Reader::new(huge_dialogues.as_slice());
+        assert!(decode_snapshot(&mut snap_reader, huge_dialogues.as_slice().len()).is_none());
+
+        let mut huge_result = Writer::new();
+        huge_result.i32(0).i32(0).i32(100_000);
+        huge_result.bytes(&vec![0u8; 256]);
+        assert!(decode_macro_result(huge_result.as_slice()).is_none());
+
+        let mut huge_numbers = Writer::new();
+        huge_numbers.i32(0).i32(0).i32(100_000);
+        huge_numbers.bytes(&vec![0u8; 256]);
+        assert!(decode_host_reply(huge_numbers.as_slice()).is_none());
+
+        let mut huge_zero_port_call = Writer::new();
+        huge_zero_port_call
+            .str(b"node")
+            .str(b"return")
+            .i32(0)
+            .i32(0)
+            .i32((MAX_ZERO_PORT_ROWS as i32) + 1);
+        let mut call_reader = Reader::new(huge_zero_port_call.as_slice());
+        assert!(decode_node_call(&mut call_reader, huge_zero_port_call.as_slice().len()).is_none());
+
+        let mut huge_zero_port_rows = Writer::new();
+        huge_zero_port_rows.i32((MAX_ZERO_PORT_ROWS as i32) + 1);
+        assert!(decode_node_rows(huge_zero_port_rows.as_slice(), &[]).is_none());
+
+        let small_zero_port = encode_node_rows(&[vec![], vec![]], &[]);
+        assert_eq!(
+            decode_node_rows(&small_zero_port, &[]),
+            Some(vec![vec![], vec![]])
         );
     }
 }
