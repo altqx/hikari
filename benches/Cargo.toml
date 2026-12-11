@@ -14,6 +14,7 @@ hikari-grid-core = { path = "../src/grid-core" }
 hikari-helper-framing = { path = "../src/helper-framing" }
 hikari-keyframes = { path = "../src/keyframes" }
 hikari-perf = { path = "../src/perf" }
+hikari-plugin-protocol = { path = "../src/plugin-protocol" }
 hikari-subtitle = { path = "../src/subtitle" }
 
 [dev-dependencies]

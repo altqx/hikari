@@ -38,6 +38,8 @@ const WORKLOADS: &[&str] = &[
     "ui.grid_filter.select_all_toggle.50k_lines",
     "ui.grid_filter.run_marks_toggle.50k_lines",
     "ui.grid_model.commit_one_line.50k",
+    "api.catalog.read.20_plugins",
+    "api.grants.5k.lookup_and_regrant",
 ];
 
 fn parse_options() -> Result<Options, String> {
@@ -323,6 +325,77 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             .map_err(|e| e.to_string())?;
             results.push(res);
         }
+    }
+
+    if selected(opts, "api.catalog.read.20_plugins") {
+        const BENCH_MANIFEST: &str = r#"{
+            "id": "com.example.bench",
+            "name": "%name%",
+            "description": "%desc%",
+            "version": "1.0.0",
+            "api": 1,
+            "main": "main.lua",
+            "authors": ["Bench"],
+            "contributes": {"commands": [{"id": "run", "title": "%cmd%"}]}
+        }"#;
+        let dir = std::env::temp_dir().join(format!("hikari-perf-catalog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut folders = Vec::with_capacity(20);
+        for i in 0..20 {
+            let plugin_dir = dir.join(format!("plugin-{i}"));
+            let i18n = plugin_dir.join("i18n");
+            std::fs::create_dir_all(&i18n).map_err(|e| e.to_string())?;
+            std::fs::write(
+                i18n.join("en.json"),
+                r#"{"name": "Bench", "desc": "Benchmark plugin", "cmd": "Run bench"}"#,
+            )
+            .map_err(|e| e.to_string())?;
+            std::fs::write(
+                i18n.join("pl.json"),
+                r#"{"name": "Test", "cmd": "Uruchom"}"#,
+            )
+            .map_err(|e| e.to_string())?;
+            std::fs::write(i18n.join("pl_PL.json"), r#"{"desc": "Wtyczka testowa"}"#)
+                .map_err(|e| e.to_string())?;
+            folders.push(plugin_dir);
+        }
+        let base = hikari_plugin_protocol::parse_manifest(BENCH_MANIFEST, 1)
+            .expect("valid bench manifest");
+        let res = run_bench(&spec_for("api.catalog.read.20_plugins", opts.quick), || {
+            for folder in &folders {
+                let mut copy = base.clone();
+                hikari_plugin_protocol::localize_in(&mut copy, folder, "pl_PL");
+                assert_eq!(copy.name, "Test");
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        results.push(res);
+    }
+
+    if selected(opts, "api.grants.5k.lookup_and_regrant") {
+        let mut store = hikari_plugin_protocol::GrantStore::new();
+        let mut paths = Vec::with_capacity(5_000);
+        let mut handles = Vec::with_capacity(5_000);
+        for i in 0..5_000 {
+            let p = format!("/project/episode/file_{i}.txt");
+            let h = store.grant_file("bench.plugin", &p, false).to_owned();
+            paths.push(p);
+            handles.push(h);
+        }
+        let res = run_bench(
+            &spec_for("api.grants.5k.lookup_and_regrant", opts.quick),
+            || {
+                for i in 0..100 {
+                    let idx = (i * 47) % paths.len();
+                    let h = store.grant_file("bench.plugin", &paths[idx], false);
+                    assert_eq!(h, handles[idx]);
+                    assert!(store.granted_path("bench.plugin", &handles[idx]).is_some());
+                }
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        results.push(res);
     }
 
     if results.is_empty() {
