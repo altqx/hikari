@@ -1,0 +1,42 @@
+#![forbid(unsafe_code)]
+
+pub mod commands;
+pub mod controller;
+mod host;
+pub mod overlay;
+pub mod paint;
+pub mod views;
+
+pub use commands::register_commands;
+pub use controller::{
+    VisualToolsChanged, VisualToolsController, VisualToolsHandle, activate_family, family_tool_id,
+    toggle_family,
+};
+pub use hikari_visual_tools::HikariShapeClipper;
+pub use overlay::VisualToolAdapter;
+pub use paint::{argb_to_rgba, paint_overlay, pointer_shape_to_cursor, sync_video_view};
+pub use views::{VisualSubBar, VisualToolRail, family_short_ftl};
+
+use gpui::{App, AppContext as _, BorrowAppContext as _};
+use hikari_shell::VideoOverlayRegistry;
+use hikari_visual_tools::{Family, rail_order};
+
+/// Installs [`VisualToolsHandle`], registers all 14 visual tools in [`VideoOverlayRegistry`],
+/// and binds all `VIDEO_TOOL_*`, `VIDEO_VECTOR_CLIP_*`, and `VIDEO_COPY_COORDS` commands.
+pub fn register(cx: &mut App) {
+    if !cx.has_global::<VisualToolsHandle>() {
+        let controller = cx.new(|_| VisualToolsController::new());
+        cx.set_global(VisualToolsHandle(controller));
+    }
+    if cx.has_global::<VideoOverlayRegistry>() {
+        cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+            for &family in rail_order() {
+                reg.register_tool(Box::new(VisualToolAdapter::new(family)));
+            }
+            if reg.active_tool_id().is_none() {
+                reg.set_active_tool(Some(family_tool_id(Family::Crosshair)), cx);
+            }
+        });
+    }
+    register_commands(cx);
+}

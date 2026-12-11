@@ -30,6 +30,7 @@ hikari-settings-ui.workspace = true
 hikari-shell.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-visual-overlay.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }

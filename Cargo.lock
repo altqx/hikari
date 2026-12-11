@@ -3073,6 +3073,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-visual-overlay",
  "serde_json",
 ]
 
@@ -3600,6 +3601,25 @@ dependencies = [
 [[package]]
 name = "hikari-video-panel-fit"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-visual-overlay"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-a11y",
+ "hikari-ass",
+ "hikari-document",
+ "hikari-i18n",
+ "hikari-seams",
+ "hikari-shape",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-test-support",
+ "hikari-theme",
+ "hikari-visual-tools",
+ "serde_json",
+]
 
 [[package]]
 name = "hikari-visual-tools"

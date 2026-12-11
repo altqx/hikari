@@ -94,6 +94,8 @@ hikari-text-services = { path = "src/text-services" }
 hikari-theme = { path = "src/theme" }
 hikari-thread-store = { path = "src/thread-store" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
+hikari-visual-overlay = { path = "src/visual-overlay" }
+hikari-visual-tools = { path = "src/visual-tools" }
 
 [patch.crates-io]
 gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
