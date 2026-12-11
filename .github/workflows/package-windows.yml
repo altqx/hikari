@@ -6,14 +6,11 @@ on:
   push:
     branches: [main]
     paths:
-      - Cargo.toml
-      - Cargo.lock
       - rust-toolchain.toml
       - vcpkg.json
       - vcpkg-configuration.json
       - ports/**
       - triplets/x64-hikari-windows-release.cmake
-      - src/**
       - assets/windows/**
       - packaging/windows/**
       - tools/ci/apt-install.sh
@@ -22,6 +19,8 @@ on:
       - tools/sdk/**
       - tests/packaging/windows/**
       - .github/workflows/package-windows.yml
+  schedule:
+    - cron: '0 19 * * *'
   workflow_dispatch:
     inputs:
       version:
