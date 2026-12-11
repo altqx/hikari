@@ -1,0 +1,20 @@
+[package]
+name = "hikari-hss"
+description = "HikariSub Source File (.hss) parser, model, writer, and ASS compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+getrandom = "=0.4.4"
+hikari-subtitle.workspace = true
+memchr.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
