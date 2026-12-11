@@ -7,6 +7,7 @@ pub mod commands;
 pub mod crash_scrub;
 pub mod file_dialog;
 pub mod fonts;
+pub mod guide;
 pub mod inline_overlay;
 pub mod keymap;
 pub mod keymap_data;
@@ -42,6 +43,11 @@ pub use file_dialog::{
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
+};
+pub use guide::{
+    GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,
+    GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
+    has_guide_page,
 };
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
@@ -96,8 +102,10 @@ pub use settings_page::{
     SettingsPageState, SettingsSectionMeta, SettingsTab,
 };
 pub use status_bar::{
-    CancelCallback, ProgressSlot, StatusAlignment, StatusBarEvent, StatusBarHost, StatusSegment,
-    format_plugins_busy, format_selection_status,
+    AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
+    SourceGeometry, StatusAlignment, StatusBarController, StatusBarEvent, StatusBarField,
+    StatusBarFields, StatusBarHost, StatusBarInputs, StatusBarProgress, StatusSegment,
+    format_plugins_busy, format_selection_status, source_aspect,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use video_overlay::{
@@ -144,5 +152,8 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<AppLinkRouter>() {
         cx.set_global(AppLinkRouter::new());
+    }
+    if !cx.has_global::<UserGuideRouter>() {
+        cx.set_global(UserGuideRouter::new());
     }
 }
