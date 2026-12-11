@@ -12,16 +12,33 @@ layer = "L0"
 
 [dependencies]
 hikari-agent-catalog.workspace = true
+hikari-base64.workspace = true
 hikari-document.workspace = true
 hikari-subtitle.workspace = true
 hikari-thread-store.workspace = true
+httparse.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+url.workspace = true
 wait-timeout.workspace = true
 
 [dev-dependencies]
+hikari-ass.workspace = true
+hikari-perf.workspace = true
 hikari-settings.workspace = true
+
+[[bin]]
+name = "fake_ai_sidecar"
+path = "src/bin/fake_ai_sidecar.rs"
+doc = false
+
+[[bench]]
+name = "ai_perf"
+harness = false
 
 [lints]
 workspace = true

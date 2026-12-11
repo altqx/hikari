@@ -3033,13 +3033,21 @@ name = "hikari-ai"
 version = "0.1.0"
 dependencies = [
  "hikari-agent-catalog",
+ "hikari-ass",
+ "hikari-base64",
  "hikari-document",
+ "hikari-perf",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-thread-store",
+ "httparse",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2",
+ "url",
  "wait-timeout",
 ]
 
