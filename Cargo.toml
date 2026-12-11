@@ -38,6 +38,7 @@ members = [
     "src/subtitle",
     "src/task-pool",
     "src/test-support",
+    "src/text-encoding",
     "src/theme",
     "src/thread-store",
     "src/vcpkg-build",
@@ -54,7 +55,9 @@ publish = false
 
 [workspace.dependencies]
 cc = "=1.13.0"
+chardetng = "=1.0.0"
 crash-handler = "=0.8.1"
+encoding_rs = "=0.8.44"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
 futures = "=0.3.34"
