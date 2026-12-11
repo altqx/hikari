@@ -1,0 +1,222 @@
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
+use gpui::{AnyView, App, Context, Entity, Pixels, SharedString, Size, Window, px, size};
+use gpui_component::Placement;
+pub use gpui_component::dock::{
+    BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, DockState,
+    InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent, PanelId, PanelInfo,
+    PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle, register_panel,
+};
+
+type RemoveFn = Arc<dyn Fn(&mut DockArea, &mut Window, &mut Context<DockArea>) + Send + Sync>;
+
+/// Static metadata describing a panel's identity and placement rules.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockPanelMeta {
+    pub name: String,
+    pub title: SharedString,
+    pub min_size: Size<Pixels>,
+    pub closable: bool,
+    pub floatable: bool,
+    pub allowed_in_sidebar: bool,
+    pub preferred_placement: DockPlacement,
+}
+
+impl DockPanelMeta {
+    pub fn new(name: impl Into<String>, title: impl Into<SharedString>) -> Self {
+        Self {
+            name: name.into(),
+            title: title.into(),
+            min_size: size(px(240.0), px(160.0)),
+            closable: true,
+            floatable: true,
+            allowed_in_sidebar: true,
+            preferred_placement: DockPlacement::Right,
+        }
+    }
+
+    pub fn core_panel(name: impl Into<String>, title: impl Into<SharedString>) -> Self {
+        Self {
+            allowed_in_sidebar: false,
+            preferred_placement: DockPlacement::Center,
+            ..Self::new(name, title)
+        }
+    }
+}
+
+/// Type-erased handle to a live panel entity so `FloatingHost`, side bars, and `PanelRegistry`
+/// can move any concrete `Panel` between containers without recreating its controller.
+#[derive(Clone)]
+pub struct DockPanelEntry {
+    meta: DockPanelMeta,
+    handle: Arc<dyn PanelView>,
+    remove_fn: RemoveFn,
+}
+
+impl DockPanelEntry {
+    pub fn new<P: Panel>(meta: DockPanelMeta, entity: Entity<P>) -> Self {
+        let entity_for_remove = entity.clone();
+        let remove_fn: RemoveFn = Arc::new(move |area, window, cx| {
+            area.remove_panel(entity_for_remove.clone(), window, cx);
+        });
+        Self {
+            meta,
+            handle: Arc::new(entity),
+            remove_fn,
+        }
+    }
+
+    pub fn meta(&self) -> &DockPanelMeta {
+        &self.meta
+    }
+
+    pub fn name(&self) -> &str {
+        &self.meta.name
+    }
+
+    pub fn title(&self) -> SharedString {
+        self.meta.title.clone()
+    }
+
+    pub fn panel_view(&self) -> Arc<dyn PanelView> {
+        self.handle.clone()
+    }
+
+    pub fn panel_id(&self, cx: &App) -> PanelId {
+        self.handle.panel_id(cx)
+    }
+
+    pub fn any_view(&self) -> AnyView {
+        self.handle.view()
+    }
+
+    pub fn dump_state(&self, cx: &App) -> PanelState {
+        self.handle.dump(cx)
+    }
+
+    pub fn remove_from_dock(
+        &self,
+        area: &mut DockArea,
+        window: &mut Window,
+        cx: &mut Context<DockArea>,
+    ) {
+        (self.remove_fn)(area, window, cx);
+    }
+}
+
+/// Per-window catalog of live [`DockPanelEntry`] instances keyed by stable panel name.
+///
+/// Reusing handles from this catalog inside `PanelRegistry` builders lets `DockArea::load`
+/// swap per-tab arrangements (ADR 0020) without recreating panel controllers or dropping drafts.
+#[derive(Clone, Default)]
+pub struct PanelCatalog {
+    entries: Arc<RwLock<HashMap<String, DockPanelEntry>>>,
+}
+
+impl PanelCatalog {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&self, entry: DockPanelEntry) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.insert(entry.meta.name.clone(), entry);
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<DockPanelEntry> {
+        self.entries
+            .read()
+            .ok()
+            .and_then(|guard| guard.get(name).cloned())
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries
+            .read()
+            .ok()
+            .is_some_and(|guard| guard.contains_key(name))
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.read().map(|guard| guard.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .entries
+            .read()
+            .map(|guard| guard.keys().cloned().collect())
+            .unwrap_or_default();
+        names.sort_unstable();
+        names
+    }
+}
+
+/// Registers every panel in `catalog` with `gpui-component`'s global [`PanelRegistry`] so
+/// [`DockArea::load`] resolves them to their live [`DockPanelEntry`] handles.
+pub fn register_catalog_panels(
+    catalog: &PanelCatalog,
+    fallback: impl Fn(&str, PanelBuildContext, &mut Window, &mut App) -> Option<Arc<dyn PanelView>>
+    + Send
+    + Sync
+    + 'static,
+    cx: &mut App,
+) {
+    let fallback = Arc::new(fallback);
+    for name in catalog.names() {
+        let catalog = catalog.clone();
+        let fallback = fallback.clone();
+        let key = name.clone();
+        register_panel(cx, &name, move |ctx, window, cx| {
+            if let Some(entry) = catalog.get(&key) {
+                return entry.panel_view();
+            }
+            fallback(&key, ctx, window, cx).expect("registered panel missing from catalog")
+        });
+    }
+}
+
+/// Returns which [`DockPlacement`] currently holds `panel_id`, if any.
+pub fn find_panel_placement(area: &DockArea, panel_id: PanelId) -> Option<DockPlacement> {
+    [
+        DockPlacement::Center,
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ]
+    .into_iter()
+    .find(|&placement| {
+        area.layout(placement)
+            .and_then(|tree| tree.find_panel_node(panel_id))
+            .is_some()
+    })
+}
+
+/// Places `entry` in a column immediately right of `anchor_panel` (DK2 first-placement rule),
+/// falling back to [`DockPlacement::Right`] when the anchor is closed or floating.
+pub fn dock_panel_right_of(
+    area: &mut DockArea,
+    anchor_panel: Option<PanelId>,
+    entry: &DockPanelEntry,
+    width: Option<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let anchor_node = anchor_panel.and_then(|id| {
+        area.layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(id))
+    });
+    if let Some(node) = anchor_node {
+        let panel_id = entry.panel_id(cx);
+        area.add_panel_view(entry.panel_view(), DockPlacement::Center, width, window, cx);
+        area.split_at(node, panel_id, Placement::Right, window, cx);
+    } else {
+        area.add_panel_view(entry.panel_view(), DockPlacement::Right, width, window, cx);
+    }
+}
