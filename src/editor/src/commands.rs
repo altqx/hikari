@@ -1,0 +1,174 @@
+use gpui::{App, BorrowAppContext as _, Entity, Window};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, SettingsHandle};
+use serde_json::{Value, json};
+
+use crate::panel::EditorPanel;
+
+fn register_panel_action(
+    reg: &mut CommandRegistry,
+    panel: &Entity<EditorPanel>,
+    id: &'static str,
+    f: impl Fn(&mut EditorPanel, Option<&mut Window>, &mut gpui::Context<EditorPanel>) -> Value
+    + Send
+    + Sync
+    + 'static,
+) {
+    let target = panel.clone();
+    reg.register_handler(id, move |_args, window, cx| {
+        Ok(target.update(cx, |p, cx| f(p, window, cx)))
+    });
+    let target_avail = panel.clone();
+    reg.set_availability(id, move |cx| {
+        if target_avail.read(cx).state().has_line() {
+            CommandAvailability::Enabled
+        } else {
+            CommandAvailability::Disabled(None)
+        }
+    });
+}
+
+/// Registers global and panel-bound edit-box commands in [`CommandRegistry`].
+pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+
+    cx.update_global::<CommandRegistry, _>(|reg, _cx| {
+        let hide_panel = panel.clone();
+        reg.register_handler("GLOBAL_EDITOR_HIDE_TAGS", move |_args, _window, cx| {
+            let hidden = hide_panel.update(cx, |p, cx| {
+                p.toggle_show_tags(cx);
+                !p.show_tags()
+            });
+            Ok(json!({ "hidden": hidden }))
+        });
+        reg.set_checked("GLOBAL_EDITOR_HIDE_TAGS", |cx| {
+            if !cx.has_global::<SettingsHandle>() {
+                return false;
+            }
+            cx.global::<SettingsHandle>()
+                .0
+                .read(cx)
+                .boolean(ids::EDITOR_HIDE_TAGS, WindowId(0))
+        });
+
+        register_panel_action(reg, &panel, "EDITBOX_INSERT_BOLD", |p, w, cx| {
+            json!(p.toggle_format_tag('b', w.as_deref(), cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_INSERT_ITALIC", |p, w, cx| {
+            json!(p.toggle_format_tag('i', w.as_deref(), cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_CHANGE_UNDERLINE", |p, w, cx| {
+            json!(p.toggle_format_tag('u', w.as_deref(), cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_CHANGE_STRIKEOUT", |p, w, cx| {
+            json!(p.toggle_format_tag('s', w.as_deref(), cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_CHANGE_COLOR_PRIMARY", |p, _, cx| {
+            json!(p.open_colour_dialog(1, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_CHANGE_COLOR_SECONDARY", |p, _, cx| {
+            json!(p.open_colour_dialog(2, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_CHANGE_COLOR_OUTLINE", |p, _, cx| {
+            json!(p.open_colour_dialog(3, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_CHANGE_COLOR_SHADOW", |p, _, cx| {
+            json!(p.open_colour_dialog(4, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_COMMIT", |p, _, cx| {
+            json!(p.commit(false, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_COMMIT_GO_NEXT_LINE", |p, _, cx| {
+            json!(p.commit(true, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_REVERT_LINE", |p, _, cx| {
+            json!(p.revert_line(cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_SET_DOUBTFUL", |p, _, cx| {
+            json!(p.toggle_unconfirmed(cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_SHOW_AS_IT_WAS", |p, _, cx| {
+            let next = !p.state().show_as_it_was();
+            p.set_show_as_it_was(next, cx);
+            json!(next)
+        });
+        register_panel_action(reg, &panel, "EDITBOX_HIDE_ORIGINAL", |p, _, cx| {
+            let next = !p.hide_original();
+            p.set_hide_original(next, cx);
+            json!(next)
+        });
+        register_panel_action(
+            reg,
+            &panel,
+            "EDITBOX_PASTE_ALL_TO_TRANSLATION",
+            |p, _, cx| json!(p.paste_all_to_translation(cx)),
+        );
+        register_panel_action(reg, &panel, "EDITBOX_TRIGGER_COMPLETION", |p, w, cx| {
+            if let Some(window) = w {
+                p.trigger_completion(window, cx);
+                json!(true)
+            } else {
+                json!(false)
+            }
+        });
+
+        let tag_button_ids: [&'static str; 20] = [
+            "EDITBOX_TAG_BUTTON1",
+            "EDITBOX_TAG_BUTTON2",
+            "EDITBOX_TAG_BUTTON3",
+            "EDITBOX_TAG_BUTTON4",
+            "EDITBOX_TAG_BUTTON5",
+            "EDITBOX_TAG_BUTTON6",
+            "EDITBOX_TAG_BUTTON7",
+            "EDITBOX_TAG_BUTTON8",
+            "EDITBOX_TAG_BUTTON9",
+            "EDITBOX_TAG_BUTTON10",
+            "EDITBOX_TAG_BUTTON11",
+            "EDITBOX_TAG_BUTTON12",
+            "EDITBOX_TAG_BUTTON13",
+            "EDITBOX_TAG_BUTTON14",
+            "EDITBOX_TAG_BUTTON15",
+            "EDITBOX_TAG_BUTTON16",
+            "EDITBOX_TAG_BUTTON17",
+            "EDITBOX_TAG_BUTTON18",
+            "EDITBOX_TAG_BUTTON19",
+            "EDITBOX_TAG_BUTTON20",
+        ];
+        for (idx, cmd_id) in tag_button_ids.into_iter().enumerate() {
+            register_panel_action(reg, &panel, cmd_id, move |p, w, cx| {
+                json!(p.trigger_tag_button(idx, w.as_deref(), cx))
+            });
+        }
+
+        let place_run_ids: [&'static str; 9] = [
+            "EDITBOX_PLACE_RUN_1",
+            "EDITBOX_PLACE_RUN_2",
+            "EDITBOX_PLACE_RUN_3",
+            "EDITBOX_PLACE_RUN_4",
+            "EDITBOX_PLACE_RUN_5",
+            "EDITBOX_PLACE_RUN_6",
+            "EDITBOX_PLACE_RUN_7",
+            "EDITBOX_PLACE_RUN_8",
+            "EDITBOX_PLACE_RUN_9",
+        ];
+        for (idx, cmd_id) in place_run_ids.into_iter().enumerate() {
+            register_panel_action(reg, &panel, cmd_id, move |p, w, cx| {
+                json!(p.place_run_in_translation(idx, w.as_deref(), cx))
+            });
+        }
+
+        let style_panel = panel.clone();
+        reg.register_handler("EDITBOX_EDIT_STYLE", move |_args, window, cx| {
+            let style = {
+                let p = style_panel.read(cx);
+                if !p.state().has_line() {
+                    return Err(CommandError::Execution("no active line".to_owned()));
+                }
+                p.state().style().to_owned()
+            };
+            CommandRegistry::dispatch_global("style.edit", &json!({ "style": style }), window, cx)
+        });
+    });
+}

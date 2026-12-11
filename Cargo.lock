@@ -2997,6 +2997,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-editor"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-a11y",
+ "hikari-ass",
+ "hikari-dock",
+ "hikari-document",
+ "hikari-editor-core",
+ "hikari-i18n",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-theme",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
 name = "hikari-editor-core"
 version = "0.1.0"
 dependencies = [

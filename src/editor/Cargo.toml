@@ -1,0 +1,33 @@
+[package]
+name = "hikari-editor"
+description = "L3 GPUI subtitle line editor panel: ASS syntax-highlighted IME text input, metadata and formatting strips, tag buttons, tag completion popup, and colour popover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+gpui.workspace = true
+hikari-a11y.workspace = true
+hikari-dock.workspace = true
+hikari-document.workspace = true
+hikari-editor-core = { path = "../editor-core" }
+hikari-i18n.workspace = true
+hikari-seams.workspace = true
+hikari-settings.workspace = true
+hikari-shell.workspace = true
+hikari-subtitle.workspace = true
+hikari-theme.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+hikari-ass.workspace = true
+
+[lints]
+workspace = true
