@@ -1,0 +1,24 @@
+[package]
+name = "hikari-plugin-host"
+description = "Sandboxed Wasmtime WebAssembly plugin host process (one process per plugin) and --test-plugin JSONL harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L4-helper"
+
+[dependencies]
+hikari-base64.workspace = true
+hikari-helper-framing.workspace = true
+hikari-plugin-host-sys.workspace = true
+hikari-plugin-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+
+[lints]
+workspace = true

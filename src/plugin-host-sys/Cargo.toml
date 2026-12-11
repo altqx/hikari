@@ -1,0 +1,18 @@
+[package]
+name = "hikari-plugin-host-sys"
+description = "Thin L1 Wasmtime WIT bindgen and verified .cwasm AOT cache boundary for hikari-plugin-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[dependencies]
+sha2.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

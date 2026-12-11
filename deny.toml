@@ -75,6 +75,14 @@ skip = [
     { crate = "quick-error@1.2.3", reason = "rusty-fork 0.3.1 (proptest 1.12, gpui test-support); image-webp/tiff are on 2.0" },
     { crate = "rand@0.9.5", reason = "gpui 0.3.0 / gpui_scheduler / oo7; proptest 1.12 (gpui test-support) is on rand 0.10" },
     { crate = "rand_core@0.9.5", reason = "rand 0.9.5 (gpui 0.3.0); proptest 1.12 / getrandom 0.4 are on rand_core 0.10" },
+    { crate = "block-buffer@0.10.4", reason = "digest 0.10 / sha2 0.10 (wasmtime 48.0.11); oo7 / rust-embed-utils are on 0.12" },
+    { crate = "cpufeatures@0.2.17", reason = "sha2 0.10 (wasmtime 48.0.11); sha2 0.11 (oo7 / rust-embed-utils) is on 0.3" },
+    { crate = "crypto-common@0.1.7", reason = "digest 0.10 / sha2 0.10 (wasmtime 48.0.11); sha2 0.11 is on 0.2" },
+    { crate = "digest@0.10.7", reason = "sha2 0.10 (wasmtime 48.0.11); sha2 0.11 (oo7 / rust-embed-utils) is on 0.11" },
+    { crate = "gimli@0.33.0", reason = "addr2line 0.26 / cranelift-codegen (wasmtime 48.0.11); backtrace is on gimli 0.34" },
+    { crate = "io-lifetimes@2.0.4", reason = "cap-primitives 4.0 / io-extras 0.19 (wasmtime-wasi 48.0.11); wasmtime-wasi is on 3.0" },
+    { crate = "object@0.39.1", reason = "addr2line 0.26 / cranelift-codegen (wasmtime 48.0.11); backtrace is on object 0.40" },
+    { crate = "sha2@0.10.9", reason = "cranelift-codegen / wasmtime-environ (wasmtime 48.0.11); oo7 / rust-embed-utils are on sha2 0.11" },
 ]
 
 [sources]
