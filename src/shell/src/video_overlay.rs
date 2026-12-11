@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use gpui::{App, CursorStyle, Global, Modifiers, MouseButton, Window};
+use gpui::{App, BorrowAppContext as _, CursorStyle, Global, Modifiers, MouseButton, Window};
 use hikari_seams::{Point2D, VideoViewport};
 
 /// Kind of pointer interaction routed from the Video panel to active overlays and visual tools.
@@ -220,7 +220,7 @@ impl VideoOverlayRegistry {
         cx: &mut App,
     ) -> u64 {
         if let Some(prev) = self.active_point_pick.take() {
-            (prev.on_complete)(None, cx);
+            cx.defer(move |cx| (prev.on_complete)(None, cx));
         }
         self.next_pick_id = self.next_pick_id.wrapping_add(1).max(1);
         let id = self.next_pick_id;
@@ -230,6 +230,33 @@ impl VideoOverlayRegistry {
             on_complete,
         });
         id
+    }
+
+    /// Starts a one-shot point-pick through the global [`VideoOverlayRegistry`], cancelling any prior
+    /// pick synchronously after releasing the global borrow so callbacks may access the registry.
+    pub fn begin_point_pick_global(
+        label_ftl: Option<Cow<'static, str>>,
+        on_complete: PointPickCallback,
+        cx: &mut App,
+    ) -> Option<u64> {
+        if !cx.has_global::<Self>() {
+            return None;
+        }
+        let (prev, id) = cx.update_global::<Self, _>(|reg, _| {
+            let prev = reg.active_point_pick.take();
+            reg.next_pick_id = reg.next_pick_id.wrapping_add(1).max(1);
+            let id = reg.next_pick_id;
+            reg.active_point_pick = Some(PointPickRequest {
+                id,
+                label_ftl,
+                on_complete,
+            });
+            (prev, id)
+        });
+        if let Some(prev) = prev {
+            (prev.on_complete)(None, cx);
+        }
+        Some(id)
     }
 
     pub fn is_point_pick_active(&self) -> bool {
@@ -250,12 +277,38 @@ impl VideoOverlayRegistry {
         let Some(req) = self.active_point_pick.take() else {
             return false;
         };
+        cx.defer(move |cx| (req.on_complete)(Some(point), cx));
+        true
+    }
+
+    /// Completes the active point-pick through the global [`VideoOverlayRegistry`] and runs its callback
+    /// synchronously after releasing the global borrow.
+    pub fn complete_point_pick_global(point: Point2D, cx: &mut App) -> bool {
+        if !cx.has_global::<Self>() {
+            return false;
+        }
+        let Some(req) = cx.update_global::<Self, _>(|reg, _| reg.active_point_pick.take()) else {
+            return false;
+        };
         (req.on_complete)(Some(point), cx);
         true
     }
 
     pub fn cancel_point_pick(&mut self, cx: &mut App) -> bool {
         let Some(req) = self.active_point_pick.take() else {
+            return false;
+        };
+        cx.defer(move |cx| (req.on_complete)(None, cx));
+        true
+    }
+
+    /// Cancels the active point-pick through the global [`VideoOverlayRegistry`] and runs its callback
+    /// synchronously after releasing the global borrow.
+    pub fn cancel_point_pick_global(cx: &mut App) -> bool {
+        if !cx.has_global::<Self>() {
+            return false;
+        }
+        let Some(req) = cx.update_global::<Self, _>(|reg, _| reg.active_point_pick.take()) else {
             return false;
         };
         (req.on_complete)(None, cx);

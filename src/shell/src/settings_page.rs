@@ -152,4 +152,18 @@ impl SettingsPageRegistry {
         let page = self.entries.get(id)?.page.clone();
         Some(page.build(state, window, cx))
     }
+
+    /// Builds a registered page from the global [`SettingsPageRegistry`] without holding a global borrow.
+    pub fn build_global(
+        id: &SettingsPageId,
+        state: Entity<SettingsPageState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let page = cx
+            .try_global::<Self>()
+            .and_then(|reg| reg.entries.get(id))
+            .map(|entry| Arc::clone(&entry.page))?;
+        Some(page.build(state, window, cx))
+    }
 }

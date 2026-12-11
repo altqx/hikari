@@ -49,8 +49,8 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("spell_checker", "B7 #1955"),
     ("subtitle_renderer", "B3 #1950"),
     ("shape_clipper", "B4 #1951"),
-    ("regex_engine", "B6a #1953"),
-    ("morph_analyzer", "B7 #1955"),
+    ("regex_engine", "B18 #1947 / B6a #1953"),
+    ("morph_analyzer", "B18 #1947 / B7 #1955"),
     ("font_resolver", "B7 #1955"),
     ("text_measure", "B7 #1955"),
     ("node_plugin_provider", "B11 #1959"),
@@ -893,6 +893,53 @@ mod tests {
             hikari_test_support::assert_pixel_near(frame.pixel(160, 120), expected, 2);
 
             let responses = session.update_window(win, |_, window, cx| {
+                struct TestPage;
+                impl hikari_shell::SettingsPageRegistration for TestPage {
+                    fn meta(&self) -> hikari_shell::SettingsPageMeta {
+                        hikari_shell::SettingsPageMeta {
+                            id: hikari_shell::SettingsPageId::new("test.page"),
+                            title_ftl: std::borrow::Cow::Borrowed("settings-title"),
+                            icon: None,
+                            order: 10,
+                            supports_project_tab: false,
+                            sections: Vec::new(),
+                        }
+                    }
+
+                    fn build(
+                        &self,
+                        _state: Entity<hikari_shell::SettingsPageState>,
+                        _window: &mut Window,
+                        cx: &mut App,
+                    ) -> gpui::AnyView {
+                        struct EmptyPage;
+                        impl Render for EmptyPage {
+                            fn render(
+                                &mut self,
+                                _window: &mut Window,
+                                _cx: &mut Context<Self>,
+                            ) -> impl IntoElement {
+                                div()
+                            }
+                        }
+                        assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                        cx.new(|_| EmptyPage).into()
+                    }
+                }
+                cx.update_global::<hikari_shell::SettingsPageRegistry, _>(|reg, _| {
+                    reg.register(TestPage);
+                });
+                let state = cx.new(|_| hikari_shell::SettingsPageState::default());
+                assert!(
+                    hikari_shell::SettingsPageRegistry::build_global(
+                        &hikari_shell::SettingsPageId::new("test.page"),
+                        state,
+                        window,
+                        cx,
+                    )
+                    .is_some()
+                );
+
                 let reqs = vec![
                     CommandRequest::new("GLOBAL_OPEN_SUBS").with_args(json!({"file": "a.ass"})),
                     CommandRequest::new("NO_SUCH_COMMAND"),

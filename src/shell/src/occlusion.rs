@@ -151,6 +151,18 @@ impl OverlayOcclusion {
             .count()
     }
 
+    /// Removes all occlusion entries belonging to `window_id` (for example when a secondary window closes).
+    pub fn clear_window(&mut self, window_id: WindowId, cx: &mut Context<Self>) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| entry.window_id != window_id);
+        let removed = before - self.entries.len();
+        if removed > 0 {
+            cx.emit(OverlayOcclusionEvent::Changed { window_id });
+            cx.notify();
+        }
+        removed
+    }
+
     pub fn register_prepare_hook(&mut self, key: impl Into<String>, hook: OcclusionPrepareHook) {
         let key = key.into();
         if let Some((_, existing)) = self.prepare_hooks.iter_mut().find(|(k, _)| k == &key) {
@@ -186,39 +198,62 @@ impl OverlayOcclusion {
             return;
         }
 
-        let hooks: Vec<(PrepareToken, OcclusionPrepareHook)> = entity.update(cx, |this, _| {
-            this.prepare_hooks
-                .iter()
-                .map(|(_, hook)| {
-                    let token = PrepareToken(this.next_token);
-                    this.next_token = this.next_token.wrapping_add(1).max(1);
-                    (token, Arc::clone(hook))
-                })
-                .collect()
-        });
+        let (batch_id, hooks): (u64, Vec<(PrepareToken, OcclusionPrepareHook)>) =
+            entity.update(cx, |this, _| {
+                let batch_id = this.next_batch;
+                this.next_batch = this.next_batch.wrapping_add(1).max(1);
+                let hooks: Vec<(PrepareToken, OcclusionPrepareHook)> = this
+                    .prepare_hooks
+                    .iter()
+                    .map(|(_, hook)| {
+                        let token = PrepareToken(this.next_token);
+                        this.next_token = this.next_token.wrapping_add(1).max(1);
+                        (token, Arc::clone(hook))
+                    })
+                    .collect();
+                let remaining_tokens: Vec<PrepareToken> =
+                    hooks.iter().map(|(token, _)| *token).collect();
+                this.pending_prepares.push(PendingPrepare {
+                    id: batch_id,
+                    remaining_tokens,
+                    on_ready: None,
+                });
+                (batch_id, hooks)
+            });
 
-        let mut pending_tokens = Vec::new();
         for (token, hook) in hooks {
-            if hook(window_id, region, token, cx) == PrepareOutcome::Pending {
-                pending_tokens.push(token);
+            if hook(window_id, region, token, cx) == PrepareOutcome::Ready {
+                entity.update(cx, |this, _| {
+                    let _ = this.resolve_token(token);
+                });
             }
         }
 
-        if pending_tokens.is_empty() {
-            on_ready(cx);
+        let mut on_ready_slot: Option<ReadyCallback> = Some(Box::new(on_ready));
+        let ready_now = entity.update(cx, |this, _| {
+            if let Some(pos) = this
+                .pending_prepares
+                .iter()
+                .position(|batch| batch.id == batch_id)
+            {
+                if this.pending_prepares[pos].remaining_tokens.is_empty() {
+                    this.pending_prepares.swap_remove(pos);
+                    true
+                } else {
+                    this.pending_prepares[pos].on_ready = on_ready_slot.take();
+                    false
+                }
+            } else {
+                true
+            }
+        });
+
+        if ready_now {
+            if let Some(cb) = on_ready_slot.take() {
+                cb(cx);
+            }
             return;
         }
-
-        let batch_id = entity.update(cx, |this, _| {
-            let batch_id = this.next_batch;
-            this.next_batch = this.next_batch.wrapping_add(1).max(1);
-            this.pending_prepares.push(PendingPrepare {
-                id: batch_id,
-                remaining_tokens: pending_tokens,
-                on_ready: Some(Box::new(on_ready)),
-            });
-            batch_id
-        });
 
         let weak = entity.downgrade();
         cx.spawn(async move |cx: &mut AsyncApp| {

@@ -229,7 +229,8 @@ impl SettingsEntity {
         }
     }
 
-    /// Applies multiple setting updates and emits a single coalesced [`SettingsChanged`] event.
+    /// Applies multiple setting updates and emits a single coalesced [`SettingsChanged`] event,
+    /// including any already-committed updates if a later entry fails.
     pub fn apply_batch<I, K, V>(
         &mut self,
         updates: I,
@@ -241,16 +242,25 @@ impl SettingsEntity {
         V: Into<SettingValue>,
     {
         let mut changed_ids = Vec::new();
+        let mut first_err = None;
         for (id, value) in updates {
             let key = id.as_ref();
-            match &mut self.backend {
-                SettingsBackend::File(store) => store.set(key, value)?,
-                SettingsBackend::Memory(hub) => hub.set(key, value)?,
-            }
-            if let Some(def) = find_setting(key)
-                && !changed_ids.contains(&def.id)
-            {
-                changed_ids.push(def.id);
+            let res = match &mut self.backend {
+                SettingsBackend::File(store) => store.set(key, value),
+                SettingsBackend::Memory(hub) => hub.set(key, value),
+            };
+            match res {
+                Ok(()) => {
+                    if let Some(def) = find_setting(key)
+                        && !changed_ids.contains(&def.id)
+                    {
+                        changed_ids.push(def.id);
+                    }
+                }
+                Err(err) => {
+                    first_err = Some(err);
+                    break;
+                }
             }
         }
         if !changed_ids.is_empty() {
@@ -260,7 +270,10 @@ impl SettingsEntity {
             });
             cx.notify();
         }
-        Ok(())
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     pub fn set_hotkey_override(

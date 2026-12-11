@@ -271,6 +271,27 @@ fn headless_s0_workspace_seams_occlusion_and_registries() {
                 .modified_setting_ids(WindowId(1))
                 .contains(&ids::PROGRAM_LANGUAGE)
         );
+        let partial_err = settings.update(cx, |s, cx| {
+            s.apply_batch(
+                [
+                    (
+                        ids::PROGRAM_LANGUAGE,
+                        hikari_settings::SettingValue::Text("en".to_owned()),
+                    ),
+                    (
+                        "nonexistent.setting.id",
+                        hikari_settings::SettingValue::Bool(true),
+                    ),
+                ],
+                cx,
+            )
+        });
+        assert!(partial_err.is_err());
+        assert_eq!(settings_events.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            settings.read(cx).text(ids::PROGRAM_LANGUAGE, WindowId(1)),
+            "en"
+        );
 
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let shared = cx.new(|cx| {
@@ -464,23 +485,6 @@ fn headless_s0_workspace_seams_occlusion_and_registries() {
                 CursorStyle::PointingHand
             );
 
-            let pick_id = reg.begin_point_pick(
-                Some(Cow::Borrowed("node-pick-point")),
-                Box::new(move |pt, _| {
-                    if pt == Some(Point2D::new(640.0, 360.0)) {
-                        picked_cb.store(true, Ordering::Relaxed);
-                    }
-                }),
-                cx,
-            );
-            assert!(reg.is_point_pick_active());
-            assert_eq!(reg.active_point_pick_id(), Some(pick_id));
-            assert_eq!(
-                reg.cursor(Point2D::new(0.0, 0.0), &VideoViewport::default()),
-                CursorStyle::Crosshair
-            );
-            assert!(reg.complete_point_pick(Point2D::new(640.0, 360.0), cx));
-            assert!(!reg.is_point_pick_active());
             assert!(reg.cancel_active_tool(cx));
             let _ = VideoPointerEvent {
                 kind: VideoPointerKind::Down,
@@ -490,7 +494,49 @@ fn headless_s0_workspace_seams_occlusion_and_registries() {
             };
             assert!(!VideoOverlayOutcome::Ignored.is_consumed());
         });
+
+        let chained_cancel = Arc::new(AtomicBool::new(false));
+        let chained_cancel_cb = Arc::clone(&chained_cancel);
+        let pick_id = VideoOverlayRegistry::begin_point_pick_global(
+            Some(Cow::Borrowed("node-pick-point")),
+            Box::new(move |pt, cx| {
+                assert!(!cx.global::<VideoOverlayRegistry>().is_point_pick_active());
+                if pt == Some(Point2D::new(640.0, 360.0)) {
+                    picked_cb.store(true, Ordering::Relaxed);
+                    let cancel_flag = Arc::clone(&chained_cancel_cb);
+                    VideoOverlayRegistry::begin_point_pick_global(
+                        None,
+                        Box::new(move |second, _| {
+                            if second.is_none() {
+                                cancel_flag.store(true, Ordering::Relaxed);
+                            }
+                        }),
+                        cx,
+                    );
+                }
+            }),
+            cx,
+        )
+        .expect("pick started");
+        assert!(cx.global::<VideoOverlayRegistry>().is_point_pick_active());
+        assert_eq!(
+            cx.global::<VideoOverlayRegistry>().active_point_pick_id(),
+            Some(pick_id)
+        );
+        assert_eq!(
+            cx.global::<VideoOverlayRegistry>()
+                .cursor(Point2D::new(0.0, 0.0), &VideoViewport::default()),
+            CursorStyle::Crosshair
+        );
+        assert!(VideoOverlayRegistry::complete_point_pick_global(
+            Point2D::new(640.0, 360.0),
+            cx
+        ));
         assert!(picked.load(Ordering::Relaxed));
+        assert!(cx.global::<VideoOverlayRegistry>().is_point_pick_active());
+        assert!(VideoOverlayRegistry::cancel_point_pick_global(cx));
+        assert!(chained_cancel.load(Ordering::Relaxed));
+        assert!(!cx.global::<VideoOverlayRegistry>().is_point_pick_active());
         assert!(cancel_flag.load(Ordering::Relaxed));
 
         let occ = cx.global::<OverlayOcclusionHandle>().0.clone();
@@ -557,6 +603,46 @@ fn headless_s0_workspace_seams_occlusion_and_registries() {
         assert!(pending_ran.load(Ordering::Relaxed));
         occ.update(cx, |o, _| {
             assert!(o.unregister_prepare_hook("webview-a"));
+        });
+
+        let occ_for_early = occ.clone();
+        occ.update(cx, |o, _| {
+            o.register_prepare_hook(
+                "early-complete",
+                Arc::new(move |_, _, tok, cx| {
+                    assert!(OverlayOcclusion::complete_prepare_now(
+                        &occ_for_early,
+                        tok,
+                        cx
+                    ));
+                    PrepareOutcome::Pending
+                }),
+            );
+        });
+        let early_ran = Arc::new(AtomicBool::new(false));
+        let early_ran_cb = Arc::clone(&early_ran);
+        OverlayOcclusion::prepare_and_run(
+            &occ,
+            win_a,
+            OcclusionRegion::Window,
+            Duration::from_secs(5),
+            cx,
+            move |_| {
+                early_ran_cb.store(true, Ordering::Relaxed);
+            },
+        );
+        assert!(early_ran.load(Ordering::Relaxed));
+        occ.update(cx, |o, _| {
+            assert!(o.unregister_prepare_hook("early-complete"));
+        });
+
+        occ.update(cx, |o, cx| {
+            o.acquire(win_a, OcclusionRegion::Window, cx);
+            o.acquire(win_b, OcclusionRegion::Window, cx);
+            assert_eq!(o.clear_window(win_a, cx), 1);
+            assert_eq!(o.active_count(win_a), 0);
+            assert_eq!(o.active_count(win_b), 1);
+            assert_eq!(o.clear_window(win_b, cx), 1);
         });
 
         let i18n = cx.new(|_| I18nEntity::bundled());
