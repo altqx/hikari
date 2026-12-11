@@ -18,9 +18,11 @@ path = "src/test_lsp.rs"
 hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-lua-protocol.workspace = true
+hikari-package-info.workspace = true
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

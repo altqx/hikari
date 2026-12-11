@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod automation_reset;
 pub mod compile_cache;
 pub mod decode_path;
 pub mod depctrl;
@@ -10,6 +11,7 @@ pub mod frame_times;
 pub mod frequency_peaks;
 pub mod generated_runs;
 pub mod hotkeys;
+pub mod karaoke_report;
 pub mod karaoke_syllables;
 pub mod karaoke_templates;
 pub mod language_servers;
@@ -17,11 +19,18 @@ pub mod lsp_connection;
 pub mod macro_transaction;
 pub mod project_automation;
 pub mod registry;
+pub mod runs;
 pub mod script_resolution;
 pub mod services;
 pub mod template_preview;
 pub mod validation;
 
+pub use automation_reset::{
+    AUTOMATION_RESET_VERSION, AutomationReset, AutomationResetOutcome, BUNDLED_MANIFEST_NAME,
+    BackupScript, NATIVE_SCRIPTS, NativeScript, ReinstallPlan, ResetDate, SeedReport,
+    automation_reset_due, native_scripts, reinstall_plan, reset_automation_folder,
+    seed_bundled_automation,
+};
 pub use compile_cache::{CompileCache, CompiledSource};
 pub use decode_path::{AutomationPathContext, decode_automation_path};
 pub use depctrl::{ModuleNeed, dependency_control_needs};
@@ -44,6 +53,10 @@ pub use frequency_peaks::{
 pub use generated_runs::{GeneratedRun, generated_runs, is_foldable_generated_line, is_graph_name};
 pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
+};
+pub use karaoke_report::{
+    KaraokeReport, KaraokeReportTemplate, format_report_duration, karaoke_report_details,
+    karaoke_report_summary, read_karaoke_report,
 };
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
 pub use language_servers::{
@@ -71,6 +84,10 @@ pub use project_automation::{
 pub use registry::{
     AliasProblem, AliasResolution, AutomationRegistry, BUILTIN_KARAOKE_TEMPLATER, MacroIdentity,
     RegisteredScript, is_builtin_script, script_file_name,
+};
+pub use runs::{
+    AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunLineLevel,
+    RunTimestamp,
 };
 pub use script_resolution::{
     Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,
