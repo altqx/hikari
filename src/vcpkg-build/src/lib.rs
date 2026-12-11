@@ -717,7 +717,7 @@ mod tests {
         fs::create_dir_all(prefix_dir.join("include")).unwrap();
         fs::create_dir_all(prefix_dir.join("lib")).unwrap();
         fs::create_dir_all(&extra_dir).unwrap();
-        let ass = prefix_dir.join("lib/libass.a");
+        let ass = prefix_dir.join("lib").join("libass.a");
         let hb = extra_dir.join("libharfbuzz.a");
         fs::write(&ass, b"").unwrap();
         fs::write(&hb, b"").unwrap();
@@ -749,7 +749,7 @@ mod tests {
     fn pkg_config_command_isolates_prefix_and_strips_sysroot() {
         let tmp = TempDir::new("sysroot-env");
         let prefix_dir = tmp.0.join("x64-hikari-linux-release");
-        let pc_dir = prefix_dir.join("lib/pkgconfig");
+        let pc_dir = prefix_dir.join("lib").join("pkgconfig");
         let prefix = VcpkgPrefix {
             prefix: prefix_dir,
             triplet: "x64-hikari-linux-release".to_owned(),
