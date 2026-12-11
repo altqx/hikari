@@ -218,6 +218,7 @@ dependencies = [
  "hikari-helper-messages",
  "hikari-icon-cache",
  "hikari-keyframes",
+ "hikari-matroska",
  "hikari-media-protocol",
  "hikari-motion-data",
  "hikari-override-tags",
@@ -252,6 +253,15 @@ name = "hikari-keyframes"
 version = "0.1.0"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "hikari-matroska"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hikari-ass",
+ "hikari-subtitle",
 ]
 
 [[package]]
