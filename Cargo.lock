@@ -2637,8 +2637,10 @@ dependencies = [
 name = "hikari-ffms2"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "hikari-media-helper",
  "hikari-media-protocol",
+ "hikari-vcpkg-build",
 ]
 
 [[package]]
@@ -2762,6 +2764,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "hikari-vcpkg-build"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-video-panel-fit"

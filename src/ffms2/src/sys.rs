@@ -338,4 +338,10 @@ unsafe extern "C" {
         each: SubtitleFn,
         context: *mut c_void,
     ) -> i32;
+
+    #[cfg(unix)]
+    pub fn hk_media_protect_stdout() -> i32;
+
+    #[cfg(windows)]
+    pub fn hk_media_protect_stdout_handle() -> *mut c_void;
 }
