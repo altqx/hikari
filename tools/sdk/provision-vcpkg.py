@@ -72,6 +72,12 @@ EXPECTED_LIBS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+EXPECTED_TOOLS: dict[str, tuple[str, ...]] = {
+    "linux": ("tools/ffmpeg/ffmpeg", "tools/ffmpeg/ffprobe"),
+    "windows": ("tools/ffmpeg/ffmpeg.exe", "tools/ffmpeg/ffprobe.exe"),
+}
+
+
 def detect_platform() -> str:
     sys_name = platform.system().lower()
     if sys_name == "windows":
@@ -274,6 +280,10 @@ def verify_installed_prefix(prefix: Path, host_platform: str) -> None:
     for label, patterns in EXPECTED_LIBS[host_platform].items():
         if not any(any(lib_dir.glob(pat)) for pat in patterns):
             missing.append(f"library {label} (expected one of {', '.join(patterns)})")
+
+    for rel in EXPECTED_TOOLS[host_platform]:
+        if not (prefix / rel).is_file():
+            missing.append(f"tool {rel}")
 
     if missing:
         raise RuntimeError(

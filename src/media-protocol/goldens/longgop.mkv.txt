@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture longgop.mkv <93994 fnv1a:4f32cbdf0f75e327>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture longgop.mkv <93986 fnv1a:a881cc5c7146c7fc>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -12,8 +12,8 @@ fixture longgop.mkv <93994 fnv1a:4f32cbdf0f75e327>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x3 fnv1a:9eecd3ef85105cd4 last done=93974 total=93974
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[300 items fnv1a:663b8fb7c471fde0] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x3 fnv1a:caae4dee7e725714 last done=93986 total=93986
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[300 items fnv1a:663b8fb7c471fde0] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
@@ -32,7 +32,7 @@ fixture longgop.mkv <93994 fnv1a:4f32cbdf0f75e327>
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=299 stride=75 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=160 height=120 pixels=<76800 fnv1a:03b87d6db6c4db25>

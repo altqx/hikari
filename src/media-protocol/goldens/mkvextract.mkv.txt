@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture mkvextract.mkv <23842 fnv1a:512ab086a5415520>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture mkvextract.mkv <23834 fnv1a:79af39500ebfecad>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -16,8 +16,8 @@ fixture mkvextract.mkv <23842 fnv1a:512ab086a5415520>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x1 fnv1a:7743be19d4ffd87d last done=23791 total=23791
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x1 fnv1a:37f7c0a65fe81b51 last done=23834 total=23834
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
@@ -36,7 +36,7 @@ fixture mkvextract.mkv <23842 fnv1a:512ab086a5415520>
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=47 stride=12 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=160 height=120 pixels=<76800 fnv1a:03b87d6db6c4db25>
@@ -55,10 +55,10 @@ fixture mkvextract.mkv <23842 fnv1a:512ab086a5415520>
 > FrameBatch from=48 to=48 stride=1 maxEdge=96 luma=0 decoders=1 idleMs=60000
 < Terminal InvalidInput text="EOF"
 > Subtitles path="$FIXTURE" track=1
-< Progress x2 fnv1a:14ee85c9052cfad3 last start=1234 total=-9223372036854775808
+< Progress x2 fnv1a:804ef5506c93e88f last start=1230 total=-9223372036854775808
 < Terminal Ok extradata=<521 fnv1a:24d4fe3cd48b84ee> packets=[2]
     start=200 duration=400 line="0,0,Default,,0,0,0,,Sign one"
-    start=1234 duration=500 line="1,1,Default,Actor,0,0,0,,Sign two"
+    start=1230 duration=500 line="1,1,Default,Actor,0,0,0,,Sign two"
 > Subtitles path="$FIXTURE" track=2
 < Progress x1 fnv1a:78f107f903745a56 last start=500 total=-9223372036854775808
 < Terminal Ok extradata="" packets=[1]

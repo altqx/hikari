@@ -1,5 +1,5 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
 fixture subs-ts.ts <2256 fnv1a:729b2607825e70c4>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=0 tracks=[0]
@@ -16,13 +16,13 @@ fixture subs-ts.ts <2256 fnv1a:729b2607825e70c4>
 < Terminal Unsupported stage=5 text="no video track"
 > Subtitles path="$FIXTURE" track=0
 < Progress x3 fnv1a:f8365c6a0e10e1fe last start=90001 total=1235
-< Terminal Ok extradata="\u{8}" packets=[3]
+< Terminal Ok extradata="\t" packets=[3]
     start=1235 duration=0 line="\u{10}���������������������������������������������"
     start=2469 duration=0 line="\u{10}���������������������������������������������"
     start=90001 duration=0 line="\u{10}���������������������������������������������"
 > Subtitles path="$FIXTURE" track=0
 < Progress x3 fnv1a:f8365c6a0e10e1fe last start=90001 total=1235
-< Terminal Ok extradata="\u{8}" packets=[3]
+< Terminal Ok extradata="\t" packets=[3]
     start=1235 duration=0 line="\u{10}���������������������������������������������"
     start=2469 duration=0 line="\u{10}���������������������������������������������"
     start=90001 duration=0 line="\u{10}���������������������������������������������"

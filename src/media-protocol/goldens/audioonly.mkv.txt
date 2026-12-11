@@ -1,5 +1,5 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
 fixture audioonly.mkv <385697 fnv1a:fcee1ffaf1ad8185>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=0 tracks=[1]
@@ -13,10 +13,10 @@ fixture audioonly.mkv <385697 fnv1a:fcee1ffaf1ad8185>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x12 fnv1a:400632fb8fb8e59f last done=386203 total=386203
+< Progress x12 fnv1a:a83569441e214e0b last done=385697 total=385697
 < Terminal Unsupported stage=5 text="no video track"
 > OpenDisplayAudio path="$FIXTURE" track=0 indexFile=""
-< Progress x12 fnv1a:400632fb8fb8e59f last done=386203 total=386203
+< Progress x12 fnv1a:a83569441e214e0b last done=385697 total=385697
 < Terminal Ok track=0 sampleFormat=1 rate=48000 bitsPerSample=16 channels=2 channelLayout=3 sampleCount=96256 originMicroseconds=0 newIndex=1
 > DisplayRead start=0 frames=2048 decode=2048 fresh=1
 < Terminal Ok start=0 frames=2048 samples=<8192 fnv1a:0a8e44767caebdca>

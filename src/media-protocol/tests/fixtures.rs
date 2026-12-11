@@ -2,17 +2,19 @@
 
 //! Verifies that every generated media fixture is bit-exact across runs.
 //!
-//! `HIKARI_REQUIRE_BITEXACT_FIXTURES=1` fails if the system `ffmpeg` CLI is missing.
+//! `HIKARI_REQUIRE_BITEXACT_FIXTURES=1` fails if the `ffmpeg` CLI is missing; `HIKARI_REQUIRE_PINNED_FFMPEG=1`
+//! additionally requires the pinned vcpkg FFmpeg 7.1.2 binary.
 //! `HIKARI_UPDATE_FIXTURE_LINES=1` rewrites line 1 (`fixture <name> <len fnv1a:...>`) of the
 //! corresponding `goldens/<name>.txt` files.
 
 mod media_fixtures;
 
 use media_fixtures::{
-    FixtureDigest, ffmpeg_binary, generate_ffmpeg_all, generate_mpegts, generate_pure_ebml,
+    FixtureDigest, ffmpeg_binary, ffprobe_binary, generate_ffmpeg_all, generate_mpegts,
+    generate_pure_ebml, require_pinned_ffmpeg,
 };
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::{env, fs};
 
 fn goldens_dir() -> PathBuf {
@@ -59,20 +61,6 @@ fn update_golden_line_1(digest: &FixtureDigest) {
     }
     assert!(updated, "no fixture line replaced in {}", path.display());
     fs::write(&path, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
-}
-
-fn ffprobe_binary() -> Option<PathBuf> {
-    let candidate = env::var_os("HIKARI_FFPROBE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("ffprobe"));
-    let ok = Command::new(&candidate)
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    ok.then_some(candidate)
 }
 
 fn ffprobe_output(ffprobe: &Path, args: &[&str], file: &Path) -> String {
@@ -204,14 +192,19 @@ fn committed_webm_fixtures_match_goldens() {
 
 #[test]
 fn ffmpeg_cli_fixtures_are_bit_exact_across_runs() {
+    let require_pinned = env::var_os("HIKARI_REQUIRE_PINNED_FFMPEG").is_some_and(|v| v == "1")
+        || env::var_os("HIKARI_REQUIRE_MEDIA_GOLDENS").is_some_and(|v| v == "1");
     let Some(ffmpeg) = ffmpeg_binary() else {
         assert!(
-            env::var_os("HIKARI_REQUIRE_BITEXACT_FIXTURES").is_none(),
-            "HIKARI_REQUIRE_BITEXACT_FIXTURES is set, but `ffmpeg` was not found on PATH"
+            !require_pinned && env::var_os("HIKARI_REQUIRE_BITEXACT_FIXTURES").is_none(),
+            "HIKARI_REQUIRE_BITEXACT_FIXTURES or HIKARI_REQUIRE_PINNED_FFMPEG is set, but `ffmpeg` was not found"
         );
-        eprintln!("ffmpeg bit-exact fixture check skipped: `ffmpeg` not found on PATH");
+        eprintln!("ffmpeg bit-exact fixture check skipped: `ffmpeg` not found");
         return;
     };
+    if require_pinned {
+        require_pinned_ffmpeg(&ffmpeg);
+    }
     let root = temp_root("ffmpeg");
     let run1 = generate_ffmpeg_all(&ffmpeg, &root.join("run1"), &root.join("scratch1"));
     let run2 = generate_ffmpeg_all(&ffmpeg, &root.join("run2"), &root.join("scratch2"));

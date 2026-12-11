@@ -9,8 +9,11 @@
       "default-features": false,
       "features": [
         "avcodec",
+        "avfilter",
         "avformat",
         "dav1d",
+        "ffmpeg",
+        "ffprobe",
         "swresample",
         "swscale",
         "zlib"

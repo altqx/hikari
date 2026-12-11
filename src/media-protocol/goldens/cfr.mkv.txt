@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture cfr.mkv <17729 fnv1a:905bad09b8429d06>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture cfr.mkv <17721 fnv1a:e9cb70da9166f3e0>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -12,8 +12,8 @@ fixture cfr.mkv <17729 fnv1a:905bad09b8429d06>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x1 fnv1a:e5b8f9df9de9e725 last done=17723 total=17723
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x1 fnv1a:91abfacb3daaad61 last done=17721 total=17721
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
@@ -32,7 +32,7 @@ fixture cfr.mkv <17729 fnv1a:905bad09b8429d06>
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=47 stride=12 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=160 height=120 pixels=<76800 fnv1a:03b87d6db6c4db25>
@@ -63,11 +63,11 @@ fixture cfr.mkv <17729 fnv1a:905bad09b8429d06>
 > DisplayRead start=0 frames=1 decode=1 fresh=1
 < Terminal InvalidInput stage=5 text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="$SCRATCH/cfr.mkv/index.ffindex" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x1 fnv1a:e5b8f9df9de9e725 last done=17723 total=17723
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x1 fnv1a:91abfacb3daaad61 last done=17721 total=17721
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Close
 < Terminal Ok
 > Open path="$FIXTURE" audioTrack=-2 indexFile="$SCRATCH/cfr.mkv/index.ffindex" handoffFile="" decodeThreads=1 batchThreads=1
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=0 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=-1 audioTracks=[] keyframes=[0, 12, 24, 36] newIndex=0 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Close
 < Terminal Ok

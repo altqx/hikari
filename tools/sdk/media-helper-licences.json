@@ -7,7 +7,7 @@
     },
     "ffmpeg": {
       "license": "LGPL-2.1-or-later",
-      "note": "Features avcodec, avformat, swresample, swscale; no GPL or nonfree components. Statically linked: shipping it carries LGPL relinking obligations that the packaging card must settle."
+      "note": "Features avcodec, avformat, swresample, swscale linked into hikari-media-helper; avfilter, ffmpeg, and ffprobe are test-only fixture CLI tools never linked into hikarisub or hikari-media-helper and never shipped in packages. No GPL or nonfree components. Statically linked: shipping it carries LGPL relinking obligations that the packaging card must settle."
     },
     "zlib": {
       "license": "Zlib",

@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture slowseek.mkv <16136462 fnv1a:8a34814cc5f3ba54>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture slowseek.mkv <16136454 fnv1a:8bb1c0dc5a824c1b>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -12,16 +12,16 @@ fixture slowseek.mkv <16136462 fnv1a:8a34814cc5f3ba54>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x433 fnv1a:b5507a850af4437d last done=16136979 total=16136979
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[600 items fnv1a:4a9076555c2db4ae] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=1920 height=1080 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x467 fnv1a:125c205dfeb3b221 last done=16136454 total=16136454
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[600 items fnv1a:4a9076555c2db4ae] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=1920 height=1080 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<8294400 fnv1a:0d1700a60567c4e5>
 < Terminal Ok width=1920 height=1080 stride=7680 pts=0
 > Frame index=300
-< Reply bgra=<8294400 fnv1a:9ef0842ffe8d35e0>
+< Reply bgra=<8294400 fnv1a:3bfe8b6410af9729>
 < Terminal Ok width=1920 height=1080 stride=7680 pts=12513
 > Frame index=599
-< Reply bgra=<8294400 fnv1a:68334152a541055a>
+< Reply bgra=<8294400 fnv1a:edad5a8ddd0ff168>
 < Terminal Ok width=1920 height=1080 stride=7680 pts=24983
 > Frame index=600
 < Terminal InvalidInput text="EOF"
@@ -32,13 +32,13 @@ fixture slowseek.mkv <16136462 fnv1a:8a34814cc5f3ba54>
 > Frame index=0
 < Reply bgra=<8294400 fnv1a:c368cbe2c13c40bd>
 < Terminal Ok width=1920 height=1080 stride=7680 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=599 stride=150 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=160 height=90 pixels=<57600 fnv1a:a71c568fcbbc08d3>
-< Reply frame=150 width=160 height=90 pixels=<57600 fnv1a:c35fd8d0790575e2>
-< Reply frame=300 width=160 height=90 pixels=<57600 fnv1a:2ca18f89b4a6f3e3>
-< Reply frame=450 width=160 height=90 pixels=<57600 fnv1a:8131aecd3101e8d2>
+< Reply frame=150 width=160 height=90 pixels=<57600 fnv1a:c44b23ff808f39d6>
+< Reply frame=300 width=160 height=90 pixels=<57600 fnv1a:c135946fa68a1a77>
+< Reply frame=450 width=160 height=90 pixels=<57600 fnv1a:2a6bc7423b837d61>
 < Terminal Ok count=4
 > FrameBatch from=0 to=3 stride=1 maxEdge=96 luma=1 decoders=1 idleMs=60000
 < Reply frame=0 width=96 height=54 pixels=<5184 fnv1a:290e80efe09e04e3>

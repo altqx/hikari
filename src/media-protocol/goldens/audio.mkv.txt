@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture audio.mkv <403127 fnv1a:ba4201aa1da78549>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture audio.mkv <403119 fnv1a:5683d281a288889d>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[1]
     track=1 hasName=0 name="" hasLanguage=0 language="" codec="pcm_s16le"
@@ -13,8 +13,8 @@ fixture audio.mkv <403127 fnv1a:ba4201aa1da78549>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x3 fnv1a:e53a61b0c6a25f5e last done=403561 total=403561
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=1 audioTracks=[1] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x13 fnv1a:403b01afeb7263e3 last done=403119 total=403119
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[48 items fnv1a:cbc3a5cbd6b9b59c] firstAudioTrack=1 audioTracks=[1] keyframes=[0, 12, 24, 36] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
@@ -33,7 +33,7 @@ fixture audio.mkv <403127 fnv1a:ba4201aa1da78549>
 > Frame index=0
 < Reply bgra=<307200 fnv1a:8399a64385ad0325>
 < Terminal Ok width=320 height=240 stride=1280 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=47 stride=12 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=160 height=120 pixels=<76800 fnv1a:03b87d6db6c4db25>
@@ -70,7 +70,7 @@ fixture audio.mkv <403127 fnv1a:ba4201aa1da78549>
 > PcmBegin start=96256 count=1 outRate=48000 outChannels=2
 < Terminal InvalidInput text="EOF"
 > OpenDisplayAudio path="$FIXTURE" track=1 indexFile=""
-< Progress x3 fnv1a:e53a61b0c6a25f5e last done=403561 total=403561
+< Progress x13 fnv1a:403b01afeb7263e3 last done=403119 total=403119
 < Terminal Ok track=1 sampleFormat=1 rate=48000 bitsPerSample=16 channels=2 channelLayout=3 sampleCount=96256 originMicroseconds=0 newIndex=1
 > DisplayRead start=0 frames=2048 decode=2048 fresh=1
 < Terminal Ok start=0 frames=2048 samples=<8192 fnv1a:6a435f298be7e92d>

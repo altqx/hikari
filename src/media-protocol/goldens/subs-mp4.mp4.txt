@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture subs-mp4.mp4 <769 fnv1a:992f04219d1f6dc8>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture subs-mp4.mp4 <769 fnv1a:0177dd8fdc1970c4>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=0 tracks=[0]
 > Chapters path="$FIXTURE"

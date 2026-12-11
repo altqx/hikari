@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture subs-mov.mov <788 fnv1a:a8b68ec0ca08de81>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture subs-mov.mov <788 fnv1a:7ccb3dcdf5ca4681>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=0 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -15,21 +15,19 @@ fixture subs-mov.mov <788 fnv1a:a8b68ec0ca08de81>
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
 < Terminal Unsupported stage=5 text="no video track"
 > Subtitles path="$FIXTURE" track=0
-< Progress x5 fnv1a:75de0daba006432d last start=3469 total=3469
-< Terminal Ok extradata="" packets=[5]
+< Progress x4 fnv1a:758ba2c0c9cf0321 last start=2469 total=3469
+< Terminal Ok extradata="" packets=[4]
     start=0 duration=1235 line=""
     start=1235 duration=500 line=""
     start=1735 duration=734 line=""
     start=2469 duration=1000 line=""
-    start=3469 duration=0 line=""
 > Subtitles path="$FIXTURE" track=0
-< Progress x5 fnv1a:75de0daba006432d last start=3469 total=3469
-< Terminal Ok extradata="" packets=[5]
+< Progress x4 fnv1a:758ba2c0c9cf0321 last start=2469 total=3469
+< Terminal Ok extradata="" packets=[4]
     start=0 duration=1235 line=""
     start=1235 duration=500 line=""
     start=1735 duration=734 line=""
     start=2469 duration=1000 line=""
-    start=3469 duration=0 line=""
 > Close
 < Terminal Ok
 > Frame index=0
