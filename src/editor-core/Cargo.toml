@@ -11,9 +11,9 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+hikari-line-measures = { workspace = true }
 hikari-settings = { workspace = true }
 hikari-subtitle = { workspace = true }
-icu_segmenter = { workspace = true }
 
 [lints]
 workspace = true

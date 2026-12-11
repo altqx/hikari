@@ -22,6 +22,7 @@ members = [
     "src/i18n",
     "src/icon-cache",
     "src/keyframes",
+    "src/line-measures",
     "src/lua-protocol",
     "src/media-helper",
     "src/media-protocol",
@@ -98,6 +99,7 @@ hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-messages = { path = "src/helper-messages" }
 hikari-i18n = { path = "src/i18n" }
 hikari-icon-cache = { path = "src/icon-cache" }
+hikari-line-measures = { path = "src/line-measures" }
 hikari-lua-protocol = { path = "src/lua-protocol" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
