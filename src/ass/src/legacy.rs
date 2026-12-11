@@ -135,23 +135,34 @@ pub fn actor_markers(field: &[u8], line: &mut Line) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    // parity: LegacyAtoi.BehavesLikeWxAtoi
     #[test]
     fn atoi_reads_like_strtol_then_truncates_to_int() {
         assert_eq!(atoi(b"  42abc"), 42);
         assert_eq!(atoi(b"-7"), -7);
         assert_eq!(atoi(b"+3"), 3);
+        assert_eq!(atoi(b"abc"), 0);
+        assert_eq!(atoi(b""), 0);
         assert_eq!(atoi(b"x1"), 0);
         assert_eq!(atoi(b"4294967297"), 1);
         assert_eq!(atoi(b"99999999999999999999"), -1);
         assert_eq!(atoi(b"-99999999999999999999"), 0);
     }
 
+    // parity: LegacyTime.PositionalParseMatchesSubsTime
     #[test]
     fn ass_times_are_read_positionally() {
+        assert_eq!(ass_time_milliseconds(b"0:00:01.00"), 1_000);
         assert_eq!(ass_time_milliseconds(b"0:00:01.50"), 1_500);
         assert_eq!(ass_time_milliseconds(b"1:02:03.04"), 3_723_040);
+        assert_eq!(ass_time_milliseconds(b"1:02:03.45"), 3_723_450);
+        assert_eq!(ass_time_milliseconds(b"10:00:00.00"), 36_000_000);
+        assert_eq!(ass_time_milliseconds(b" 0:00:02.50"), 2_500);
+        assert_eq!(ass_time_milliseconds(b"0:00:01.5"), 1_050);
         assert_eq!(ass_time_milliseconds(b""), 0);
+        assert_eq!(ass_time_milliseconds(b"   "), 0);
         assert!(is_canonical_ass_time(b" 0:00:01.50 "));
+        assert!(!is_canonical_ass_time(b"0:00:01.5"));
         assert!(!is_canonical_ass_time(b"0:0:01.50"));
         assert!(!is_canonical_ass_time(b":00:01.50"));
     }

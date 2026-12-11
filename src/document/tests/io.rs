@@ -104,6 +104,7 @@ fn background_load_reports_progress_wakes_and_round_trips() {
     assert_eq!(progress.bytes_processed, original.len() as u64);
     assert_eq!(progress.total_bytes, original.len() as u64);
     assert_eq!(progress.fraction(), 1.0);
+    pool.wait_idle();
     assert!(wakes.load(Ordering::Relaxed) >= 1);
     assert_eq!(
         encode_ass(&staged.loaded.document, SaveOptions::default()),
@@ -349,6 +350,7 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
         })),
     );
     let res = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    pool.wait_idle();
     assert_eq!(res.key, "doc-1");
     assert_eq!(res.status, AutosaveStatus::Written { generation: 1 });
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
