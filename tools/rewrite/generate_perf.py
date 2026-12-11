@@ -624,12 +624,36 @@ def default_baseline_block() -> str:
     )
 
 
+def load_existing_summary(perf_path: Path) -> list[str] | None:
+    """Read the existing ## Summary section lines verbatim so PR writes do not churn it."""
+    if not perf_path.exists():
+        return None
+    lines = perf_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    start: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip() == "## Summary":
+            start = idx
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for idx in range(start + 1, len(lines)):
+        if lines[idx].startswith("## "):
+            end = idx
+            break
+    section = lines[start:end]
+    while section and not section[-1].strip():
+        section.pop()
+    return section if len(section) > 1 else None
+
+
 def render_markdown(
     rows: list[PerfRow],
     cpp_count: int,
     blackbox_count: int,
     existing: dict[str, ExistingCell],
     baseline_block: str | None,
+    existing_summary: list[str] | None = None,
 ) -> str:
     by_area: dict[str, list[PerfRow]] = {a: [] for a in AREA_ORDER}
     for r in rows:
@@ -663,26 +687,32 @@ def render_markdown(
         baseline_block if baseline_block is not None else default_baseline_block(),
         _BASELINE_END,
         "",
-        "## Summary",
-        "",
-        "| Area | Rows | Pass | Exceptions | Drops | Under floor | Open |",
-        "|---|---:|---:|---:|---:|---:|---:|",
     ]
-    for area in AREA_ORDER:
-        area_rows = by_area.get(area, [])
-        if not area_rows:
-            continue
-        c = counts[area]
-        under = c["under_floor"] + c["mismatch"]
+    if existing_summary is not None:
+        out.extend(existing_summary)
+        out.append("")
+    else:
+        out.extend([
+            "## Summary",
+            "",
+            "| Area | Rows | Pass | Exceptions | Drops | Under floor | Open |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        for area in AREA_ORDER:
+            area_rows = by_area.get(area, [])
+            if not area_rows:
+                continue
+            c = counts[area]
+            under = c["under_floor"] + c["mismatch"]
+            out.append(
+                f"| [{area}](#{slugify_heading(area)}) | {len(area_rows)} | {c['pass']} | "
+                f"{c['exception']} | {c['drop']} | {under} | {c['open']} |"
+            )
         out.append(
-            f"| [{area}](#{slugify_heading(area)}) | {len(area_rows)} | {c['pass']} | "
-            f"{c['exception']} | {c['drop']} | {under} | {c['open']} |"
+            f"| **Total** | **{len(rows)}** | **{totals['pass']}** | **{totals['exception']}** | "
+            f"**{totals['drop']}** | **{totals['under_floor'] + totals['mismatch']}** | **{totals['open']}** |"
         )
-    out.append(
-        f"| **Total** | **{len(rows)}** | **{totals['pass']}** | **{totals['exception']}** | "
-        f"**{totals['drop']}** | **{totals['under_floor'] + totals['mismatch']}** | **{totals['open']}** |"
-    )
-    out.append("")
+        out.append("")
 
     for area in AREA_ORDER:
         area_rows = by_area.get(area, [])
@@ -896,6 +926,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="With --apply-rust, overwrite existing exception:/drop: statuses too.",
     )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Recompute (or strictly verify with --check) the ## Summary table in docs/rewrite/perf.md.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="Write docs/rewrite/perf.md (default).")
     mode.add_argument("--check", action="store_true", help="Exit non-zero if docs/rewrite/perf.md is out of date.")
@@ -938,7 +973,16 @@ def main(argv: list[str] | None = None) -> int:
         print(format_summary_table(applied))
         return 0
 
-    rendered = render_markdown(rows, cpp_count, blackbox_count, existing, baseline_block)
+    preserve_summary = (not args.summary) and (bool(args.apply_rust) or args.check)
+    existing_summary = load_existing_summary(perf_path) if preserve_summary else None
+    rendered = render_markdown(
+        rows,
+        cpp_count,
+        blackbox_count,
+        existing,
+        baseline_block,
+        existing_summary=existing_summary,
+    )
 
     if args.stats:
         by_kind = collections.Counter(r.kind for r in rows)

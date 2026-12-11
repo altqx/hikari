@@ -204,6 +204,8 @@ void runAll() {
             self.assertIn("pass (floor, 2.40× faster)", summary)
             self.assertIn("pass (0.75× Qt)", summary)
 
+            before_summary = GP.load_existing_summary(out_md)
+            self.assertIsNotNone(before_summary)
             self.assertEqual(
                 GP.main(["--root", str(root), "--output", str(out_md), "--apply-rust", str(report), "--write"]),
                 0,
@@ -212,6 +214,18 @@ void runAll() {
             self.assertIn("15000.00 µs (p50 14000.00 µs) | pass (aim, 4.00× faster)", updated)
             self.assertIn("250.00 µs (p50 240.00 µs) | pass (floor, 2.40× faster)", updated)
             self.assertIn("4.50 MiB | pass (0.75× Qt)", updated)
+            self.assertEqual(GP.load_existing_summary(out_md), before_summary)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--summary", "--check"]), 1)
+
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--summary", "--write"]), 0)
+            self.assertNotEqual(GP.load_existing_summary(out_md), before_summary)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--summary", "--check"]), 0)
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
+
+            broken = out_md.read_text(encoding="utf-8").replace("≤ 30000.00 µs", "≤ 999.00 µs")
+            out_md.write_text(broken, encoding="utf-8")
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 1)
 
     def test_real_repo_perf_table_matches_and_covers_all_twenty_suites(self) -> None:
         perf_files = sorted((TREE / "tests" / "perf").glob("*_perf.cpp"))
