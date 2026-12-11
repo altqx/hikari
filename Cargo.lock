@@ -2737,6 +2737,22 @@ name = "hikari-shape"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-shell"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "hikari-document",
+ "hikari-i18n",
+ "hikari-perf",
+ "hikari-settings",
+ "hikari-task-pool",
+ "hikari-theme",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
 

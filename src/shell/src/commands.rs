@@ -1,0 +1,414 @@
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::sync::Arc;
+
+use gpui::{App, Global, Keystroke, Window};
+use serde_json::Value;
+
+use crate::keymap::{
+    HotkeyWindow, Keymap, hotkey_actions, hotkey_window_of, is_ai_command, is_retired_hotkey,
+};
+
+const MAX_RECENT_COMMANDS: usize = 32;
+
+pub type CommandId = Cow<'static, str>;
+
+pub type CommandHandler =
+    Arc<dyn Fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError> + Send + Sync>;
+pub type AvailabilityProbe = Arc<dyn Fn(&App) -> CommandAvailability + Send + Sync>;
+pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
+pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyDispatchContext {
+    pub scope: HotkeyWindow,
+    pub in_text_field: bool,
+    pub allow_numpad_hotkeys: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommandAvailability {
+    #[default]
+    Enabled,
+    Disabled(Option<&'static str>),
+    Hidden,
+}
+
+impl CommandAvailability {
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+
+    pub const fn is_visible(self) -> bool {
+        !matches!(self, Self::Hidden)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    NotFound(String),
+    NoHandler(String),
+    Disabled {
+        id: String,
+        reason_ftl: Option<&'static str>,
+    },
+    Hidden(String),
+    WindowRequired(String),
+    InvalidArgs(String),
+    Execution(String),
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound(id) => write!(f, "unknown command `{id}`"),
+            Self::NoHandler(id) => write!(f, "command `{id}` has no handler"),
+            Self::Disabled { id, .. } => write!(f, "command `{id}` is disabled"),
+            Self::Hidden(id) => write!(f, "command `{id}` is hidden"),
+            Self::WindowRequired(id) => write!(f, "command `{id}` requires a window"),
+            Self::InvalidArgs(msg) => write!(f, "invalid command arguments: {msg}"),
+            Self::Execution(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandDescriptor {
+    pub id: CommandId,
+    pub legacy_id: Option<i32>,
+    pub window: HotkeyWindow,
+    pub label_ftl: Option<Cow<'static, str>>,
+    pub tooltip_ftl: Option<Cow<'static, str>>,
+    pub is_ai: bool,
+    pub checkable: bool,
+}
+
+impl CommandDescriptor {
+    pub fn builtin(id: &'static str, legacy_id: i32) -> Self {
+        Self {
+            id: Cow::Borrowed(id),
+            legacy_id: Some(legacy_id),
+            window: hotkey_window_of(legacy_id),
+            label_ftl: None,
+            tooltip_ftl: None,
+            is_ai: is_ai_command(id),
+            checkable: false,
+        }
+    }
+
+    pub fn custom(id: impl Into<CommandId>, window: HotkeyWindow) -> Self {
+        let id = id.into();
+        let is_ai = is_ai_command(&id);
+        Self {
+            id,
+            legacy_id: None,
+            window,
+            label_ftl: None,
+            tooltip_ftl: None,
+            is_ai,
+            checkable: false,
+        }
+    }
+}
+
+struct RegisteredCommand {
+    descriptor: CommandDescriptor,
+    handler: Option<CommandHandler>,
+    availability: Option<AvailabilityProbe>,
+    checked: Option<CheckedProbe>,
+}
+
+/// Central command registry with a headless dispatch hook for tests and automation.
+#[derive(Default)]
+pub struct CommandRegistry {
+    commands: HashMap<String, RegisteredCommand>,
+    order: Vec<String>,
+    observers: Vec<CommandObserver>,
+    recent: RefCell<VecDeque<String>>,
+    ai_enabled: bool,
+}
+
+impl Global for CommandRegistry {}
+
+impl CommandRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers all non-retired `qt-final` hotkey symbols as command descriptors.
+    pub fn with_builtin_actions() -> Self {
+        let mut reg = Self::new();
+        for action in hotkey_actions() {
+            if is_retired_hotkey(action.id) {
+                continue;
+            }
+            reg.register(CommandDescriptor::builtin(action.symbol, action.id));
+        }
+        reg
+    }
+
+    pub fn set_ai_enabled(&mut self, enabled: bool) {
+        self.ai_enabled = enabled;
+    }
+
+    pub fn ai_enabled(&self) -> bool {
+        self.ai_enabled
+    }
+
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    pub fn register(&mut self, descriptor: CommandDescriptor) {
+        let key = descriptor.id.as_ref().to_owned();
+        if let Some(existing) = self.commands.get_mut(&key) {
+            existing.descriptor = descriptor;
+        } else {
+            self.order.push(key.clone());
+            self.commands.insert(
+                key,
+                RegisteredCommand {
+                    descriptor,
+                    handler: None,
+                    availability: None,
+                    checked: None,
+                },
+            );
+        }
+    }
+
+    pub fn register_handler(
+        &mut self,
+        id: &str,
+        handler: impl Fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        let handler: CommandHandler = Arc::new(handler);
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.handler = Some(handler);
+        } else {
+            let desc = CommandDescriptor::custom(id.to_owned(), HotkeyWindow::Global);
+            self.order.push(id.to_owned());
+            self.commands.insert(
+                id.to_owned(),
+                RegisteredCommand {
+                    descriptor: desc,
+                    handler: Some(handler),
+                    availability: None,
+                    checked: None,
+                },
+            );
+        }
+    }
+
+    pub fn set_availability(
+        &mut self,
+        id: &str,
+        probe: impl Fn(&App) -> CommandAvailability + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.availability = Some(Arc::new(probe));
+        }
+    }
+
+    pub fn set_checked(&mut self, id: &str, probe: impl Fn(&App) -> bool + Send + Sync + 'static) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.descriptor.checkable = true;
+            entry.checked = Some(Arc::new(probe));
+        }
+    }
+
+    pub fn add_observer(
+        &mut self,
+        observer: impl Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync + 'static,
+    ) {
+        self.observers.push(Arc::new(observer));
+    }
+
+    pub fn descriptor(&self, id: &str) -> Option<&CommandDescriptor> {
+        self.commands.get(id).map(|c| &c.descriptor)
+    }
+
+    pub fn has_handler(&self, id: &str) -> bool {
+        self.commands.get(id).is_some_and(|c| c.handler.is_some())
+    }
+
+    pub fn command_ids(&self) -> &[String] {
+        &self.order
+    }
+
+    pub fn availability(&self, id: &str, cx: &App) -> CommandAvailability {
+        let Some(entry) = self.commands.get(id) else {
+            return CommandAvailability::Hidden;
+        };
+        if entry.descriptor.is_ai && !self.ai_enabled {
+            return CommandAvailability::Hidden;
+        }
+        if let Some(probe) = &entry.availability {
+            probe(cx)
+        } else if entry.handler.is_some() {
+            CommandAvailability::Enabled
+        } else {
+            CommandAvailability::Disabled(None)
+        }
+    }
+
+    pub fn is_checked(&self, id: &str, cx: &App) -> bool {
+        self.commands
+            .get(id)
+            .and_then(|entry| entry.checked.as_ref())
+            .is_some_and(|probe| probe(cx))
+    }
+
+    pub fn recent_commands(&self) -> Vec<String> {
+        self.recent.borrow().iter().cloned().collect()
+    }
+
+    /// Headless command dispatch hook agreed with F2 (`hikari-test-support` / `hikari-perf`).
+    pub fn dispatch_headless(
+        &self,
+        id: &str,
+        args: &Value,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Result<Value, CommandError> {
+        let Some(entry) = self.commands.get(id) else {
+            let err = Err(CommandError::NotFound(id.to_owned()));
+            self.notify_observers(id, args, &err);
+            return err;
+        };
+        match self.availability(id, cx) {
+            CommandAvailability::Enabled => {}
+            CommandAvailability::Disabled(reason_ftl) => {
+                let err = Err(CommandError::Disabled {
+                    id: id.to_owned(),
+                    reason_ftl,
+                });
+                self.notify_observers(id, args, &err);
+                return err;
+            }
+            CommandAvailability::Hidden => {
+                let err = Err(CommandError::Hidden(id.to_owned()));
+                self.notify_observers(id, args, &err);
+                return err;
+            }
+        }
+        let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
+            let err = Err(CommandError::NoHandler(id.to_owned()));
+            self.notify_observers(id, args, &err);
+            return err;
+        };
+
+        let result = handler(args, window, cx);
+        if result.is_ok() {
+            self.record_recent(id);
+        }
+        self.notify_observers(id, args, &result);
+        result
+    }
+
+    pub fn dispatch(
+        &self,
+        id: &str,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Result<Value, CommandError> {
+        self.dispatch_headless(id, &Value::Null, window, cx)
+    }
+
+    /// Dispatches through the global [`CommandRegistry`] without holding an immutable borrow on `cx`.
+    pub fn dispatch_global(
+        id: &str,
+        args: &Value,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Result<Value, CommandError> {
+        let (handler, observers) = {
+            let Some(reg) = cx.try_global::<Self>() else {
+                return Err(CommandError::NotFound(id.to_owned()));
+            };
+            let Some(entry) = reg.commands.get(id) else {
+                let err = Err(CommandError::NotFound(id.to_owned()));
+                reg.notify_observers(id, args, &err);
+                return err;
+            };
+            match reg.availability(id, cx) {
+                CommandAvailability::Enabled => {}
+                CommandAvailability::Disabled(reason_ftl) => {
+                    let err = Err(CommandError::Disabled {
+                        id: id.to_owned(),
+                        reason_ftl,
+                    });
+                    reg.notify_observers(id, args, &err);
+                    return err;
+                }
+                CommandAvailability::Hidden => {
+                    let err = Err(CommandError::Hidden(id.to_owned()));
+                    reg.notify_observers(id, args, &err);
+                    return err;
+                }
+            }
+            let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
+                let err = Err(CommandError::NoHandler(id.to_owned()));
+                reg.notify_observers(id, args, &err);
+                return err;
+            };
+            (handler, reg.observers.clone())
+        };
+
+        let result = handler(args, window, cx);
+        if result.is_ok()
+            && let Some(reg) = cx.try_global::<Self>()
+        {
+            reg.record_recent(id);
+        }
+        for obs in &observers {
+            obs(id, args, &result);
+        }
+        result
+    }
+
+    pub fn dispatch_keystroke(
+        &self,
+        keymap: &Keymap,
+        ks: &Keystroke,
+        key_ctx: KeyDispatchContext,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Option<Result<Value, CommandError>> {
+        let id = keymap.resolve_keystroke(
+            key_ctx.scope,
+            ks,
+            key_ctx.in_text_field,
+            key_ctx.allow_numpad_hotkeys,
+        )?;
+        Some(self.dispatch_headless(id, &Value::Null, window, cx))
+    }
+
+    fn record_recent(&self, id: &str) {
+        let mut recent = self.recent.borrow_mut();
+        if let Some(pos) = recent.iter().position(|item| item == id) {
+            recent.remove(pos);
+        }
+        recent.push_front(id.to_owned());
+        while recent.len() > MAX_RECENT_COMMANDS {
+            recent.pop_back();
+        }
+    }
+
+    fn notify_observers(&self, id: &str, args: &Value, result: &Result<Value, CommandError>) {
+        for obs in &self.observers {
+            obs(id, args, result);
+        }
+    }
+}

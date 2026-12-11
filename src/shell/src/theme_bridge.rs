@@ -1,0 +1,29 @@
+use gpui::{App, Rgba};
+use hikari_theme::{
+    BuiltinTheme, Colour, HikariTheme, ResolvedTheme, ThemePicks, apply_to_gpui, builtin_resolved,
+    init,
+};
+
+#[inline]
+pub fn colour_to_rgba(colour: Colour) -> Rgba {
+    colour.to_gpui_rgba()
+}
+
+/// Returns the active [`ResolvedTheme`] from [`HikariTheme`], falling back to the built-in dark palette.
+pub fn active_theme(cx: &App) -> ResolvedTheme {
+    HikariTheme::try_global(cx)
+        .map(|t| t.resolved)
+        .unwrap_or_else(|| builtin_resolved(BuiltinTheme::Dark, &ThemePicks::default()))
+}
+
+/// Initializes [`HikariTheme`] (and `gpui-component` / `IconBridge`) with the default dark theme if absent.
+pub fn ensure_theme_initialized(cx: &mut App) {
+    if !cx.has_global::<HikariTheme>() {
+        init(BuiltinTheme::Dark, &ThemePicks::default(), cx);
+    }
+}
+
+/// Applies a resolved theme to [`HikariTheme`] and refreshes all GPUI windows.
+pub fn set_active_theme(id: impl Into<String>, resolved: ResolvedTheme, cx: &mut App) {
+    apply_to_gpui(id, resolved, cx);
+}
