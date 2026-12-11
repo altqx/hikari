@@ -255,17 +255,15 @@ fn file_key_store_unprivatizable_folder_gets_no_key() {
         .collect();
     let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
     // SAFETY: Converting a valid constant SDDL string; freed via LocalFree below.
-    assert_ne!(
-        unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut sd,
-                ptr::null_mut(),
-            )
-        },
-        0
-    );
+    let parsed = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            ptr::null_mut(),
+        )
+    };
+    assert_ne!(parsed, 0);
     let mut present = 0;
     let mut defaulted = 0;
     let mut acl: *mut ACL = ptr::null_mut();
@@ -279,20 +277,18 @@ fn file_key_store_unprivatizable_folder_gets_no_key() {
         .chain(std::iter::once(0))
         .collect();
     // SAFETY: Applying read-only protected DACL to test directory.
-    assert_eq!(
-        unsafe {
-            SetNamedSecurityInfoW(
-                path_w.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                acl,
-                ptr::null(),
-            )
-        },
-        ERROR_SUCCESS
-    );
+    let status = unsafe {
+        SetNamedSecurityInfoW(
+            path_w.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            acl,
+            ptr::null(),
+        )
+    };
+    assert_eq!(status, ERROR_SUCCESS);
     // SAFETY: Freeing SDDL descriptor.
     unsafe { LocalFree(sd) };
 
@@ -365,44 +361,38 @@ fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
     let run_low = |cmd_args: &str| -> u32 {
         let mut token: HANDLE = ptr::null_mut();
         // SAFETY: Opening current process token to derive a low-integrity restricted token.
-        assert_ne!(
-            unsafe {
-                OpenProcessToken(
-                    GetCurrentProcess(),
-                    TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT,
-                    &mut token,
-                )
-            },
-            0
-        );
+        let opened = unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT,
+                &mut token,
+            )
+        };
+        assert_ne!(opened, 0);
         let mut low_token: HANDLE = ptr::null_mut();
         // SAFETY: Creating restricted token from current user token.
-        assert_ne!(
-            unsafe {
-                CreateRestrictedToken(
-                    token,
-                    DISABLE_MAX_PRIVILEGE,
-                    0,
-                    ptr::null(),
-                    0,
-                    ptr::null(),
-                    0,
-                    ptr::null(),
-                    &mut low_token,
-                )
-            },
-            0
-        );
+        let restricted = unsafe {
+            CreateRestrictedToken(
+                token,
+                DISABLE_MAX_PRIVILEGE,
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                &mut low_token,
+            )
+        };
+        assert_ne!(restricted, 0);
         // SAFETY: Closing original process token handle.
         unsafe { CloseHandle(token) };
 
         let low_sid_str: Vec<u16> = "S-1-16-4096\0".encode_utf16().collect();
         let mut low_sid: PSID = ptr::null_mut();
         // SAFETY: Parsing well-known Low Mandatory Level SID.
-        assert_ne!(
-            unsafe { ConvertStringSidToSidW(low_sid_str.as_ptr(), &mut low_sid) },
-            0
-        );
+        let sid_ok = unsafe { ConvertStringSidToSidW(low_sid_str.as_ptr(), &mut low_sid) };
+        assert_ne!(sid_ok, 0);
         let label = TOKEN_MANDATORY_LABEL {
             Label: SID_AND_ATTRIBUTES {
                 Sid: low_sid,
@@ -410,17 +400,15 @@ fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
             },
         };
         // SAFETY: Assigning Low Integrity level to restricted token.
-        assert_ne!(
-            unsafe {
-                SetTokenInformation(
-                    low_token,
-                    TokenIntegrityLevel,
-                    (&raw const label).cast(),
-                    std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32,
-                )
-            },
-            0
-        );
+        let label_ok = unsafe {
+            SetTokenInformation(
+                low_token,
+                TokenIntegrityLevel,
+                (&raw const label).cast(),
+                std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32,
+            )
+        };
+        assert_ne!(label_ok, 0);
         // SAFETY: Freeing SID allocated by ConvertStringSidToSidW.
         unsafe { LocalFree(low_sid) };
 
@@ -574,7 +562,8 @@ fn private_pipe_only_agents_own_app_container_opens_channel() {
 
     let mut sid_w: *mut u16 = ptr::null_mut();
     // SAFETY: Converting valid AppContainer SID to string; freed via LocalFree.
-    assert_ne!(unsafe { ConvertSidToStringSidW(sid, &mut sid_w) }, 0);
+    let converted = unsafe { ConvertSidToStringSidW(sid, &mut sid_w) };
+    assert_ne!(converted, 0);
     // SAFETY: Reading NUL-terminated UTF-16 SID string and freeing OS allocations.
     let sid_str = unsafe {
         let mut len = 0usize;

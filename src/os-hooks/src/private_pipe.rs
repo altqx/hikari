@@ -154,6 +154,14 @@ mod platform {
         if rc != 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: `geteuid` has no preconditions.
+        let my_uid = unsafe { libc::geteuid() };
+        if cred.uid != my_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "peer uid mismatch",
+            ));
+        }
         Ok(cred.pid.max(0) as u32)
     }
 

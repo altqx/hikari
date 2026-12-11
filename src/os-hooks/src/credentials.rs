@@ -135,8 +135,11 @@ impl FileKeyStore {
         let sealed = seal_bytes(secret.as_bytes())?;
         let dest = self.key_path(service, account);
         let tmp = dest.with_extension("key.tmp");
-        fs::write(&tmp, &sealed).map_err(|e| CredentialError::Other(e.to_string()))?;
-        let _ = keep_for_user_alone(&tmp);
+        write_private_file(&tmp, &sealed).map_err(|e| CredentialError::Other(e.to_string()))?;
+        if !keep_for_user_alone(&tmp) {
+            let _ = fs::remove_file(&tmp);
+            return Err(CredentialError::NotPrivate);
+        }
         if let Err(err) = fs::rename(&tmp, &dest) {
             let _ = fs::remove_file(&tmp);
             return Err(CredentialError::Other(err.to_string()));
@@ -240,6 +243,19 @@ fn hex_encode(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(data)
 }
 
 #[cfg(windows)]
