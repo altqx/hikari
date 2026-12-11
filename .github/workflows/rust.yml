@@ -16,6 +16,9 @@ on:
       - src/**
       - benches/**
       - fuzz/**
+      - i18n/contexts.tsv
+      - i18n/text-style-allow.tsv
+      - i18n/ui-strings-allow.tsv
       - i18n/locales/**
       - tests/fixtures/**
       - tests/rust/fixtures/**
@@ -40,6 +43,9 @@ on:
       - src/**
       - benches/**
       - fuzz/**
+      - i18n/contexts.tsv
+      - i18n/text-style-allow.tsv
+      - i18n/ui-strings-allow.tsv
       - i18n/locales/**
       - tests/fixtures/**
       - tests/rust/fixtures/**
@@ -130,6 +136,11 @@ jobs:
 
       - name: Unsafe only in FFI crates
         run: python3 tools/rust/check-unsafe.py
+
+      - name: UI strings stay in Fluent catalogs
+        run: |
+          python3 -m unittest discover -s tools/rust -p "test_*.py"
+          python3 tools/rust/check-ui-strings.py
 
       - name: Crate layer boundaries
         run: |
