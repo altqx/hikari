@@ -1,9 +1,16 @@
 #![forbid(unsafe_code)]
 
 pub mod audio_box;
+pub mod audio_karaoke;
 pub mod box_player;
 pub mod display_audio;
+pub mod furigana;
 pub mod helper_client;
+pub mod kana;
+pub mod kanji_timer;
+pub mod karaoke_split;
+pub mod karaoke_tap;
+pub mod lyrics_insert;
 pub mod pcm;
 pub mod playback;
 pub mod port;
@@ -18,6 +25,12 @@ pub use audio_box::{
     AudioBox, AudioBoxState, AudioCacheSettings, AudioTrackChoice, LogLevel, audio_cache_name,
     index_file, index_name, legacy_accepted_streams, legacy_audio_track_choice, legacy_index_name,
 };
+pub use audio_karaoke::{
+    AudioKaraoke, AudioKaraokeMarks, KaraokeLine, KaraokeMeasure, karaoke_grapheme_prefix,
+    karaoke_keep_syllables, karaoke_keep_syllables_utf8, karaoke_label_measure, karaoke_letter_end,
+    karaoke_overlay, karaoke_shapes, karaoke_syllables_played, legacy_atoi, legacy_karaoke_zoom,
+    legacy_text_extent,
+};
 pub use box_player::{
     AHEAD_SECONDS, AudioBoxPlayer, AudioPlayerFailure, CHUNK_FRAMES, Pumping, STRETCH_OVERLAP_MS,
     STRETCH_SEEK_WINDOW_MS, STRETCH_SEQUENCE_MS, SharedOutput, WANTED_LATENCY_MS,
@@ -27,7 +40,31 @@ pub use display_audio::{
     WaveformColumns, WaveformPeaks, audio_peaks, cached_audio_store, disk_audio_store,
     legacy_waveform, ram_audio_store,
 };
+pub use furigana::{
+    FuriganaRun, FuriganaSyllable, ReadingAnalyzer, ReadingWord, hiragana, is_kanji,
+    keep_typed_readings, morae, parse_syllable, run_syllables, split_reading, suggest_readings,
+    syllable_text,
+};
 pub use helper_client::HelperAudioClient;
+pub use kana::{KanaReading, is_kana, kana_readings, romaji_to_hiragana, to_hiragana};
+pub use kanji_timer::{
+    KANJI_SKIP_KEY, KanjiGroup, KanjiReading, KanjiSuggestion, KanjiSyllable, KanjiText,
+    KanjiTextReading, KanjiTextUnit, KanjiTimer, KanjiTimerLine, KanjiTimerPair, KanjiTimerStatus,
+    KanjiTimerView, KanjiTyped, OwnedReadingAnalyzer, apply_kanji_timer, has_karaoke_tags,
+    kanji_output, kanji_readings, kanji_row_text, kanji_syllables, kanji_text, kanji_timer_lines,
+    suggest_group, suggest_groups,
+};
+pub use karaoke_split::{
+    Hyphenation, KARAOKE_AUTO_SPLIT_MOST, KaraokeCharClass, KaraokeSplitRules, ascii_punct,
+    ascii_space, ascii_symbol, karaoke_auto_split, karaoke_continues_grapheme, karaoke_weight,
+};
+pub use karaoke_tap::{
+    CALIBRATION_BEATS, CALIBRATION_INTERVAL_MS, CALIBRATION_MIN_COUNTED, CALIBRATION_PRACTICE,
+    GAP_MERGE_MS, KaraokeTap, KaraokeTapMode, LatencyCalibration, MIN_SYLLABLE_MS, PREROLL_MS,
+    REWIND_MS, TapEvent, TapResult, TapSpan, TapSyllable, TapSyllableState, TapTimed,
+    calibrate_latency, tap_song_ms,
+};
+pub use lyrics_insert::add_lyrics_lines;
 pub use pcm::{
     AudioPcmSource, apply_legacy_volume, audio_scale_from_slider, playback_volume_from_slider,
 };
