@@ -1461,3 +1461,87 @@ fn visual_warnings_follow_visuals_draw() {
     let cross = CrosshairTool::new();
     assert!(!cross.warns_outside_line());
 }
+
+#[test]
+fn draw_dashed_line_guards_extreme_coordinates_and_non_positive_dash() {
+    let mut out = Overlay::default();
+    hikari_visual_tools::script::draw_dashed_line(
+        &mut out,
+        &[PointF::new(0.0, 0.0), PointF::new(200_000_000.0, 0.0)],
+        4,
+        0xFFFF_FFFF,
+    );
+    assert_eq!(out.lines.len(), 1);
+    assert_eq!(out.lines[0].to, PointF::new(200_000_000.0, 0.0));
+
+    out.lines.clear();
+    hikari_visual_tools::script::draw_dashed_line(
+        &mut out,
+        &[PointF::new(0.0, 0.0), PointF::new(100.0, 0.0)],
+        0,
+        0xFFFF_FFFF,
+    );
+    hikari_visual_tools::script::draw_dashed_line(
+        &mut out,
+        &[PointF::new(0.0, 0.0), PointF::new(100.0, 0.0)],
+        -4,
+        0xFFFF_FFFF,
+    );
+    hikari_visual_tools::script::draw_dashed_line(
+        &mut out,
+        &[PointF::new(0.0, 0.0), PointF::new(f32::NAN, 0.0)],
+        4,
+        0xFFFF_FFFF,
+    );
+    assert!(out.lines.is_empty());
+}
+
+#[test]
+fn legacy_timebase_guards_zero_and_non_finite_fps() {
+    let bad_cfr =
+        hikari_visual_tools::LegacyTimebase::from_timecodes(&hikari_seams::Timecodes::Cfr {
+            fps_num: 24,
+            fps_den: 0,
+            frame_count: 100,
+        });
+    assert!(bad_cfr.is_empty());
+    assert_eq!(bad_cfr.frame_at(1000), 0);
+
+    let nan_fps = hikari_visual_tools::LegacyTimebase::new(Vec::new(), f64::NAN);
+    assert!(nan_fps.is_empty());
+    assert_eq!(nan_fps.frame_at(1000), 0);
+
+    let vfr_no_default = hikari_visual_tools::LegacyTimebase::new(vec![0, 40, 80], 0.0);
+    assert!(!vfr_no_default.is_empty());
+    assert_eq!(vfr_no_default.frame_at(500), 2);
+}
+
+#[test]
+fn source_aspect_guards_non_positive_sar_and_dimensions() {
+    let zero_den = hikari_visual_tools::source_aspect(SourceGeometry {
+        width: 1920,
+        height: 1080,
+        sar_num: 1,
+        sar_den: 0,
+    });
+    assert_eq!(zero_den.width, 16);
+    assert_eq!(zero_den.height, 9);
+
+    let neg_sar = hikari_visual_tools::source_aspect(SourceGeometry {
+        width: 1920,
+        height: 1080,
+        sar_num: -1,
+        sar_den: 1,
+    });
+    assert_eq!(neg_sar.width, 16);
+    assert_eq!(neg_sar.height, 9);
+
+    let zero_dim = hikari_visual_tools::source_aspect(SourceGeometry {
+        width: 0,
+        height: 1080,
+        sar_num: 1,
+        sar_den: 1,
+    });
+    assert_eq!(zero_dim.width, 0);
+    assert_eq!(zero_dim.height, 0);
+}

@@ -1164,20 +1164,54 @@ pub fn draw_arrow(out: &mut Overlay, from: PointF, to: PointF, diff: i32) -> Poi
     pend
 }
 
+const MAX_DASH_SEGMENTS: usize = 4096;
+
 pub fn draw_dashed_line(out: &mut Overlay, vector: &[PointF], dash_len: i32, colour: u32) {
     let dash = dash_len as f32 * out.unit;
+    if !dash.is_finite() || dash <= 0.0 {
+        return;
+    }
+    let stride = f64::from(dash) * 2.0;
     for pair in vector.windows(2) {
+        let dx = f64::from(pair[0].x) - f64::from(pair[1].x);
+        let dy = f64::from(pair[0].y) - f64::from(pair[1].y);
+        let len_f64 = dx.hypot(dy);
+        if !len_f64.is_finite() || len_f64 <= 0.0 {
+            return;
+        }
+        let raw_steps = (len_f64 / stride).floor() + 1.0;
+        if !raw_steps.is_finite() || raw_steps > MAX_DASH_SEGMENTS as f64 {
+            out.lines.push(OverlayLine {
+                from: pair[0],
+                to: pair[1],
+                width: 2.0,
+                argb: colour,
+            });
+            continue;
+        }
         let pdiff = PointF::new(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
         let len = (pdiff.x * pdiff.x + pdiff.y * pdiff.y).sqrt();
-        if len == 0.0 {
+        if !len.is_finite() || len <= 0.0 {
             return;
         }
         let units = PointF::new(pdiff.x / len, pdiff.y / len);
         let single_movement = 1.0 / (len / (dash * 2.0));
+        if !single_movement.is_finite() || single_movement <= 0.0 {
+            out.lines.push(OverlayLine {
+                from: pair[0],
+                to: pair[1],
+                width: 2.0,
+                argb: colour,
+            });
+            continue;
+        }
         let mut a0 = pair[0];
         let mut a1 = a0;
         let mut j = 0.0_f32;
-        while j <= 1.0 {
+        for _ in 0..=MAX_DASH_SEGMENTS {
+            if j > 1.0 {
+                break;
+            }
             a1 = PointF::new(a1.x - units.x * dash, a1.y - units.y * dash);
             if j + single_movement >= 1.0 {
                 a1 = pair[1];

@@ -23,7 +23,11 @@ impl LegacyTimebase {
     pub fn new(timecodes_ms: Vec<i32>, fps: f64) -> Self {
         Self {
             timecodes: timecodes_ms,
-            fps: fps as f32,
+            fps: if fps.is_finite() && fps > 0.0 {
+                fps as f32
+            } else {
+                0.0
+            },
         }
     }
 
@@ -32,7 +36,14 @@ impl LegacyTimebase {
             Timecodes::None => Self::default(),
             Timecodes::Cfr {
                 fps_num, fps_den, ..
-            } => Self::new(Vec::new(), *fps_num as f64 / *fps_den as f64),
+            } => Self::new(
+                Vec::new(),
+                if *fps_num > 0 && *fps_den > 0 {
+                    *fps_num as f64 / *fps_den as f64
+                } else {
+                    0.0
+                },
+            ),
             Timecodes::Vfr {
                 pts_ms,
                 default_frame_ms,
@@ -41,7 +52,7 @@ impl LegacyTimebase {
                     .iter()
                     .map(|&ms| ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
                     .collect(),
-                if *default_frame_ms > 0.0 {
+                if default_frame_ms.is_finite() && *default_frame_ms > 0.0 {
                     1000.0 / *default_frame_ms
                 } else {
                     0.0
@@ -51,7 +62,7 @@ impl LegacyTimebase {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.timecodes.is_empty() && self.fps <= 0.0
+        self.timecodes.is_empty() && (!self.fps.is_finite() || self.fps <= 0.0)
     }
 
     pub fn exact(&self) -> bool {
@@ -63,7 +74,7 @@ impl LegacyTimebase {
     }
 
     pub fn frame_duration(&self) -> f32 {
-        if self.fps > 0.0 {
+        if self.fps.is_finite() && self.fps > 0.0 {
             1000.0 / self.fps
         } else {
             0.0
@@ -91,17 +102,22 @@ impl LegacyTimebase {
         if ms <= 0 || self.is_empty() {
             return 0;
         }
+        let duration = f64::from(self.frame_duration());
         let estimate = if !self.timecodes.is_empty() {
             let idx = self.timecodes.partition_point(|&t| t < ms);
             if idx < self.timecodes.len() {
                 return idx as i32;
             }
             let last = (self.timecodes.len() - 1) as i32;
-            f64::from(last)
-                + (f64::from(ms - self.timecodes[last as usize]) / f64::from(self.frame_duration()))
-                    .ceil()
+            if !duration.is_finite() || duration <= 0.0 {
+                return last;
+            }
+            f64::from(last) + (f64::from(ms - self.timecodes[last as usize]) / duration).ceil()
         } else {
-            (f64::from(ms) / f64::from(self.frame_duration())).ceil()
+            if !duration.is_finite() || duration <= 0.0 {
+                return 0;
+            }
+            (f64::from(ms) / duration).ceil()
         };
         let mut frame = saturate_i32(estimate);
         while frame < i32::MAX && self.ms_at(frame) < ms {

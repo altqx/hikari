@@ -144,13 +144,13 @@ pub struct AspectPair {
 }
 
 pub fn source_aspect(source: SourceGeometry) -> AspectPair {
-    let mut arwidth = if source.sar_num == 0 {
+    let mut arwidth = if source.sar_num <= 0 || source.sar_den <= 0 {
         source.width
     } else {
         ((source.width as f32) * ((source.sar_num as f32) / (source.sar_den as f32))) as i32
     };
     let mut arheight = source.height;
-    if arwidth == 0 && arheight == 0 {
+    if arwidth <= 0 || arheight <= 0 {
         return AspectPair::default();
     }
     loop {
