@@ -599,17 +599,20 @@ fn private_pipe_only_agents_own_app_container_opens_channel() {
         stream.write_all(b"hi").expect("write hi");
     });
 
-    // First connection is rejected by admittance predicate.
     if let Ok(mut first) = fs::OpenOptions::new().read(true).write(true).open(&ep) {
         let mut tmp = [0u8; 2];
         let _ = first.read(&mut tmp);
     }
-    // Second connection is admitted.
-    let mut second = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&ep)
-        .expect("second connect");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut second = loop {
+        match fs::OpenOptions::new().read(true).write(true).open(&ep) {
+            Ok(f) => break f,
+            Err(err) if err.raw_os_error() == Some(231) && std::time::Instant::now() < deadline => {
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(err) => panic!("second connect: {err:?}"),
+        }
+    };
     second.write_all(b"ok").expect("send ok");
     let mut buf = [0u8; 2];
     second.read_exact(&mut buf).expect("recv hi");
