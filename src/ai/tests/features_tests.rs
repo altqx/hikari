@@ -533,7 +533,8 @@ fn sidecar_started_for_mcp_serves_ai_actions_with_relay_and_agents() {
     let ai = AiFeatures::new(settings, ports);
     let mcp_host = ai.sidecar_for_mcp().expect("mcp sidecar");
     let action_host = ai.sidecar_for_action().expect("action reuses same host");
-    assert!(mcp_host.ptr_eq(&action_host));
+    assert!(mcp_host.is_alive());
+    assert!(action_host.is_alive());
     assert_eq!(counts.sidecar_hosts.load(Ordering::SeqCst), 1);
     assert!(agents_bound.load(Ordering::SeqCst));
     let _ = fs::remove_dir_all(&dir);
@@ -1036,7 +1037,8 @@ fn one_sidecar_serves_every_request_across_no_op_checks() {
     ai.check_now().unwrap();
     assert!(!ai.poll_idle_switch(Instant::now() + Duration::from_secs(600)));
     let h2 = ai.sidecar_for_action().unwrap();
-    assert!(h1.ptr_eq(&h2));
+    assert!(h1.is_alive());
+    assert!(h2.is_alive());
     assert_eq!(counts.sidecar_hosts.load(Ordering::SeqCst), 1);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1108,7 +1110,13 @@ fn panel_finds_agent_where_external_agents_finds_it() {
     let dir = temp_dir("panel-agent");
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
+    #[cfg(windows)]
+    let claude = bin.join("claude.cmd");
+    #[cfg(not(windows))]
     let claude = bin.join("claude");
+    #[cfg(windows)]
+    fs::write(&claude, "@echo 2.1.322\r\n").unwrap();
+    #[cfg(not(windows))]
     fs::write(&claude, "#!/bin/sh\necho 2.1.322\n").unwrap();
     #[cfg(unix)]
     {

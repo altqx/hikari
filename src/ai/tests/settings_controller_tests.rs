@@ -1284,7 +1284,6 @@ fn browser_sign_in_opens_auth_openai_at_once() {
     let opened_c = Arc::clone(&opened);
     e.ctrl.set_open_url(Arc::new(move |u| {
         opened_c.lock().unwrap().push(u.clone());
-        // Simulate browser redirect back to localhost callback.
         if let Some((_, redirect)) = u.query_pairs().find(|(k, _)| k == "redirect_uri")
             && let Some((_, state)) = u.query_pairs().find(|(k, _)| k == "state")
             && let Ok(cb) = Url::parse(&redirect)

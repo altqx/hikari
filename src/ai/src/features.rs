@@ -965,7 +965,6 @@ impl AiFeatures {
             )
         };
 
-        // Wire relay, MCP clients, and agent broker onto the host.
         let inner = self.state.inner.lock().expect("features");
         if let Some(ref live) = inner.live
             && let Some(ref h) = live.host
@@ -1560,14 +1559,15 @@ impl AiMcp {
             server: None,
             held,
         }));
-        let state_busy = Arc::clone(&state);
+        let state_busy = Arc::downgrade(&state);
         let busy_source = ai.add_busy_source(Arc::new(move || {
-            state_busy
-                .lock()
-                .expect("mcp")
-                .server
-                .as_ref()
-                .is_some_and(|s| s.connections() > 0)
+            state_busy.upgrade().is_some_and(|s| {
+                s.lock()
+                    .expect("mcp")
+                    .server
+                    .as_ref()
+                    .is_some_and(|srv| srv.connections() > 0)
+            })
         }));
         let mcp = Self {
             settings,
@@ -1622,9 +1622,13 @@ impl AiMcp {
         let ep_to_save = {
             let mut inner = self.state.lock().expect("mcp");
             if inner.server.is_none() {
-                let ai_c = self.ai.clone();
+                let ai_weak = Arc::downgrade(&self.ai.state);
                 let srv = Arc::new(McpServer::new(
-                    Arc::new(move || ai_c.sidecar_for_mcp()),
+                    Arc::new(move || {
+                        ai_weak
+                            .upgrade()
+                            .and_then(|state| AiFeatures { state }.sidecar_for_mcp())
+                    }),
                     inner.endpoint.token.clone(),
                 ));
                 let Ok(sock) = srv.listen_local() else {
