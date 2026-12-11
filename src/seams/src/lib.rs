@@ -10,8 +10,9 @@ pub mod viewport;
 pub use clock::{PlaybackClock, PlaybackRangeUs};
 pub use editor::{EditorField, EditorFocusChannel, EditorFocusRequest, TextOffsetSpace};
 pub use problems::{
-    ProblemCounts, ProblemFix, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore,
-    ProblemSeverity, RowMark, RowMarkKind, RowMarksSnapshot, RowMarksStore,
+    ComparisonSnapshot, LineComparisonMarks, ProblemCounts, ProblemFix, ProblemMarker,
+    ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark, RowMarkKind,
+    RowMarksSnapshot, RowMarksStore,
 };
 pub use services::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, CombineOp, CompiledRegex, CompletionItem,

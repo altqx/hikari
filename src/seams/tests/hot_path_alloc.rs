@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use hikari_seams::{
-    EditorField, MediaTimeline, PlaybackClock, PlaybackRangeUs, Point2D, ProblemMarker,
-    ProblemMarkersSnapshot, ProblemSeverity, Rect2D, RowMark, RowMarkKind, RowMarksSnapshot,
-    Timecodes, VideoMetadata, VideoViewport,
+    ComparisonSnapshot, EditorField, LineComparisonMarks, MediaTimeline, PlaybackClock,
+    PlaybackRangeUs, Point2D, ProblemMarker, ProblemMarkersSnapshot, ProblemSeverity, Rect2D,
+    RowMark, RowMarkKind, RowMarksSnapshot, Timecodes, VideoMetadata, VideoViewport,
 };
 use hikari_subtitle::LineId;
 
@@ -96,6 +96,20 @@ fn hot_path_seams_allocate_nothing() {
         .collect();
     let marks = RowMarksSnapshot::build(2, row_marks);
 
+    let comparison_rows: Vec<(LineId, LineComparisonMarks)> = (0..5_000u64)
+        .map(|i| {
+            (
+                LineId(i * 2 + 1),
+                LineComparisonMarks {
+                    matched_row: Some(i as usize),
+                    differences: true,
+                    diff_ranges: vec![0..2, 4..5],
+                },
+            )
+        })
+        .collect();
+    let comparison = ComparisonSnapshot::build(2, comparison_rows);
+
     let viewport = VideoViewport {
         script_width: 1280.0,
         script_height: 720.0,
@@ -118,9 +132,14 @@ fn hot_path_seams_allocate_nothing() {
         let sev = problems.worst_severity(black_box(line));
         let slice_len = problems.for_line(black_box(line)).len();
         let mark_len = marks.for_line(black_box(line)).len();
+        let cmp_len = comparison
+            .for_line(black_box(line))
+            .map_or(0, |m| m.diff_ranges.len());
         let screen = viewport.script_to_screen(black_box(Point2D::new(320.0, 180.0)));
         let script = screen.and_then(|p| viewport.screen_to_script(black_box(p)));
-        black_box((pos_ms, frame, back_ms, kf, sev, slice_len, mark_len, script));
+        black_box((
+            pos_ms, frame, back_ms, kf, sev, slice_len, mark_len, cmp_len, script,
+        ));
     }
     let after = ALLOCATIONS.load(Ordering::SeqCst);
 
