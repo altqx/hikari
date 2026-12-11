@@ -3,6 +3,7 @@
 pub mod colour;
 pub mod editor_fields;
 pub mod editor_font_colour;
+pub mod line_editor_state;
 pub mod lua_pattern;
 pub mod measures {
     pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
@@ -41,6 +42,10 @@ pub use editor_font_colour::{
     default_font_values, font_in_effect, font_steps,
 };
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
+pub use line_editor_state::{
+    EditorOptions, EditorProblem, EditorTextRole, LineEditorState, MarginSlot, ReadingLimits,
+    SelectionRequest, TYPING_BURST_GAP_MS,
+};
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
 pub use screen_sampler::{
     PointerButton, PointerButtons, PointerEvent, PointerEventKind, PortalEvent, PortalFailure,

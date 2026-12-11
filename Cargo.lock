@@ -3001,7 +3001,9 @@ name = "hikari-editor-core"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-document",
  "hikari-line-measures",
+ "hikari-perf",
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
