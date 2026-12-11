@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+const MAX_MARKDOWN_DEPTH: usize = 32;
+
 /// Checks whether `url` is an `http://` or `https://` web link with a host and no userinfo.
 pub fn is_web_link(url: &str) -> bool {
     let rest = if let Some(r) = url.strip_prefix("https://") {
@@ -45,6 +47,7 @@ struct RenderCtx<'a> {
 enum Block {
     Heading(String),
     Paragraph(String),
+    Plain(String),
     Code(String),
     List(Vec<Vec<Block>>),
     Quote(Vec<Block>),
@@ -192,6 +195,17 @@ fn list_marker_end(trimmed: &str) -> Option<usize> {
 }
 
 fn parse_blocks(input: &str) -> Vec<Block> {
+    parse_blocks_depth(input, 0)
+}
+
+fn parse_blocks_depth(input: &str, depth: usize) -> Vec<Block> {
+    if depth >= MAX_MARKDOWN_DEPTH {
+        return if input.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![Block::Plain(input.to_owned())]
+        };
+    }
     let lines: Vec<&str> = input.lines().collect();
     let mut blocks = Vec::new();
     let mut i = 0;
@@ -258,7 +272,10 @@ fn parse_blocks(input: &str) -> Vec<Block> {
                 }
             }
             let _ = rest;
-            blocks.push(Block::Quote(parse_blocks(&quoted.join("\n"))));
+            blocks.push(Block::Quote(parse_blocks_depth(
+                &quoted.join("\n"),
+                depth + 1,
+            )));
             continue;
         }
 
@@ -302,7 +319,7 @@ fn parse_blocks(input: &str) -> Vec<Block> {
                         break;
                     }
                 }
-                items.push(parse_blocks(&item_lines.join("\n")));
+                items.push(parse_blocks_depth(&item_lines.join("\n"), depth + 1));
                 while i < lines.len() && lines[i].trim().is_empty() {
                     let next_item = lines.get(i + 1).is_some_and(|n| {
                         leading_spaces(n) <= 3
@@ -409,6 +426,14 @@ fn render_block(block: &Block, ctx: &RenderCtx<'_>, out: &mut String) {
                 out.push_str("</p>");
             }
         }
+        Block::Plain(text) => {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                out.push_str("<p>");
+                push_escaped(trimmed, out);
+                out.push_str("</p>");
+            }
+        }
         Block::Code(code) => {
             out.push_str(&format!("<pre style=\"background:{}\"><code>", ctx.code));
             push_escaped(code, out);
@@ -487,6 +512,20 @@ fn unescape_md(text: &str) -> String {
 }
 
 fn render_inline(input: &str, ctx: &RenderCtx<'_>, inside_link: bool) -> String {
+    render_inline_depth(input, ctx, inside_link, 0)
+}
+
+fn render_inline_depth(
+    input: &str,
+    ctx: &RenderCtx<'_>,
+    inside_link: bool,
+    depth: usize,
+) -> String {
+    if depth >= MAX_MARKDOWN_DEPTH {
+        let mut out = String::with_capacity(input.len());
+        push_escaped(input, &mut out);
+        return out;
+    }
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
@@ -549,7 +588,7 @@ fn render_inline(input: &str, ctx: &RenderCtx<'_>, inside_link: bool) -> String 
             && bytes.get(i + 1) == Some(&b'[')
             && let Some((alt, end)) = parse_image(&input[i..], ctx.defs)
         {
-            out.push_str(&render_inline(&alt, ctx, inside_link));
+            out.push_str(&render_inline_depth(&alt, ctx, inside_link, depth + 1));
             i += end;
             continue;
         }
@@ -558,7 +597,7 @@ fn render_inline(input: &str, ctx: &RenderCtx<'_>, inside_link: bool) -> String 
             && bytes[i] == b'['
             && let Some((label, href, end)) = parse_link(&input[i..], ctx.defs)
         {
-            let label_html = render_inline(&label, ctx, true);
+            let label_html = render_inline_depth(&label, ctx, true, depth + 1);
             if is_web_link(&href) {
                 out.push_str("<a href=\"");
                 push_escaped_attr(&href, &mut out);
@@ -606,10 +645,11 @@ fn render_inline(input: &str, ctx: &RenderCtx<'_>, inside_link: bool) -> String 
                 && end_rel > 0
             {
                 out.push_str("<strong>");
-                out.push_str(&render_inline(
+                out.push_str(&render_inline_depth(
                     &input[i + 2..i + 2 + end_rel],
                     ctx,
                     inside_link,
+                    depth + 1,
                 ));
                 out.push_str("</strong>");
                 i += end_rel + 4;
@@ -981,4 +1021,30 @@ fn trim_bare_url(url: &str) -> usize {
         }
     }
     end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_markdown;
+
+    #[test]
+    fn deeply_nested_quotes_and_inline_markup_stay_bounded() {
+        let quotes = format!("{}<script>alert(1)</script>", "> ".repeat(200));
+        let rendered_quotes = render_markdown(&quotes, "#888", "#0af", "#222");
+        assert!(!rendered_quotes.contains("<script>"));
+        assert!(rendered_quotes.contains("&lt;script&gt;"));
+
+        let images = format!(
+            "{}alt{}",
+            "![".repeat(200),
+            "](https://example.com/a.png)".repeat(200)
+        );
+        let rendered_images = render_markdown(&images, "#888", "#0af", "#222");
+        assert!(rendered_images.contains("alt"));
+        assert!(!rendered_images.contains("<img"));
+
+        let bold = format!("{}inner{}", "**".repeat(200), "**".repeat(200));
+        let rendered_bold = render_markdown(&bold, "#888", "#0af", "#222");
+        assert!(rendered_bold.contains("inner"));
+    }
 }

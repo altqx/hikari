@@ -1,6 +1,7 @@
 use crate::check::{
-    APPLY_NO_SUMS, MAX_MANIFEST_BYTES, UpdatePackage, appimage_staging_path, is_release_version,
-    manual_install_command, update_copy_key,
+    APPLY_NO_SUMS, MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, UpdatePackage, appimage_staging_path,
+    is_release_version, is_sha256_hex, is_valid_asset_name, manual_install_command,
+    update_copy_key,
 };
 use hikari_package_info::{
     PackageInfo, PackageKind, is_newer_version, parse_package_kind, parse_semver,
@@ -347,7 +348,9 @@ fn group_alive(group: u32) -> bool {
             continue;
         };
         listed = true;
-        let rest = &line[close + 2..];
+        let Some(rest) = line.get(close + 2..) else {
+            continue;
+        };
         let mut fields = rest.split(' ');
         let state = fields.next().unwrap_or("");
         let _ppid = fields.next();
@@ -735,7 +738,14 @@ impl UpdateInstaller {
         url: &str,
         interactive: bool,
     ) -> DownloadOutcome {
-        if !self.can_install() || !is_newer_version(version, &self.running) {
+        if !self.can_install()
+            || !is_release_version(version)
+            || !is_newer_version(version, &self.running)
+            || !is_valid_asset_name(&package.name)
+            || package.size <= 0
+            || package.size > MAX_PACKAGE_BYTES
+            || !is_sha256_hex(&package.sha256)
+        {
             return DownloadOutcome::Ignored;
         }
         if matches!(self.state, InstallerState::Ready | InstallerState::Manual)
@@ -1147,18 +1157,143 @@ impl UpdateInstaller {
         let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
             return;
         };
-        let parent_canon = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-        let cache_canon = fs::canonicalize(cache).unwrap_or_else(|_| cache.to_path_buf());
+        let (Ok(parent_canon), Ok(cache_canon)) =
+            (fs::canonicalize(parent), fs::canonicalize(cache))
+        else {
+            return;
+        };
         if parent_canon != cache_canon || !name.starts_with("health-") {
             return;
         }
-        if File::create(file).is_err() {
+        let target = cache_canon.join(name);
+        if fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .is_err()
+        {
             return;
         }
         if self.env.package.kind == PackageKind::AppImage
             && let Some(image) = &self.env.package.app_image
         {
             let _ = fs::remove_file(format!("{}.old", image.to_string_lossy()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "hikari-updates-unit-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn download_rejects_invalid_boundary_inputs() {
+        let dir = TestDir::new("download-bounds");
+        let cache = dir.0.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let env = UpdateEnvironment {
+            package: PackageInfo {
+                kind: PackageKind::Deb,
+                ..PackageInfo::default()
+            },
+            cache_dir: cache.to_string_lossy().into_owned(),
+            windows: false,
+            ..UpdateEnvironment::default()
+        };
+        let mut installer = UpdateInstaller::new(env, "0.1.0");
+        let valid_sha = "a".repeat(64);
+        let valid_pkg = UpdatePackage {
+            name: "hikarisub-0.2.0-linux-amd64.deb".to_owned(),
+            size: 16,
+            sha256: valid_sha.clone(),
+            ..UpdatePackage::default()
+        };
+
+        assert_eq!(
+            installer.download("../../0.2.0", &valid_pkg, "file:///unused", true),
+            DownloadOutcome::Ignored
+        );
+        let mut bad_name = valid_pkg.clone();
+        bad_name.name = "../escape.deb".to_owned();
+        assert_eq!(
+            installer.download("0.2.0", &bad_name, "file:///unused", true),
+            DownloadOutcome::Ignored
+        );
+        let mut zero_size = valid_pkg.clone();
+        zero_size.size = 0;
+        assert_eq!(
+            installer.download("0.2.0", &zero_size, "file:///unused", true),
+            DownloadOutcome::Ignored
+        );
+        let mut huge_size = valid_pkg.clone();
+        huge_size.size = MAX_PACKAGE_BYTES + 1;
+        assert_eq!(
+            installer.download("0.2.0", &huge_size, "file:///unused", true),
+            DownloadOutcome::Ignored
+        );
+        let mut bad_sha = valid_pkg;
+        bad_sha.sha256 = "not-a-sha256".to_owned();
+        assert_eq!(
+            installer.download("0.2.0", &bad_sha, "file:///unused", true),
+            DownloadOutcome::Ignored
+        );
+        assert_eq!(installer.state(), InstallerState::Idle);
+    }
+
+    #[test]
+    fn report_healthy_fails_closed_on_missing_cache_or_existing_target() {
+        let dir = TestDir::new("health-bounds");
+        let missing_cache = dir.0.join("missing");
+        let env = UpdateEnvironment {
+            cache_dir: missing_cache.to_string_lossy().into_owned(),
+            ..UpdateEnvironment::default()
+        };
+        let installer = UpdateInstaller::new(env, "0.2.0");
+        let missing_health = missing_cache.join("health-0.2.0");
+        installer.report_healthy(&missing_health.to_string_lossy());
+        assert!(!missing_health.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let cache = dir.0.join("cache");
+            fs::create_dir_all(&cache).unwrap();
+            let victim = dir.0.join("victim.txt");
+            fs::write(&victim, b"keep").unwrap();
+            let link = cache.join("health-symlink");
+            symlink(&victim, &link).unwrap();
+
+            let env = UpdateEnvironment {
+                cache_dir: cache.to_string_lossy().into_owned(),
+                ..UpdateEnvironment::default()
+            };
+            let installer = UpdateInstaller::new(env, "0.2.0");
+            installer.report_healthy(&link.to_string_lossy());
+            assert_eq!(fs::read(&victim).unwrap(), b"keep");
         }
     }
 }
