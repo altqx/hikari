@@ -163,7 +163,7 @@ fn update_installer_downloads_verifies_and_records() {
         DownloadOutcome::Ready
     );
     assert_eq!(installer.state(), InstallerState::Ready);
-    let expected_file = format!("{}/cache/deb/0.2.0/{name}", root.display());
+    let expected_file = format!("{}/deb/0.2.0/{name}", installer.environment().cache_dir);
     assert_eq!(installer.ready_file(), expected_file);
     assert_eq!(fs::read(&expected_file).unwrap(), bytes);
 
