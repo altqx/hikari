@@ -22,6 +22,7 @@ members = [
     "src/perf",
     "src/settings",
     "src/shape",
+    "src/shell",
     "src/subtitle",
     "src/task-pool",
     "src/test-support",
@@ -60,16 +61,20 @@ smallvec = "=1.16.6"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
 hikari-ass = { path = "src/ass" }
+hikari-document = { path = "src/document" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
 hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-messages = { path = "src/helper-messages" }
+hikari-i18n = { path = "src/i18n" }
 hikari-icon-cache = { path = "src/icon-cache" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-perf = { path = "src/perf" }
+hikari-settings = { path = "src/settings" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }
+hikari-theme = { path = "src/theme" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
 
 [patch.crates-io]
