@@ -10,6 +10,7 @@ pub use hikari_dock::{
 use hikari_i18n::I18n;
 
 use crate::adapters::I18nEntity;
+use crate::menu_bar::MenuItem;
 
 /// Static, Fluent-keyed descriptor for an L3 panel registered with `hikari-shell` and `hikari-dock`.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +54,15 @@ impl PanelDescriptor {
             allowed_in_sidebar: false,
             preferred_placement: DockPlacement::Center,
             ..Self::new(name, title_ftl)
+        }
+    }
+
+    /// Returns the toggle command ID for this panel's View-menu item.
+    pub fn effective_toggle_command(&self) -> Cow<'static, str> {
+        if let Some(cmd) = &self.toggle_command {
+            cmd.clone()
+        } else {
+            Cow::Owned(format!("PANEL_TOGGLE_{}", self.name.to_ascii_uppercase()))
         }
     }
 
@@ -149,6 +159,24 @@ impl PanelRegistrationStore {
             .iter()
             .filter_map(|name| self.entries.get(name).map(|p| p.descriptor()))
             .collect()
+    }
+
+    /// Builds View-menu toggle items for every registered panel with `show_in_view_menu = true`.
+    pub fn view_menu_items(&self) -> Vec<MenuItem> {
+        self.list()
+            .into_iter()
+            .filter(|desc| desc.show_in_view_menu)
+            .map(|desc| MenuItem::command(desc.effective_toggle_command(), desc.title_ftl))
+            .collect()
+    }
+
+    /// Removes and returns a live panel body from `catalog` (used by plugin/webview unload).
+    pub fn remove_from_catalog(
+        &self,
+        catalog: &PanelCatalog,
+        name: &str,
+    ) -> Option<DockPanelEntry> {
+        catalog.remove(name)
     }
 
     /// Returns the existing live [`DockPanelEntry`] from `catalog`, or builds and caches it on first open.

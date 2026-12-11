@@ -82,6 +82,7 @@ hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-os-hooks = { path = "src/os-hooks" }
 hikari-perf = { path = "src/perf" }
+hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
 hikari-shape = { path = "src/shape" }
 hikari-shell = { path = "src/shell" }

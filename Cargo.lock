@@ -2895,13 +2895,19 @@ version = "0.1.0"
 name = "hikari-app"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
+ "hikari-dock",
  "hikari-os-hooks",
+ "hikari-perf",
+ "hikari-seams",
  "hikari-settings",
  "hikari-shell",
+ "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "serde_json",
 ]
 
 [[package]]
@@ -3073,6 +3079,7 @@ dependencies = [
  "hikari-document",
  "hikari-i18n",
  "hikari-perf",
+ "hikari-seams",
  "hikari-settings",
  "hikari-task-pool",
  "hikari-theme",

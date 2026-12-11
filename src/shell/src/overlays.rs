@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    SharedString, Size, Window, div, prelude::*, px,
+    AnyView, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
+    Render, SharedString, Size, Window, WindowId, div, prelude::*, px,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -13,6 +13,10 @@ use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
 use crate::keymap::Keymap;
 use crate::menu_bar::{MenuItem, parse_mnemonic};
+use crate::occlusion::{
+    OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
+    update_global_occlusion,
+};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MAX_TOASTS: usize = 5;
@@ -409,6 +413,8 @@ pub enum DialogHostEvent {
 pub struct DialogHost {
     i18n: Entity<I18nEntity>,
     stack: Vec<DialogSpec>,
+    window_id: Option<WindowId>,
+    occlusion_id: Option<OcclusionId>,
 }
 
 impl EventEmitter<DialogHostEvent> for DialogHost {}
@@ -418,7 +424,13 @@ impl DialogHost {
         Self {
             i18n,
             stack: Vec::new(),
+            window_id: None,
+            occlusion_id: None,
         }
+    }
+
+    pub fn bind_window(&mut self, window_id: WindowId) {
+        self.window_id = Some(window_id);
     }
 
     pub fn is_open(&self) -> bool {
@@ -436,6 +448,10 @@ impl DialogHost {
     pub fn open(&mut self, spec: DialogSpec, cx: &mut Context<Self>) {
         let id = spec.id.clone();
         self.stack.push(spec);
+        if self.occlusion_id.is_none() {
+            self.occlusion_id =
+                acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
+        }
         cx.emit(DialogHostEvent::Opened(id));
         cx.notify();
     }
@@ -444,6 +460,9 @@ impl DialogHost {
         let Some(mut top) = self.stack.pop() else {
             return false;
         };
+        if self.stack.is_empty() {
+            release_global_occlusion(&mut self.occlusion_id, cx);
+        }
         let chosen = button_id.map(str::to_owned);
         if let Some(cb) = top.on_close.take() {
             cb(button_id, cx);
@@ -466,10 +485,17 @@ impl DialogHost {
 }
 
 impl Render for DialogHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let win_id = window.window_handle().window_id();
+        if self.window_id.is_none() {
+            self.window_id = Some(win_id);
+        }
         let Some(top) = self.stack.last() else {
             return div();
         };
+        if self.occlusion_id.is_none() {
+            self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
+        }
         let theme = active_theme(cx);
         let roles = theme.roles;
         let raised = colour_to_rgba(roles.raised());
@@ -606,13 +632,24 @@ pub enum SheetHostEvent {
 pub struct SheetHost {
     i18n: Entity<I18nEntity>,
     active: Option<SheetSpec>,
+    window_id: Option<WindowId>,
+    occlusion_id: Option<OcclusionId>,
 }
 
 impl EventEmitter<SheetHostEvent> for SheetHost {}
 
 impl SheetHost {
     pub fn new(i18n: Entity<I18nEntity>) -> Self {
-        Self { i18n, active: None }
+        Self {
+            i18n,
+            active: None,
+            window_id: None,
+            occlusion_id: None,
+        }
+    }
+
+    pub fn bind_window(&mut self, window_id: WindowId) {
+        self.window_id = Some(window_id);
     }
 
     pub fn is_open(&self) -> bool {
@@ -629,6 +666,10 @@ impl SheetHost {
         }
         let id = spec.id.clone();
         self.active = Some(spec);
+        if self.occlusion_id.is_none() {
+            self.occlusion_id =
+                acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
+        }
         cx.emit(SheetHostEvent::Opened(id));
         cx.notify();
     }
@@ -637,6 +678,7 @@ impl SheetHost {
         let Some(prev) = self.active.take() else {
             return false;
         };
+        release_global_occlusion(&mut self.occlusion_id, cx);
         cx.emit(SheetHostEvent::Closed(prev.id));
         cx.notify();
         true
@@ -644,10 +686,17 @@ impl SheetHost {
 }
 
 impl Render for SheetHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let win_id = window.window_handle().window_id();
+        if self.window_id.is_none() {
+            self.window_id = Some(win_id);
+        }
         let Some(sheet) = &self.active else {
             return div();
         };
+        if self.occlusion_id.is_none() {
+            self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
+        }
         let theme = active_theme(cx);
         let roles = theme.roles;
         let raised = colour_to_rgba(roles.raised());
@@ -988,6 +1037,8 @@ pub struct ContextMenuHost {
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     active: Option<ContextMenuSpec>,
+    window_id: Option<WindowId>,
+    occlusion_id: Option<OcclusionId>,
 }
 
 impl EventEmitter<ContextMenuEvent> for ContextMenuHost {}
@@ -998,7 +1049,13 @@ impl ContextMenuHost {
             i18n,
             keymap,
             active: None,
+            window_id: None,
+            occlusion_id: None,
         }
+    }
+
+    pub fn bind_window(&mut self, window_id: WindowId) {
+        self.window_id = Some(window_id);
     }
 
     pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
@@ -1011,13 +1068,27 @@ impl ContextMenuHost {
     }
 
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
+        let approx = Bounds {
+            origin: spec.anchor,
+            size: Size {
+                width: px(220.0),
+                height: px(spec.items.len().max(1) as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0),
+            },
+        };
         self.active = Some(spec);
+        if self.occlusion_id.is_some() {
+            update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(approx), cx);
+        } else {
+            self.occlusion_id =
+                acquire_global_occlusion(self.window_id, OcclusionRegion::Rect(approx), cx);
+        }
         cx.emit(ContextMenuEvent::Opened);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.active.take().is_some() {
+            release_global_occlusion(&mut self.occlusion_id, cx);
             cx.emit(ContextMenuEvent::Closed);
             cx.notify();
             true
@@ -1040,6 +1111,10 @@ impl ContextMenuHost {
 
 impl Render for ContextMenuHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let win_id = window.window_handle().window_id();
+        if self.window_id.is_none() {
+            self.window_id = Some(win_id);
+        }
         let Some(spec) = &self.active else {
             return div();
         };
@@ -1053,14 +1128,20 @@ impl Render for ContextMenuHost {
         let hover_bg = colour_to_rgba(roles.hover());
 
         let estimated_height = px(spec.items.len() as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0);
-        let origin = clamp_popup_origin(
-            spec.anchor,
-            Size {
-                width: px(220.0),
-                height: estimated_height,
-            },
-            window.viewport_size(),
-        );
+        let popup_size = Size {
+            width: px(220.0),
+            height: estimated_height,
+        };
+        let origin = clamp_popup_origin(spec.anchor, popup_size, window.viewport_size());
+        let region = OcclusionRegion::Rect(Bounds {
+            origin,
+            size: popup_size,
+        });
+        if self.occlusion_id.is_none() {
+            self.occlusion_id = acquire_global_occlusion(Some(win_id), region, cx);
+        } else {
+            update_global_occlusion(self.occlusion_id, region, cx);
+        }
 
         let mut popup = div()
             .absolute()

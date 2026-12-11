@@ -1,0 +1,124 @@
+use std::sync::Arc;
+
+use gpui::{
+    App, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div,
+    prelude::*, px,
+};
+use hikari_theme::ThemeMetrics;
+
+use crate::theme_bridge::{active_theme, colour_to_rgba};
+
+/// Standard inner content padding shared by dockable panel bodies (#1663).
+pub const PANEL_CONTENT_PADDING: f32 = ThemeMetrics::SPACING[2];
+
+pub fn panel_padding_px() -> Pixels {
+    px(PANEL_CONTENT_PADDING)
+}
+
+pub type EmptyStateAction = Arc<dyn Fn(&mut App) + Send + Sync>;
+
+/// Reusable centred empty-state view with muted typography and optional action button (#1663).
+#[derive(IntoElement)]
+pub struct EmptyStateView {
+    title: SharedString,
+    detail: Option<SharedString>,
+    icon: Option<SharedString>,
+    action_label: Option<SharedString>,
+    action: Option<EmptyStateAction>,
+}
+
+impl EmptyStateView {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            detail: None,
+            icon: None,
+            action_label: None,
+            action: None,
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_action(
+        mut self,
+        label: impl Into<SharedString>,
+        action: impl Fn(&mut App) + Send + Sync + 'static,
+    ) -> Self {
+        self.action_label = Some(label.into());
+        self.action = Some(Arc::new(action));
+        self
+    }
+
+    pub fn title(&self) -> &SharedString {
+        &self.title
+    }
+
+    pub fn detail(&self) -> Option<&SharedString> {
+        self.detail.as_ref()
+    }
+}
+
+impl RenderOnce for EmptyStateView {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+        let accent = colour_to_rgba(roles.accent());
+        let on_accent = colour_to_rgba(roles.on_accent());
+
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(ThemeMetrics::SPACING[1]))
+            .max_w(px(360.0));
+
+        if let Some(icon) = self.icon {
+            column = column.child(div().text_color(muted).child(icon));
+        }
+
+        column = column.child(div().text_color(text).child(self.title));
+
+        if let Some(detail) = self.detail {
+            column = column.child(div().text_color(muted).child(detail));
+        }
+
+        if let (Some(label), Some(callback)) = (self.action_label, self.action) {
+            column = column.child(
+                div()
+                    .mt(px(ThemeMetrics::SPACING[1]))
+                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                    .px(px(ThemeMetrics::SPACING[2]))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(accent)
+                    .text_color(on_accent)
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _window, cx| {
+                        callback(cx);
+                    })
+                    .child(label),
+            );
+        }
+
+        div()
+            .size_full()
+            .p(panel_padding_px())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(column)
+    }
+}

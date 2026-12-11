@@ -1,0 +1,169 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{AnyView, App, Entity, Global, Window};
+
+/// Stable identifier for a page registered in the Settings window.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SettingsPageId(pub Cow<'static, str>);
+
+impl SettingsPageId {
+    pub fn new(id: impl Into<Cow<'static, str>>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+/// Active settings scope tab in the Settings window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    #[default]
+    Yours,
+    Project,
+}
+
+/// Searchable metadata for one section inside a registered settings page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsSectionMeta {
+    pub id: Cow<'static, str>,
+    pub title_ftl: Cow<'static, str>,
+    pub keywords_ftl: Option<Cow<'static, str>>,
+    pub project: bool,
+    pub setting_ids: Vec<Cow<'static, str>>,
+}
+
+/// Descriptor for a page displayed in the Settings window sidebar and search index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsPageMeta {
+    pub id: SettingsPageId,
+    pub title_ftl: Cow<'static, str>,
+    pub icon: Option<Cow<'static, str>>,
+    pub order: u16,
+    pub supports_project_tab: bool,
+    pub sections: Vec<SettingsSectionMeta>,
+}
+
+/// Shared state passed to each registered settings page builder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsPageState {
+    pub tab: SettingsTab,
+    pub project_root: Option<PathBuf>,
+    pub search_query: String,
+    pub focus_section: Option<String>,
+    pub focus_setting: Option<String>,
+}
+
+/// Registration contract implemented by L3 crates contributing a page to the Settings window.
+pub trait SettingsPageRegistration: Send + Sync + 'static {
+    fn meta(&self) -> SettingsPageMeta;
+
+    fn build(&self, state: Entity<SettingsPageState>, window: &mut Window, cx: &mut App)
+    -> AnyView;
+}
+
+struct RegisteredPage {
+    page: Arc<dyn SettingsPageRegistration>,
+    insertion_order: usize,
+}
+
+/// Global registry of external settings pages consumed by the Settings UI crate.
+#[derive(Default)]
+pub struct SettingsPageRegistry {
+    entries: HashMap<SettingsPageId, RegisteredPage>,
+    next_order: usize,
+}
+
+impl Global for SettingsPageRegistry {}
+
+impl SettingsPageRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn register<P: SettingsPageRegistration>(&mut self, page: P) {
+        self.register_arc(Arc::new(page));
+    }
+
+    pub fn register_arc(&mut self, page: Arc<dyn SettingsPageRegistration>) {
+        let id = page.meta().id;
+        let insertion_order = self.entries.get(&id).map_or_else(
+            || {
+                let order = self.next_order;
+                self.next_order += 1;
+                order
+            },
+            |existing| existing.insertion_order,
+        );
+        self.entries.insert(
+            id,
+            RegisteredPage {
+                page,
+                insertion_order,
+            },
+        );
+    }
+
+    pub fn unregister(&mut self, id: &SettingsPageId) -> bool {
+        self.entries.remove(id).is_some()
+    }
+
+    pub fn get(&self, id: &SettingsPageId) -> Option<&Arc<dyn SettingsPageRegistration>> {
+        self.entries.get(id).map(|entry| &entry.page)
+    }
+
+    pub fn meta(&self, id: &SettingsPageId) -> Option<SettingsPageMeta> {
+        self.entries.get(id).map(|entry| entry.page.meta())
+    }
+
+    /// Returns all registered page descriptors ordered by `(order, insertion_order)`.
+    pub fn list(&self) -> Vec<SettingsPageMeta> {
+        let mut items: Vec<(u16, usize, SettingsPageMeta)> = self
+            .entries
+            .values()
+            .map(|entry| {
+                let meta = entry.page.meta();
+                (meta.order, entry.insertion_order, meta)
+            })
+            .collect();
+        items.sort_by_key(|(order, insertion_order, _)| (*order, *insertion_order));
+        items.into_iter().map(|(_, _, meta)| meta).collect()
+    }
+
+    pub fn build(
+        &self,
+        id: &SettingsPageId,
+        state: Entity<SettingsPageState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let page = self.entries.get(id)?.page.clone();
+        Some(page.build(state, window, cx))
+    }
+
+    /// Builds a registered page from the global [`SettingsPageRegistry`] without holding a global borrow.
+    pub fn build_global(
+        id: &SettingsPageId,
+        state: Entity<SettingsPageState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let page = cx
+            .try_global::<Self>()
+            .and_then(|reg| reg.entries.get(id))
+            .map(|entry| Arc::clone(&entry.page))?;
+        Some(page.build(state, window, cx))
+    }
+}

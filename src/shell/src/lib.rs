@@ -1,23 +1,32 @@
 #![forbid(unsafe_code)]
 
+pub use hikari_seams;
+
 pub mod adapters;
 pub mod commands;
 pub mod crash_scrub;
 pub mod file_dialog;
 pub mod fonts;
+pub mod inline_overlay;
 pub mod keymap;
 pub mod keymap_data;
 pub mod launch;
 pub mod menu_bar;
 pub mod menu_data;
+pub mod occlusion;
 pub mod overlays;
 pub mod panel;
+pub mod panel_chrome;
+pub mod seams_adapters;
+pub mod settings_page;
 pub mod status_bar;
 pub mod theme_bridge;
+pub mod video_overlay;
 
 pub use adapters::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged, SettingsChanged,
-    SettingsEntity, SharedSessionEntity, WorkspaceChanged, WorkspaceEntity,
+    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
+    I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
+    WorkspaceChanged, WorkspaceEntity,
 };
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
@@ -33,6 +42,10 @@ pub use file_dialog::{
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
+};
+pub use inline_overlay::{
+    InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
+    InlineOverlaySpec, compute_inline_overlay_bounds,
 };
 pub use keymap::{
     CaptureRefusal, HotkeyBinding, HotkeyCapture, HotkeyKey, HotkeyWindow, Keymap,
@@ -53,6 +66,10 @@ pub use menu_bar::{
     MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, ParsedLabel, TopMenu, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
+pub use occlusion::{
+    DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
+    OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
+};
 pub use overlays::{
     ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogButton, DialogButtonRole,
     DialogCallback, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
@@ -67,11 +84,28 @@ pub use panel::{
     PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelView, register_catalog_panels,
     register_panel,
 };
+pub use panel_chrome::{EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING, panel_padding_px};
+pub use seams_adapters::{
+    EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
+    ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
+    StatusBarHandle, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
+};
+pub use settings_page::{
+    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
+    SettingsPageState, SettingsSectionMeta, SettingsTab,
+};
 pub use status_bar::{
     CancelCallback, ProgressSlot, StatusAlignment, StatusBarEvent, StatusBarHost, StatusSegment,
     format_plugins_busy, format_selection_status,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
+pub use video_overlay::{
+    PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, VisualTool,
+};
+
+use gpui::AppContext as _;
 
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
@@ -82,6 +116,19 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<PanelRegistrationStore>() {
         cx.set_global(PanelRegistrationStore::new());
+    }
+    if !cx.has_global::<SettingsPageRegistry>() {
+        cx.set_global(SettingsPageRegistry::new());
+    }
+    if !cx.has_global::<VideoOverlayRegistry>() {
+        cx.set_global(VideoOverlayRegistry::new());
+    }
+    if !cx.has_global::<ServiceRegistryGlobal>() {
+        cx.set_global(ServiceRegistryGlobal::default());
+    }
+    if !cx.has_global::<OverlayOcclusionHandle>() {
+        let occlusion = cx.new(|_| OverlayOcclusion::new());
+        cx.set_global(OverlayOcclusionHandle(occlusion));
     }
     if !cx.has_global::<FontRegistry>() {
         cx.set_global(FontRegistry::new());

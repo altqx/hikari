@@ -125,6 +125,13 @@ impl PanelCatalog {
         }
     }
 
+    pub fn remove(&self, name: &str) -> Option<DockPanelEntry> {
+        self.entries
+            .write()
+            .ok()
+            .and_then(|mut guard| guard.remove(name))
+    }
+
     pub fn get(&self, name: &str) -> Option<DockPanelEntry> {
         self.entries
             .read()

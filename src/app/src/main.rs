@@ -12,22 +12,51 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use futures::StreamExt;
 use gpui::{
     App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
+use hikari_dock::{DockWorkspace, FloatingWindowConfig, SideBarFrameState, WorkspaceEnvelope};
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, SingleInstancePayload,
     SingleInstanceServer, acquire_or_forward, install_panic_record_hook, run_crash_monitor_server,
     session_scope_key,
 };
-use hikari_settings::{UserFolder, UserFolderEnv};
-use hikari_shell::{
-    ContextMenuHost, DialogHost, ForwardedLaunchQueue, ForwardedRequest, I18nEntity, Keymap,
-    MenuBarHost, SheetHost, StatusBarHost, ToastHost, WindowRequest, active_theme, colour_to_rgba,
-    default_menu_bar, install_shell_globals, launch_files,
+use hikari_perf::command::{
+    CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
+    read_requests, write_responses,
 };
+use hikari_seams::ServiceRegistry;
+use hikari_settings::{Defaults, UserFolder, UserFolderEnv};
+use hikari_shell::{
+    CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity, EditorFocusHandle,
+    ForwardedLaunchQueue, ForwardedRequest, I18nEntity, I18nHandle, InlineOverlayHandle,
+    InlineOverlayHost, Keymap, MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelCatalog,
+    PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
+    SettingsHandle, SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHandle,
+    StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest, WorkspaceEntity,
+    WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar, install_shell_globals,
+    launch_files,
+};
+use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
+
+const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
+
+/// Phase 1b service slots awaiting their L1/L3 provider cards; each card removes its entry when wired.
+const PENDING_1B_SERVICES: &[(&str, &str)] = &[
+    ("spell_checker", "B7 #1955"),
+    ("subtitle_renderer", "B3 #1950"),
+    ("shape_clipper", "B4 #1951"),
+    ("regex_engine", "B18 #1947 / B6a #1953"),
+    ("morph_analyzer", "B18 #1947 / B7 #1955"),
+    ("font_resolver", "B7 #1955"),
+    ("text_measure", "B7 #1955"),
+    ("node_plugin_provider", "B11 #1959"),
+    ("lua_node_executor", "B10 #1958"),
+    ("credential_store", "B13 #1961"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppMode {
@@ -40,18 +69,25 @@ struct Config {
     quit_after_first_frame: bool,
     idle_ms: u64,
     trace_path: Option<PathBuf>,
+    commands_path: Option<PathBuf>,
+    command_out_path: Option<PathBuf>,
     no_single_instance: bool,
+    strict_services: bool,
     window_request: WindowRequest,
     pick_folder: bool,
     files: Vec<String>,
 }
 
 impl Config {
+    #[allow(clippy::too_many_arguments)]
     fn from_args_and_env<I, S>(
         args: I,
         cwd: &Path,
         trace_env: Option<String>,
         quit_after_env: Option<String>,
+        commands_env: Option<String>,
+        command_out_env: Option<String>,
+        strict_services_env: Option<String>,
     ) -> AppMode
     where
         I: IntoIterator<Item = S>,
@@ -69,6 +105,9 @@ impl Config {
         let mut quit_after_first_frame = quit_after_env.as_deref() == Some("first_frame");
         let mut idle_ms = 0;
         let mut no_single_instance = false;
+        let mut strict_services = strict_services_env
+            .as_deref()
+            .is_some_and(|v| matches!(v, "1" | "true" | "TRUE" | "yes"));
         let mut window_request = WindowRequest::Default;
         let mut pick_folder = false;
         let mut positional = Vec::new();
@@ -86,6 +125,7 @@ impl Config {
                 "--" => after_double_dash = true,
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
+                "--strict-services" => strict_services = true,
                 "--new-window" => window_request = WindowRequest::New,
                 "--pick-folder" => pick_folder = true,
                 "--idle-ms" => {
@@ -102,11 +142,16 @@ impl Config {
 
         let files = launch_files(&positional, cwd);
         let trace_path = trace_env.filter(|v| !v.is_empty()).map(PathBuf::from);
+        let commands_path = commands_env.filter(|v| !v.is_empty()).map(PathBuf::from);
+        let command_out_path = command_out_env.filter(|v| !v.is_empty()).map(PathBuf::from);
         AppMode::Desktop(Self {
             quit_after_first_frame,
             idle_ms,
             trace_path,
+            commands_path,
+            command_out_path,
             no_single_instance,
+            strict_services,
             window_request,
             pick_folder,
             files,
@@ -116,8 +161,19 @@ impl Config {
     fn from_process() -> AppMode {
         let trace_env = env::var("HIKARISUB_PERF_TRACE").ok();
         let quit_after_env = env::var("HIKARISUB_PERF_QUIT_AFTER").ok();
+        let commands_env = env::var(PERF_COMMANDS_ENV).ok();
+        let command_out_env = env::var(PERF_COMMAND_OUT_ENV).ok();
+        let strict_services_env = env::var(STRICT_SERVICES_ENV).ok();
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        Self::from_args_and_env(env::args().skip(1), &cwd, trace_env, quit_after_env)
+        Self::from_args_and_env(
+            env::args().skip(1),
+            &cwd,
+            trace_env,
+            quit_after_env,
+            commands_env,
+            command_out_env,
+            strict_services_env,
+        )
     }
 
     fn to_payload(&self) -> SingleInstancePayload {
@@ -131,6 +187,92 @@ impl Config {
             },
             pick_folder: self.pick_folder,
         }
+    }
+}
+
+fn check_service_registry(
+    registry: &ServiceRegistry,
+    strict: bool,
+    fail_on_missing: bool,
+) -> Result<(), String> {
+    let unexpected = if strict {
+        registry.missing()
+    } else {
+        let pending: Vec<&str> = PENDING_1B_SERVICES.iter().map(|(slot, _)| *slot).collect();
+        registry.missing_excluding(&pending)
+    };
+    if unexpected.is_empty() {
+        return Ok(());
+    }
+    let message = format!(
+        "service registry has unbacked Noop slots: {}",
+        unexpected.join(", ")
+    );
+    if strict || fail_on_missing {
+        Err(message)
+    } else {
+        eprintln!("error: {message}");
+        Ok(())
+    }
+}
+
+/// Installs the standard shell, seam, and app-wide globals required by every L3 panel.
+fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: ServiceRegistry) {
+    install_shell_globals(cx);
+    cx.set_global(ServiceRegistryGlobal::new(services));
+
+    if !cx.has_global::<TaskPoolGlobal>() {
+        cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
+    }
+    if !cx.has_global::<SettingsHandle>() {
+        let settings = match user_folder {
+            Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
+            None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
+        };
+        cx.set_global(SettingsHandle(settings));
+    }
+    if !cx.has_global::<I18nHandle>() {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        cx.set_global(I18nHandle(i18n));
+    }
+    if !cx.has_global::<WorkspaceHandle>() {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace));
+    }
+    if !cx.has_global::<SharedSessionHandle>() {
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let shared = cx.new(|cx| {
+            let mut entity = SharedSessionEntity::new();
+            entity.bind_workspace(&workspace, cx);
+            entity
+        });
+        cx.set_global(SharedSessionHandle(shared));
+    }
+    if !cx.has_global::<MediaSessionHandle>() {
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.set_global(MediaSessionHandle(media));
+    }
+    if !cx.has_global::<EditorFocusHandle>() {
+        let focus = cx.new(|_| EditorFocusEntity::new());
+        cx.set_global(EditorFocusHandle(focus));
+    }
+    if !cx.has_global::<ProblemsHandle>() {
+        let problems = cx.new(|_| ProblemsEntity::new());
+        cx.set_global(ProblemsHandle(problems));
+    }
+
+    let i18n = cx.global::<I18nHandle>().0.clone();
+    if !cx.has_global::<StatusBarHandle>() {
+        let status_bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
+        cx.set_global(StatusBarHandle(status_bar));
+    }
+    if !cx.has_global::<ToastHandle>() {
+        let toasts = cx.new(|_| ToastHost::new(i18n));
+        cx.set_global(ToastHandle(toasts));
+    }
+    if !cx.has_global::<InlineOverlayHandle>() {
+        let inline_overlay = cx.new(|_| InlineOverlayHost::new());
+        cx.set_global(InlineOverlayHandle(inline_overlay));
     }
 }
 
@@ -162,6 +304,45 @@ fn write_trace(path: &Option<PathBuf>, line: &str) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{line}");
     }
+}
+
+fn run_perf_commands(
+    requests: &[CommandRequest],
+    start: Instant,
+    trace_path: &Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<CommandResponse> {
+    let mut responses = Vec::with_capacity(requests.len());
+    for req in requests {
+        let begin_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+        write_trace(
+            trace_path,
+            &format_trace_event(&req.id, "start", begin_ns, None),
+        );
+        let cmd_start = Instant::now();
+        let outcome = CommandRegistry::dispatch_global(&req.id, &req.args, Some(window), cx);
+        let elapsed_ns = cmd_start.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        let end_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+        let response = match outcome {
+            Ok(value) => {
+                write_trace(
+                    trace_path,
+                    &format_trace_event(&req.id, "end", end_ns, Some(true)),
+                );
+                CommandResponse::ok(req.id.clone(), value, elapsed_ns)
+            }
+            Err(err) => {
+                write_trace(
+                    trace_path,
+                    &format_trace_event(&req.id, "end", end_ns, Some(false)),
+                );
+                CommandResponse::err(req.id.clone(), err.to_string(), elapsed_ns)
+            }
+        };
+        responses.push(response);
+    }
+    responses
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +395,9 @@ fn process_memory() -> MemorySample {
 
 struct ShellWindow {
     menu_bar: Entity<MenuBarHost>,
+    dock: Entity<DockWorkspace>,
     status_bar: Entity<StatusBarHost>,
+    inline_overlay: Entity<InlineOverlayHost>,
     dialogs: Entity<DialogHost>,
     sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
@@ -222,19 +405,66 @@ struct ShellWindow {
 }
 
 impl ShellWindow {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let i18n = cx.new(|_| I18nEntity::bundled());
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let win_id = window.window_handle().window_id();
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let status_bar = cx.global::<StatusBarHandle>().0.clone();
+        let toasts = cx.global::<ToastHandle>().0.clone();
+        let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
+        inline_overlay.update(cx, |host, _| host.bind_window(win_id));
+
         let keymap = Keymap::with_defaults();
-        let menu_bar =
-            cx.new(|_| MenuBarHost::new(default_menu_bar(), i18n.clone(), keymap.clone()));
-        let status_bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
-        let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
-        let sheets = cx.new(|_| SheetHost::new(i18n.clone()));
-        let toasts = cx.new(|_| ToastHost::new(i18n.clone()));
-        let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
+        let menu_bar = cx.new(|_| {
+            let mut host = MenuBarHost::new(default_menu_bar(), i18n.clone(), keymap.clone());
+            host.bind_window(win_id);
+            host
+        });
+        let dialogs = cx.new(|_| {
+            let mut host = DialogHost::new(i18n.clone());
+            host.bind_window(win_id);
+            host
+        });
+        let sheets = cx.new(|_| {
+            let mut host = SheetHost::new(i18n.clone());
+            host.bind_window(win_id);
+            host
+        });
+        let context_menu = cx.new(|_| {
+            let mut host = ContextMenuHost::new(i18n.clone(), keymap);
+            host.bind_window(win_id);
+            host
+        });
+
+        let catalog = PanelCatalog::new();
+        if cx.has_global::<PanelRegistrationStore>() {
+            cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
+                store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
+            });
+        }
+        let sidebars =
+            SideBarFrameState::with_defaults(&[], &[], f32::from(window.bounds().size.width));
+        let translation_preset = WorkspaceEnvelope::new("translation", Default::default());
+        let dock = cx.new(|cx| {
+            DockWorkspace::new(
+                "hikari-main-dock",
+                catalog,
+                1,
+                |dock_area, _window, cx| {
+                    WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
+                },
+                translation_preset,
+                sidebars,
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+
         Self {
             menu_bar,
+            dock,
             status_bar,
+            inline_overlay,
             dialogs,
             sheets,
             toasts,
@@ -255,8 +485,9 @@ impl Render for ShellWindow {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(self.menu_bar.clone())
-            .child(div().flex_1().size_full())
+            .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
+            .child(self.inline_overlay.clone())
             .child(self.sheets.clone())
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
@@ -308,6 +539,14 @@ fn main() -> ExitCode {
         AppMode::Desktop(cfg) => cfg,
     };
 
+    let services = ServiceRegistry::new();
+    if let Err(err) =
+        check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
+    {
+        eprintln!("{err}");
+        return ExitCode::FAILURE;
+    }
+
     write_trace(
         &config.trace_path,
         &format!("process_start 0 wall={}", wall_ns()),
@@ -318,15 +557,22 @@ fn main() -> ExitCode {
         .root()
         .to_path_buf();
 
-    let mut single_instance: Option<SingleInstanceServer> = None;
+    let mut single_instance: Option<(
+        SingleInstanceServer,
+        futures::channel::mpsc::UnboundedReceiver<()>,
+    )> = None;
     if interactive {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
-            match acquire_or_forward(endpoint, &config.to_payload(), None) {
+            let (wake_tx, wake_rx) = futures::channel::mpsc::unbounded();
+            let wake = Arc::new(move || {
+                let _ = wake_tx.unbounded_send(());
+            });
+            match acquire_or_forward(endpoint, &config.to_payload(), Some(wake)) {
                 Ok(AcquireOutcome::Forwarded) => return ExitCode::SUCCESS,
                 Ok(AcquireOutcome::Primary(server)) => {
-                    single_instance = Some(server);
+                    single_instance = Some((server, wake_rx));
                 }
                 Err(err) => {
                     eprintln!("single-instance IPC unavailable: {err}");
@@ -343,27 +589,31 @@ fn main() -> ExitCode {
 
     let initial_request = payload_to_forwarded(config.to_payload());
     let trace_path = config.trace_path.clone();
+    let commands_path = config.commands_path.clone();
+    let command_out_path = config.command_out_path.clone();
     let quit_after_first = config.quit_after_first_frame;
     let idle_ms = config.idle_ms;
     let failed = Arc::new(AtomicBool::new(false));
     let failed_for_open = Arc::clone(&failed);
+    let user_folder_for_app = if interactive {
+        Some(user_folder.clone())
+    } else {
+        None
+    };
 
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_shell_globals(cx);
+            install_standard_globals(cx, user_folder_for_app.as_deref(), services);
             if !initial_request.files.is_empty() || initial_request.pick_folder {
                 cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
                     queue.take_request(initial_request);
                 });
             }
 
-            if let Some(server) = single_instance {
+            if let Some((server, mut wake_rx)) = single_instance {
                 cx.spawn(async move |cx: &mut AsyncApp| {
-                    loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(100))
-                            .await;
+                    while wake_rx.next().await.is_some() {
                         let incoming = server.drain();
                         if incoming.is_empty() {
                             continue;
@@ -421,6 +671,29 @@ fn main() -> ExitCode {
                         "memory_first_frame: rss={} peak={} pss={} anon={}",
                         mem.rss_bytes, mem.peak_bytes, mem.pss_bytes, mem.anon_bytes
                     );
+
+                    if let Some(ref cmd_path) = commands_path {
+                        match read_requests(cmd_path) {
+                            Ok(requests) => {
+                                let responses = run_perf_commands(
+                                    &requests,
+                                    start,
+                                    &trace_for_frame,
+                                    window,
+                                    cx,
+                                );
+                                if let Some(ref out_path) = command_out_path
+                                    && let Err(err) = write_responses(out_path, &responses)
+                                {
+                                    eprintln!("failed writing perf command output: {err}");
+                                }
+                            }
+                            Err(err) => {
+                                eprintln!("failed reading perf commands: {err}");
+                            }
+                        }
+                    }
+
                     if quit_after_first && idle_ms == 0 {
                         cx.quit();
                     } else if idle_ms > 0 {
@@ -457,7 +730,7 @@ fn main() -> ExitCode {
                         .detach();
                     }
                 });
-                cx.new(ShellWindow::new)
+                cx.new(|cx| ShellWindow::new(window, cx))
             });
             cx.spawn(async move |cx: &mut AsyncApp| {
                 if let Err(err) = opened.await {
@@ -480,6 +753,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn parses_cli_flags_and_perf_env() {
@@ -489,6 +763,7 @@ mod tests {
                 "--quit-after-first-frame",
                 "--idle-ms",
                 "250",
+                "--strict-services",
                 "--new-window",
                 "ep01.ass",
                 "hikarisub://settings/theme",
@@ -496,13 +771,19 @@ mod tests {
             cwd,
             Some("/tmp/trace.log".to_owned()),
             None,
+            Some("/tmp/cmds.jsonl".to_owned()),
+            Some("/tmp/out.jsonl".to_owned()),
+            None,
         ) else {
             panic!("expected desktop mode");
         };
         assert!(cfg.quit_after_first_frame);
         assert_eq!(cfg.idle_ms, 250);
+        assert!(cfg.strict_services);
         assert_eq!(cfg.window_request, WindowRequest::New);
         assert_eq!(cfg.trace_path, Some(PathBuf::from("/tmp/trace.log")));
+        assert_eq!(cfg.commands_path, Some(PathBuf::from("/tmp/cmds.jsonl")));
+        assert_eq!(cfg.command_out_path, Some(PathBuf::from("/tmp/out.jsonl")));
         assert_eq!(cfg.files.len(), 2);
         assert_eq!(cfg.files[1], "hikarisub://settings/theme");
 
@@ -511,16 +792,23 @@ mod tests {
             cwd,
             Some(String::new()),
             Some("first_frame".to_owned()),
+            None,
+            None,
+            Some("1".to_owned()),
         ) else {
             panic!("expected desktop mode");
         };
         assert!(env_quit.quit_after_first_frame);
+        assert!(env_quit.strict_services);
         assert_eq!(env_quit.idle_ms, 0);
         assert_eq!(env_quit.trace_path, None);
 
         let mode = Config::from_args_and_env(
             [CRASH_MONITOR_FLAG, "/tmp/c.sock", "/tmp/dumps"],
             cwd,
+            None,
+            None,
+            None,
             None,
             None,
         );
@@ -531,6 +819,21 @@ mod tests {
                 dump_dir: PathBuf::from("/tmp/dumps"),
             }
         );
+    }
+
+    #[test]
+    fn service_registry_startup_check_enforces_pending_and_strict_modes() {
+        let empty = ServiceRegistry::new();
+        assert!(check_service_registry(&empty, false, true).is_ok());
+        assert!(check_service_registry(&empty, true, false).is_err());
+
+        for &(slot, card) in PENDING_1B_SERVICES {
+            assert!(
+                hikari_seams::SERVICE_SLOTS.contains(&slot),
+                "stale pending slot `{slot}` ({card})"
+            );
+            assert!(!card.is_empty());
+        }
     }
 
     #[test]
@@ -550,23 +853,106 @@ mod tests {
     }
 
     #[test]
-    fn shell_window_renders_offscreen_background_pixels() {
+    fn shell_window_installs_standard_globals_and_runs_perf_commands() {
         let result = hikari_test_support::run_headless(|session| async move {
             let expected = session.update(|cx| {
-                install_shell_globals(cx);
+                install_standard_globals(cx, None, ServiceRegistry::new());
+                assert!(cx.has_global::<TaskPoolGlobal>());
+                assert!(cx.has_global::<SettingsHandle>());
+                assert!(cx.has_global::<I18nHandle>());
+                assert!(cx.has_global::<WorkspaceHandle>());
+                assert!(cx.has_global::<SharedSessionHandle>());
+                assert!(cx.has_global::<MediaSessionHandle>());
+                assert!(cx.has_global::<EditorFocusHandle>());
+                assert!(cx.has_global::<ProblemsHandle>());
+                assert!(cx.has_global::<ServiceRegistryGlobal>());
+                assert!(cx.has_global::<StatusBarHandle>());
+                assert!(cx.has_global::<ToastHandle>());
+                assert!(cx.has_global::<InlineOverlayHandle>());
+                assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());
+                assert!(cx.has_global::<hikari_shell::VideoOverlayRegistry>());
+                assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+
+                cx.update_global::<CommandRegistry, _>(|reg, _| {
+                    reg.register_handler("GLOBAL_OPEN_SUBS", |args, window, _cx| {
+                        assert!(window.is_some());
+                        Ok(json!({ "arg": args }))
+                    });
+                });
+
                 let bg = active_theme(cx).roles.background();
                 [bg.r(), bg.g(), bg.b(), bg.a()]
             });
             let win = session
-                .open_window(hikari_test_support::viewport(320, 240), |_, cx| {
-                    cx.new(ShellWindow::new)
+                .open_window(hikari_test_support::viewport(320, 240), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
                 })
                 .await?;
             let frame = session.capture_frame(win)?;
             assert_eq!((frame.width, frame.height), (320, 240));
             hikari_test_support::assert_pixel_near(frame.pixel(160, 120), expected, 2);
+
+            let responses = session.update_window(win, |_, window, cx| {
+                struct TestPage;
+                impl hikari_shell::SettingsPageRegistration for TestPage {
+                    fn meta(&self) -> hikari_shell::SettingsPageMeta {
+                        hikari_shell::SettingsPageMeta {
+                            id: hikari_shell::SettingsPageId::new("test.page"),
+                            title_ftl: std::borrow::Cow::Borrowed("settings-title"),
+                            icon: None,
+                            order: 10,
+                            supports_project_tab: false,
+                            sections: Vec::new(),
+                        }
+                    }
+
+                    fn build(
+                        &self,
+                        _state: Entity<hikari_shell::SettingsPageState>,
+                        _window: &mut Window,
+                        cx: &mut App,
+                    ) -> gpui::AnyView {
+                        struct EmptyPage;
+                        impl Render for EmptyPage {
+                            fn render(
+                                &mut self,
+                                _window: &mut Window,
+                                _cx: &mut Context<Self>,
+                            ) -> impl IntoElement {
+                                div()
+                            }
+                        }
+                        assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                        cx.new(|_| EmptyPage).into()
+                    }
+                }
+                cx.update_global::<hikari_shell::SettingsPageRegistry, _>(|reg, _| {
+                    reg.register(TestPage);
+                });
+                let state = cx.new(|_| hikari_shell::SettingsPageState::default());
+                assert!(
+                    hikari_shell::SettingsPageRegistry::build_global(
+                        &hikari_shell::SettingsPageId::new("test.page"),
+                        state,
+                        window,
+                        cx,
+                    )
+                    .is_some()
+                );
+
+                let reqs = vec![
+                    CommandRequest::new("GLOBAL_OPEN_SUBS").with_args(json!({"file": "a.ass"})),
+                    CommandRequest::new("NO_SUCH_COMMAND"),
+                ];
+                run_perf_commands(&reqs, Instant::now(), &None, window, cx)
+            })?;
+            assert_eq!(responses.len(), 2);
+            assert!(responses[0].ok);
+            assert_eq!(responses[0].result, json!({ "arg": { "file": "a.ass" } }));
+            assert!(!responses[1].ok);
+            assert!(responses[1].error.is_some());
             Ok(())
         });
-        result.expect("shell window renders offscreen");
+        result.expect("shell window renders offscreen and runs perf commands");
     }
 }

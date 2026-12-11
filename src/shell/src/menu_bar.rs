@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Render,
-    SharedString, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
+    Render, SharedString, Size, Window, WindowId, div, prelude::*, px,
 };
 use hikari_i18n::I18n;
 use hikari_theme::ThemeMetrics;
@@ -10,6 +10,10 @@ use hikari_theme::ThemeMetrics;
 use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
 use crate::keymap::Keymap;
+use crate::occlusion::{
+    OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
+    update_global_occlusion,
+};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Label stripped of `&` mnemonic markers, plus the lowercase Alt-mnemonic key if present.
@@ -190,6 +194,8 @@ pub struct MenuBarHost {
     highlighted_item: Option<usize>,
     cached_i18n_gen: u64,
     cached_top_labels: Vec<SharedString>,
+    window_id: Option<WindowId>,
+    occlusion_id: Option<OcclusionId>,
 }
 
 impl EventEmitter<MenuBarEvent> for MenuBarHost {}
@@ -205,7 +211,13 @@ impl MenuBarHost {
             highlighted_item: None,
             cached_i18n_gen: 0,
             cached_top_labels: Vec::new(),
+            window_id: None,
+            occlusion_id: None,
         }
+    }
+
+    pub fn bind_window(&mut self, window_id: WindowId) {
+        self.window_id = Some(window_id);
     }
 
     pub fn model(&self) -> &MenuBarModel {
@@ -237,6 +249,12 @@ impl MenuBarHost {
         self.open_menu = Some(index);
         self.open_submenu = None;
         self.highlighted_item = first_interactive_index(&self.model.menus[index].items);
+        let region = OcclusionRegion::Rect(self.dropdown_bounds(index));
+        if self.occlusion_id.is_some() {
+            update_global_occlusion(self.occlusion_id, region, cx);
+        } else {
+            self.occlusion_id = acquire_global_occlusion(self.window_id, region, cx);
+        }
         cx.emit(MenuBarEvent::MenuOpened(index));
         cx.notify();
     }
@@ -254,8 +272,27 @@ impl MenuBarHost {
             self.open_menu = None;
             self.open_submenu = None;
             self.highlighted_item = None;
+            release_global_occlusion(&mut self.occlusion_id, cx);
             cx.emit(MenuBarEvent::MenuClosed);
             cx.notify();
+        }
+    }
+
+    fn dropdown_bounds(&self, index: usize) -> Bounds<gpui::Pixels> {
+        let item_count = self
+            .model
+            .menus
+            .get(index)
+            .map_or(1, |m| m.items.len().max(1));
+        Bounds {
+            origin: Point {
+                x: px(ThemeMetrics::SPACING[1] + (index as f32) * 56.0),
+                y: px(ThemeMetrics::HEADER_HEIGHT),
+            },
+            size: Size {
+                width: px(220.0),
+                height: px(item_count as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0),
+            },
         }
     }
 
@@ -356,7 +393,20 @@ fn first_interactive_index(items: &[MenuItem]) -> Option<usize> {
 }
 
 impl Render for MenuBarHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let win_id = window.window_handle().window_id();
+        if self.window_id.is_none() {
+            self.window_id = Some(win_id);
+        }
+        if let Some(open_idx) = self.open_menu
+            && self.occlusion_id.is_none()
+        {
+            self.occlusion_id = acquire_global_occlusion(
+                Some(win_id),
+                OcclusionRegion::Rect(self.dropdown_bounds(open_idx)),
+                cx,
+            );
+        }
         let theme = active_theme(cx);
         let roles = theme.roles;
         let bg = colour_to_rgba(roles.panel());

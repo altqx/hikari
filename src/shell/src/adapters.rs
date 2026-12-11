@@ -1,20 +1,22 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
-use gpui::{Context, Entity, EventEmitter};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
 use hikari_document::{
-    Command, CommandRefusal, ContentId, DocumentId, DocumentParts, DocumentSession, DocumentStore,
-    DocumentTime, DraftChange, DraftProblem, HistoryStep, InvalidCommitPolicy, LineId,
-    LoadCompletion, LoadError, LoadEvent, LoadHandle, LoadProgress, PlaybackCursor, ReloadTarget,
-    SaveCompletion, SavePlan, SaveSnapshot, Selection, SessionDiff, SessionEvent,
-    SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument, WakeFn,
+    ACTIVE_LINE_KEY, Command, CommandRefusal, Companion, ContentId, DocumentId, DocumentParts,
+    DocumentSession, DocumentTime, DraftChange, DraftProblem, HistoryStep, InvalidCommitPolicy,
+    LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError, LoadEvent, LoadHandle, LoadProgress,
+    PlaybackCursor, ReloadTarget, SaveCompletion, SaveOptions, SavePlan, SaveRefusal, SaveSnapshot,
+    SaveStatus, Selection, SessionDiff, SessionEvent, SessionGenerations, SharedLine,
+    SharedSessionState, StagedOpen, SubtitleDocument, SubtitleFormat, WakeFn,
     start_background_load,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo};
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded, SetError,
-    SettingValue, WindowId, find_setting, ids,
+    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
+    SETTING_DEFINITIONS, SetError, SettingValue, WindowId, find_setting, ids,
 };
 use hikari_task_pool::TaskPool;
 
@@ -226,6 +228,102 @@ impl SettingsEntity {
             SettingsBackend::Memory(_) => false,
         }
     }
+
+    /// Applies multiple setting updates and emits a single coalesced [`SettingsChanged`] event,
+    /// including any already-committed updates if a later entry fails.
+    pub fn apply_batch<I, K, V>(
+        &mut self,
+        updates: I,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SetError>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: Into<SettingValue>,
+    {
+        let mut changed_ids = Vec::new();
+        let mut first_err = None;
+        for (id, value) in updates {
+            let key = id.as_ref();
+            let res = match &mut self.backend {
+                SettingsBackend::File(store) => store.set(key, value),
+                SettingsBackend::Memory(hub) => hub.set(key, value),
+            };
+            match res {
+                Ok(()) => {
+                    if let Some(def) = find_setting(key)
+                        && !changed_ids.contains(&def.id)
+                    {
+                        changed_ids.push(def.id);
+                    }
+                }
+                Err(err) => {
+                    first_err = Some(err);
+                    break;
+                }
+            }
+        }
+        if !changed_ids.is_empty() {
+            cx.emit(SettingsChanged {
+                changed_ids,
+                full_reload: false,
+            });
+            cx.notify();
+        }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    pub fn set_hotkey_override(
+        &mut self,
+        window: &str,
+        action: &str,
+        shortcut: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let SettingsBackend::File(store) = &mut self.backend else {
+            return false;
+        };
+        store
+            .files_mut()
+            .set_hotkey_override(window, action, shortcut);
+        cx.emit(SettingsChanged {
+            changed_ids: Vec::new(),
+            full_reload: false,
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn remove_hotkey_override(
+        &mut self,
+        window: &str,
+        action: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let SettingsBackend::File(store) = &mut self.backend else {
+            return false;
+        };
+        store.files_mut().remove_hotkey_override(window, action);
+        cx.emit(SettingsChanged {
+            changed_ids: Vec::new(),
+            full_reload: false,
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn modified_setting_ids(&self, window: WindowId) -> Vec<&'static str> {
+        let hub = self.hub();
+        let defaults = hub.defaults();
+        SETTING_DEFINITIONS
+            .iter()
+            .filter(|def| hub.value(def, window) != defaults.value(def))
+            .map(|def| def.id)
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +441,10 @@ impl I18nEntity {
 /// Thin GPUI [`gpui::Entity`] adapter over [`SharedSessionState`] for panels observing selection and playback.
 pub struct SharedSessionEntity {
     state: SharedSessionState,
+    active_document: Option<DocumentId>,
+    active_session: Option<Entity<DocumentSessionEntity>>,
+    _workspace_sub: Option<Subscription>,
+    _session_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SessionDiff> for SharedSessionEntity {}
@@ -357,15 +459,33 @@ impl SharedSessionEntity {
     pub fn new() -> Self {
         Self {
             state: SharedSessionState::new(),
+            active_document: None,
+            active_session: None,
+            _workspace_sub: None,
+            _session_sub: None,
         }
     }
 
     pub fn from_state(state: SharedSessionState) -> Self {
-        Self { state }
+        Self {
+            state,
+            active_document: None,
+            active_session: None,
+            _workspace_sub: None,
+            _session_sub: None,
+        }
     }
 
     pub fn state(&self) -> &SharedSessionState {
         &self.state
+    }
+
+    pub fn active_document(&self) -> Option<DocumentId> {
+        self.active_document
+    }
+
+    pub fn active_session(&self) -> Option<Entity<DocumentSessionEntity>> {
+        self.active_session.clone()
     }
 
     pub fn selection(&self) -> &Selection {
@@ -386,6 +506,69 @@ impl SharedSessionEntity {
 
     pub fn diff_since(&self, since: SessionGenerations) -> SessionDiff {
         self.state.diff_since(since)
+    }
+
+    /// Binds this shared session mirror to `workspace`, automatically tracking active-tab switches
+    /// and forwarding selection/playback mutations from the active [`DocumentSessionEntity`].
+    pub fn bind_workspace(&mut self, workspace: &Entity<WorkspaceEntity>, cx: &mut Context<Self>) {
+        let (doc_id, session) = {
+            let ws = workspace.read(cx);
+            (ws.active_document(), ws.active_session_entity())
+        };
+        self.attach_active(doc_id, session, cx);
+        self._workspace_sub = Some(cx.subscribe(
+            workspace,
+            |this, _ws, event: &ActiveDocumentChanged, cx| {
+                this.attach_active(event.current, event.session.clone(), cx);
+            },
+        ));
+    }
+
+    fn attach_active(
+        &mut self,
+        doc_id: Option<DocumentId>,
+        session: Option<Entity<DocumentSessionEntity>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_document = doc_id;
+        self.active_session = session.clone();
+        self._session_sub = session.as_ref().map(|entity| {
+            cx.subscribe(
+                entity,
+                |this, session, event: &DocumentSessionChanged, cx| {
+                    if event.diff.selection || event.diff.playback || event.diff.document {
+                        let (sel, pb) = {
+                            let s = session.read(cx);
+                            (s.selection().clone(), s.playback())
+                        };
+                        this.sync_fields(sel, pb, cx);
+                    }
+                },
+            )
+        });
+        let (selection, playback) = match &session {
+            Some(entity) => {
+                let s = entity.read(cx);
+                (s.selection().clone(), s.playback())
+            }
+            None => (Selection::default(), PlaybackCursor::default()),
+        };
+        self.sync_fields(selection, playback, cx);
+    }
+
+    fn sync_fields(
+        &mut self,
+        selection: Selection,
+        playback: PlaybackCursor,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.state.generations();
+        let sel_changed = self.state.set_selection(selection);
+        let pb_changed = self.state.set_playback(playback);
+        if sel_changed || pb_changed {
+            cx.emit(self.state.diff_since(before));
+            cx.notify();
+        }
     }
 
     pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) -> bool {
@@ -431,11 +614,16 @@ struct ActiveLoad {
     receiver: mpsc::Receiver<LoadCompletion>,
 }
 
+/// Callback registered by the edit box to flush buffered edits before history moves or saves.
+pub type DraftFlushHook = Arc<dyn Fn(&mut DocumentSession, &mut App) + Send + Sync>;
+
 /// Thin GPUI [`gpui::Entity`] adapter over [`DocumentSession`] with lock-free background load bridging.
 pub struct DocumentSessionEntity {
     session: DocumentSession,
     active_load: Option<ActiveLoad>,
     last_reported_progress: Option<LoadProgress>,
+    before_history_move: Vec<(u64, DraftFlushHook)>,
+    next_hook_id: u64,
 }
 
 impl EventEmitter<DocumentSessionChanged> for DocumentSessionEntity {}
@@ -446,6 +634,36 @@ impl DocumentSessionEntity {
             session,
             active_load: None,
             last_reported_progress: None,
+            before_history_move: Vec::new(),
+            next_hook_id: 1,
+        }
+    }
+
+    pub fn add_before_history_move_hook(&mut self, hook: DraftFlushHook) -> u64 {
+        let id = self.next_hook_id;
+        self.next_hook_id = self.next_hook_id.wrapping_add(1).max(1);
+        self.before_history_move.push((id, hook));
+        id
+    }
+
+    pub fn remove_before_history_move_hook(&mut self, id: u64) -> bool {
+        let before = self.before_history_move.len();
+        self.before_history_move
+            .retain(|(hook_id, _)| *hook_id != id);
+        self.before_history_move.len() != before
+    }
+
+    fn flush_before_history_move(&mut self, cx: &mut Context<Self>) {
+        if self.before_history_move.is_empty() {
+            return;
+        }
+        let hooks: Vec<DraftFlushHook> = self
+            .before_history_move
+            .iter()
+            .map(|(_, hook)| Arc::clone(hook))
+            .collect();
+        for hook in hooks {
+            hook(&mut self.session, &mut *cx);
         }
     }
 
@@ -503,6 +721,18 @@ impl DocumentSessionEntity {
 
     pub fn draft_text(&self) -> Option<&[u8]> {
         self.session.draft_text()
+    }
+
+    pub fn draft_record(&self) -> Option<Line> {
+        self.session.draft_record()
+    }
+
+    pub fn draft_change(&self) -> Option<(LineId, &DraftChange)> {
+        self.session.draft_change()
+    }
+
+    pub fn draft_problem(&self) -> Option<DraftProblem> {
+        self.session.draft_problem()
     }
 
     pub fn history_steps(&self) -> Vec<HistoryStep> {
@@ -578,10 +808,41 @@ impl DocumentSessionEntity {
         self.mutate(cx, DocumentSession::commit_draft)
     }
 
+    pub fn commit_draft_as(&mut self, name: impl Into<Vec<u8>>, cx: &mut Context<Self>) -> bool {
+        let name = name.into();
+        self.mutate(cx, |s| s.commit_draft_as(name))
+    }
+
+    pub fn commit_draft_to_selected(
+        &mut self,
+        name: impl Into<Vec<u8>>,
+        leaving: bool,
+        companion: Option<Companion<'_>>,
+        amending: Option<ContentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let name = name.into();
+        self.mutate(cx, |s| {
+            s.commit_draft_to_selected(name, leaving, companion, amending)
+        })
+    }
+
     pub fn discard_draft(&mut self, cx: &mut Context<Self>) {
         let before = self.session.generations();
         self.session.discard_draft();
         self.finish_mutation(before, cx);
+    }
+
+    pub fn begin_transaction(&mut self, name: impl Into<Vec<u8>>) -> bool {
+        self.session.begin_transaction(name)
+    }
+
+    pub fn commit_transaction(&mut self, cx: &mut Context<Self>) -> bool {
+        self.mutate(cx, DocumentSession::commit_transaction)
+    }
+
+    pub fn rollback_transaction(&mut self, cx: &mut Context<Self>) -> bool {
+        self.mutate(cx, DocumentSession::rollback_transaction)
     }
 
     pub fn run<F>(
@@ -593,26 +854,80 @@ impl DocumentSessionEntity {
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
         let before = self.session.generations();
+        self.flush_before_history_move(cx);
         let res = self.session.run(command);
         self.finish_mutation(before, cx);
         res
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, DocumentSession::undo)
+        let before = self.session.generations();
+        self.flush_before_history_move(cx);
+        let changed = self.session.undo();
+        self.finish_mutation(before, cx);
+        changed
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, DocumentSession::redo)
+        let before = self.session.generations();
+        self.flush_before_history_move(cx);
+        let changed = self.session.redo();
+        self.finish_mutation(before, cx);
+        changed
+    }
+
+    pub fn go_to(&mut self, step: usize, cx: &mut Context<Self>) -> bool {
+        let before = self.session.generations();
+        self.flush_before_history_move(cx);
+        let changed = self.session.go_to(step);
+        self.finish_mutation(before, cx);
+        changed
     }
 
     pub fn prepare_save(&mut self) -> Result<SaveSnapshot, DraftProblem> {
         self.session.prepare_save()
     }
 
+    pub fn prepare_save_with_flush(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<SaveSnapshot, DraftProblem> {
+        let before = self.session.generations();
+        self.flush_before_history_move(cx);
+        let result = self.session.prepare_save();
+        self.finish_mutation(before, cx);
+        result
+    }
+
     pub fn mark_saved(&mut self, content: ContentId, cx: &mut Context<Self>) {
         let before = self.session.generations();
         self.session.mark_saved(content);
+        self.finish_mutation(before, cx);
+    }
+
+    pub(crate) fn apply_save_metadata(
+        &mut self,
+        completion: &SaveCompletion,
+        status: SaveStatus,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.session.generations();
+        if !completion.outcome.published() {
+            self.session.record_save_status(status);
+            self.finish_mutation(before, cx);
+            return;
+        }
+        self.session.mark_saved(completion.content);
+        self.session.record_save_status(status);
+        if let Some(ref row) = completion.active_line {
+            self.session.amend_script_info(ACTIVE_LINE_KEY, row.clone());
+            self.session
+                .amend_project_garbage(ACTIVE_LINE_KEY, row.clone());
+        }
+        if let Some(ref layout) = completion.layout {
+            self.session
+                .amend_hikari_property(LAYOUT_KEY, layout.clone());
+        }
         self.finish_mutation(before, cx);
     }
 
@@ -725,14 +1040,34 @@ pub enum WorkspaceChanged {
     Saved(DocumentId),
 }
 
-/// Thin GPUI [`gpui::Entity`] adapter over [`DocumentStore`] managing open documents and the active tab.
+/// Event emitted by [`WorkspaceEntity`] whenever the active document tab changes.
+#[derive(Clone)]
+pub struct ActiveDocumentChanged {
+    pub previous: Option<DocumentId>,
+    pub current: Option<DocumentId>,
+    pub session: Option<Entity<DocumentSessionEntity>>,
+}
+
+struct DocumentMeta {
+    destination: Option<PathBuf>,
+    known_bytes: Option<Vec<u8>>,
+    generation: u64,
+    last_save: Option<SaveStatus>,
+}
+
+/// Thin GPUI [`gpui::Entity`] workspace managing open [`DocumentSessionEntity`] instances and the active tab.
 pub struct WorkspaceEntity {
-    store: DocumentStore,
+    sessions: HashMap<DocumentId, Entity<DocumentSessionEntity>>,
+    meta: HashMap<DocumentId, DocumentMeta>,
     open_order: Vec<DocumentId>,
     active: Option<DocumentId>,
+    next_document: u64,
+    save_options: SaveOptions,
+    generator_version: Option<Vec<u8>>,
 }
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
+impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
 
 impl Default for WorkspaceEntity {
     fn default() -> Self {
@@ -743,18 +1078,26 @@ impl Default for WorkspaceEntity {
 impl WorkspaceEntity {
     pub fn new() -> Self {
         Self {
-            store: DocumentStore::new(),
+            sessions: HashMap::new(),
+            meta: HashMap::new(),
             open_order: Vec::new(),
             active: None,
+            next_document: 1,
+            save_options: SaveOptions::default(),
+            generator_version: None,
         }
     }
 
-    pub fn store(&self) -> &DocumentStore {
-        &self.store
+    pub fn set_save_options(&mut self, options: SaveOptions) {
+        self.save_options = options;
     }
 
-    pub fn store_mut(&mut self) -> &mut DocumentStore {
-        &mut self.store
+    pub fn save_options(&self) -> SaveOptions {
+        self.save_options
+    }
+
+    pub fn set_generator_version(&mut self, version: Option<Vec<u8>>) {
+        self.generator_version = version;
     }
 
     pub fn open_documents(&self) -> &[DocumentId] {
@@ -765,24 +1108,102 @@ impl WorkspaceEntity {
         self.active
     }
 
-    pub fn active_session(&self) -> Option<&DocumentSession> {
-        self.active.and_then(|id| self.store.session(id))
+    pub fn active_session_entity(&self) -> Option<Entity<DocumentSessionEntity>> {
+        self.active.and_then(|id| self.sessions.get(&id).cloned())
     }
 
-    pub fn session(&self, id: DocumentId) -> Option<&DocumentSession> {
-        self.store.session(id)
+    pub fn session_entity(&self, id: DocumentId) -> Option<Entity<DocumentSessionEntity>> {
+        self.sessions.get(&id).cloned()
+    }
+
+    pub fn active_session<'a>(&self, cx: &'a App) -> Option<&'a DocumentSession> {
+        self.active
+            .and_then(|id| self.sessions.get(&id))
+            .map(|entity| entity.read(cx).session())
+    }
+
+    pub fn session<'a>(&self, id: DocumentId, cx: &'a App) -> Option<&'a DocumentSession> {
+        self.sessions
+            .get(&id)
+            .map(|entity| entity.read(cx).session())
     }
 
     pub fn destination(&self, id: DocumentId) -> Option<&Path> {
-        self.store.destination(id)
+        self.meta
+            .get(&id)
+            .and_then(|entry| entry.destination.as_deref())
+    }
+
+    pub fn known_bytes(&self, id: DocumentId) -> Option<&[u8]> {
+        self.meta
+            .get(&id)
+            .and_then(|entry| entry.known_bytes.as_deref())
+    }
+
+    pub fn generation(&self, id: DocumentId) -> u64 {
+        self.meta.get(&id).map_or(0, |entry| entry.generation)
+    }
+
+    pub fn last_save(&self, id: DocumentId) -> Option<SaveStatus> {
+        self.meta.get(&id).and_then(|entry| entry.last_save)
     }
 
     pub fn create_new(&mut self, cx: &mut Context<Self>) -> DocumentId {
-        let id = self.store.create_new();
+        let id = self.take_document_id();
+        let entity = cx.new(|_| DocumentSessionEntity::new_empty_ass());
+        self.sessions.insert(id, entity.clone());
+        self.meta.insert(
+            id,
+            DocumentMeta {
+                destination: None,
+                known_bytes: None,
+                generation: 1,
+                last_save: None,
+            },
+        );
         self.open_order.push(id);
+        let previous = self.active;
         self.active = Some(id);
         cx.emit(WorkspaceChanged::Opened(id));
         cx.emit(WorkspaceChanged::Activated(Some(id)));
+        cx.emit(ActiveDocumentChanged {
+            previous,
+            current: Some(id),
+            session: Some(entity),
+        });
+        cx.notify();
+        id
+    }
+
+    pub fn create_unsaved(
+        &mut self,
+        document: SubtitleDocument,
+        cx: &mut Context<Self>,
+    ) -> DocumentId {
+        let id = self.take_document_id();
+        let mut session = DocumentSession::new(document, false);
+        session.mark_unsaved();
+        let entity = cx.new(|_| DocumentSessionEntity::new(session));
+        self.sessions.insert(id, entity.clone());
+        self.meta.insert(
+            id,
+            DocumentMeta {
+                destination: None,
+                known_bytes: None,
+                generation: 1,
+                last_save: None,
+            },
+        );
+        self.open_order.push(id);
+        let previous = self.active;
+        self.active = Some(id);
+        cx.emit(WorkspaceChanged::Opened(id));
+        cx.emit(WorkspaceChanged::Activated(Some(id)));
+        cx.emit(ActiveDocumentChanged {
+            previous,
+            current: Some(id),
+            session: Some(entity),
+        });
         cx.notify();
         id
     }
@@ -792,41 +1213,107 @@ impl WorkspaceEntity {
         staged: StagedOpen,
         cx: &mut Context<Self>,
     ) -> Result<DocumentId, LoadError> {
-        let id = self.store.activate(staged)?;
-        if !self.open_order.contains(&id) {
-            self.open_order.push(id);
-            cx.emit(WorkspaceChanged::Opened(id));
+        if let Some(target) = staged.replaces {
+            let meta = self
+                .meta
+                .get_mut(&target.document)
+                .ok_or(LoadError::UnknownDocument)?;
+            let entity = self
+                .sessions
+                .get(&target.document)
+                .cloned()
+                .ok_or(LoadError::UnknownDocument)?;
+            if meta.generation != target.expected_generation
+                || entity.read(cx).session().revision() != target.expected_revision
+            {
+                return Err(LoadError::StaleTarget);
+            }
+            entity.update(cx, |doc, cx| {
+                doc.replace_session(DocumentSession::from_loaded(staged.loaded), cx);
+            });
+            meta.known_bytes = Some(staged.file_bytes);
+            meta.generation += 1;
+            meta.last_save = None;
+            let previous = self.active;
+            self.active = Some(target.document);
+            cx.emit(WorkspaceChanged::Activated(Some(target.document)));
+            cx.emit(ActiveDocumentChanged {
+                previous,
+                current: Some(target.document),
+                session: Some(entity),
+            });
+            cx.notify();
+            return Ok(target.document);
         }
+
+        let id = self.take_document_id();
+        let entity =
+            cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(staged.loaded)));
+        self.sessions.insert(id, entity.clone());
+        self.meta.insert(
+            id,
+            DocumentMeta {
+                destination: Some(staged.path),
+                known_bytes: Some(staged.file_bytes),
+                generation: 1,
+                last_save: None,
+            },
+        );
+        self.open_order.push(id);
+        let previous = self.active;
         self.active = Some(id);
+        cx.emit(WorkspaceChanged::Opened(id));
         cx.emit(WorkspaceChanged::Activated(Some(id)));
+        cx.emit(ActiveDocumentChanged {
+            previous,
+            current: Some(id),
+            session: Some(entity),
+        });
         cx.notify();
         Ok(id)
     }
 
     pub fn set_active(&mut self, id: DocumentId, cx: &mut Context<Self>) -> bool {
-        if self.store.session(id).is_none() || self.active == Some(id) {
+        let Some(entity) = self.sessions.get(&id).cloned() else {
+            return false;
+        };
+        if self.active == Some(id) {
             return false;
         }
+        let previous = self.active;
         self.active = Some(id);
         cx.emit(WorkspaceChanged::Activated(Some(id)));
+        cx.emit(ActiveDocumentChanged {
+            previous,
+            current: Some(id),
+            session: Some(entity),
+        });
         cx.notify();
         true
     }
 
     pub fn close(&mut self, id: DocumentId, cx: &mut Context<Self>) -> bool {
-        if !self.store.close(id) {
+        if self.sessions.remove(&id).is_none() {
             return false;
         }
+        self.meta.remove(&id);
         let prev_idx = self.open_order.iter().position(|&d| d == id);
         self.open_order.retain(|&d| d != id);
         if self.active == Some(id) {
+            let previous = self.active;
             self.active = prev_idx.and_then(|i| {
                 self.open_order
                     .get(i)
                     .or_else(|| i.checked_sub(1).and_then(|p| self.open_order.get(p)))
                     .copied()
             });
+            let next_session = self.active_session_entity();
             cx.emit(WorkspaceChanged::Activated(self.active));
+            cx.emit(ActiveDocumentChanged {
+                previous,
+                current: self.active,
+                session: next_session,
+            });
         }
         cx.emit(WorkspaceChanged::Closed(id));
         cx.notify();
@@ -838,14 +1325,89 @@ impl WorkspaceEntity {
         id: DocumentId,
         save_as: Option<PathBuf>,
         layout: Option<Vec<u8>>,
-    ) -> Result<SavePlan, hikari_document::SaveRefusal> {
-        self.store.prepare_save(id, save_as, layout)
+        cx: &mut Context<Self>,
+    ) -> Result<SavePlan, SaveRefusal> {
+        let meta = self.meta.get(&id).ok_or(SaveRefusal::UnknownDocument)?;
+        let entity = self
+            .sessions
+            .get(&id)
+            .cloned()
+            .ok_or(SaveRefusal::UnknownDocument)?;
+        let (destination, is_save_as) = match save_as {
+            Some(path) => (path, true),
+            None => match meta.destination.clone() {
+                Some(path) => (path, false),
+                None => return Err(SaveRefusal::NoDestination),
+            },
+        };
+        let generation = meta.generation;
+        let snapshot = entity
+            .update(cx, |doc, cx| doc.prepare_save_with_flush(cx))
+            .map_err(|_| SaveRefusal::InvalidDraft)?;
+        let active_line = {
+            let doc = entity.read(cx);
+            if doc.parts().format == SubtitleFormat::Ass {
+                let row = doc
+                    .selection()
+                    .active
+                    .and_then(|line_id| doc.document().row(line_id))
+                    .unwrap_or(0);
+                Some(row.to_string().into_bytes())
+            } else {
+                None
+            }
+        };
+        let layout = if snapshot.parts.format == SubtitleFormat::Ass {
+            layout
+        } else {
+            None
+        };
+        Ok(SavePlan {
+            document: id,
+            generation,
+            snapshot,
+            destination,
+            save_as: is_save_as,
+            options: self.save_options,
+            generator_version: self.generator_version.clone(),
+            active_line,
+            layout,
+        })
     }
 
     pub fn apply_save_completion(&mut self, completion: SaveCompletion, cx: &mut Context<Self>) {
         let doc_id = completion.document;
-        self.store.apply_save_completion(completion);
+        let Some(meta) = self.meta.get_mut(&doc_id) else {
+            return;
+        };
+        if meta.generation != completion.generation {
+            return;
+        }
+        let status = SaveStatus {
+            permit: completion.permit,
+            outcome: Some(completion.outcome),
+        };
+        meta.last_save = Some(status);
+        if completion.outcome.published() {
+            if let Some(ref bytes) = completion.written_bytes {
+                meta.known_bytes = Some(bytes.clone());
+            }
+            if completion.save_as {
+                meta.destination = Some(completion.destination.clone());
+            }
+        }
+        if let Some(entity) = self.sessions.get(&doc_id).cloned() {
+            entity.update(cx, |doc, cx| {
+                doc.apply_save_metadata(&completion, status, cx);
+            });
+        }
         cx.emit(WorkspaceChanged::Saved(doc_id));
         cx.notify();
+    }
+
+    fn take_document_id(&mut self) -> DocumentId {
+        let id = DocumentId(self.next_document);
+        self.next_document += 1;
+        id
     }
 }

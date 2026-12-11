@@ -798,3 +798,16 @@ async fn restores_multiple_floating_windows_independently(cx: &mut TestAppContex
         assert!(host.read(cx).is_floating(PANEL_STYLES));
     });
 }
+
+#[gpui::test]
+async fn panel_catalog_remove_evicts_live_entry(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1200.0), px(800.0)));
+    vcx.update(|_, cx| {
+        let catalog = f.ws.read(cx).catalog().clone();
+        assert!(catalog.contains(PANEL_QC_NOTES));
+        let removed = catalog.remove(PANEL_QC_NOTES);
+        assert!(removed.is_some());
+        assert!(!catalog.contains(PANEL_QC_NOTES));
+        assert!(catalog.remove(PANEL_QC_NOTES).is_none());
+    });
+}
