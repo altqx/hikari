@@ -21,6 +21,7 @@ members = [
     "src/override-tags",
     "src/peak-pyramid",
     "src/perf",
+    "src/seams",
     "src/settings",
     "src/shape",
     "src/shell",
@@ -72,6 +73,7 @@ hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-perf = { path = "src/perf" }
 hikari-settings = { path = "src/settings" }
+hikari-shape = { path = "src/shape" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }

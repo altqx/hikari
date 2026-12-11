@@ -24,6 +24,7 @@ EXPLICIT_LAYERS: dict[str, str] = {
     "hikari-override-tags": "L0",
     "hikari-peak-pyramid": "L0",
     "hikari-perf": "L0",
+    "hikari-seams": "L0",
     "hikari-settings": "L0",
     "hikari-shape": "L0",
     "hikari-subtitle": "L0",

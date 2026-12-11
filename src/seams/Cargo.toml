@@ -1,0 +1,15 @@
+[package]
+name = "hikari-seams"
+description = "L0 cross-panel state seams and L1 service-injection contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hikari-shape.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true
