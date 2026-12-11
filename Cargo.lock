@@ -3134,13 +3134,18 @@ name = "hikari-os-hooks"
 version = "0.1.0"
 dependencies = [
  "crash-handler",
+ "futures-lite",
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-host",
+ "hikari-seams",
  "interprocess",
+ "libc",
  "minidumper",
+ "oo7",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
