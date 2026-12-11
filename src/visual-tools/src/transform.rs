@@ -140,6 +140,18 @@ pub enum TagPattern<'a> {
     ClipOpen,
     /// `(i?clip[^)]+\))`
     ClipClosed,
+    /// `(i?clip.)[^)]*\)`
+    ClipMaskPrefix,
+    /// `i?clip(.+)`
+    ClipAny,
+    /// `(i?clip\(.*m[^)]*)\)`
+    VectorClip,
+    /// `org(\([^\)]+)` (keeps leading `(`)
+    OrgWithParen,
+    /// `pos|move\(([,. 0-9-]+)\)`
+    PosOrMove,
+    /// `<tag>([0-9])`
+    SingleDigitTag(&'a str),
     /// `<tag>([-0-9.,() &A-FH]+)` used by Hydra (`AllTagsTool`)
     AllTag(&'a str),
 }
@@ -157,54 +169,145 @@ fn is_all_tag_val_char(b: u8) -> bool {
 }
 
 /// Matches `^pattern` against `ftag` (everything after `\`), returning captured group 1 on match.
-fn match_anchored<'a>(pattern: TagPattern<'_>, ftag: &'a str) -> Option<&'a str> {
+fn match_anchored(pattern: TagPattern<'_>, ftag: &str) -> Option<String> {
     let bytes = ftag.as_bytes();
     match pattern {
         TagPattern::NumberTag(name) => {
             let rest = ftag.strip_prefix(name)?;
             let len = rest.bytes().take_while(|&b| is_num_char(b)).count();
-            (len > 0).then_some(&rest[..len])
+            (len > 0).then(|| rest[..len].to_owned())
         }
         TagPattern::FrzOpt => {
             let rest = ftag
                 .strip_prefix("frz")
                 .or_else(|| ftag.strip_prefix("fr"))?;
             let len = rest.bytes().take_while(|&b| is_num_char(b)).count();
-            (len > 0).then_some(&rest[..len])
+            (len > 0).then(|| rest[..len].to_owned())
         }
         TagPattern::DigitsTag(name) => {
             let rest = ftag.strip_prefix(name)?;
             let len = rest.bytes().take_while(u8::is_ascii_digit).count();
-            (len > 0).then_some(&rest[..len])
+            (len > 0).then(|| rest[..len].to_owned())
         }
         TagPattern::OrgOpen => {
             let rest = ftag.strip_prefix("org(")?;
             let len = rest.bytes().take_while(|&b| b != b')').count();
-            (len > 0).then_some(&rest[..len])
+            (len > 0).then(|| rest[..len].to_owned())
         }
         TagPattern::OrgClosed => {
             let rest = ftag.strip_prefix("org(")?;
             let close = rest.find(')')?;
-            (close > 0).then_some(&rest[..close])
+            (close > 0).then(|| rest[..close].to_owned())
         }
         TagPattern::ClipOpen => {
             if !bytes.starts_with(b"clip") && !bytes.starts_with(b"iclip") {
                 return None;
             }
             let len = ftag.bytes().take_while(|&b| b != b')').count();
-            (len > 0).then_some(&ftag[..len])
+            (len > 0).then(|| ftag[..len].to_owned())
         }
         TagPattern::ClipClosed => {
             if !bytes.starts_with(b"clip") && !bytes.starts_with(b"iclip") {
                 return None;
             }
             let close = ftag.find(')')?;
-            Some(&ftag[..=close])
+            Some(ftag[..=close].to_owned())
+        }
+        TagPattern::ClipMaskPrefix => {
+            let prefix_len = if ftag.starts_with("iclip") {
+                5
+            } else if ftag.starts_with("clip") {
+                4
+            } else {
+                return None;
+            };
+            let next_ch = ftag[prefix_len..].chars().next()?;
+            let g1_end = prefix_len + next_ch.len_utf8();
+            let close_rel = ftag[g1_end..].find(')')?;
+            let match_end = g1_end + close_rel + 1;
+            Some(format!("{}{}", &ftag[..g1_end], &ftag[match_end..]))
+        }
+        TagPattern::ClipAny => {
+            let prefix_len = if ftag.starts_with("iclip") {
+                5
+            } else if ftag.starts_with("clip") {
+                4
+            } else {
+                return None;
+            };
+            let rest = &ftag[prefix_len..];
+            (!rest.is_empty()).then(|| rest.to_owned())
+        }
+        TagPattern::VectorClip => {
+            let prefix_len = if ftag.starts_with("iclip(") {
+                6
+            } else if ftag.starts_with("clip(") {
+                5
+            } else {
+                return None;
+            };
+            let after = &ftag[prefix_len..];
+            let mut close_rel = None;
+            let mut prev = 0usize;
+            for (idx, b) in after.bytes().enumerate() {
+                if b == b')' {
+                    if after[prev..idx].contains('m') {
+                        close_rel = Some(idx);
+                    }
+                    prev = idx + 1;
+                }
+            }
+            let close_rel = close_rel?;
+            let g1_end = prefix_len + close_rel;
+            let match_end = g1_end + 1;
+            Some(format!("{}{}", &ftag[..g1_end], &ftag[match_end..]))
+        }
+        TagPattern::OrgWithParen => {
+            let rest = ftag.strip_prefix("org")?;
+            if !rest.starts_with('(') {
+                return None;
+            }
+            let len = rest.bytes().take_while(|&b| b != b')').count();
+            (len > 0).then(|| format!("{}{}", &rest[..len], &rest[len..]))
+        }
+        TagPattern::PosOrMove => {
+            if let Some(rest) = ftag.strip_prefix("pos") {
+                return Some(rest.to_owned());
+            }
+            let bytes = ftag.as_bytes();
+            let mut i = 0usize;
+            while i + 5 <= bytes.len() {
+                if ftag[i..].starts_with("move(") {
+                    let start = i + 5;
+                    let mut p = start;
+                    while p < bytes.len()
+                        && (bytes[p].is_ascii_digit()
+                            || matches!(bytes[p], b',' | b'.' | b' ' | b'-'))
+                    {
+                        p += 1;
+                    }
+                    if p > start && p < bytes.len() && bytes[p] == b')' {
+                        return Some(format!(
+                            "{}{}{}",
+                            &ftag[..i],
+                            &ftag[start..p],
+                            &ftag[p + 1..]
+                        ));
+                    }
+                }
+                i += 1;
+            }
+            None
+        }
+        TagPattern::SingleDigitTag(name) => {
+            let rest = ftag.strip_prefix(name)?;
+            let first = *rest.as_bytes().first()?;
+            first.is_ascii_digit().then(|| rest.to_owned())
         }
         TagPattern::AllTag(name) => {
             let rest = ftag.strip_prefix(name)?;
             let len = rest.bytes().take_while(|&b| is_all_tag_val_char(b)).count();
-            (len > 0).then_some(&rest[..len])
+            (len > 0).then(|| rest[..len].to_owned())
         }
     }
 }
@@ -260,6 +363,12 @@ fn search_backslash_pattern(pattern: TagPattern<'_>, text: &str) -> Option<(usiz
                         None
                     }
                 }
+                TagPattern::ClipMaskPrefix
+                | TagPattern::ClipAny
+                | TagPattern::VectorClip
+                | TagPattern::OrgWithParen
+                | TagPattern::PosOrMove
+                | TagPattern::SingleDigitTag(_) => None,
                 TagPattern::AllTag(name) => after.strip_prefix(name).and_then(|rest| {
                     let len = rest.bytes().take_while(|&b| is_all_tag_val_char(b)).count();
                     (len > 0).then_some((i + 1 + name.len(), len))
@@ -515,8 +624,7 @@ impl TagFind {
                     continue;
                 }
                 let is_fn = ftag.starts_with("fn");
-                if let Some(captured) = match_anchored(pattern, &ftag) {
-                    let mut cap = captured.to_owned();
+                if let Some(mut cap) = match_anchored(pattern, &ftag) {
                     let closes = cap.bytes().filter(|&b| b == b')').count();
                     if (cap.ends_with(')') && !is_fn && (!cap.starts_with('(') || closes >= 2))
                         || cap.ends_with('}')
