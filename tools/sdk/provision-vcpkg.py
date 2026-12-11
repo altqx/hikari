@@ -291,7 +291,13 @@ def verify_installed_prefix(prefix: Path, host_platform: str) -> None:
         )
 
 
+def vcpkg_work_dirs(sdk_dir: Path) -> tuple[Path, Path, Path]:
+    work = sdk_dir / "vcpkg-work"
+    return work / "downloads", work / "buildtrees", work / "packages"
+
+
 def install_manifest(
+    sdk_dir: Path,
     vcpkg_root: Path,
     tool_path: Path,
     installed_dir: Path,
@@ -301,9 +307,13 @@ def install_manifest(
 ) -> Path:
     binary_cache.mkdir(parents=True, exist_ok=True)
     installed_dir.mkdir(parents=True, exist_ok=True)
+    downloads_dir, buildtrees_dir, packages_dir = vcpkg_work_dirs(sdk_dir)
+    for d in (downloads_dir, buildtrees_dir, packages_dir):
+        d.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ)
     env["VCPKG_ROOT"] = str(vcpkg_root)
+    env["VCPKG_DOWNLOADS"] = str(downloads_dir)
     env["VCPKG_DEFAULT_BINARY_CACHE"] = str(binary_cache)
     env["VCPKG_DISABLE_METRICS"] = "1"
     env["X_VCPKG_ASSET_SOURCES"] = asset_sources_env(
@@ -316,6 +326,8 @@ def install_manifest(
         f"--triplet={triplet}",
         f"--x-manifest-root={ROOT}",
         f"--x-install-root={installed_dir}",
+        f"--x-buildtrees-root={buildtrees_dir}",
+        f"--x-packages-root={packages_dir}",
         f"--overlay-ports={ROOT / 'ports'}",
         f"--overlay-triplets={ROOT / 'triplets'}",
         "--no-print-usage",
@@ -352,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"vcpkg ready: {tool_path}")
 
     if args.install:
-        prefix = install_manifest(vcpkg_root, tool_path, installed_dir, binary_cache, triplet, host_platform)
+        prefix = install_manifest(sdk_dir, vcpkg_root, tool_path, installed_dir, binary_cache, triplet, host_platform)
         print(f"HIKARI_VCPKG_INSTALLED={prefix}")
         if args.github_env:
             with args.github_env.open("a", encoding="utf-8") as f:

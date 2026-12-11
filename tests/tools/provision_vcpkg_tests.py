@@ -70,6 +70,13 @@ class ProvisionVcpkgTests(unittest.TestCase):
         self.assertEqual(PROVISION.default_triplet("linux"), "x64-hikari-linux-release")
         self.assertEqual(PROVISION.default_triplet("windows"), "x64-hikari-windows-release")
 
+    def test_vcpkg_work_dirs_stay_outside_vcpkg_checkout(self) -> None:
+        sdk_dir = Path("/tmp/hikari-sdk")
+        vcpkg_root = sdk_dir / "vcpkg"
+        for work_dir in PROVISION.vcpkg_work_dirs(sdk_dir):
+            self.assertNotIn(vcpkg_root, work_dir.parents)
+            self.assertEqual(work_dir.parent, sdk_dir / "vcpkg-work")
+
     def test_asset_sources_env_appends_to_existing(self) -> None:
         script = Path("/repo/tools/sdk/asset-source.py")
         val = PROVISION.asset_sources_env(None, "/usr/bin/python3", script)
