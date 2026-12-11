@@ -3,19 +3,25 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_bench::{base64_payload, core_perf_ass, mixed_ass, shift_times_ass, x264_stats};
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{LineFilterModel, LineTableModel};
 use hikari_perf::bench::{
     BenchSpec, BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
     run as run_bench, run_with_setup, wants_workload, write_report,
 };
 use hikari_perf::host;
+use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, LineId, LineVisibility, Provenance};
 use hikari_tools::{LegacyTimebase, ShiftContext, ShiftTimesSettings, plan_shift};
+use hikari_visual_tools::{
+    BatchPicker, Gesture, LegacyTimebase as VisualTimebase, Pointer, PointerButton, PointerKind,
+    SourceGeometry, TextOnPathTool, VideoView, VisualHost, VisualTool,
+};
 
 struct Options {
     out: PathBuf,
@@ -44,7 +50,108 @@ const WORKLOADS: &[&str] = &[
     "ui.grid_model.commit_one_line.50k",
     "api.catalog.read.20_plugins",
     "api.grants.5k.lookup_and_regrant",
+    "fx.text_on_path.100_moves",
 ];
+
+struct CountingMeasure {
+    calls: AtomicU64,
+}
+
+impl CountingMeasure {
+    fn new() -> Self {
+        Self {
+            calls: AtomicU64::new(0),
+        }
+    }
+}
+
+impl TextMeasurePort for CountingMeasure {
+    fn measure(&self, _style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Some(TextExtents {
+            width: 20.0 * text.chars().count() as f64,
+            height: 40.0,
+            descent: 8.0,
+            ext_lead: 0.0,
+        })
+    }
+}
+
+struct PathHost {
+    v: VideoView,
+    s: DocumentSession,
+    g: Option<Gesture>,
+    picker: BatchPicker,
+    measurer: CountingMeasure,
+    frames: VisualTimebase,
+}
+
+impl VisualHost for PathHost {
+    fn view(&self) -> &VideoView {
+        &self.v
+    }
+    fn session(&self) -> Option<&DocumentSession> {
+        Some(&self.s)
+    }
+    fn active_line(&self) -> Option<LineId> {
+        self.s.selection().active
+    }
+    fn batch_targets(&self) -> Vec<LineId> {
+        self.picker.targets(&self.s)
+    }
+    fn begin_gesture(
+        &mut self,
+        targets: Vec<LineId>,
+        history: String,
+    ) -> Result<(), CommandRefusal> {
+        if self.g.is_some() {
+            return Err(CommandRefusal::Invalid);
+        }
+        self.g = Some(Gesture::begin(&self.s, targets, history)?);
+        Ok(())
+    }
+    fn gesture(&self) -> Option<&Gesture> {
+        self.g.as_ref()
+    }
+    fn gesture_mut(&mut self) -> Option<&mut Gesture> {
+        self.g.as_mut()
+    }
+    fn commit_gesture(&mut self) -> Result<(), CommandRefusal> {
+        let Some(g) = self.g.take() else {
+            return Err(CommandRefusal::Invalid);
+        };
+        g.commit(&mut self.s)
+    }
+    fn cancel_gesture(&mut self) {
+        self.g = None;
+    }
+    fn measure_label(&self, text: &str) -> (i32, i32) {
+        (7 * text.chars().count() as i32, 14)
+    }
+    fn tool_changed(&mut self) {}
+    fn timebase(&self) -> VisualTimebase {
+        self.frames.clone()
+    }
+    fn text_measure(&self) -> Option<&dyn TextMeasurePort> {
+        Some(&self.measurer)
+    }
+}
+
+fn text_on_path_document() -> SubtitleDocument {
+    let text = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, ",
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,DejaVu Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,",
+        "{\\clip(m 100 360 b 360 120 820 600 1160 360)}",
+        "This sixty character karaoke line tests text on path moves!!\n"
+    );
+    SubtitleDocument::new(load_ass(text.as_bytes()).document)
+}
 
 fn parse_options() -> Result<Options, String> {
     let mut out = None;
@@ -487,6 +594,108 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             },
         )
         .map_err(|e| e.to_string())?;
+        results.push(res);
+    }
+
+    if selected(opts, "fx.text_on_path.100_moves") {
+        let mut v = VideoView::default();
+        v.set_client(1280, 720, 0);
+        v.set_script(1280, 720);
+        v.open(SourceGeometry {
+            width: 1280,
+            height: 720,
+            sar_num: 1,
+            sar_den: 1,
+        });
+        let mut s = DocumentSession::new(text_on_path_document(), false);
+        let first = s
+            .document()
+            .lines()
+            .next()
+            .expect("fixture has a dialogue line")
+            .id;
+        s.set_selection(Selection {
+            active: Some(first),
+            selected: BTreeSet::from([first]),
+            anchor: Some(first),
+            extent: None,
+        });
+        let mut host = PathHost {
+            v,
+            s,
+            g: None,
+            picker: BatchPicker::default(),
+            measurer: CountingMeasure::new(),
+            frames: VisualTimebase::default(),
+        };
+        let mut tool = TextOnPathTool::new();
+        tool.selected(&mut host);
+        if !tool.set_option("mode0", 1, &mut host) {
+            return Err("TextOnPathTool failed to enter mode0".to_owned());
+        }
+        let mut ops = 0u64;
+        let mut measure_calls = 0u64;
+        let mut res = run_bench(&spec_for("fx.text_on_path.100_moves", opts.quick), || {
+            let before = host.measurer.calls.load(Ordering::Relaxed);
+            for i in 0..50 {
+                tool.pointer(
+                    &Pointer {
+                        kind: PointerKind::Move,
+                        x: 200 + i * 4,
+                        y: 80,
+                        ..Pointer::default()
+                    },
+                    &mut host,
+                );
+            }
+            tool.pointer(
+                &Pointer {
+                    kind: PointerKind::Press,
+                    x: 100,
+                    y: 360,
+                    button: PointerButton::Left,
+                    left_down: true,
+                    ..Pointer::default()
+                },
+                &mut host,
+            );
+            for i in 1..=49 {
+                tool.pointer(
+                    &Pointer {
+                        kind: PointerKind::Move,
+                        x: 100 + (i % 25) * 2,
+                        y: 360 - (i % 25),
+                        button: PointerButton::None,
+                        left_down: true,
+                        ..Pointer::default()
+                    },
+                    &mut host,
+                );
+            }
+            tool.pointer(
+                &Pointer {
+                    kind: PointerKind::Release,
+                    x: 100,
+                    y: 360,
+                    button: PointerButton::Left,
+                    left_down: false,
+                    ..Pointer::default()
+                },
+                &mut host,
+            );
+            measure_calls += host.measurer.calls.load(Ordering::Relaxed) - before;
+            ops += 1;
+            tool.line_count()
+        })
+        .map_err(|e| e.to_string())?;
+        res.observations.insert(
+            "measureCallsPerOp".to_owned(),
+            if ops > 0 {
+                measure_calls as f64 / ops as f64
+            } else {
+                0.0
+            },
+        );
         results.push(res);
     }
 

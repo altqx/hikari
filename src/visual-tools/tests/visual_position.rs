@@ -850,6 +850,10 @@ fn notice_to_legacy_log(notice: &ToolNotice) -> String {
             "A double “m” was blocked because of a VSFilter bug".to_owned()
         }
         ToolNotice::EmptyDrawingResult => "Nothing would be left of the drawing".to_owned(),
+        ToolNotice::GradientProblem(p) => hikari_visual_tools::gradient_problem_text(*p).to_owned(),
+        ToolNotice::TextOnPathProblem(p) => {
+            hikari_visual_tools::text_on_path_problem_text(*p).to_owned()
+        }
     }
 }
 

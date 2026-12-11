@@ -510,8 +510,13 @@ impl Default for VectorFrame {
 }
 
 impl VectorFrame {
+    #[inline]
     pub fn point_area(&self) -> f32 {
-        4.0 * self.unit / self.zoom_scale.x
+        if self.zoom_scale.x == 1.0 {
+            4.0 * self.unit
+        } else {
+            4.0 * self.unit / self.zoom_scale.x
+        }
     }
 
     pub fn to_view(&self, p: VectorPoint) -> PointF {
@@ -526,6 +531,20 @@ pub trait VectorCallbacks {
     fn apply(&mut self, points: &[VectorPoint], commit: bool);
     fn bell(&mut self);
     fn notice(&mut self, notice: ToolNotice);
+}
+
+struct DynCallbacks<'a>(&'a mut dyn VectorCallbacks);
+
+impl VectorCallbacks for DynCallbacks<'_> {
+    fn apply(&mut self, points: &[VectorPoint], commit: bool) {
+        self.0.apply(points, commit);
+    }
+    fn bell(&mut self) {
+        self.0.bell();
+    }
+    fn notice(&mut self, notice: ToolNotice) {
+        self.0.notice(notice);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -673,6 +692,7 @@ impl VectorEditor {
         }
     }
 
+    #[inline]
     pub fn check_pos(&self, mut pos: PointF, frame: &VectorFrame, retlast: bool) -> i32 {
         pos.x = (pos.x * frame.coeff_w) - frame.offset_x;
         pos.y = (pos.y * frame.coeff_h) - frame.offset_y;
@@ -799,14 +819,73 @@ impl VectorEditor {
         self.acpoint = self.points[w];
     }
 
+    #[inline]
     pub fn select_points(&mut self, frame: &VectorFrame) {
         let x = self.selection.left.min(self.selection.right) as f32;
         let y = self.selection.top.min(self.selection.bottom) as f32;
         let r = self.selection.left.max(self.selection.right) as f32;
         let b = self.selection.top.max(self.selection.bottom) as f32;
+        let sx = if frame.zoom_scale.x == frame.coeff_w {
+            1.0
+        } else {
+            frame.zoom_scale.x / frame.coeff_w
+        };
+        let sy = if frame.zoom_scale.y == frame.coeff_h {
+            1.0
+        } else {
+            frame.zoom_scale.y / frame.coeff_h
+        };
+        let ox = frame.offset_x;
+        let oy = frame.offset_y;
+        let mx = frame.zoom_move.x * frame.zoom_scale.x;
+        let my = frame.zoom_move.y * frame.zoom_scale.y;
         for p in &mut self.points {
-            let pt = frame.to_view(*p);
-            p.selected = pt.x >= x && pt.x <= r && pt.y >= y && pt.y <= b;
+            let ptx = (p.x + ox) * sx - mx;
+            let pty = (p.y + oy) * sy - my;
+            p.selected = ptx >= x && ptx <= r && pty >= y && pty <= b;
+        }
+    }
+
+    #[inline]
+    pub fn update_selection_drag(&mut self, x: i32, y: i32, frame: &VectorFrame) {
+        self.x = x;
+        self.y = y;
+        self.selection.right = x;
+        self.selection.bottom = y;
+        self.select_points(frame);
+    }
+
+    #[inline]
+    pub fn hover_move(&mut self, x: i32, y: i32, frame: &VectorFrame) {
+        self.x = x;
+        self.y = y;
+        let zx = if frame.zoom_scale.x == 1.0 {
+            x as f32 + frame.zoom_move.x
+        } else {
+            (x as f32 / frame.zoom_scale.x) + frame.zoom_move.x
+        };
+        let zy = if frame.zoom_scale.y == 1.0 {
+            y as f32 + frame.zoom_move.y
+        } else {
+            (y as f32 / frame.zoom_scale.y) + frame.zoom_move.y
+        };
+        let pos = self.check_pos(PointF::new(zx, zy), frame, false);
+        if pos != -1 {
+            self.acpoint = self.points[pos as usize];
+            self.lastpos = pos;
+        } else if self.lastpos >= 0 && (self.lastpos as usize) < self.points.len() {
+            self.lastpos = -1;
+        }
+        if self.mode >= 1 && self.mode <= 3 && pos == -1 {
+            if self.points.is_empty() {
+                return;
+            }
+            self.draw_tool_lines = true;
+        } else if self.draw_tool_lines {
+            self.draw_tool_lines = false;
+        }
+        if self.mode == 0 || pos != -1 || self.mode > 3 {
+            self.draw_cross = true;
         }
     }
 
@@ -1023,10 +1102,65 @@ impl VectorEditor {
     }
 
     pub fn pointer(&mut self, event: &Pointer, frame: &VectorFrame, cb: &mut dyn VectorCallbacks) {
+        self.pointer_with(event, frame, &mut DynCallbacks(cb));
+    }
+
+    #[inline]
+    pub fn pointer_with<C: VectorCallbacks>(
+        &mut self,
+        event: &Pointer,
+        frame: &VectorFrame,
+        cb: &mut C,
+    ) {
         self.x = event.x;
         self.y = event.y;
-        let mut zx = (self.x as f32 / frame.zoom_scale.x) + frame.zoom_move.x;
-        let mut zy = (self.y as f32 / frame.zoom_scale.y) + frame.zoom_move.y;
+        if event.kind == PointerKind::Move
+            && self.draw_selection
+            && !self.stroking
+            && self.grabbed == -1
+        {
+            if !event.left_down {
+                let zx = if frame.zoom_scale.x == 1.0 {
+                    self.x as f32 + frame.zoom_move.x
+                } else {
+                    (self.x as f32 / frame.zoom_scale.x) + frame.zoom_move.x
+                };
+                let zy = if frame.zoom_scale.y == 1.0 {
+                    self.y as f32 + frame.zoom_move.y
+                } else {
+                    (self.y as f32 / frame.zoom_scale.y) + frame.zoom_move.y
+                };
+                let pos = self.check_pos(PointF::new(zx, zy), frame, false);
+                if pos != -1 {
+                    self.acpoint = self.points[pos as usize];
+                    self.lastpos = pos;
+                } else if self.lastpos >= 0 && (self.lastpos as usize) < self.points.len() {
+                    self.lastpos = -1;
+                }
+                if self.mode >= 1 && self.mode <= 3 && pos == -1 {
+                    if self.points.is_empty() {
+                        return;
+                    }
+                    self.draw_tool_lines = true;
+                } else if self.draw_tool_lines {
+                    self.draw_tool_lines = false;
+                }
+            }
+            self.selection.right = self.x;
+            self.selection.bottom = self.y;
+            self.select_points(frame);
+            return;
+        }
+        let mut zx = if frame.zoom_scale.x == 1.0 {
+            self.x as f32 + frame.zoom_move.x
+        } else {
+            (self.x as f32 / frame.zoom_scale.x) + frame.zoom_move.x
+        };
+        let mut zy = if frame.zoom_scale.y == 1.0 {
+            self.y as f32 + frame.zoom_move.y
+        } else {
+            (self.y as f32 / frame.zoom_scale.y) + frame.zoom_move.y
+        };
         let xy = PointF::new(zx, zy);
         let press = event.kind == PointerKind::Press;
         let click = press && event.button == PointerButton::Left;
@@ -1057,6 +1191,9 @@ impl VectorEditor {
             }
             if leaving && self.draw_cross {
                 self.draw_cross = false;
+            }
+            if event.kind == PointerKind::Move && !self.stroking && !self.draw_selection {
+                return;
             }
         }
 

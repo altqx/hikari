@@ -8,8 +8,12 @@ pub mod crosshair;
 pub mod drawing;
 pub mod format;
 pub mod frame_bake;
+pub mod gradient;
+pub mod gradient_geometry;
 pub mod layer_builders;
 pub mod override_blocks;
+pub mod perspective;
+pub mod perspective_tracking;
 pub mod position;
 pub mod position_commands;
 pub mod rotation;
@@ -19,12 +23,16 @@ pub mod script_resolution;
 pub mod shape_presets;
 pub mod shift;
 pub mod style;
+pub mod tag_lerp;
+pub mod text_on_path;
 pub mod tiers;
 pub mod timebase;
 pub mod tools;
 pub mod transform;
 pub mod vector;
 pub mod view;
+pub mod visual_gradient;
+pub mod visual_text_on_path;
 
 pub use all_tags::{
     AllTagsChange, AllTagsSetPreview, AllTagsSlider, AllTagsTool, all_tags_set_preview,
@@ -49,6 +57,16 @@ pub use layer_builders::{
     BuiltLayers, CoveredLine, GlowLayer, LayerOptions, LayerPlan, LayerProblem, LayerSource,
     MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, UnderBorder, apply_layer_plan,
     build_layer_stacks, build_layers, plan_layers,
+};
+pub use perspective::{
+    BoxRect as PerspectiveBox, LineState as PerspectiveLineState, OrgMode, PLANE_KEY,
+    PerspectiveTool, Quad, Reader as PerspectiveReader, StyleCache as PerspectiveStyleCache,
+    TextMeasure as PerspectiveTextMeasure, Transform as PerspectiveTransform,
+};
+pub use perspective_tracking::{
+    LineVisible, PowerPin, PowerPinFailure, PowerPinProblem, TrackedFrames, TrackingCheck,
+    TrackingOptions, TrackingProblem, apply_tracking, check_tracking, derive_power_pin_track,
+    parse_power_pin, tracked_frames, write_power_pin,
 };
 pub use position::{MoveTool, PositionData, PositionTool, position_alignment_keys};
 pub use rotation::{RotationXYTool, RotationZTool, XYProjection, draw_xy_grid, project_xy};
@@ -95,6 +113,11 @@ pub use view::{
     AspectPair, EdgeRect, IntRect, PointD, PointF, RectD, ScrollAction, SourceGeometry, VideoView,
     ZoomModel, source_aspect, source_aspect_ratio, wheel_zoom_percent,
 };
+pub use visual_gradient::{
+    GradientLineIn, GradientMaskShape, GradientMode, GradientProblem, GradientSpec, GradientTag,
+    GradientTagStops, GradientTool, gradient_problem_text, gradient_tags,
+};
+pub use visual_text_on_path::{TextOnPathProblem, TextOnPathTool, text_on_path_problem_text};
 
 /// Instantiates a visual tool for `family`, returning `None` for families not yet ported.
 pub fn make_visual_tool(family: Family) -> Option<Box<dyn VisualTool>> {
@@ -105,11 +128,13 @@ pub fn make_visual_tool(family: Family) -> Option<Box<dyn VisualTool>> {
         Family::Scale => Some(Box::new(ScaleTool::new())),
         Family::RotationZ => Some(Box::new(RotationZTool::new())),
         Family::RotationXY => Some(Box::new(RotationXYTool::new())),
+        Family::Perspective => Some(Box::new(PerspectiveTool::new())),
         Family::RectangleClip => Some(Box::new(RectangleClipTool::new())),
         Family::VectorClip => Some(Box::new(VectorClipTool::new())),
         Family::Drawing => Some(Box::new(DrawingTool::new())),
         Family::PositionShifter => Some(Box::new(PositionShifterTool::new())),
         Family::Hydra => Some(Box::new(AllTagsTool::new())),
-        _ => None,
+        Family::Gradient => Some(Box::new(GradientTool::new())),
+        Family::TextOnPath => Some(Box::new(TextOnPathTool::new())),
     }
 }
