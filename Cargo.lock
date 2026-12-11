@@ -2942,6 +2942,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-seams"
+version = "0.1.0"
+dependencies = [
+ "hikari-shape",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-settings"
 version = "0.1.0"
 dependencies = [
