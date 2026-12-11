@@ -1,0 +1,18 @@
+[package]
+name = "hikari-line-measures"
+description = "L0 subtitle line character-count, wrap, and CPS metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-subtitle = { workspace = true }
+icu_segmenter = { workspace = true }
+
+[lints]
+workspace = true

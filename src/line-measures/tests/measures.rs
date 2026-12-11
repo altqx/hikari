@@ -1,4 +1,4 @@
-use hikari_editor_core::{MeasureOptions, legacy_cps, measure_line};
+use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 use hikari_subtitle::SubtitleFormat;
 
 // parity: LineMeasuresTests::lettersAndNumbersAreCountedPerWrap

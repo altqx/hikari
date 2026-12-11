@@ -1,10 +1,16 @@
+#![forbid(unsafe_code)]
+
 use std::fmt::Write as _;
+use std::sync::LazyLock;
 
 use hikari_subtitle::SubtitleFormat;
-use icu_segmenter::WordSegmenter;
+use icu_segmenter::{WordSegmenter, WordSegmenterBorrowed};
+
+static WORD_SEGMENTER: LazyLock<WordSegmenterBorrowed<'static>> =
+    LazyLock::new(|| WordSegmenter::new_dictionary(Default::default()));
 
 /// Character-count and wrap metrics for one subtitle line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LineMeasures {
     pub chars: usize,
     pub wrap_counts: Vec<usize>,
@@ -37,8 +43,7 @@ fn word_chars(text: &str) -> usize {
     if text.is_empty() {
         return 0;
     }
-    let segmenter = WordSegmenter::new_dictionary(Default::default());
-    let mut iter = segmenter.segment_str(text);
+    let mut iter = WORD_SEGMENTER.segment_str(text);
     let Some(mut start) = iter.next() else {
         return 0;
     };
@@ -80,8 +85,9 @@ pub fn measure_line(text: &str, format: SubtitleFormat, options: MeasureOptions)
     let mut in_block = false;
     let mut in_drawing = false;
 
+    let need_word_chars = !options.all_chars_for_cps || !options.all_chars_for_wraps;
     let mut push_wrap = |buf: &mut String, char_len: &mut usize, full_text_len: usize| {
-        let counted = word_chars(buf);
+        let counted = if need_word_chars { word_chars(buf) } else { 0 };
         chars_total += if options.all_chars_for_cps {
             full_text_len
         } else {
