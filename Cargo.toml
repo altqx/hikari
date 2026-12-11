@@ -57,6 +57,7 @@ hikari-ass = { path = "src/ass" }
 hikari-base64 = { path = "src/base64" }
 hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
+hikari-grid-core = { path = "src/grid-core" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
 hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-host = { path = "src/helper-host" }
@@ -70,6 +71,7 @@ hikari-media-protocol = { path = "src/media-protocol" }
 hikari-os-hooks = { path = "src/os-hooks" }
 hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
+hikari-panel-grid = { path = "src/panel-grid" }
 hikari-perf = { path = "src/perf" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }

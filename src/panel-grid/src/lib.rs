@@ -1,0 +1,20 @@
+#![forbid(unsafe_code)]
+
+pub mod cache;
+pub mod colors;
+pub mod geometry;
+pub mod minimap;
+pub mod view;
+
+pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
+pub use colors::{
+    GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,
+    comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
+};
+pub use geometry::{
+    ColumnLayout, DEFAULT_HEADER_HEIGHT, DEFAULT_ROW_HEIGHT, GridGeometry, MIN_COLUMN_WIDTH,
+    MIN_TEXT_COLUMN_WIDTH, MINIMAP_MIN_PANEL_HEIGHT, MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH,
+    QC_GUTTER_EXTRA, ROW_MARKS_GUTTER_EXTRA, SCROLLBAR_ROOM, default_column_width,
+};
+pub use minimap::{MinimapState, ScrollbarMode};
+pub use view::{GridClickEvent, GridPanelRegistration, GridPanelView, GridView, PANEL_GRID};

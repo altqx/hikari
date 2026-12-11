@@ -1,0 +1,1838 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{
+    App, AppContext as _, BorrowAppContext as _, Bounds, ContentMask, Context, CursorStyle,
+    Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font, FontWeight,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
+    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, Window,
+    div, fill, font, outline, point, prelude::*, px, relative, size,
+};
+use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
+use hikari_document::{Selection, SubtitleDocument};
+use hikari_grid_core::{
+    GridColumn, GridSelection, GridTagsMode, LineComparison, LineFilterModel, LineTableModel,
+    MarkColour, MinimapExternalMarks, SourceControlMark, format_grid_text, label_slot,
+    theme_label_colours,
+};
+use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
+use hikari_shell::{
+    ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
+    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, I18nEntity, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged,
+    ProblemsHandle, ServiceRegistryGlobal, WorkspaceHandle, active_theme,
+};
+use hikari_subtitle::{Line, LineId};
+use hikari_theme::Colour;
+use serde_json::{Value, json};
+
+use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
+use crate::colors::{
+    GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
+    rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
+};
+use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
+use crate::minimap::{MinimapState, ScrollbarMode};
+
+pub const PANEL_GRID: &str = "grid";
+
+const CELL_PAD_X: f32 = 4.0;
+const FONT_SIZE_PX: f32 = 13.0;
+const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
+
+/// Click or double-click event emitted by [`GridView`] on a subtitle row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridClickEvent {
+    pub line_id: LineId,
+    pub modifiers: Modifiers,
+    pub in_end_column: bool,
+    pub double_click: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ColumnResizeDrag {
+    vis_col: usize,
+    press_x: f32,
+    start_width: f32,
+}
+
+/// Core custom-GPUI-Element subtitle grid view backed by `hikari-grid-core`.
+pub struct GridView {
+    pub model: LineTableModel,
+    pub filter: LineFilterModel,
+    pub layout: ColumnLayout,
+    pub minimap: MinimapState,
+    pub cache: ShapeCache,
+    has_document: bool,
+    focus_handle: FocusHandle,
+    current_column: usize,
+    resizing: Option<ColumnResizeDrag>,
+    dragging_rows: bool,
+    origin: Point<Pixels>,
+    hover_tooltip: String,
+    hover_tooltip_cell: Option<Bounds<Pixels>>,
+    last_painted_rows: usize,
+    paint_count: u64,
+    last_prepaint_ms: f64,
+    last_paint_ms: f64,
+    frame_gen: u64,
+    theme_gen: u64,
+    header_cache: Vec<Arc<ShapedLine>>,
+    header_cache_key: (u64, Vec<GridColumn>),
+    unplaced_runs: HashMap<LineId, bool>,
+}
+
+impl EventEmitter<GridClickEvent> for GridView {}
+
+impl GridView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            model: LineTableModel::new(),
+            filter: LineFilterModel::new(),
+            layout: ColumnLayout::new(),
+            minimap: MinimapState::new(),
+            cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
+            has_document: false,
+            focus_handle: cx.focus_handle(),
+            current_column: 0,
+            resizing: None,
+            dragging_rows: false,
+            origin: point(px(0.0), px(0.0)),
+            hover_tooltip: String::new(),
+            hover_tooltip_cell: None,
+            last_painted_rows: 0,
+            paint_count: 0,
+            last_prepaint_ms: 0.0,
+            last_paint_ms: 0.0,
+            frame_gen: 1,
+            theme_gen: 1,
+            header_cache: Vec::new(),
+            header_cache_key: (0, Vec::new()),
+            unplaced_runs: HashMap::new(),
+        }
+    }
+
+    pub fn has_document(&self) -> bool {
+        self.has_document
+    }
+
+    pub fn geometry(&self) -> GridGeometry {
+        self.layout.geometry
+    }
+
+    pub fn row_height(&self) -> f32 {
+        self.layout.geometry.row_height
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.filter.row_count()
+    }
+
+    pub fn column_count(&self) -> usize {
+        self.layout.column_count()
+    }
+
+    pub fn column_title(&self, vis_col: usize) -> &'static str {
+        self.layout
+            .column(vis_col)
+            .map_or("", |col| self.model.header_text(col))
+    }
+
+    pub fn text_column(&self) -> Option<usize> {
+        self.layout.text_column_index()
+    }
+
+    pub fn current_column(&self) -> usize {
+        self.current_column
+    }
+
+    pub fn content_x(&self) -> f32 {
+        self.layout.content_x
+    }
+
+    pub fn content_y(&self) -> f32 {
+        self.layout.content_y
+    }
+
+    pub fn content_width(&self) -> f32 {
+        self.layout.content_width()
+    }
+
+    pub fn content_height(&self) -> f32 {
+        self.layout.content_height(self.row_count())
+    }
+
+    pub fn viewport_width(&self) -> f32 {
+        self.layout.viewport_width()
+    }
+
+    pub fn viewport_height(&self) -> f32 {
+        self.layout.viewport_height()
+    }
+
+    pub fn vertical_scrollbar_shown(&self) -> bool {
+        self.layout.vertical_scrollbar_shown()
+    }
+
+    pub fn horizontal_scrollbar_shown(&self) -> bool {
+        self.layout.horizontal_scrollbar_shown()
+    }
+
+    pub fn last_painted_row_count(&self) -> usize {
+        self.last_painted_rows
+    }
+
+    pub fn paint_count(&self) -> u64 {
+        self.paint_count
+    }
+
+    pub fn last_prepaint_ms(&self) -> f64 {
+        self.last_prepaint_ms
+    }
+
+    pub fn last_paint_ms(&self) -> f64 {
+        self.last_paint_ms
+    }
+
+    pub fn hover_tooltip(&self) -> &str {
+        &self.hover_tooltip
+    }
+
+    pub fn hover_tooltip_cell(&self) -> Option<Bounds<Pixels>> {
+        self.hover_tooltip_cell
+    }
+
+    pub fn set_scrollbar_mode(&mut self, mode: ScrollbarMode, cx: &mut Context<Self>) {
+        if self.minimap.mode != mode {
+            self.minimap.mode = mode;
+            self.recompute_layout();
+            cx.notify();
+        }
+    }
+
+    pub fn set_size(&mut self, width: f32, height: f32) {
+        let prev_height = self.layout.total_size.height;
+        let active_was_visible = self.is_active_row_visible();
+        self.layout.total_size = size(width.max(1.0), height.max(1.0));
+        self.recompute_layout();
+        if height < prev_height
+            && active_was_visible
+            && let Some(active) = self.current_row()
+        {
+            self.layout.ensure_row_visible(active, self.row_count());
+        }
+    }
+
+    pub fn set_content_x(&mut self, x: f32) {
+        self.layout.set_content_x(x);
+    }
+
+    pub fn set_content_y(&mut self, y: f32) {
+        self.layout.set_content_y(y, self.row_count());
+    }
+
+    pub fn row_at(&self, y: f32) -> Option<usize> {
+        self.layout
+            .geometry
+            .row_at(y, self.layout.content_y, self.row_count())
+    }
+
+    pub fn column_at(&self, x: f32) -> Option<usize> {
+        self.layout.column_at(x)
+    }
+
+    pub fn cell_rect(&self, proxy_row: usize, vis_col: usize) -> Bounds<Pixels> {
+        self.layout.cell_rect(proxy_row, vis_col)
+    }
+
+    pub fn line_at_row(&self, proxy_row: usize) -> Option<LineId> {
+        let src = self.filter.source_row(proxy_row)?;
+        self.model.line_at(src)
+    }
+
+    pub fn current_row(&self) -> Option<usize> {
+        let active = self.model.selection().active?;
+        let src = self.model.row_of(active)?;
+        self.filter.proxy_row(src)
+    }
+
+    pub fn cell_text(&self, proxy_row: usize, vis_col: usize) -> String {
+        let Some(src) = self.filter.source_row(proxy_row) else {
+            return String::new();
+        };
+        let Some(col) = self.layout.column(vis_col) else {
+            return String::new();
+        };
+        self.model.display_text(src, col)
+    }
+
+    /// Accessibility/state description for a row matching `LineGridTest::showsQcNotesOnTheNumber`
+    /// and `showsPluginRowMarksInTheNumberGutter`.
+    pub fn row_state_text(&self, proxy_row: usize) -> String {
+        let Some(src) = self.filter.source_row(proxy_row) else {
+            return String::new();
+        };
+        let mut parts = Vec::new();
+        let qc = self.model.qc_notes_at(src);
+        if !qc.is_empty() {
+            parts.push(format!("{} QC note(s)", qc.len()));
+        }
+        for mark in self.model.row_marks_at(src) {
+            parts.push(format!("marked by {}", mark.note));
+        }
+        parts.join(", ")
+    }
+
+    pub fn set_document(
+        &mut self,
+        doc: SubtitleDocument,
+        comparison: Option<&[LineComparison]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.has_document = true;
+        self.model.set_document(&doc, comparison);
+        self.filter.sync(&self.model);
+        self.recompute_layout();
+        self.refresh_hover_after_model_change();
+        cx.notify();
+    }
+
+    pub fn clear_document(&mut self, cx: &mut Context<Self>) {
+        self.has_document = false;
+        self.model = LineTableModel::new();
+        self.filter.sync(&self.model);
+        self.cache.clear();
+        self.unplaced_runs.clear();
+        self.hover_tooltip.clear();
+        self.hover_tooltip_cell = None;
+        self.recompute_layout();
+        cx.notify();
+    }
+
+    pub fn set_selection(
+        &mut self,
+        selection: Selection,
+        anchor: Option<LineId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.set_selection(selection, anchor);
+        self.filter.on_active_changed(&self.model);
+        self.filter.sync(&self.model);
+        self.recompute_layout();
+        cx.notify();
+    }
+
+    pub fn set_draft(&mut self, draft: Option<Line>, cx: &mut Context<Self>) {
+        self.model.set_draft(draft);
+        self.filter.sync(&self.model);
+        cx.notify();
+    }
+
+    pub fn set_tags_mode(
+        &mut self,
+        mode: GridTagsMode,
+        swap: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.set_tags_mode(mode, swap) {
+            cx.notify();
+        }
+    }
+
+    pub fn set_lines_on_frame(&mut self, lines: &[LineId], cx: &mut Context<Self>) {
+        let changed = self.model.set_lines_on_frame(lines);
+        if !changed.is_empty() {
+            self.frame_gen = self.frame_gen.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    pub fn set_unplaced_runs(&mut self, runs: HashMap<LineId, bool>, cx: &mut Context<Self>) {
+        self.unplaced_runs = runs;
+        cx.notify();
+    }
+
+    pub fn has_unplaced_runs(&self, line: LineId) -> bool {
+        self.unplaced_runs.get(&line).copied().unwrap_or(false)
+    }
+
+    pub fn sync_from_model(&mut self, cx: &mut Context<Self>) {
+        self.filter.sync(&self.model);
+        self.recompute_layout();
+        self.refresh_hover_after_model_change();
+        cx.notify();
+    }
+
+    pub fn move_column(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = self.column_count();
+        if count == 0 {
+            return;
+        }
+        let next = (self.current_column as isize + delta).clamp(0, count as isize - 1) as usize;
+        self.current_column = next;
+        self.layout.ensure_column_visible(next);
+        cx.notify();
+    }
+
+    pub fn double_click_divider(&mut self, vis_col: usize, cx: &mut Context<Self>) -> Option<f32> {
+        let fitted =
+            self.layout
+                .autofit_column(vis_col, &self.model, &self.filter, CHAR_WIDTH_ESTIMATE)?;
+        self.recompute_layout();
+        cx.notify();
+        Some(fitted)
+    }
+
+    pub fn drag_divider(&mut self, vis_col: usize, delta_x: f32, cx: &mut Context<Self>) -> bool {
+        let Some(&start_w) = self.layout.widths().get(vis_col) else {
+            return false;
+        };
+        if self
+            .layout
+            .resize_left_of_divider(vis_col, start_w + delta_x)
+        {
+            self.recompute_layout();
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn update_hover(&mut self, local_x: f32, local_y: f32, cx: &mut Context<Self>) -> &str {
+        let mut next_tip = String::new();
+        let mut next_cell = None;
+
+        if local_x >= 0.0 && local_y >= 0.0 {
+            if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
+                let track_top = self.layout.geometry.header_height;
+                let track_h = (self.layout.viewport_height() - track_top).max(1.0);
+                let (hover_row, _) = MinimapState::scroll_y_for_track_y(
+                    local_y,
+                    track_top,
+                    track_h,
+                    &self.layout,
+                    self.row_count(),
+                );
+                self.minimap.set_hover_row(hover_row);
+                if let Some(row) = hover_row
+                    && let Some(tip) =
+                        MinimapState::hover_tooltip_for(&self.model, &self.filter, row)
+                {
+                    next_tip = tip;
+                }
+            } else {
+                self.minimap.set_hover_row(None);
+                if local_y < self.layout.geometry.header_height {
+                    if let Some(vis_col) = self.layout.column_at(local_x)
+                        && let Some(col) = self.layout.column(vis_col)
+                        && let Some(tip) = self.model.header_tooltip(col)
+                    {
+                        next_tip = tip.to_owned();
+                        next_cell = Some(self.layout.header_cell_rect(vis_col));
+                    }
+                } else if let Some(proxy_row) = self.row_at(local_y)
+                    && let Some(vis_col) = self.layout.column_at(local_x)
+                    && self.layout.column(vis_col) == Some(GridColumn::Number)
+                    && let Some(src) = self.filter.source_row(proxy_row)
+                {
+                    let mut notes: Vec<&str> = self
+                        .model
+                        .qc_notes_at(src)
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    for mark in self.model.row_marks_at(src) {
+                        if !mark.note.is_empty() {
+                            notes.push(mark.note.as_str());
+                        }
+                    }
+                    if !notes.is_empty() {
+                        next_tip = notes.join("\n");
+                        next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
+                    }
+                }
+            }
+        } else {
+            self.minimap.set_hover_row(None);
+        }
+
+        if self.hover_tooltip != next_tip || self.hover_tooltip_cell != next_cell {
+            self.hover_tooltip = next_tip;
+            self.hover_tooltip_cell = next_cell;
+            cx.notify();
+        }
+        &self.hover_tooltip
+    }
+
+    pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        self.minimap.set_hover_row(None);
+        if !self.hover_tooltip.is_empty() || self.hover_tooltip_cell.is_some() {
+            self.hover_tooltip.clear();
+            self.hover_tooltip_cell = None;
+            cx.notify();
+        }
+    }
+
+    pub fn handle_press_at(
+        &mut self,
+        local_x: f32,
+        local_y: f32,
+        modifiers: Modifiers,
+        double_click: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<GridClickEvent> {
+        if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
+            let track_top = self.layout.geometry.header_height;
+            let track_h = (self.layout.viewport_height() - track_top).max(1.0);
+            let (_, target_y) = MinimapState::scroll_y_for_track_y(
+                local_y,
+                track_top,
+                track_h,
+                &self.layout,
+                self.row_count(),
+            );
+            self.layout.set_content_y(target_y, self.row_count());
+            self.minimap.set_dragging(true);
+            cx.notify();
+            return None;
+        }
+
+        if let Some(vis_col) = self.layout.divider_at(local_x, local_y) {
+            if double_click {
+                self.double_click_divider(vis_col, cx);
+                self.resizing = None;
+            } else if let Some(&w) = self.layout.widths().get(vis_col) {
+                self.resizing = Some(ColumnResizeDrag {
+                    vis_col,
+                    press_x: local_x,
+                    start_width: w,
+                });
+            }
+            return None;
+        }
+
+        let proxy_row = self.row_at(local_y)?;
+        let line_id = self.line_at_row(proxy_row)?;
+        let vis_col = self.layout.column_at(local_x);
+        if let Some(col_idx) = vis_col {
+            self.current_column = col_idx;
+        }
+        let in_end_column = vis_col
+            .and_then(|c| self.layout.column(c))
+            .is_some_and(|col| col == GridColumn::End);
+
+        self.apply_row_click(proxy_row, modifiers, cx);
+        let event = GridClickEvent {
+            line_id,
+            modifiers,
+            in_end_column,
+            double_click,
+        };
+        cx.emit(event);
+        Some(event)
+    }
+
+    pub fn wheel_scroll(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        self.layout.scroll_by(dx, dy, self.row_count());
+        cx.notify();
+    }
+
+    fn grid_selection_helper(&self) -> GridSelection {
+        let document: Vec<LineId> = (0..self.model.row_count())
+            .filter_map(|r| self.model.line_at(r))
+            .collect();
+        let displayed: Vec<LineId> = (0..self.row_count())
+            .filter_map(|r| self.line_at_row(r))
+            .collect();
+        GridSelection::new(document, displayed)
+    }
+
+    fn apply_row_click(&mut self, proxy_row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let Some(target_id) = self.line_at_row(proxy_row) else {
+            return;
+        };
+        let helper = self.grid_selection_helper();
+        let current = self.model.selection();
+        let next = if modifiers.shift {
+            helper.shift_click(current, target_id, modifiers.control || modifiers.platform)
+        } else if modifiers.control || modifiers.platform {
+            helper.ctrl_click(current, target_id)
+        } else {
+            helper.plain(current, target_id)
+        };
+        let anchor = if modifiers.shift {
+            self.model.anchor().or(current.active).or(Some(target_id))
+        } else {
+            Some(target_id)
+        };
+        self.model.set_selection(next, anchor);
+        self.layout.ensure_row_visible(proxy_row, self.row_count());
+        cx.notify();
+    }
+
+    fn is_active_row_visible(&self) -> bool {
+        let Some(active) = self.current_row() else {
+            return false;
+        };
+        let first = self
+            .layout
+            .geometry
+            .first_visible_row(self.layout.content_y);
+        let count = self.layout.geometry.visible_row_count(
+            self.layout.content_y,
+            self.layout.viewport_height(),
+            self.row_count(),
+        );
+        count > 0 && active >= first && active < first + count
+    }
+
+    fn recompute_layout(&mut self) {
+        let room = self
+            .minimap
+            .scrollbar_room(self.layout.total_size.width, self.layout.total_size.height);
+        self.layout.recompute(&self.model, self.row_count(), room);
+        if self.current_column >= self.layout.column_count() {
+            self.current_column = self.layout.column_count().saturating_sub(1);
+        }
+    }
+
+    fn refresh_hover_after_model_change(&mut self) {
+        if let Some(cell) = self.hover_tooltip_cell
+            && f32::from(cell.origin.y) < self.layout.geometry.header_height
+        {
+            let col_still_exists = self
+                .layout
+                .columns()
+                .iter()
+                .any(|&c| self.model.header_tooltip(c) == Some(self.hover_tooltip.as_str()));
+            if !col_still_exists {
+                self.hover_tooltip.clear();
+                self.hover_tooltip_cell = None;
+            }
+        }
+    }
+
+    fn local_point(&self, pos: Point<Pixels>) -> (f32, f32) {
+        (
+            f32::from(pos.x - self.origin.x),
+            f32::from(pos.y - self.origin.y),
+        )
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let (x, y) = self.local_point(event.position);
+        let double_click = event.click_count >= 2;
+        if self
+            .handle_press_at(x, y, event.modifiers, double_click, cx)
+            .is_some()
+            && !event.modifiers.shift
+            && !event.modifiers.control
+        {
+            self.dragging_rows = true;
+        }
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (x, y) = self.local_point(event.position);
+        if let Some(resize) = self.resizing {
+            if event.dragging() {
+                self.layout.resize_left_of_divider(
+                    resize.vis_col,
+                    resize.start_width + (x - resize.press_x),
+                );
+                self.recompute_layout();
+                cx.notify();
+            } else {
+                self.resizing = None;
+            }
+            return;
+        }
+        if self.minimap.is_dragging() {
+            if event.dragging() {
+                let track_top = self.layout.geometry.header_height;
+                let track_h = (self.layout.viewport_height() - track_top).max(1.0);
+                let (_, target_y) = MinimapState::scroll_y_for_track_y(
+                    y,
+                    track_top,
+                    track_h,
+                    &self.layout,
+                    self.row_count(),
+                );
+                self.layout.set_content_y(target_y, self.row_count());
+                cx.notify();
+            } else {
+                self.minimap.set_dragging(false);
+            }
+            return;
+        }
+        if self.dragging_rows {
+            if event.dragging() {
+                if let Some(row) = self.row_at(y) {
+                    self.apply_row_click(
+                        row,
+                        Modifiers {
+                            shift: true,
+                            ..Modifiers::default()
+                        },
+                        cx,
+                    );
+                }
+            } else {
+                self.dragging_rows = false;
+            }
+            return;
+        }
+        self.update_hover(x, y, cx);
+    }
+
+    fn on_mouse_up(
+        &mut self,
+        _event: &MouseUpEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        self.resizing = None;
+        self.dragging_rows = false;
+        self.minimap.set_dragging(false);
+    }
+
+    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let step = px(self.layout.geometry.row_height * 3.0);
+        let delta = event.delta.pixel_delta(step);
+        let dx = -f32::from(delta.x);
+        let dy = -f32::from(delta.y);
+        if dx != 0.0 || dy != 0.0 {
+            self.wheel_scroll(dx, dy, cx);
+        }
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        if (ks.modifiers.control || ks.modifiers.platform)
+            && !ks.modifiers.alt
+            && ks.key.eq_ignore_ascii_case("a")
+        {
+            let helper = self.grid_selection_helper();
+            let next = helper.select_all(self.model.selection());
+            self.model.set_selection(next, self.model.anchor());
+            cx.notify();
+            return;
+        }
+        match ks.key.as_str() {
+            "left" => self.move_column(-1, cx),
+            "right" => self.move_column(1, cx),
+            "up" | "down" | "pageup" | "pagedown" | "home" | "end" => {
+                let count = self.row_count();
+                if count == 0 {
+                    return;
+                }
+                let page = ((self.layout.viewport_height() - self.layout.geometry.header_height)
+                    / self.layout.geometry.row_height)
+                    .floor()
+                    .max(1.0) as usize;
+                let cur = self.current_row().unwrap_or(0);
+                let next = match ks.key.as_str() {
+                    "up" => cur.saturating_sub(1),
+                    "down" => (cur + 1).min(count - 1),
+                    "pageup" => cur.saturating_sub(page),
+                    "pagedown" => (cur + page).min(count - 1),
+                    "home" => 0,
+                    _ => count - 1,
+                };
+                self.apply_row_click(
+                    next,
+                    Modifiers {
+                        shift: ks.modifiers.shift,
+                        ..Modifiers::default()
+                    },
+                    cx,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Focusable for GridView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for GridView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.has_document || self.row_count() == 0 {
+            let (title, detail) = if !self.has_document {
+                (
+                    "No subtitle file open",
+                    "Open a subtitle file to start editing.",
+                )
+            } else {
+                (
+                    "No matching lines",
+                    "Clear or adjust the active filter to show lines.",
+                )
+            };
+            return div()
+                .id("subtitle-grid-empty")
+                .size_full()
+                .track_focus(&self.focus_handle)
+                .child(EmptyStateView::new(title).with_detail(detail))
+                .into_any_element();
+        }
+
+        div()
+            .id("subtitle-grid-root")
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .key_context("SubtitleGrid")
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(SubtitleGridElement {
+                view: cx.entity().clone(),
+            })
+            .into_any_element()
+    }
+}
+
+struct PreparedRow {
+    proxy_row: usize,
+    top: f32,
+    comment: bool,
+    selected: bool,
+    active: bool,
+    on_frame: bool,
+    is_draft: bool,
+    unplaced_runs: bool,
+    label_bg: hikari_grid_core::Rgb,
+    comparison_bg: Option<Colour>,
+    comparison_outline: Option<Colour>,
+    qc_count: usize,
+    mark_colours: Vec<MarkColour>,
+    spell_spans: Vec<(f32, f32)>,
+    cells: Vec<Arc<ShapedLine>>,
+}
+
+struct GridPrepaint {
+    palette: GridPalette,
+    divider_hitboxes: Vec<Hitbox>,
+    header_cells: Vec<Arc<ShapedLine>>,
+    columns: Vec<GridColumn>,
+    widths: Vec<f32>,
+    rows: Vec<PreparedRow>,
+    content_x: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+    content_width: f32,
+    row_height: f32,
+    header_height: f32,
+    row_count: usize,
+    v_scroll_shown: bool,
+    h_scroll_shown: bool,
+    v_scroll_room: f32,
+    minimap_mode: ScrollbarMode,
+    focused: bool,
+}
+
+struct SubtitleGridElement {
+    view: Entity<GridView>,
+}
+
+impl Element for SubtitleGridElement {
+    type RequestLayoutState = ();
+    type PrepaintState = GridPrepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::Name("subtitle-grid".into()))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let style = Style {
+            size: size(relative(1.0).into(), relative(1.0).into()),
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let t_prepaint = std::time::Instant::now();
+        let theme = active_theme(cx);
+        let palette = GridPalette::from_theme(&theme);
+        let ui_font: Font = font(".SystemUIFont");
+        let header_font = Font {
+            weight: FontWeight::MEDIUM,
+            ..ui_font.clone()
+        };
+        let font_size = px(FONT_SIZE_PX);
+
+        let vw_total = f32::from(bounds.size.width).max(1.0);
+        let vh_total = f32::from(bounds.size.height).max(1.0);
+        let focused = self.view.read(cx).focus_handle.is_focused(window);
+        let text_system = window.text_system().clone();
+
+        let state = self.view.update(cx, |view, _| {
+            view.origin = bounds.origin;
+            if (view.layout.total_size.width - vw_total).abs() > 0.5
+                || (view.layout.total_size.height - vh_total).abs() > 0.5
+            {
+                view.set_size(vw_total, vh_total);
+            } else {
+                view.recompute_layout();
+            }
+
+            let columns = view.layout.columns().to_vec();
+            let widths = view.layout.widths().to_vec();
+            let content_x = view.layout.content_x;
+            let content_y = view.layout.content_y;
+            let viewport_width = view.layout.viewport_width();
+            let viewport_height = view.layout.viewport_height();
+            let content_width = view.layout.content_width();
+            let row_height = view.layout.geometry.row_height;
+            let header_height = view.layout.geometry.header_height;
+            let row_count = view.row_count();
+            let v_scroll_shown = view.layout.vertical_scrollbar_shown();
+            let h_scroll_shown = view.layout.horizontal_scrollbar_shown();
+            let v_scroll_room = view.layout.v_scrollbar_room;
+            let minimap_mode = view.minimap.effective_mode(vw_total, vh_total);
+
+            if v_scroll_shown && minimap_mode == ScrollbarMode::Minimap {
+                let track_h = (viewport_height - header_height).max(1.0);
+                view.minimap
+                    .ensure_synced(&view.model, &view.filter, view.frame_gen, track_h);
+            }
+
+            let first = view.layout.geometry.first_visible_row(content_y);
+            let visible_count =
+                view.layout
+                    .geometry
+                    .visible_row_count(content_y, viewport_height, row_count);
+            let tags_mode = view.model.tags_mode();
+            let content_gen = view.model.content_generation();
+            let theme_gen = view.theme_gen;
+            let label_colours = view.model.label_colours();
+            let comp_colours = view.model.comparison_colours();
+
+            let mut prepared_rows = Vec::with_capacity(visible_count);
+            for proxy_row in first..(first + visible_count) {
+                let Some(src) = view.filter.source_row(proxy_row) else {
+                    continue;
+                };
+                let Some(line_id) = view.model.line_at(src) else {
+                    continue;
+                };
+                let comment = view.model.record_at(src).is_some_and(|line| line.comment);
+                let selected = view.model.is_selected(src);
+                let active = view.model.is_active(src);
+                let on_frame = view.model.is_on_frame(src);
+                let is_draft = view.model.is_draft_row(src);
+                let unplaced_runs = view.has_unplaced_runs(line_id);
+                let slot = label_slot(view.model.line_state_at(src));
+                let label_bg = label_colours[slot as usize];
+                let comp_kind = view.model.comparison_kind(src);
+                let comparison_bg = comparison_background(
+                    comp_kind,
+                    comment,
+                    selected,
+                    &comp_colours,
+                    palette.comparison_selection,
+                );
+                let comparison_outline = (!view.model.comparison_marks(src).is_empty())
+                    .then(|| rgb_to_colour(comp_colours[0]));
+                let qc_count = view.model.qc_notes_at(src).len();
+                let mark_colours: Vec<MarkColour> = view
+                    .model
+                    .row_marks_at(src)
+                    .iter()
+                    .map(|m| m.colour)
+                    .collect();
+
+                let mut cells = Vec::with_capacity(columns.len());
+                let mut spell_spans = Vec::new();
+                let style_bits = u8::from(comment) | (u8::from(is_draft) << 1);
+
+                for (vis_col, &col) in columns.iter().enumerate() {
+                    let key = ShapeKey {
+                        line_id,
+                        column: col,
+                        tags_mode,
+                        style_bits,
+                        content_gen,
+                        theme_gen,
+                    };
+                    let shaped = view.cache.get_or_shape(key, || {
+                        if col == GridColumn::Text {
+                            let raw = view.model.display_text(src, col);
+                            if raw.is_empty() {
+                                return ShapedLine::default();
+                            }
+                            if tags_mode == GridTagsMode::Show {
+                                let (formatted_text, formatted_runs) =
+                                    format_grid_text(&raw, tags_mode, "");
+                                if formatted_text.is_empty() {
+                                    return ShapedLine::default();
+                                }
+                                let base_ink = if comment {
+                                    colour_to_hsla(palette.comment_ink)
+                                } else {
+                                    colour_to_hsla(palette.text)
+                                };
+                                let tag_ink = colour_to_hsla(palette.tag_ink);
+                                let runs: Vec<TextRun> = formatted_runs
+                                    .iter()
+                                    .map(|r| TextRun {
+                                        len: r.end.saturating_sub(r.start),
+                                        font: ui_font.clone(),
+                                        color: if r.is_tag { tag_ink } else { base_ink },
+                                        ..Default::default()
+                                    })
+                                    .collect();
+                                return text_system.shape_line(
+                                    SharedString::from(formatted_text),
+                                    font_size,
+                                    &runs,
+                                    None,
+                                );
+                            }
+                            let ink = if comment {
+                                colour_to_hsla(palette.comment_ink)
+                            } else {
+                                colour_to_hsla(palette.text)
+                            };
+                            let run = TextRun {
+                                len: raw.len(),
+                                font: ui_font.clone(),
+                                color: ink,
+                                ..Default::default()
+                            };
+                            return text_system.shape_line(
+                                SharedString::from(raw),
+                                font_size,
+                                &[run],
+                                None,
+                            );
+                        }
+
+                        let text = view.model.display_text(src, col);
+                        if text.is_empty() {
+                            return ShapedLine::default();
+                        }
+                        let ink = if col == GridColumn::Number {
+                            colour_to_hsla(number_label_ink(label_bg, &theme.roles))
+                        } else if matches!(col, GridColumn::Start | GridColumn::End) && !comment {
+                            colour_to_hsla(palette.muted)
+                        } else if comment {
+                            colour_to_hsla(palette.comment_ink)
+                        } else {
+                            colour_to_hsla(palette.text)
+                        };
+                        let run = TextRun {
+                            len: text.len(),
+                            font: ui_font.clone(),
+                            color: ink,
+                            ..Default::default()
+                        };
+                        text_system.shape_line(SharedString::from(text), font_size, &[run], None)
+                    });
+
+                    if col == GridColumn::Text {
+                        let marks = view.model.spell_marks_at(src);
+                        if !marks.is_empty() {
+                            let cell_w = widths[vis_col];
+                            let cell_left = view.layout.column_x(vis_col) + CELL_PAD_X;
+                            let visible_left = 0.0f32.max(cell_left);
+                            let visible_right = viewport_width.min(cell_left + cell_w);
+                            let text = view.model.display_text(src, col);
+                            for (u16_start, u16_end_incl) in marks {
+                                let b_start = utf16_to_utf8_offset(&text, u16_start);
+                                let b_end = utf16_to_utf8_offset(&text, u16_end_incl + 1);
+                                let x0 = cell_left + f32::from(shaped.x_for_index(b_start));
+                                let x1 = cell_left + f32::from(shaped.x_for_index(b_end));
+                                let clipped_x0 = x0.max(visible_left);
+                                let clipped_x1 = x1.min(visible_right);
+                                if clipped_x1 > clipped_x0 {
+                                    spell_spans.push((clipped_x0, clipped_x1));
+                                }
+                            }
+                        }
+                    }
+
+                    cells.push(shaped);
+                }
+
+                let top = header_height + (proxy_row as f32) * row_height - content_y;
+                prepared_rows.push(PreparedRow {
+                    proxy_row,
+                    top,
+                    comment,
+                    selected,
+                    active,
+                    on_frame,
+                    is_draft,
+                    unplaced_runs,
+                    label_bg,
+                    comparison_bg,
+                    comparison_outline,
+                    qc_count,
+                    mark_colours,
+                    spell_spans,
+                    cells,
+                });
+            }
+
+            if view.header_cache_key.0 != theme_gen || view.header_cache_key.1 != columns {
+                view.header_cache = columns
+                    .iter()
+                    .map(|&col| {
+                        let title = view.model.header_text(col);
+                        let run = TextRun {
+                            len: title.len(),
+                            font: header_font.clone(),
+                            color: colour_to_hsla(palette.muted),
+                            ..Default::default()
+                        };
+                        Arc::new(text_system.shape_line(
+                            SharedString::from(title),
+                            font_size,
+                            &[run],
+                            None,
+                        ))
+                    })
+                    .collect();
+                view.header_cache_key = (theme_gen, columns.clone());
+            }
+
+            view.last_prepaint_ms = t_prepaint.elapsed().as_secs_f64() * 1000.0;
+            view.last_painted_rows = prepared_rows.len();
+
+            GridPrepaint {
+                palette,
+                divider_hitboxes: Vec::new(),
+                header_cells: view.header_cache.clone(),
+                columns,
+                widths,
+                rows: prepared_rows,
+                content_x,
+                viewport_width,
+                viewport_height,
+                content_width,
+                row_height,
+                header_height,
+                row_count,
+                v_scroll_shown,
+                h_scroll_shown,
+                v_scroll_room,
+                minimap_mode,
+                focused,
+            }
+        });
+
+        let mut prepaint = state;
+        let mut x = -prepaint.content_x;
+        for &w in &prepaint.widths {
+            x += w;
+            let div_bounds = Bounds::new(
+                point(bounds.origin.x + px(x - 4.0), bounds.origin.y),
+                size(px(8.0), px(prepaint.header_height)),
+            );
+            prepaint
+                .divider_hitboxes
+                .push(window.insert_hitbox(div_bounds, HitboxBehavior::Normal));
+        }
+
+        prepaint
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let t_paint = std::time::Instant::now();
+        let palette = prepaint.palette;
+        let ox = f32::from(bounds.origin.x);
+        let oy = f32::from(bounds.origin.y);
+        let vw = prepaint.viewport_width;
+        let vh = prepaint.viewport_height;
+        let rh = prepaint.row_height;
+        let hh = prepaint.header_height;
+
+        for hitbox in &prepaint.divider_hitboxes {
+            window.set_cursor_style(CursorStyle::ResizeLeftRight, hitbox);
+        }
+
+        window.paint_quad(fill(bounds, colour_to_hsla(palette.field)));
+
+        let body_bounds = Bounds::new(
+            point(px(ox), px(oy + hh)),
+            size(px(vw), px((vh - hh).max(0.0))),
+        );
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: body_bounds,
+            }),
+            |window| {
+                for row in &prepaint.rows {
+                    let row_y = oy + row.top;
+                    let row_bounds = Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
+
+                    let row_bg = if let Some(comp) = row.comparison_bg {
+                        colour_to_hsla(comp)
+                    } else if row.selected {
+                        colour_to_hsla(palette.select_bg)
+                    } else if row.on_frame {
+                        colour_to_hsla(palette.playing_tint)
+                    } else if row.comment {
+                        colour_to_hsla(palette.comment_bg)
+                    } else if row.proxy_row % 2 == 1 {
+                        colour_to_hsla(palette.alternate)
+                    } else {
+                        colour_to_hsla(palette.field)
+                    };
+                    window.paint_quad(fill(row_bounds, row_bg));
+
+                    let mut col_x = ox - prepaint.content_x;
+                    for (vis_col, &w) in prepaint.widths.iter().enumerate() {
+                        let col = prepaint.columns[vis_col];
+                        if col_x + w < ox || col_x > ox + vw {
+                            col_x += w;
+                            continue;
+                        }
+                        let cell_bounds =
+                            Bounds::new(point(px(col_x), px(row_y)), size(px(w), px(rh)));
+
+                        if col == GridColumn::Number {
+                            window.paint_quad(fill(cell_bounds, rgb_to_hsla(row.label_bg)));
+                            if row.is_draft {
+                                let tri = Bounds::new(
+                                    point(px(col_x + 1.0), px(row_y + 1.0)),
+                                    size(px(6.0), px(6.0)),
+                                );
+                                window.paint_quad(fill(tri, colour_to_hsla(palette.accent)));
+                            }
+                            if row.unplaced_runs {
+                                let dot = Bounds::new(
+                                    point(px(col_x + 2.0), px(row_y + rh - 5.0)),
+                                    size(px(4.0), px(4.0)),
+                                );
+                                window.paint_quad(fill(dot, colour_to_hsla(palette.warning)));
+                            }
+                            if row.qc_count > 0 {
+                                let qc_rect = Bounds::new(
+                                    point(px(col_x + w - 11.0), px(row_y + 4.0)),
+                                    size(px(6.0), px((rh - 8.0).max(4.0))),
+                                );
+                                window.paint_quad(fill(qc_rect, colour_to_hsla(palette.accent)));
+                            }
+                            if !row.mark_colours.is_empty() {
+                                let pip_count = row.mark_colours.len().min(3);
+                                let slot_h = (rh - 4.0) / (pip_count as f32);
+                                for (idx, &mc) in
+                                    row.mark_colours.iter().take(pip_count).enumerate()
+                                {
+                                    let pip = Bounds::new(
+                                        point(
+                                            px(col_x + w - 6.0),
+                                            px(row_y + 2.0 + (idx as f32) * slot_h),
+                                        ),
+                                        size(px(4.0), px((slot_h - 1.0).max(3.0))),
+                                    );
+                                    window.paint_quad(fill(
+                                        pip,
+                                        colour_to_hsla(palette.mark_colour(mc)),
+                                    ));
+                                }
+                            }
+                        }
+
+                        if col == GridColumn::Text
+                            && let Some(comp_outline) = row.comparison_outline
+                        {
+                            window.paint_quad(outline(
+                                cell_bounds,
+                                colour_to_hsla(comp_outline),
+                                gpui::BorderStyle::Solid,
+                            ));
+                        }
+
+                        if let Some(shaped) = row.cells.get(vis_col)
+                            && !shaped.text.is_empty()
+                        {
+                            let room = (w - CELL_PAD_X * 2.0).max(1.0);
+                            let origin = point(px(col_x + CELL_PAD_X), px(row_y + 3.0));
+                            if f32::from(shaped.width) > room {
+                                window.with_content_mask(
+                                    Some(ContentMask {
+                                        bounds: cell_bounds,
+                                    }),
+                                    |window| {
+                                        let _ = shaped.paint(
+                                            origin,
+                                            px(rh),
+                                            TextAlign::Left,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                );
+                            } else {
+                                let _ =
+                                    shaped.paint(origin, px(rh), TextAlign::Left, None, window, cx);
+                            }
+                        }
+
+                        if col == GridColumn::Text && !row.spell_spans.is_empty() {
+                            let wave_color = colour_to_hsla(palette.spell_wave);
+                            let wave_y = row_y + rh - 3.0;
+                            for &(x0, x1) in &row.spell_spans {
+                                let mut sx = ox + x0;
+                                let end_x = ox + x1;
+                                let mut up = false;
+                                while sx < end_x {
+                                    let seg_w = 3.0f32.min(end_x - sx);
+                                    let sy = if up { wave_y - 1.5 } else { wave_y };
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(px(sx), px(sy)),
+                                            size(px(seg_w), px(1.5)),
+                                        ),
+                                        wave_color,
+                                    ));
+                                    sx += 3.0;
+                                    up = !up;
+                                }
+                            }
+                        }
+
+                        col_x += w;
+                    }
+
+                    if row.on_frame || row.selected {
+                        let bar = Bounds::new(point(px(ox), px(row_y)), size(px(3.0), px(rh)));
+                        window.paint_quad(fill(bar, colour_to_hsla(palette.accent)));
+                    }
+
+                    if row.active && prepaint.focused {
+                        window.paint_quad(outline(
+                            row_bounds,
+                            colour_to_hsla(palette.focus),
+                            gpui::BorderStyle::Solid,
+                        ));
+                    }
+
+                    window.paint_quad(fill(
+                        Bounds::new(point(px(ox), px(row_y + rh - 1.0)), size(px(vw), px(1.0))),
+                        colour_to_hsla(palette.line.with_alpha(96)),
+                    ));
+                }
+            },
+        );
+
+        let header_bounds = Bounds::new(point(px(ox), px(oy)), size(px(vw), px(hh)));
+        window.paint_quad(fill(header_bounds, colour_to_hsla(palette.raised)));
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: header_bounds,
+            }),
+            |window| {
+                let mut col_x = ox - prepaint.content_x;
+                for (vis_col, &w) in prepaint.widths.iter().enumerate() {
+                    if let Some(shaped) = prepaint.header_cells.get(vis_col) {
+                        let origin = point(px(col_x + CELL_PAD_X), px(oy + 4.0));
+                        let _ = shaped.paint(origin, px(hh), TextAlign::Left, None, window, cx);
+                    }
+                    col_x += w;
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(px(col_x - 1.0), px(oy + 3.0)),
+                            size(px(1.0), px(hh - 6.0)),
+                        ),
+                        colour_to_hsla(palette.line),
+                    ));
+                }
+            },
+        );
+        window.paint_quad(fill(
+            Bounds::new(point(px(ox), px(oy + hh - 1.0)), size(px(vw), px(1.0))),
+            colour_to_hsla(palette.line),
+        ));
+
+        if prepaint.v_scroll_shown {
+            let track_x = ox + vw;
+            let track_y = oy + hh;
+            let track_w = prepaint.v_scroll_room;
+            let track_h = (vh - hh).max(1.0);
+            let track_bounds = Bounds::new(
+                point(px(track_x), px(track_y)),
+                size(px(track_w), px(track_h)),
+            );
+            window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
+
+            if prepaint.minimap_mode == ScrollbarMode::Minimap {
+                let buckets = self.view.read(cx).minimap.projection().buckets.clone();
+                if !buckets.is_empty() {
+                    let bh = (track_h / (buckets.len() as f32)).max(1.0);
+                    for (idx, bucket) in buckets.iter().enumerate() {
+                        if let Some(col) = MinimapState::bucket_colour(bucket, &palette) {
+                            let y = track_y + (idx as f32) * bh;
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(px(track_x + 3.0), px(y)),
+                                    size(px((track_w - 6.0).max(2.0)), px(bh.ceil())),
+                                ),
+                                colour_to_hsla(col),
+                            ));
+                        }
+                    }
+                }
+            }
+
+            let layout_snap = self.view.read(cx).layout.clone();
+            let slider = MinimapState::slider_bounds(
+                track_x + 1.0,
+                track_y,
+                (track_w - 2.0).max(4.0),
+                track_h,
+                &layout_snap,
+                prepaint.row_count,
+            );
+            let slider_fill = if palette.is_high_contrast {
+                palette.focus.with_alpha(120)
+            } else {
+                palette.muted.with_alpha(96)
+            };
+            window.paint_quad(fill(slider, colour_to_hsla(slider_fill)));
+            window.paint_quad(outline(
+                slider,
+                colour_to_hsla(palette.line),
+                gpui::BorderStyle::Solid,
+            ));
+        }
+
+        if prepaint.h_scroll_shown {
+            let track_y = oy + vh;
+            let track_bounds =
+                Bounds::new(point(px(ox), px(track_y)), size(px(vw), px(SCROLLBAR_ROOM)));
+            window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
+            let cw = prepaint.content_width.max(1.0);
+            let thumb_w = ((vw / cw) * vw).clamp(24.0, vw);
+            let max_x = (cw - vw).max(1.0);
+            let thumb_x = ox + (prepaint.content_x / max_x).clamp(0.0, 1.0) * (vw - thumb_w);
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(px(thumb_x), px(track_y + 3.0)),
+                    size(px(thumb_w), px(SCROLLBAR_ROOM - 6.0)),
+                ),
+                colour_to_hsla(palette.muted.with_alpha(140)),
+            ));
+        }
+
+        let elapsed = t_paint.elapsed().as_secs_f64() * 1000.0;
+        self.view.update(cx, |view, _| {
+            view.paint_count += 1;
+            view.last_paint_ms = elapsed;
+        });
+    }
+}
+
+fn utf16_to_utf8_offset(text: &str, u16_target: usize) -> usize {
+    let mut u16_count = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if u16_count >= u16_target {
+            return byte_idx;
+        }
+        u16_count += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// Dockable L3 Grid panel observing `WorkspaceHandle`, `MediaSessionHandle`, `ProblemsHandle`, and `ServiceRegistryGlobal`.
+pub struct GridPanelView {
+    grid: Entity<GridView>,
+    title: SharedString,
+    focus_handle: FocusHandle,
+    active_session: Option<Entity<DocumentSessionEntity>>,
+    _subs: Vec<Subscription>,
+    _session_sub: Option<Subscription>,
+}
+
+impl EventEmitter<PanelEvent> for GridPanelView {}
+
+impl GridPanelView {
+    pub fn new(i18n: &Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
+        let title = SharedString::from(i18n.read(cx).get("grid-grid").into_owned());
+        let grid = cx.new(GridView::new);
+        let focus_handle = cx.focus_handle();
+        let mut subs = Vec::new();
+
+        if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
+            let checker = Arc::clone(services.spell_checker());
+            if !checker.is_noop() {
+                grid.update(cx, |g, _| {
+                    g.model.set_spelling(spell_marks_adapter(checker));
+                });
+            }
+        }
+
+        let theme = active_theme(cx);
+        let label_cols = theme_label_colours(theme.theme_type.is_dark());
+        grid.update(cx, |g, _| {
+            g.model.set_label_colours(label_cols);
+        });
+
+        let mut panel = Self {
+            grid: grid.clone(),
+            title,
+            focus_handle,
+            active_session: None,
+            _subs: Vec::new(),
+            _session_sub: None,
+        };
+
+        subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
+            if let Some(session) = this.active_session.clone() {
+                let sel = this.grid.read(cx).model.selection().clone();
+                session.update(cx, |s, cx| {
+                    s.set_selection(sel, cx);
+                });
+            }
+            if event.double_click
+                && let Some(focus) = cx.try_global::<EditorFocusHandle>().map(|h| h.0.clone())
+            {
+                let field = if event.in_end_column {
+                    EditorField::End
+                } else {
+                    EditorField::Text
+                };
+                focus.update(cx, |f, cx| {
+                    f.request(
+                        Some(event.line_id),
+                        field,
+                        None,
+                        TextOffsetSpace::RawUtf8,
+                        false,
+                        true,
+                        cx,
+                    );
+                });
+            }
+        }));
+
+        if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            let initial = ws.read(cx).active_session_entity();
+            panel.bind_session(initial, cx);
+            subs.push(
+                cx.subscribe(&ws, |this, _, event: &ActiveDocumentChanged, cx| {
+                    this.bind_session(event.session.clone(), cx);
+                }),
+            );
+        }
+
+        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
+                    if event.timeline_changed || event.clock_changed {
+                        this.sync_playing_frame(&media, cx);
+                    }
+                }),
+            );
+            panel.sync_playing_frame(&media, cx);
+        }
+
+        if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&problems, |this, problems, _ev: &ProblemsChanged, cx| {
+                    this.sync_problems(&problems, cx);
+                }),
+            );
+            panel.sync_problems(&problems, cx);
+        }
+
+        panel._subs = subs;
+        panel.register_perf_commands(cx);
+        panel
+    }
+
+    pub fn grid(&self) -> &Entity<GridView> {
+        &self.grid
+    }
+
+    fn bind_session(
+        &mut self,
+        session: Option<Entity<DocumentSessionEntity>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_session = session.clone();
+        self._session_sub = session.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, entity, ev: &DocumentSessionChanged, cx| {
+                this.sync_from_session(&entity, ev, cx);
+            })
+        });
+
+        match session {
+            Some(entity) => {
+                let (doc, sel, draft) = {
+                    let s = entity.read(cx);
+                    (
+                        s.document().clone(),
+                        s.selection().clone(),
+                        s.draft_record(),
+                    )
+                };
+                self.grid.update(cx, |g, cx| {
+                    g.set_document(doc, None, cx);
+                    g.set_selection(sel, None, cx);
+                    g.set_draft(draft, cx);
+                });
+            }
+            None => {
+                self.grid.update(cx, |g, cx| g.clear_document(cx));
+            }
+        }
+        if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
+            self.sync_problems(&problems, cx);
+        }
+        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            self.sync_playing_frame(&media, cx);
+        }
+    }
+
+    fn sync_from_session(
+        &mut self,
+        entity: &Entity<DocumentSessionEntity>,
+        ev: &DocumentSessionChanged,
+        cx: &mut Context<Self>,
+    ) {
+        let (doc, sel, draft) = {
+            let s = entity.read(cx);
+            (
+                ev.diff.document.then(|| s.document().clone()),
+                ev.diff.selection.then(|| s.selection().clone()),
+                ev.diff.draft.then(|| s.draft_record()),
+            )
+        };
+        self.grid.update(cx, |g, cx| {
+            if let Some(doc) = doc {
+                g.set_document(doc, None, cx);
+            }
+            if let Some(sel) = sel {
+                g.set_selection(sel, None, cx);
+            }
+            if let Some(draft) = draft {
+                g.set_draft(draft, cx);
+            }
+        });
+    }
+
+    /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
+    fn sync_playing_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
+        let pts_ms = {
+            let m = media.read(cx);
+            if let Some(frame) = m.current_frame() {
+                m.timeline().ms_at_frame(frame)
+            } else if m.is_playing() {
+                Some(m.position_ms(std::time::Instant::now()))
+            } else {
+                None
+            }
+        };
+        let Some(ms) = pts_ms else {
+            self.grid.update(cx, |g, cx| g.set_lines_on_frame(&[], cx));
+            return;
+        };
+        let on_frame: Vec<LineId> = {
+            let Some(session) = &self.active_session else {
+                return;
+            };
+            let doc = session.read(cx).document();
+            let pts_us = ms.saturating_mul(1_000);
+            doc.lines()
+                .filter(|line| {
+                    !line.comment
+                        && line.start.value.microseconds() <= pts_us
+                        && pts_us < line.end.value.microseconds()
+                })
+                .map(|line| line.id)
+                .collect()
+        };
+        self.grid
+            .update(cx, |g, cx| g.set_lines_on_frame(&on_frame, cx));
+    }
+
+    fn sync_problems(
+        &mut self,
+        problems: &Entity<hikari_shell::ProblemsEntity>,
+        cx: &mut Context<Self>,
+    ) {
+        let line_ids: Vec<LineId> = {
+            let g = self.grid.read(cx);
+            (0..g.model.row_count())
+                .filter_map(|r| g.model.line_at(r))
+                .collect()
+        };
+        let (row_marks, external_minimap) = {
+            let p = problems.read(cx);
+            let marks =
+                collect_gutter_row_marks(p.snapshot(), p.row_marks(), line_ids.iter().copied());
+            let mut ext = MinimapExternalMarks::default();
+            for &id in &line_ids {
+                if let Some(sev) = p.worst_severity(id) {
+                    let level = match sev {
+                        ProblemSeverity::Info => 0,
+                        ProblemSeverity::Warning => 1,
+                        ProblemSeverity::Error => 2,
+                    };
+                    if level > 0 {
+                        ext.problems.insert(id, level);
+                    }
+                }
+                if let Some(first) = p.marks_for_line(id).first() {
+                    let sc = match &first.kind {
+                        RowMarkKind::Added => SourceControlMark::Added,
+                        RowMarkKind::Changed => SourceControlMark::Changed,
+                        RowMarkKind::Removed => SourceControlMark::Removed,
+                        RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
+                    };
+                    ext.source_control.insert(id, sc);
+                }
+            }
+            (marks, ext)
+        };
+        self.grid.update(cx, |g, cx| {
+            g.model.set_row_marks(row_marks);
+            g.minimap.set_external_marks(external_minimap);
+            g.sync_from_model(cx);
+        });
+    }
+
+    fn register_perf_commands(&self, cx: &mut Context<Self>) {
+        if !cx.has_global::<CommandRegistry>() {
+            return;
+        }
+        let grid_scroll = self.grid.downgrade();
+        let grid_select = self.grid.downgrade();
+        cx.update_global::<CommandRegistry, _>(|reg, _| {
+            reg.register_handler("grid.scroll", move |args, _window, cx| {
+                let Some(grid) = grid_scroll.upgrade() else {
+                    return Err(CommandError::Execution("grid panel closed".to_owned()));
+                };
+                let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let y = args.get("y").and_then(Value::as_f64);
+                let new_y = grid.update(cx, |g, cx| {
+                    if let Some(target_y) = y {
+                        g.set_content_y(target_y as f32);
+                        cx.notify();
+                    } else {
+                        g.wheel_scroll(0.0, dy, cx);
+                    }
+                    g.content_y()
+                });
+                Ok(json!({ "content_y": new_y }))
+            });
+            reg.register_handler("grid.select", move |args, _window, cx| {
+                let Some(grid) = grid_select.upgrade() else {
+                    return Err(CommandError::Execution("grid panel closed".to_owned()));
+                };
+                let row = args
+                    .get("row")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| CommandError::InvalidArgs("missing `row`".to_owned()))?
+                    as usize;
+                let line = grid.update(cx, |g, cx| {
+                    let id = g.line_at_row(row)?;
+                    g.set_selection(Selection::single(id), Some(id), cx);
+                    g.layout.ensure_row_visible(row, g.row_count());
+                    Some(id.0)
+                });
+                Ok(json!({ "line_id": line }))
+            });
+        });
+    }
+}
+
+impl Focusable for GridPanelView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for GridPanelView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.grid.clone())
+    }
+}
+
+impl BasePanel for GridPanelView {
+    fn panel_name(&self) -> &'static str {
+        PANEL_GRID
+    }
+}
+
+impl Panel for GridPanelView {
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.title.clone()
+    }
+}
+
+/// [`PanelRegistration`] factory for the Grid panel registered by `hikari-app`.
+pub struct GridPanelRegistration;
+
+impl PanelRegistration for GridPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        let mut desc = PanelDescriptor::core_panel(PANEL_GRID, "grid-grid");
+        desc.closable = false;
+        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_SHOW_GRID"));
+        desc
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let entity = cx.new(|cx| GridPanelView::new(i18n, cx));
+        DockPanelEntry::new(meta, entity)
+    }
+}

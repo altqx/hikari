@@ -3054,6 +3054,7 @@ dependencies = [
  "hikari-dock",
  "hikari-os-hooks",
  "hikari-package-info",
+ "hikari-panel-grid",
  "hikari-perf",
  "hikari-seams",
  "hikari-settings",
@@ -3303,6 +3304,26 @@ dependencies = [
 [[package]]
 name = "hikari-package-info"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-panel-grid"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "hikari-ass",
+ "hikari-dock",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-i18n",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-test-support",
+ "hikari-theme",
+ "serde_json",
+]
 
 [[package]]
 name = "hikari-peak-pyramid"

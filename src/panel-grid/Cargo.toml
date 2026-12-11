@@ -1,0 +1,32 @@
+[package]
+name = "hikari-panel-grid"
+description = "L3 GPUI subtitle Grid panel: custom GPUI Element, minimap scrollbar, theme/spelling/problem marks, and Dock Panel integration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+gpui.workspace = true
+hikari-dock.workspace = true
+hikari-document.workspace = true
+hikari-grid-core.workspace = true
+hikari-i18n.workspace = true
+hikari-seams.workspace = true
+hikari-settings.workspace = true
+hikari-shell.workspace = true
+hikari-subtitle.workspace = true
+hikari-theme.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui_platform.workspace = true
+hikari-ass.workspace = true
+hikari-test-support.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,227 @@
+use gpui::{Bounds, Pixels, point, px, size};
+use hikari_grid_core::{
+    LineFilterModel, LineTableModel, MinimapBucket, MinimapExternalMarks, MinimapProjection,
+    SourceControlMark,
+};
+use hikari_theme::Colour;
+
+use crate::colors::GridPalette;
+use crate::geometry::{
+    ColumnLayout, MINIMAP_MIN_PANEL_HEIGHT, MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH, SCROLLBAR_ROOM,
+};
+
+/// Vertical scrollbar presentation mode (#1667, defaults to Minimap).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ScrollbarMode {
+    #[default]
+    Minimap,
+    Standard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MinimapCacheKey {
+    structure_gen: u64,
+    content_gen: u64,
+    selection_gen: u64,
+    frame_gen: u64,
+    external_gen: u64,
+    bucket_count: usize,
+}
+
+/// Cached bucket projection for the Grid minimap scrollbar (#1667).
+///
+/// Updates lazily only when model generations or height change, avoiding row-by-row scans during repaint.
+#[derive(Debug, Default)]
+pub struct MinimapState {
+    pub mode: ScrollbarMode,
+    key: Option<MinimapCacheKey>,
+    projection: MinimapProjection,
+    external_gen: u64,
+    external: MinimapExternalMarks,
+    hover_row: Option<usize>,
+    dragging: bool,
+}
+
+impl MinimapState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns whether the minimap is active at the current panel dimensions; falls back to standard
+    /// scrollbar automatically when the panel is too narrow or too short.
+    pub fn effective_mode(&self, panel_width: f32, panel_height: f32) -> ScrollbarMode {
+        if self.mode == ScrollbarMode::Minimap
+            && panel_width >= MINIMAP_MIN_PANEL_WIDTH
+            && panel_height >= MINIMAP_MIN_PANEL_HEIGHT
+        {
+            ScrollbarMode::Minimap
+        } else {
+            ScrollbarMode::Standard
+        }
+    }
+
+    pub fn scrollbar_room(&self, panel_width: f32, panel_height: f32) -> f32 {
+        match self.effective_mode(panel_width, panel_height) {
+            ScrollbarMode::Minimap => MINIMAP_WIDTH,
+            ScrollbarMode::Standard => SCROLLBAR_ROOM,
+        }
+    }
+
+    pub fn set_external_marks(&mut self, external: MinimapExternalMarks) {
+        self.external = external;
+        self.external_gen = self.external_gen.wrapping_add(1);
+    }
+
+    pub fn projection(&self) -> &MinimapProjection {
+        &self.projection
+    }
+
+    pub fn hover_row(&self) -> Option<usize> {
+        self.hover_row
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.dragging
+    }
+
+    pub fn set_dragging(&mut self, dragging: bool) {
+        self.dragging = dragging;
+    }
+
+    pub fn set_hover_row(&mut self, row: Option<usize>) {
+        self.hover_row = row;
+    }
+
+    /// Refreshes the cached bucket projection only if generations or bucket count changed.
+    pub fn ensure_synced(
+        &mut self,
+        model: &LineTableModel,
+        filter: &LineFilterModel,
+        frame_gen: u64,
+        track_height_px: f32,
+    ) -> bool {
+        let bucket_count = (track_height_px.floor() as usize).clamp(1, 512);
+        let key = MinimapCacheKey {
+            structure_gen: model.structure_generation(),
+            content_gen: model.content_generation(),
+            selection_gen: model.selection_generation(),
+            frame_gen,
+            external_gen: self.external_gen,
+            bucket_count,
+        };
+        if self.key == Some(key) {
+            return false;
+        }
+        self.projection = MinimapProjection::build(model, filter, bucket_count, &self.external);
+        self.key = Some(key);
+        true
+    }
+
+    /// Maps a local y coordinate inside the vertical track to the target proxy row and scroll offset.
+    pub fn scroll_y_for_track_y(
+        y: f32,
+        track_top: f32,
+        track_height: f32,
+        layout: &ColumnLayout,
+        row_count: usize,
+    ) -> (Option<usize>, f32) {
+        if track_height <= 0.0 || row_count == 0 {
+            return (None, 0.0);
+        }
+        let frac = ((y - track_top) / track_height).clamp(0.0, 1.0);
+        let row = ((frac * (row_count.saturating_sub(1) as f32)).round() as usize)
+            .min(row_count.saturating_sub(1));
+        let max_scroll = layout.max_scroll_y(row_count);
+        let body_h = (layout.viewport_height() - layout.geometry.header_height).max(0.0);
+        let centered =
+            ((row as f32) * layout.geometry.row_height - body_h * 0.5).clamp(0.0, max_scroll);
+        (Some(row), centered)
+    }
+
+    /// Returns the slider thumb rectangle inside the vertical minimap/scrollbar track.
+    pub fn slider_bounds(
+        track_x: f32,
+        track_top: f32,
+        track_width: f32,
+        track_height: f32,
+        layout: &ColumnLayout,
+        row_count: usize,
+    ) -> Bounds<Pixels> {
+        let content_h = layout.content_height(row_count).max(1.0);
+        let viewport_h = layout.viewport_height().max(1.0);
+        let max_scroll = layout.max_scroll_y(row_count).max(1.0);
+        let thumb_h = ((viewport_h / content_h) * track_height).clamp(20.0, track_height.max(20.0));
+        let frac = (layout.content_y / max_scroll).clamp(0.0, 1.0);
+        let thumb_y = track_top + frac * (track_height - thumb_h).max(0.0);
+        Bounds {
+            origin: point(px(track_x), px(thumb_y)),
+            size: size(px(track_width), px(thumb_h)),
+        }
+    }
+
+    /// Resolves the primary paint colour for a minimap bucket (using solid marks in High Contrast).
+    pub fn bucket_colour(bucket: &MinimapBucket, palette: &GridPalette) -> Option<Colour> {
+        if bucket.has_active {
+            return Some(palette.focus);
+        }
+        if bucket.has_playing_frame {
+            return Some(palette.accent);
+        }
+        if bucket.worst_problem >= 2 {
+            return Some(palette.danger);
+        }
+        if bucket.worst_problem == 1 {
+            return Some(palette.warning);
+        }
+        if bucket.has_selected {
+            return Some(if palette.is_high_contrast {
+                palette.accent
+            } else {
+                palette.accent.with_alpha(190)
+            });
+        }
+        if bucket.source_control != SourceControlMark::None {
+            return Some(match bucket.source_control {
+                SourceControlMark::Added => palette.success,
+                SourceControlMark::Changed => palette.warning,
+                SourceControlMark::Removed => palette.danger,
+                SourceControlMark::ReviewThread => palette.accent,
+                SourceControlMark::None => palette.muted,
+            });
+        }
+        if bucket.has_qc_note || bucket.has_plugin_mark || bucket.has_bookmark {
+            return Some(palette.warning);
+        }
+        if bucket.has_group_header || bucket.has_folded_run || bucket.has_karaoke_block {
+            return Some(palette.tag_ink);
+        }
+        if bucket.has_comment {
+            return Some(if palette.is_high_contrast {
+                palette.muted
+            } else {
+                palette.comment_ink.with_alpha(160)
+            });
+        }
+        if bucket.has_dialogue || bucket.has_generated || bucket.has_included {
+            return Some(if palette.is_high_contrast {
+                palette.text
+            } else {
+                palette.muted.with_alpha(96)
+            });
+        }
+        None
+    }
+
+    /// Formats the hover tooltip for a hovered minimap row (`Line N · Start–End`).
+    pub fn hover_tooltip_for(
+        model: &LineTableModel,
+        filter: &LineFilterModel,
+        proxy_row: usize,
+    ) -> Option<String> {
+        let src = filter.source_row(proxy_row)?;
+        let num = model.display_text(src, hikari_grid_core::GridColumn::Number);
+        let start = model.display_text(src, hikari_grid_core::GridColumn::Start);
+        let end = model.display_text(src, hikari_grid_core::GridColumn::End);
+        Some(format!("Line {num} · {start}–{end}"))
+    }
+}

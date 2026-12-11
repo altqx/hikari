@@ -21,6 +21,7 @@ hikari-a11y.workspace = true
 hikari-dock.workspace = true
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
+hikari-panel-grid.workspace = true
 hikari-perf.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
