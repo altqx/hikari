@@ -1,54 +1,7 @@
 [workspace]
 resolver = "3"
-members = [
-    "src/a11y",
-    "src/a11y-core",
-    "src/agent-catalog",
-    "src/ai",
-    "src/app",
-    "src/ass",
-    "src/audio-library",
-    "src/automation",
-    "src/base64",
-    "src/dock",
-    "src/document",
-    "src/editor-core",
-    "src/ffms2",
-    "src/grid-core",
-    "src/helper-endpoint",
-    "src/helper-framing",
-    "src/helper-host",
-    "src/helper-messages",
-    "src/i18n",
-    "src/icon-cache",
-    "src/keyframes",
-    "src/line-measures",
-    "src/lua-protocol",
-    "src/media-helper",
-    "src/media-protocol",
-    "src/minisign",
-    "src/motion-data",
-    "src/os-hooks",
-    "src/override-tags",
-    "src/package-info",
-    "src/peak-pyramid",
-    "src/perf",
-    "src/seams",
-    "src/settings",
-    "src/shape",
-    "src/shell",
-    "src/spelling",
-    "src/subtitle",
-    "src/task-pool",
-    "src/test-support",
-    "src/text-encoding",
-    "src/theme",
-    "src/thread-store",
-    "src/vcpkg-build",
-    "src/vcs",
-    "src/video-panel-fit",
-]
-exclude = ["fuzz", "benches", "src/ai-sidecar"]
+members = ["src/*"]
+exclude = ["fuzz", "benches", "src/ai-sidecar", "src/plugin-sdk"]
 
 [workspace.package]
 version = "0.1.0"
