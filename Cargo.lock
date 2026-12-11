@@ -3120,6 +3120,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-mecab"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hikari-seams",
+ "hikari-text-services",
+ "hikari-vcpkg-build",
+]
+
+[[package]]
 name = "hikari-media-helper"
 version = "0.1.0"
 dependencies = [
@@ -3275,6 +3285,14 @@ version = "0.1.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
+]
+
+[[package]]
+name = "hikari-text-services"
+version = "0.1.0"
+dependencies = [
+ "hikari-seams",
+ "icu_segmenter",
 ]
 
 [[package]]
@@ -3575,6 +3593,7 @@ version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
 dependencies = [
+ "core_maths",
  "icu_collections",
  "icu_locale_fallback",
  "icu_provider",

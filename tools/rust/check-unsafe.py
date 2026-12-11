@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-FFI_CRATES = {"ffms2", "os-hooks"}
+FFI_CRATES = {"ffms2", "mecab", "os-hooks"}
 
 
 def is_ffi_crate(name: str) -> bool:

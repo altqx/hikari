@@ -1,0 +1,18 @@
+[package]
+name = "hikari-text-services"
+description = "Locale-free Unicode case mapping, UAX #14/grapheme line breaking, and furigana reading alignment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-seams.workspace = true
+icu_segmenter = { workspace = true, features = ["auto"] }
+
+[lints]
+workspace = true
