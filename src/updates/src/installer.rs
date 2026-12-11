@@ -11,8 +11,11 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::{Child, Stdio};
 use std::sync::Arc;
+#[cfg(unix)]
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -532,6 +535,7 @@ impl UpdateInstaller {
         ))
     }
 
+    #[cfg(unix)]
     fn at_start_path(&self) -> PathBuf {
         PathBuf::from(format!(
             "{}/at-start-{}",
@@ -554,6 +558,7 @@ impl UpdateInstaller {
         kind == PackageKind::AppImage && pending.file != self.appimage_staging(&pending.version)
     }
 
+    #[cfg(unix)]
     fn read_pending(&self) -> Option<PendingRecord> {
         let mut file = File::open(self.pending_path()).ok()?;
         let mut buf = Vec::new();
