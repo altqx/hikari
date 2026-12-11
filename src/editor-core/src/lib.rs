@@ -7,7 +7,6 @@ pub mod lua_pattern;
 pub mod measures {
     pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 }
-pub mod reading_limits;
 pub mod screen_sampler;
 pub mod snippet;
 pub mod syntax;
@@ -41,10 +40,6 @@ pub use editor_font_colour::{
 };
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
-pub use reading_limits::{
-    ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, apply_reading_limits, cps_severity,
-    profile_reading_limits, reading_limits, reading_limits_info, script_reading_limits,
-};
 pub use screen_sampler::{
     PointerButton, PointerButtons, PointerEvent, PointerEventKind, PortalEvent, PortalFailure,
     REGRAB_INTERVAL_MS, REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE, SAMPLE_MAGNIFICATION, ScreenPoint,

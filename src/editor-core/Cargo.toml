@@ -12,7 +12,6 @@ layer = "L0"
 
 [dependencies]
 hikari-ass = { workspace = true }
-hikari-document = { workspace = true }
 hikari-line-measures = { workspace = true }
 hikari-seams = { workspace = true }
 hikari-settings = { workspace = true }

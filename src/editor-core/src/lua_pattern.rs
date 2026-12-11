@@ -17,6 +17,7 @@ use std::fmt;
 
 const ESC: u8 = b'%';
 const MAX_CAPTURES: usize = 32;
+const MAX_RECURSION_DEPTH: usize = 200;
 const UNFINISHED: isize = -1;
 const POSITION: isize = -2;
 
@@ -31,6 +32,7 @@ pub enum LuaPatternError {
     InvalidPatternCapture,
     UnfinishedCapture,
     MissingFrontierSet,
+    PatternTooComplex,
 }
 
 impl fmt::Display for LuaPatternError {
@@ -44,6 +46,7 @@ impl fmt::Display for LuaPatternError {
             Self::InvalidPatternCapture => "invalid pattern capture",
             Self::UnfinishedCapture => "unfinished capture",
             Self::MissingFrontierSet => "missing '[' after '%f' in pattern",
+            Self::PatternTooComplex => "pattern too complex",
         })
     }
 }
@@ -124,6 +127,7 @@ struct Matcher<'a> {
     src: &'a [u8],
     pat: &'a [u8],
     level: usize,
+    match_depth: usize,
     capture: [Capture; MAX_CAPTURES],
 }
 
@@ -133,12 +137,14 @@ impl<'a> Matcher<'a> {
             src,
             pat,
             level: 0,
+            match_depth: MAX_RECURSION_DEPTH,
             capture: [Capture::default(); MAX_CAPTURES],
         }
     }
 
     fn reset(&mut self) {
         self.level = 0;
+        self.match_depth = MAX_RECURSION_DEPTH;
     }
 
     fn at(&self, p: usize) -> u8 {
@@ -337,7 +343,21 @@ impl<'a> Matcher<'a> {
         }
     }
 
-    fn match_at(&mut self, mut s: usize, mut p: usize) -> Result<Option<usize>, LuaPatternError> {
+    fn match_at(&mut self, s: usize, p: usize) -> Result<Option<usize>, LuaPatternError> {
+        if self.match_depth == 0 {
+            return Err(LuaPatternError::PatternTooComplex);
+        }
+        self.match_depth -= 1;
+        let result = self.match_at_inner(s, p);
+        self.match_depth += 1;
+        result
+    }
+
+    fn match_at_inner(
+        &mut self,
+        mut s: usize,
+        mut p: usize,
+    ) -> Result<Option<usize>, LuaPatternError> {
         while p < self.pat.len() {
             match self.pat[p] {
                 b'(' => {
@@ -578,4 +598,25 @@ pub fn gsub_fn(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LuaPatternError, find};
+
+    #[test]
+    fn recursion_depth_limit_rejects_pathological_patterns() {
+        let deep_pattern = "a?".repeat(250);
+        let subject = "a".repeat(250);
+        assert_eq!(
+            find(&subject, &deep_pattern, 0),
+            Err(LuaPatternError::PatternTooComplex)
+        );
+
+        let shallow_pattern = "a?".repeat(20);
+        let found = find(&"a".repeat(20), &shallow_pattern, 0)
+            .expect("shallow pattern succeeds")
+            .expect("match found");
+        assert_eq!((found.start, found.end), (0, 20));
+    }
 }
