@@ -25,6 +25,7 @@ members = [
     "src/lua-protocol",
     "src/media-helper",
     "src/media-protocol",
+    "src/minisign",
     "src/motion-data",
     "src/os-hooks",
     "src/override-tags",
@@ -68,6 +69,7 @@ image = { version = "=0.25.10", default-features = false }
 interprocess = "=2.4.11"
 memchr = "=2.8.4"
 minidumper = "=0.11.0"
+minisign-verify = "=0.3.2"
 raw-window-handle = "=0.6.2"
 resvg = { version = "=0.51.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -81,6 +83,7 @@ wait-timeout = "=0.2.1"
 hikari-a11y-core = { path = "src/a11y-core" }
 hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
+hikari-base64 = { path = "src/base64" }
 hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }

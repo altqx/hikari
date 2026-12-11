@@ -44,6 +44,7 @@
 /assets/icons/** text eol=lf
 
 # PL1: signed fixtures; a converted line ending breaks the signature.
+/src/minisign/tests/fixtures/** -text
 /tests/minisign/fixtures/** -text
 /tests/plugins/fixtures/** -text
 

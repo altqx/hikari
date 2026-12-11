@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "product": "HikariSub",
+  "version": "0.1.0-beta.6",
+  "codebase": "qt",
+  "offer_to": [
+    "qt"
+  ],
+  "published": "2026-12-04T04:12:35Z",
+  "packages": {
+    "nsis": {
+      "name": "HikariSub-0.1.0-beta.6-windows-x64-setup.exe",
+      "size": 120735936,
+      "sha256": "a5257329a2c28d90f3cac715228bf37df69207ca1b74e8776c4e6a317c5305ff",
+      "min_os": "10.0.17763"
+    },
+    "portable-windows": {
+      "name": "HikariSub-0.1.0-beta.6-windows-x64.zip",
+      "size": 183999552,
+      "sha256": "c4d25eeb587612b6950a291b6c57748c990d7d9c7e518292b55be0519e786f93",
+      "min_os": "10.0.17763"
+    },
+    "appimage": {
+      "name": "HikariSub-0.1.0-beta.6-linux-x86_64.AppImage",
+      "size": 187996664,
+      "sha256": "dbb08984ce1a678851a9f32a86dae451cd75a9fb7dbeccbb2ce0bea3d2f2ada6",
+      "min_glibc": "2.34"
+    },
+    "deb": {
+      "name": "hikarisub-0.1.0-beta.6-linux-amd64.deb",
+      "size": 167701678,
+      "sha256": "34804d41409dec2c1ad6cf264bae4e9839a78598f34c2643d3559bc8091636cb",
+      "min_glibc": "2.34"
+    },
+    "rpm": {
+      "name": "hikarisub-0.1.0-beta.6-linux-x86_64.rpm",
+      "size": 187272352,
+      "sha256": "73cb43b62e1a8491cd62d6fd90ca72d7308daa354d35a286a55fb91901bc233e",
+      "min_glibc": "2.34"
+    },
+    "portable-linux": {
+      "name": "hikarisub-0.1.0-beta.6-linux-x86_64.tar.gz",
+      "size": 200311801,
+      "sha256": "6858e559c8979ef83df868408447847e79a369029522816bd4429f8353d2b9a0",
+      "min_glibc": "2.34"
+    }
+  },
+  "offer": {
+    "to": "legacy",
+    "channel": "prerelease",
+    "legacy_support": "continues",
+    "pitch": {
+      "en": {
+        "title": "Try the new HikariSub 0.1 beta",
+        "highlights": [
+          "Projects: open a show's folder to share its fonts, catalogues, presets and scripts, with several windows and layouts.",
+          "Hikari AI times karaoke, typesets signs and translates. Each edit waits for you to keep or undo it. You can turn it off.",
+          "Plugins from a marketplace, including Macro chains, Keyframe generator and Git line marks, each in a sandbox.",
+          "Visual typesetting with perspective, gradients, text on a path and motion tracking, plus node-graph karaoke effects.",
+          "Spelling and grammar checks, QC notes, export to SRT, WebVTT, TTML and more, and signed updates."
+        ],
+        "note": "This is a beta. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+      }
+    }
+  }
+}

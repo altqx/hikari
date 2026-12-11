@@ -26,6 +26,7 @@ EXPLICIT_LAYERS: dict[str, str] = {
     "hikari-lua-protocol": "L0",
     "hikari-media-helper": "L0",
     "hikari-media-protocol": "L0",
+    "hikari-minisign": "L0",
     "hikari-motion-data": "L0",
     "hikari-override-tags": "L0",
     "hikari-peak-pyramid": "L0",
