@@ -9,11 +9,15 @@ pub mod files;
 pub mod hub;
 pub mod ids;
 pub mod migrations;
+pub mod options_dialog;
 pub mod owned_file;
 pub mod qt_import;
 pub mod schema;
+pub mod setting_link;
 pub mod settings;
 pub mod storage;
+pub mod tiered_presets;
+pub mod tiers;
 pub mod user_folder;
 pub mod value;
 
@@ -36,6 +40,13 @@ pub use files::{
     SettingsFile, file_of, load_project_file, load_project_toml,
 };
 pub use hub::{BindingId, Hub, WindowId};
+pub use options_dialog::{
+    OptionsBinding, OptionsControl, OptionsLists, OptionsOpening, OptionsPage, OptionsState,
+    OutputDeviceChoice, OutputDeviceKind, choose_options_dialog_catalog, commit_options_dialog,
+    find_options_binding, legacy_atoi, num_ctrl_value, open_options_dialog, options_binding_shown,
+    options_bindings, options_catalog_to_load, options_conversion_fps, options_page_id,
+    options_page_of_id, refresh_options_dialog_after_reset,
+};
 pub use owned_file::{
     Conversion, FileLoad, FileProblem, FileState, ParseFailure, check_file_version, convert_once,
     line_column_at, load_owned_file, read_owned_file, write_file_atomically,
@@ -48,7 +59,18 @@ pub use schema::{
     DefaultValue, SettingDefinition, SettingDisposition, SettingScope, UNREAD_SETTINGS,
     find_legacy_setting, find_setting, project_may_set,
 };
+pub use setting_link::{SettingLink, parse_setting_link};
 pub use settings::{Defaults, SetError, Settings};
 pub use storage::{LayeredStorage, MemoryStorage, SettingsStorage, SharedStorage};
+pub use tiered_presets::{
+    NamedPreset, PresetsFile, TieredPresets, json_of, presets_of, presets_of_rows, rows_of,
+    tier_clash_suggestion, tier_from_text, tier_text,
+};
+pub use tiers::{
+    ClashAction, ClashChoice, HasTierMark, Tier, TierMark, TierRule, TierStore, TieredName,
+    combine_tiers, hide_by_name, items_in, landing_name, landing_name_by, mark_hidden,
+    numbered_name, other_tier, other_tier_clash, project_path_of, resolve_by_name, resolve_item,
+    send_to_other_tier, tier_end, tier_store, tier_stores, visible_items,
+};
 pub use user_folder::{OldQtFolders, UserFolder, UserFolderEnv};
 pub use value::{SettingType, SettingValue};
