@@ -1,6 +1,10 @@
 use crate::dialog::{ass_color, dialog_of, format_lua_number, is_button_id, push_dialog_values};
 use crate::host_cache::RunCacheState;
 use crate::host_proxy::{HostOp, HostProxy, ProxyClipboard, run_direct_endpoint};
+use crate::kara_templater;
+use crate::karaskel_tables::{
+    self, REG_HOST_DEBUG_OUT, REG_HOST_PARSE_KARAOKE, REG_HOST_TEXT_EXTENTS,
+};
 use crate::lua_nodes;
 use crate::shape_tables;
 use crate::subs::{
@@ -240,19 +244,19 @@ struct FilterEntry {
     config: Option<RegistryKey>,
 }
 
-struct ScriptState {
+pub(crate) struct ScriptState {
     path: PathBuf,
     include_path: Vec<String>,
     shipped_include: String,
     compile_cache: Option<CompileCache>,
-    trace_level: i32,
+    pub(crate) trace_level: i32,
     top_level: bool,
     checking: bool,
     info: ScriptInfo,
     features: Vec<FeatureEntry>,
     filters: Vec<FilterEntry>,
     raw_moonscript: HashMap<String, String>,
-    caches: RunCacheState,
+    pub(crate) caches: RunCacheState,
     style_scratch: RawStyleScratch,
     start_instant: Instant,
 }
@@ -279,9 +283,9 @@ impl Default for ScriptState {
 }
 
 #[derive(Clone)]
-struct SharedState {
-    script: Rc<RefCell<ScriptState>>,
-    subs: SubsHandle,
+pub(crate) struct SharedState {
+    pub(crate) script: Rc<RefCell<ScriptState>>,
+    pub(crate) subs: SubsHandle,
     sink_proxy: Rc<RefCell<Option<HostProxy>>>,
 }
 
@@ -297,8 +301,59 @@ impl SharedState {
         }
     }
 
-    fn current_service_proxy(&self) -> Option<HostProxy> {
+    pub(crate) fn current_service_proxy(&self) -> Option<HostProxy> {
         self.subs.proxy.borrow().clone()
+    }
+
+    pub(crate) fn register_builtin_macro(
+        &self,
+        lua: &Lua,
+        name: String,
+        description: String,
+        run_fn: Function,
+        validate_fn: Option<Function>,
+    ) -> Result<()> {
+        let has_validate = validate_fn.is_some();
+        let entry = FeatureEntry {
+            run: lua.create_registry_value(run_fn)?,
+            validate: match validate_fn {
+                Some(f) => Some(lua.create_registry_value(f)?),
+                None => None,
+            },
+            isactive: None,
+        };
+        let mut st = self.script.borrow_mut();
+        st.features.push(entry);
+        st.info.macros.push(ScriptMacro {
+            name,
+            description,
+            has_validate,
+            has_is_active: false,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn register_builtin_filter(
+        &self,
+        lua: &Lua,
+        name: String,
+        description: String,
+        priority: i32,
+        run_fn: Function,
+    ) -> Result<()> {
+        let entry = FilterEntry {
+            run: lua.create_registry_value(run_fn)?,
+            config: None,
+        };
+        let mut st = self.script.borrow_mut();
+        st.filters.push(entry);
+        st.info.filters.push(ScriptFilter {
+            name,
+            description,
+            priority,
+            has_config: false,
+        });
+        Ok(())
     }
 
     fn current_sink_proxy(&self) -> Option<HostProxy> {
@@ -599,7 +654,7 @@ fn as_lua_number(v: &Value) -> Option<f64> {
     }
 }
 
-fn lift_plain(lua: &Lua, res: Result<MultiValue>) -> Result<MultiValue> {
+pub(crate) fn lift_plain(lua: &Lua, res: Result<MultiValue>) -> Result<MultiValue> {
     match res {
         Ok(mut vals) => {
             vals.push_front(Value::Boolean(true));
@@ -616,7 +671,7 @@ fn lift_plain(lua: &Lua, res: Result<MultiValue>) -> Result<MultiValue> {
     }
 }
 
-fn wrap_plain(lua: &Lua, raw: Function) -> Result<Function> {
+pub(crate) fn wrap_plain(lua: &Lua, raw: Function) -> Result<Function> {
     let wrapper: Function = match lua.named_registry_value::<Function>("__hikari_plain_wrap") {
         Ok(f) => f,
         Err(_) => {
@@ -1106,11 +1161,13 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
             tbl.raw_set("flush", flush_fn)?;
             tbl.raw_set("progress", progress)?;
             tbl.raw_set("debug", debug_tbl)?;
-            tbl.raw_set("log", debug_out)?;
+            tbl.raw_set("log", debug_out.clone())?;
             tbl.raw_set("dialog", dialog)?;
             tbl.raw_set("set_undo_point", set_undo_fn)?;
-            tbl.raw_set("parse_karaoke_data", karaoke_fn)?;
+            tbl.raw_set("parse_karaoke_data", karaoke_fn.clone())?;
             tbl.raw_set("get_frequency_peaks", peaks_fn)?;
+            lua.set_named_registry_value(REG_HOST_DEBUG_OUT, debug_out)?;
+            lua.set_named_registry_value(REG_HOST_PARSE_KARAOKE, karaoke_fn)?;
             lua.set_named_registry_value("__hikari_sink_bundle", tbl.clone())?;
             tbl
         }
@@ -1395,12 +1452,14 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                 Ok(mv)
             })())
         })?;
-        aegisub.set("text_extents", wrap_plain(lua, raw_extents)?)?;
+        let extents_fn = wrap_plain(lua, raw_extents)?;
+        lua.set_named_registry_value(REG_HOST_TEXT_EXTENTS, extents_fn.clone())?;
+        aegisub.set("text_extents", extents_fn)?;
     }
 
     {
-        let shared = shared.clone();
-        let karaskel_impl = lua.create_table_with_capacity(0, 1)?;
+        let shared_many = shared.clone();
+        let karaskel_impl = lua.create_table_with_capacity(0, 3)?;
         let raw_many = lua.create_function(
             move |lua, (style_val, texts_val, count_val): (Value, Value, Value)| {
                 lift_plain(lua, (|| -> Result<MultiValue> {
@@ -1438,13 +1497,13 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                         mv.push_back(Value::Table(out));
                         return Ok(mv);
                     };
-                    shared.check_cancelled()?;
-                    let proxy = shared.current_service_proxy();
+                    shared_many.check_cancelled()?;
+                    let proxy = shared_many.current_service_proxy();
                     let mut ask = |req: HostServiceRequest| match &proxy {
                         Some(p) => p.ask_host(req),
                         None => Ok(None),
                     };
-                    let measured = match shared.script.borrow_mut().caches.measure_many(
+                    let measured = match shared_many.script.borrow_mut().caches.measure_many(
                         &style.fields,
                         &texts,
                         &mut ask,
@@ -1473,6 +1532,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
             },
         )?;
         karaskel_impl.set("measure_many", wrap_plain(lua, raw_many)?)?;
+        karaskel_tables::install(lua, shared, &karaskel_impl)?;
         aegisub.set("__karaskel_impl", karaskel_impl)?;
     }
 
@@ -2397,10 +2457,11 @@ impl LuaWorker {
         self.shared.script.borrow_mut().caches.clear();
 
         let chunk = if builtin {
-            return fail(
-                self,
-                "built-in karaoke templater is not installed yet".to_owned(),
-            );
+            let shared_builtin = self.shared.clone();
+            match lua.create_function(move |lua, ()| kara_templater::load(lua, &shared_builtin)) {
+                Ok(func) => func,
+                Err(err) => return fail(self, format_error(&lua, &err)),
+            }
         } else {
             match load_file(&lua, &self.shared.script, &path_buf) {
                 Ok(func) => func,

@@ -9,6 +9,10 @@ mod host_cache;
 #[cfg(feature = "vcpkg")]
 mod host_proxy;
 #[cfg(feature = "vcpkg")]
+mod kara_templater;
+#[cfg(feature = "vcpkg")]
+mod karaskel_tables;
+#[cfg(feature = "vcpkg")]
 mod lua_nodes;
 #[cfg(feature = "vcpkg")]
 mod runtime;

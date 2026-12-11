@@ -3827,6 +3827,7 @@ dependencies = [
  "hikari-subtitle",
  "serde_json",
  "sha2 0.11.3",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -4099,6 +4100,7 @@ dependencies = [
  "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",
+ "serde_json",
 ]
 
 [[package]]

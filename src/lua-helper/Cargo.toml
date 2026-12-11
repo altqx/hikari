@@ -69,6 +69,21 @@ required-features = ["vcpkg"]
 name = "thirdparty_messages"
 path = "tests/thirdparty_messages.rs"
 
+[[test]]
+name = "karaoke_preview_runner"
+path = "tests/karaoke_preview_runner.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "karaoke_templater"
+path = "tests/karaoke_templater.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "karaoke_presets"
+path = "tests/karaoke_presets.rs"
+required-features = ["vcpkg"]
+
 [[example]]
 name = "lualib_perf"
 path = "examples/lualib_perf.rs"
@@ -91,6 +106,7 @@ hikari-document.workspace = true
 hikari-helper-host.workspace = true
 hikari-perf.workspace = true
 hikari-subtitle.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
