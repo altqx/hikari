@@ -4,6 +4,7 @@ members = [
     "src/a11y",
     "src/a11y-core",
     "src/agent-catalog",
+    "src/ai",
     "src/app",
     "src/ass",
     "src/audio-library",
@@ -65,11 +66,14 @@ raw-window-handle = "=0.6.2"
 resvg = { version = "=0.51.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
+sha2 = "=0.11.3"
 smallvec = "=1.16.6"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
 unicode-segmentation = "=1.14.0"
+wait-timeout = "=0.2.1"
 hikari-a11y-core = { path = "src/a11y-core" }
+hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
 hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
@@ -90,6 +94,7 @@ hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }
 hikari-theme = { path = "src/theme" }
+hikari-thread-store = { path = "src/thread-store" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
 
 [patch.crates-io]

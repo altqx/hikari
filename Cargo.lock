@@ -2892,6 +2892,21 @@ name = "hikari-agent-catalog"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-ai"
+version = "0.1.0"
+dependencies = [
+ "hikari-agent-catalog",
+ "hikari-document",
+ "hikari-settings",
+ "hikari-subtitle",
+ "hikari-thread-store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "wait-timeout",
+]
+
+[[package]]
 name = "hikari-app"
 version = "0.1.0"
 dependencies = [
