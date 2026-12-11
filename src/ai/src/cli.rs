@@ -1070,11 +1070,17 @@ pub fn start_agent_update(
         if install.program.is_empty() {
             return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
         }
+        let Ok((mut pipe_reader, out_writer)) = std::io::pipe() else {
+            return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
+        };
+        let Ok(err_writer) = out_writer.try_clone() else {
+            return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
+        };
         let mut cmd = Command::new(&install.program);
         cmd.args(&install.arguments)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdout(Stdio::from(out_writer))
+            .stderr(Stdio::from(err_writer));
         for (k, v) in &install.environment {
             cmd.env(k, v);
         }
@@ -1084,38 +1090,24 @@ pub fn start_agent_update(
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let Ok(mut child) = spawn_with_retry(&mut cmd) else {
+        let spawn_res = spawn_with_retry(&mut cmd);
+        drop(cmd);
+        let Ok(mut child) = spawn_res else {
             return finish(AgentUpdateOutcome::Failed, String::new(), &[]);
         };
         let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let spawn_reader = |pipe: Option<Box<dyn Read + Send>>| {
-            let out_buf = Arc::clone(&output);
-            pipe.map(|mut r| {
-                thread::spawn(move || {
-                    let mut chunk = [0u8; 1024];
-                    while let Ok(n) = r.read(&mut chunk) {
-                        if n == 0 {
-                            break;
-                        }
-                        if let Ok(mut guard) = out_buf.lock() {
-                            tail_append(&mut guard, &chunk[..n]);
-                        }
-                    }
-                })
-            })
-        };
-        let r_out = spawn_reader(
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        );
-        let r_err = spawn_reader(
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        );
+        let out_buf = Arc::clone(&output);
+        let reader_thread = thread::spawn(move || {
+            let mut chunk = [0u8; 1024];
+            while let Ok(n) = pipe_reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut guard) = out_buf.lock() {
+                    tail_append(&mut guard, &chunk[..n]);
+                }
+            }
+        });
 
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         let mut timed_out = false;
@@ -1147,12 +1139,7 @@ pub fn start_agent_update(
         };
 
         if !cancelled && !timed_out {
-            if let Some(h) = r_out {
-                let _ = h.join();
-            }
-            if let Some(h) = r_err {
-                let _ = h.join();
-            }
+            let _ = reader_thread.join();
         }
         let collected = output.lock().map(|g| g.clone()).unwrap_or_default();
 
