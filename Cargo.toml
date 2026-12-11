@@ -89,6 +89,7 @@ toml = "=1.2.3"
 unic-langid = "=0.9.6"
 unicode-segmentation = "=1.14.0"
 wait-timeout = "=0.2.1"
+hikari-a11y = { path = "src/a11y" }
 hikari-a11y-core = { path = "src/a11y-core" }
 hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }

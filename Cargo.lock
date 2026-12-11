@@ -2935,6 +2935,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "hikari-a11y",
  "hikari-dock",
  "hikari-os-hooks",
  "hikari-perf",
@@ -2979,6 +2980,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-theme",
  "serde",
  "serde_json",
@@ -3188,6 +3190,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "hikari-a11y",
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",

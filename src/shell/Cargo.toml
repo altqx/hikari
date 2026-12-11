@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+hikari-a11y.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-i18n.workspace = true
@@ -20,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 hikari-perf.workspace = true
 

@@ -2,8 +2,9 @@ use std::borrow::Cow;
 
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
-    Render, SharedString, Size, Window, WindowId, div, prelude::*, px,
+    Render, SharedString, Size, Window, WindowId, accesskit, div, prelude::*, px,
 };
+use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
 use hikari_theme::ThemeMetrics;
 
@@ -435,6 +436,8 @@ impl Render for MenuBarHost {
         }
 
         let mut bar = div()
+            .id("hikari-menu-bar")
+            .a11y_menu_bar("Menu bar")
             .relative()
             .flex()
             .flex_row()
@@ -451,6 +454,10 @@ impl Render for MenuBarHost {
         for (idx, label) in self.cached_top_labels.iter().cloned().enumerate() {
             let is_open = self.open_menu == Some(idx);
             let mut btn = div()
+                .id(("hikari-top-menu", idx))
+                .role(accesskit::Role::MenuItem)
+                .aria_label(label.clone())
+                .aria_expanded(is_open)
                 .flex()
                 .items_center()
                 .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
@@ -480,7 +487,14 @@ impl Render for MenuBarHost {
         if let Some(open_idx) = self.open_menu
             && let Some(top_menu) = self.model.menus.get(open_idx)
         {
+            let top_label = self
+                .cached_top_labels
+                .get(open_idx)
+                .cloned()
+                .unwrap_or_else(|| SharedString::from(top_menu.id.as_ref()));
             let mut popup = div()
+                .id(("hikari-menu-popup", open_idx))
+                .a11y_menu(top_label)
                 .absolute()
                 .top(px(ThemeMetrics::HEADER_HEIGHT))
                 .left(px(ThemeMetrics::SPACING[1] + (open_idx as f32) * 56.0))
@@ -506,7 +520,8 @@ impl Render for MenuBarHost {
                                 .h(px(1.0))
                                 .my(px(ThemeMetrics::SPACING[0]))
                                 .mx(px(ThemeMetrics::SPACING[1]))
-                                .bg(border),
+                                .bg(border)
+                                .into_any_element(),
                         );
                     }
                     MenuItem::Command {
@@ -526,6 +541,13 @@ impl Render for MenuBarHost {
                         let highlighted = self.highlighted_item == Some(item_idx);
                         let cmd_owned = command_id.as_ref().to_owned();
                         let mut row = div()
+                            .id(("hikari-menu-item", open_idx * 256 + item_idx))
+                            .a11y_menu_item(
+                                label_text.clone(),
+                                shortcut.clone(),
+                                checked.then_some(true),
+                                !enabled,
+                            )
                             .flex()
                             .flex_row()
                             .items_center()
@@ -557,7 +579,7 @@ impl Render for MenuBarHost {
                         if let Some(sc) = shortcut {
                             row = row.child(div().text_color(muted).child(sc));
                         }
-                        rendered_items.push(row);
+                        rendered_items.push(row.into_any_element());
                     }
                     MenuItem::LabelOnly { label_ftl } => {
                         let label_text: SharedString = {
@@ -567,12 +589,15 @@ impl Render for MenuBarHost {
                         };
                         rendered_items.push(
                             div()
+                                .id(("hikari-menu-label", open_idx * 256 + item_idx))
+                                .a11y_menu_item(label_text.clone(), None, None, true)
                                 .flex()
                                 .items_center()
                                 .h(px(ThemeMetrics::CONTROL_HEIGHT))
                                 .px(px(ThemeMetrics::SPACING[2]))
                                 .text_color(disabled_text)
-                                .child(label_text),
+                                .child(label_text)
+                                .into_any_element(),
                         );
                     }
                     MenuItem::Submenu { label_ftl, .. } => {
@@ -583,6 +608,10 @@ impl Render for MenuBarHost {
                         };
                         let highlighted = self.open_submenu == Some(item_idx);
                         let mut row = div()
+                            .id(("hikari-menu-sub", open_idx * 256 + item_idx))
+                            .role(accesskit::Role::MenuItem)
+                            .aria_label(label_text.clone())
+                            .aria_expanded(highlighted)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -606,7 +635,7 @@ impl Render for MenuBarHost {
                         if highlighted {
                             row = row.bg(hover_bg);
                         }
-                        rendered_items.push(row);
+                        rendered_items.push(row.into_any_element());
                     }
                 }
             }

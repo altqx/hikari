@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, SharedString, Size, Window, WindowId, div, prelude::*, px,
+    Render, SharedString, Size, Window, WindowId, accesskit, div, prelude::*, px,
 };
+use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
 
 use crate::adapters::I18nEntity;
@@ -524,7 +525,12 @@ impl Render for DialogHost {
                 .collect()
         };
 
+        let is_alert = buttons
+            .iter()
+            .any(|(_, _, role)| *role == DialogButtonRole::Danger);
         let mut card = div()
+            .id(SharedString::from(format!("hikari-dialog-{}", top.id)))
+            .a11y_dialog(title.clone(), true, is_alert)
             .min_w(px(360.0))
             .max_w(px(560.0))
             .bg(raised)
@@ -535,6 +541,12 @@ impl Render for DialogHost {
             .flex_col()
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "hikari-dialog-title-{}",
+                        top.id
+                    )))
+                    .role(accesskit::Role::TitleBar)
+                    .aria_label(title.clone())
                     .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
                     .px(px(ThemeMetrics::SPACING[2]))
                     .border_b_1()
@@ -568,7 +580,7 @@ impl Render for DialogHost {
             .justify_end()
             .gap(px(ThemeMetrics::SPACING[1]));
 
-        for (btn_id, label, role) in buttons {
+        for (btn_idx, (btn_id, label, role)) in buttons.into_iter().enumerate() {
             let (btn_bg, btn_fg) = match role {
                 DialogButtonRole::Primary => (accent, on_accent),
                 DialogButtonRole::Danger => (danger, on_accent),
@@ -576,6 +588,8 @@ impl Render for DialogHost {
             };
             footer = footer.child(
                 div()
+                    .id(("hikari-dialog-btn", btn_idx))
+                    .a11y_button(label.clone())
                     .h(px(ThemeMetrics::CONTROL_HEIGHT))
                     .px(px(ThemeMetrics::SPACING[2]))
                     .rounded(px(ThemeMetrics::RADIUS))
@@ -715,6 +729,12 @@ impl Render for SheetHost {
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
 
         let header = div()
+            .id(SharedString::from(format!(
+                "hikari-sheet-title-{}",
+                sheet.id
+            )))
+            .role(accesskit::Role::TitleBar)
+            .aria_label(title.clone())
             .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
             .px(px(ThemeMetrics::SPACING[2]))
             .border_b_1()
@@ -724,9 +744,11 @@ impl Render for SheetHost {
             .items_center()
             .justify_between()
             .text_color(text)
-            .child(title)
+            .child(title.clone())
             .child(
                 div()
+                    .id("hikari-sheet-close")
+                    .a11y_button(close_label.clone())
                     .px(px(ThemeMetrics::SPACING[1]))
                     .rounded(px(ThemeMetrics::RADIUS))
                     .cursor_pointer()
@@ -741,6 +763,8 @@ impl Render for SheetHost {
             );
 
         let mut panel = div()
+            .id(SharedString::from(format!("hikari-sheet-{}", sheet.id)))
+            .a11y_dialog(title, true, false)
             .bg(raised)
             .border_color(border)
             .flex()
@@ -905,8 +929,30 @@ impl ToastHost {
 
 impl Render for ToastHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let latest_polite = self
+            .toasts
+            .iter()
+            .rev()
+            .find(|t| matches!(t.level, ToastLevel::Info | ToastLevel::Success))
+            .map(|t| t.message.clone())
+            .unwrap_or_default();
+        let latest_assertive = self
+            .toasts
+            .iter()
+            .rev()
+            .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
+            .map(|t| t.message.clone())
+            .unwrap_or_default();
         if self.toasts.is_empty() {
-            return div();
+            return div()
+                .child(LiveRegion::polite(
+                    "hikari-toast-live-polite",
+                    latest_polite,
+                ))
+                .child(LiveRegion::assertive(
+                    "hikari-toast-live-assertive",
+                    latest_assertive,
+                ));
         }
         let theme = active_theme(cx);
         let roles = theme.roles;
@@ -922,7 +968,15 @@ impl Render for ToastHost {
             .right(px(ThemeMetrics::SPACING[2]))
             .flex()
             .flex_col()
-            .gap(px(ThemeMetrics::SPACING[1]));
+            .gap(px(ThemeMetrics::SPACING[1]))
+            .child(LiveRegion::polite(
+                "hikari-toast-live-polite",
+                latest_polite,
+            ))
+            .child(LiveRegion::assertive(
+                "hikari-toast-live-assertive",
+                latest_assertive,
+            ));
 
         let close_label: SharedString =
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
@@ -945,7 +999,14 @@ impl Render for ToastHost {
                 .action_label_ftl
                 .as_ref()
                 .map(|ftl| SharedString::from(self.i18n.read(cx).get(ftl.as_ref()).into_owned()));
+            let card_role = match toast.level {
+                ToastLevel::Warning | ToastLevel::Error => accesskit::Role::Alert,
+                ToastLevel::Info | ToastLevel::Success => accesskit::Role::Status,
+            };
             let mut card = div()
+                .id(("hikari-toast", id as usize))
+                .role(card_role)
+                .aria_label(toast.message.clone())
                 .min_w(px(260.0))
                 .max_w(px(420.0))
                 .px(px(ThemeMetrics::SPACING[2]))
@@ -970,6 +1031,8 @@ impl Render for ToastHost {
             if let Some(lbl) = action_label {
                 actions = actions.child(
                     div()
+                        .id(("hikari-toast-action", id as usize))
+                        .a11y_button(lbl.clone())
                         .text_color(accent)
                         .cursor_pointer()
                         .on_mouse_down(
@@ -983,6 +1046,8 @@ impl Render for ToastHost {
             }
             actions = actions.child(
                 div()
+                    .id(("hikari-toast-dismiss", id as usize))
+                    .a11y_button(close_label.clone())
                     .px(px(ThemeMetrics::SPACING[0]))
                     .rounded(px(ThemeMetrics::RADIUS))
                     .border_1()
@@ -1037,6 +1102,9 @@ pub struct ContextMenuHost {
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     active: Option<ContextMenuSpec>,
+    highlighted_item: Option<usize>,
+    open_submenu: Option<usize>,
+    submenu_highlighted: Option<usize>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
 }
@@ -1049,6 +1117,9 @@ impl ContextMenuHost {
             i18n,
             keymap,
             active: None,
+            highlighted_item: None,
+            open_submenu: None,
+            submenu_highlighted: None,
             window_id: None,
             occlusion_id: None,
         }
@@ -1067,6 +1138,18 @@ impl ContextMenuHost {
         self.active.is_some()
     }
 
+    pub fn highlighted_item(&self) -> Option<usize> {
+        self.highlighted_item
+    }
+
+    pub fn open_submenu(&self) -> Option<usize> {
+        self.open_submenu
+    }
+
+    pub fn submenu_highlighted(&self) -> Option<usize> {
+        self.submenu_highlighted
+    }
+
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
         let approx = Bounds {
             origin: spec.anchor,
@@ -1076,6 +1159,9 @@ impl ContextMenuHost {
             },
         };
         self.active = Some(spec);
+        self.highlighted_item = None;
+        self.open_submenu = None;
+        self.submenu_highlighted = None;
         if self.occlusion_id.is_some() {
             update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(approx), cx);
         } else {
@@ -1088,12 +1174,97 @@ impl ContextMenuHost {
 
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.active.take().is_some() {
+            self.highlighted_item = None;
+            self.open_submenu = None;
+            self.submenu_highlighted = None;
             release_global_occlusion(&mut self.occlusion_id, cx);
             cx.emit(ContextMenuEvent::Closed);
             cx.notify();
             true
         } else {
             false
+        }
+    }
+
+    /// Moves keyboard highlight by `delta` (`+1` Down, `-1` Up) in the active menu or open submenu.
+    pub fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some(spec) = &self.active else {
+            return false;
+        };
+        if let Some(sub_idx) = self.open_submenu
+            && let Some(MenuItem::Submenu { items, .. }) = spec.items.get(sub_idx)
+        {
+            let next = step_selectable_item(items, self.submenu_highlighted, delta);
+            if next != self.submenu_highlighted {
+                self.submenu_highlighted = next;
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        let next = step_selectable_item(&spec.items, self.highlighted_item, delta);
+        if next != self.highlighted_item {
+            self.highlighted_item = next;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// Opens the submenu at the currently highlighted item (Right arrow) and highlights its first item.
+    pub fn open_highlighted_submenu(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(spec) = &self.active else {
+            return false;
+        };
+        let Some(idx) = self.highlighted_item else {
+            return false;
+        };
+        let Some(MenuItem::Submenu { items, .. }) = spec.items.get(idx) else {
+            return false;
+        };
+        self.open_submenu = Some(idx);
+        self.submenu_highlighted = step_selectable_item(items, None, 1);
+        cx.notify();
+        true
+    }
+
+    /// Closes an open submenu (Left arrow), returning highlight to its parent item.
+    pub fn close_submenu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.open_submenu.take().is_some() {
+            self.submenu_highlighted = None;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// Activates the currently highlighted command or opens a highlighted submenu (Return / Space).
+    pub fn activate_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(spec) = &self.active else {
+            return false;
+        };
+        if let Some(sub_idx) = self.open_submenu
+            && let Some(item_idx) = self.submenu_highlighted
+            && let Some(MenuItem::Submenu { items, .. }) = spec.items.get(sub_idx)
+        {
+            if let Some(MenuItem::Command { command_id, .. }) = items.get(item_idx) {
+                let cmd = command_id.as_ref().to_owned();
+                self.trigger_command(cmd, window, cx);
+                return true;
+            }
+            return false;
+        }
+        let Some(idx) = self.highlighted_item else {
+            return false;
+        };
+        match spec.items.get(idx) {
+            Some(MenuItem::Command { command_id, .. }) => {
+                let cmd = command_id.as_ref().to_owned();
+                self.trigger_command(cmd, window, cx);
+                true
+            }
+            Some(MenuItem::Submenu { .. }) => self.open_highlighted_submenu(cx),
+            _ => false,
         }
     }
 
@@ -1144,6 +1315,8 @@ impl Render for ContextMenuHost {
         }
 
         let mut popup = div()
+            .id("hikari-context-menu")
+            .a11y_menu("Context menu")
             .absolute()
             .left(origin.x)
             .top(origin.y)
@@ -1156,7 +1329,8 @@ impl Render for ContextMenuHost {
             .flex()
             .flex_col();
 
-        for item in &spec.items {
+        let mut submenu_popup = None;
+        for (item_idx, item) in spec.items.iter().enumerate() {
             match item {
                 MenuItem::Separator => {
                     popup = popup.child(
@@ -1192,8 +1366,17 @@ impl Render for ContextMenuHost {
                         .display_shortcut_for(command_id, None)
                         .map(SharedString::from);
                     let enabled = avail.is_enabled();
+                    let highlighted = self.highlighted_item == Some(item_idx);
                     let cmd = command_id.as_ref().to_owned();
                     let mut row = div()
+                        .id(("hikari-ctx-item", item_idx))
+                        .a11y_menu_item(
+                            label_text.clone(),
+                            shortcut.clone(),
+                            checked.then_some(true),
+                            !enabled,
+                        )
+                        .aria_selected(highlighted)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1202,6 +1385,9 @@ impl Render for ContextMenuHost {
                         .px(px(ThemeMetrics::SPACING[2]))
                         .gap(px(ThemeMetrics::SPACING[3]))
                         .text_color(if enabled { text } else { disabled_text });
+                    if highlighted && enabled {
+                        row = row.bg(hover_bg);
+                    }
                     if enabled {
                         row = row
                             .cursor_pointer()
@@ -1232,6 +1418,8 @@ impl Render for ContextMenuHost {
                     };
                     popup = popup.child(
                         div()
+                            .id(("hikari-ctx-label", item_idx))
+                            .a11y_menu_item(label_text.clone(), None, None, true)
                             .flex()
                             .items_center()
                             .h(px(ThemeMetrics::CONTROL_HEIGHT))
@@ -1240,29 +1428,96 @@ impl Render for ContextMenuHost {
                             .child(label_text),
                     );
                 }
-                MenuItem::Submenu { label_ftl, .. } => {
+                MenuItem::Submenu {
+                    label_ftl, items, ..
+                } => {
                     let label_text: SharedString = {
                         let i18n = self.i18n.read(cx).runtime();
                         let raw = i18n.get(label_ftl.as_ref());
                         SharedString::from(parse_mnemonic(&raw).text.into_owned())
                     };
-                    popup = popup.child(
-                        div()
+                    let expanded = self.open_submenu == Some(item_idx);
+                    let highlighted = self.highlighted_item == Some(item_idx);
+                    let mut row = div()
+                        .id(("hikari-ctx-sub", item_idx))
+                        .role(accesskit::Role::MenuItem)
+                        .aria_label(label_text.clone())
+                        .aria_expanded(expanded)
+                        .aria_selected(highlighted)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                        .px(px(ThemeMetrics::SPACING[2]))
+                        .gap(px(ThemeMetrics::SPACING[3]))
+                        .text_color(text)
+                        .child(label_text.clone())
+                        .child(div().text_color(muted).child("›"));
+                    if highlighted {
+                        row = row.bg(hover_bg);
+                    }
+                    popup = popup.child(row);
+
+                    if expanded {
+                        let mut sub = div()
+                            .id(("hikari-ctx-submenu", item_idx))
+                            .a11y_menu(label_text)
+                            .absolute()
+                            .left(origin.x + px(220.0))
+                            .top(origin.y + px(item_idx as f32 * ThemeMetrics::CONTROL_HEIGHT))
+                            .min_w(px(180.0))
+                            .py(px(ThemeMetrics::SPACING[0]))
+                            .bg(raised)
+                            .border_1()
+                            .border_color(border)
+                            .rounded(px(ThemeMetrics::POPUP_RADIUS))
                             .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(ThemeMetrics::SPACING[2]))
-                            .text_color(text)
-                            .child(label_text)
-                            .child(div().text_color(muted).child("›")),
-                    );
+                            .flex_col();
+                        for (sub_i, sub_item) in items.iter().enumerate() {
+                            if let MenuItem::Command {
+                                command_id,
+                                label_ftl,
+                            } = sub_item
+                            {
+                                let sub_label: SharedString = {
+                                    let i18n = self.i18n.read(cx).runtime();
+                                    let raw = i18n.get(label_ftl.as_ref());
+                                    SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                                };
+                                let sub_highlighted = self.submenu_highlighted == Some(sub_i);
+                                let cmd = command_id.as_ref().to_owned();
+                                let mut sub_row = div()
+                                    .id(("hikari-ctx-sub-item", item_idx * 256 + sub_i))
+                                    .a11y_menu_item(sub_label.clone(), None, None, false)
+                                    .aria_selected(sub_highlighted)
+                                    .flex()
+                                    .items_center()
+                                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                                    .px(px(ThemeMetrics::SPACING[2]))
+                                    .text_color(text)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                            this.trigger_command(cmd.clone(), window, cx);
+                                        }),
+                                    )
+                                    .child(sub_label);
+                                if sub_highlighted {
+                                    sub_row = sub_row.bg(hover_bg);
+                                }
+                                sub = sub.child(sub_row);
+                            }
+                        }
+                        submenu_popup = Some(sub);
+                    }
                 }
             }
         }
 
-        div()
+        let mut overlay = div()
             .absolute()
             .inset_0()
             .on_mouse_down(
@@ -1271,6 +1526,35 @@ impl Render for ContextMenuHost {
                     this.close(cx);
                 }),
             )
-            .child(popup)
+            .child(popup);
+        if let Some(sub) = submenu_popup {
+            overlay = overlay.child(sub);
+        }
+        overlay
     }
+}
+
+fn step_selectable_item(items: &[MenuItem], current: Option<usize>, delta: isize) -> Option<usize> {
+    let selectable: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| match item {
+            MenuItem::Command { .. } | MenuItem::Submenu { .. } => Some(idx),
+            MenuItem::Separator | MenuItem::LabelOnly { .. } => None,
+        })
+        .collect();
+    if selectable.is_empty() {
+        return None;
+    }
+    let Some(cur) = current else {
+        return if delta >= 0 {
+            selectable.first().copied()
+        } else {
+            selectable.last().copied()
+        };
+    };
+    let pos = selectable.iter().position(|&idx| idx == cur).unwrap_or(0);
+    let len = selectable.len() as isize;
+    let next_pos = (pos as isize + delta).rem_euclid(len) as usize;
+    Some(selectable[next_pos])
 }

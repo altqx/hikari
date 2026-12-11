@@ -4,6 +4,7 @@ use gpui::{
     App, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div,
     prelude::*, px,
 };
+use hikari_a11y::ControlA11yExt;
 use hikari_theme::ThemeMetrics;
 
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -97,6 +98,8 @@ impl RenderOnce for EmptyStateView {
         if let (Some(label), Some(callback)) = (self.action_label, self.action) {
             column = column.child(
                 div()
+                    .id("hikari-empty-state-action")
+                    .a11y_button(label.clone())
                     .mt(px(ThemeMetrics::SPACING[1]))
                     .h(px(ThemeMetrics::CONTROL_HEIGHT))
                     .px(px(ThemeMetrics::SPACING[2]))

@@ -17,6 +17,7 @@ use gpui::{
     App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
+use hikari_a11y::AnnouncementHost;
 use hikari_dock::{DockWorkspace, FloatingWindowConfig, SideBarFrameState, WorkspaceEnvelope};
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, SingleInstancePayload,
@@ -402,6 +403,7 @@ struct ShellWindow {
     sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
+    announcements: Entity<AnnouncementHost>,
 }
 
 impl ShellWindow {
@@ -460,6 +462,8 @@ impl ShellWindow {
             )
         });
 
+        let announcements = cx.new(|_| AnnouncementHost::new());
+
         Self {
             menu_bar,
             dock,
@@ -469,6 +473,7 @@ impl ShellWindow {
             sheets,
             toasts,
             context_menu,
+            announcements,
         }
     }
 }
@@ -492,6 +497,7 @@ impl Render for ShellWindow {
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
             .child(self.context_menu.clone())
+            .child(self.announcements.read(cx).render_regions())
     }
 }
 
